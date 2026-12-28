@@ -6085,30 +6085,6 @@ static bool saved_item(lowering *l, const item *x)
         return find_child(l, item_name(x)->text) != NULL;
     case NMF_ITEM_CONNECT:
         return x->as.connect.delays != NULL;
-    case NMF_ITEM_HANDLER: {
-        if (!x->as.handler.anonymous)
-            return false;
-        nmf_ast_block_t block = x->as.handler.body;
-        for (size_t j = 0; j < block.count; j++) {
-            const nmf_ast_stmt_t *s = block.items[j];
-            if (s->kind == NMF_STMT_EMIT)
-                continue;
-            if (s->kind == NMF_STMT_ASSIGN && computation(NULL, s->as.assign.value).node.size)
-                continue;
-            if (s->kind == NMF_STMT_CASE && condition_pin(NULL, s->as.select.value, 0).size)
-                continue;
-            if (s->kind != NMF_STMT_IF)
-                return false;
-            const nmf_ast_expr_t *e = s->as.branch.condition;
-            if (e->kind == NMF_EXPR_BINARY)
-                e = e->as.binary.left;
-            if (e->kind != NMF_EXPR_PATH || e->as.path.count != 1 ||
-                e->as.path.postfix[0].kind != NMF_POSTFIX_PORT ||
-                !nmf_text_is(e->as.path.postfix[0].as.port.lane.text, "pin"))
-                return false;
-        }
-        return true;
-    }
     default:
         return false;
     }

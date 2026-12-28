@@ -184,7 +184,7 @@ static const nmf_ast_root_t *probe(nmo_context_t *ctx, const nmf_libraries_t *li
                                    size_t depth, probe_t *p, nmo_status_t *result,
                                    nmf_report_t *r)
 {
-    nmf_printf(&p->text, "import %s as %s;\nscript probe on none {", block->import->name,
+    nmf_printf(&p->text, "import %s as %s;\nscript probe {", block->import->name,
                block->import->alias);
     for (size_t i = 1; i < depth; i++) {
         const char *name = probe_graph_name(path[i]);

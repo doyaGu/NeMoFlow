@@ -366,8 +366,17 @@ bool nmf_ast_search_items(const nmf_ast_search_t *s, nmf_ast_items_t items)
             found = nmf_ast_search_expr(s, v->as.variable.value);
             break;
         case NMF_ITEM_NODE:
-            found = v->as.node.has_arguments && search_arguments(s, v->as.node.arguments);
+            found = search_arguments(s, v->as.node.arguments) ||
+                    nmf_ast_search_expr(s, v->as.node.destination);
             break;
+        case NMF_ITEM_FLOW: {
+            found = nmf_ast_search_expr(s, v->as.flow.source);
+            const nmf_ast_route_t *path;
+            for (size_t j = 0; !found && (path = nmf_ast_flow_route(v, j)); ++j)
+                for (size_t k = 0; !found && k < path->count; ++k)
+                    found = nmf_ast_search_expr(s, path->steps[k]);
+            break;
+        }
         case NMF_ITEM_CONNECT:
             found = nmf_ast_search_expr(s, v->as.connect.from) ||
                     nmf_ast_search_expr(s, v->as.connect.to);
@@ -476,6 +485,7 @@ bool nmf_ast_behavior_beside(nmf_ast_items_t items, const nmf_ast_item_t *v)
     case NMF_ITEM_GRAPH:
     case NMF_ITEM_GENERATE:
     case NMF_ITEM_CONNECT:
+    case NMF_ITEM_FLOW:
     case NMF_ITEM_OPERATION:
     case NMF_ITEM_EXPOSE:
     case NMF_ITEM_PULSE:
@@ -491,9 +501,6 @@ bool nmf_ast_behavior_items(nmf_ast_items_t items)
     for (size_t i = 0; i < items.count; i++)
         switch (items.data[i]->kind) {
         case NMF_ITEM_HANDLER:
-            if (!items.data[i]->as.handler.anonymous)
-                return true; /* A flow is links. */
-            break;
         case NMF_ITEM_REG:
         case NMF_ITEM_LIFECYCLE:
         case NMF_ITEM_ORDER:

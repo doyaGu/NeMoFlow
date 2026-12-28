@@ -620,11 +620,11 @@ static void edge_assertion(graph_t *g, const nmf_ast_expr_t *edge)
             !nmf_static_int(args.items[i].value, &delay) ||
             delay < INT16_MIN || delay > INT16_MAX)
             break;
-        initial |= nmf_text_is(key->as.path.name.text, "delay");
+        initial |= nmf_text_is(key->as.path.name.text, "initial_delay");
         current |= nmf_text_is(key->as.path.name.text, "current_delay");
     }
     if (args.count != 4 || !initial || !current) {
-        error(g, edge->span, "edge requires delay and current_delay as signed 16-bit integers");
+        error(g, edge->span, "edge requires initial_delay and current_delay as signed 16-bit integers");
         return;
     }
     nmf_path_selector_t ends[2];

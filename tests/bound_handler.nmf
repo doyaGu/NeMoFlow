@@ -1,9 +1,9 @@
 object host: Group { id: 1; name: "Host"; scripts: []; members: []; }
 
-script Compute on host {
+script Compute for host {
     in Run;
     node n: prototype<guid"6bb8699a-29fb6a4b">;
-    on hit(Run) { emit n.in["trigger"]; }
+    on Run as hit { emit n.in["trigger"]; }
 }
 
 document {

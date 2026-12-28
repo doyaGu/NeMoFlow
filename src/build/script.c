@@ -205,7 +205,7 @@ nmf_status_t nmf_build_check_new(const nmf_ast_t *ast, bool multiple, nmf_diagno
             reason = "--new requires a script without base bindings";
         else if (root->as.script.owner->as.unsigned_integer || root->as.script.owner_symbol.text.size ||
                  root->attribute_count > (nmf_ast_attribute(root, "behavior_state") != NULL))
-            reason = "use an unannotated script on none";
+            reason = "use an unannotated script without a host";
         if (reason) {
             nmf_core_error(d, NMF_UNSUPPORTED, "E_FLOW_NEW: %s", reason);
             nmf_diagnostic_locate(d, root->origin, root->span);

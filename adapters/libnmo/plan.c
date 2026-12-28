@@ -292,7 +292,7 @@ static nmo_status_t bind_edge(const nmo_object_repository_t *repo, const nmo_beh
     if (match == NMF_ANCHOR_MISSING)
         return nmf_error(r, NMO_ERR_INVALID_STATE,
                          "E_FLOW_PRECONDITION: no edge matches the endpoints and delays "
-                         "(delay: %d, current_delay: %d)", initial, current);
+                         "(initial_delay: %d, current_delay: %d)", initial, current);
     return NMO_OK;
 }
 static nmo_status_t check_type_names(nmf_ast_items_t items, nmf_report_t *r)
@@ -370,7 +370,7 @@ bool nmf_region_edge_delays(const nmf_ast_arguments_t *edge, int16_t *initial, i
         int64_t delay;
         if (!nmf_static_int(arg->value, &delay) || delay < INT16_MIN || delay > INT16_MAX)
             return false;
-        if (!has_initial && eq(name, "delay")) {
+        if (!has_initial && eq(name, "initial_delay")) {
             *initial = (int16_t)delay;
             has_initial = true;
         } else if (!has_current && eq(name, "current_delay")) {
@@ -468,7 +468,7 @@ static nmo_status_t plan_build(nmo_document_t *workspace, const char *sha, const
     if (!nmf_region_edge_delays(edge, &initial, &current)) {
         if (structural)
             return nmf_error(r, NMO_ERR_INVALID_ARGUMENT,
-                             "E_FLOW_BINDING: edge requires delay and current_delay as signed 16-bit integers");
+                             "E_FLOW_BINDING: edge requires initial_delay and current_delay as signed 16-bit integers");
         goto shape;
     }
     if (!structural && (initial || current))

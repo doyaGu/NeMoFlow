@@ -324,6 +324,18 @@ static json_t *statement(tree_t *t, const nmf_ast_stmt_t *s)
             put_name(t, o, "name", s->as.emit->as.path.name);
         else
             put(t, o, "target", expression(t, s->as.emit));
+        if (s->loops)
+            put(t, o, "loops", checked(t, yyjson_mut_bool(t->doc, true)));
+        if (s->then_count) {
+            json_t *successors = array(t);
+            for (size_t i = 0; i < s->then_count; ++i) {
+                json_t *next = object(t);
+                put(t, next, "out", expression(t, s->thens[i].port));
+                put(t, next, "body", block(t, s->thens[i].body));
+                append(t, successors, next);
+            }
+            put(t, o, "then", successors);
+        }
         put_kind(t, o, "emit");
         break;
     case NMF_STMT_CALL:
@@ -496,11 +508,30 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
         put_kind(t, o, "order");
         break;
     }
+    case NMF_ITEM_FLOW: {
+        put_kind(t, o, "flow");
+        put(t, o, "source", expression(t, v->as.flow.source));
+        if (v->as.flow.loops)
+            put(t, o, "loops", checked(t, yyjson_mut_bool(t->doc, true)));
+        json_t *routes = array(t);
+        const nmf_ast_route_t *path;
+        for (size_t i = 0; (path = nmf_ast_flow_route(v, i)); ++i) {
+            json_t *arm = object(t), *steps = array(t);
+            if (v->as.flow.count && !v->as.flow.choices[i].otherwise)
+                put(t, arm, "case", checked(t, yyjson_mut_sint(t->doc, v->as.flow.choices[i].label)));
+            for (size_t j = 0; j < path->count; ++j)
+                append(t, steps, expression(t, path->steps[j]));
+            put(t, arm, "steps", steps);
+            append(t, routes, arm);
+        }
+        put(t, o, v->as.flow.count ? "choices" : "routes", routes);
+        break;
+    }
     case NMF_ITEM_HANDLER:
         put_name(t, o, "name", v->as.handler.name);
         put(t, o, "event", expression(t, v->as.handler.event));
         put(t, o, "body", block(t, v->as.handler.body));
-        put_kind(t, o, v->as.handler.anonymous ? "flow" : "on");
+        put_kind(t, o, "on");
         break;
     case NMF_ITEM_GENERATE:
         put_name(t, o, "name", v->as.generate.name);
@@ -555,8 +586,16 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
             put(t, o, "prototype_guid", value(t, v->as.node.prototype_guid));
         else
             put_type(t, o, v->as.node.type);
+        if (v->as.node.operation.text.data)
+            put_name(t, o, "operation", v->as.node.operation);
+        if (v->as.node.positional)
+            put(t, o, "positional", checked(t, yyjson_mut_bool(t->doc, true)));
         if (v->as.node.has_arguments)
             put(t, o, "arguments", arguments(t, v->as.node.arguments));
+        if (v->as.node.alias.text.data)
+            put_name(t, o, "alias", v->as.node.alias);
+        if (v->as.node.destination)
+            put(t, o, "writes", expression(t, v->as.node.destination));
         if (v->as.node.exact)
             put(t, o, "items", items(t, v->as.node.body));
         if (t->detailed && v->as.node.with_values)
@@ -604,6 +643,10 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
             put_type_ref(t, o, v->as.port.type);
         if (v->as.port.value)
             put(t, o, "value", expression(t, v->as.port.value));
+        if (v->as.port.alias.text.data)
+            put_name(t, o, "alias", v->as.port.alias);
+        if (v->as.port.destination)
+            put(t, o, "writes", expression(t, v->as.port.destination));
         if (v->as.port.role.text.data)
             put_name(t, o, "object_role", v->as.port.role);
         put_kind(t, o, lanes[v->as.port.lane]);

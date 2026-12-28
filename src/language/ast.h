@@ -227,13 +227,10 @@ typedef struct nmf_ast_block {
     bool unbraced; /* A parsed `else if`; its outer braces are synthesized by printing. */
 } nmf_ast_block_t;
 
-/* `then { ... }` or `then out[k] { ... }` after an emit or an assignment:
- * what runs when the node the statement starts gives that output. `then x.in[k]` is a block holding `emit x.in[k]`, and further
- * `then`s after it belong to that emit. */
+/* An explicit output successor of an emit. */
 typedef struct nmf_ast_then {
-    nmf_ast_expr_t *port; /* What `out[...]` holds; NULL for the node's only output. */
+    nmf_ast_expr_t *port;
     nmf_ast_block_t body;
-    bool chained;         /* Written `then x.in[k]`. */
     nmf_span_t span;
 } nmf_ast_then_t;
 
@@ -262,7 +259,7 @@ typedef enum nmf_stmt_kind {
 struct nmf_ast_stmt {
     nmf_stmt_kind_t kind;
     nmf_span_t span;
-    nmf_ast_then_t *thens; /* Of an emit or an assignment; see nmf_ast_then_t. */
+    nmf_ast_then_t *thens;
     size_t then_count;
     bool loops; /* `emit x loops;`: the emit closes a loop on purpose. */
     union {
@@ -357,7 +354,8 @@ typedef enum nmf_item_kind {
     NMF_ITEM_REPLACE,
     NMF_ITEM_GENERATE,
     NMF_ITEM_LIFECYCLE,
-    NMF_ITEM_HANDLER,       /* on name(event) { ... } or flow (event) { ... } */
+    NMF_ITEM_HANDLER,       /* on event as name { ... } */
+    NMF_ITEM_FLOW,          /* Structural path or choice table. */
     NMF_ITEM_FSM,
     NMF_ITEM_STATE,
     NMF_ITEM_ENTER,
@@ -403,6 +401,21 @@ typedef struct nmf_native_endpoint {
     const nmf_ast_expr_t *expression;
     const struct nmf_native_endpoint *next;
 } nmf_native_endpoint_t;
+
+/* A path step is one endpoint or an ordered list. A branch with no steps
+ * spells the explicit no-connection marker "_". */
+typedef struct nmf_ast_route {
+    nmf_ast_expr_t **steps;
+    size_t count;
+    nmf_span_t span;
+} nmf_ast_route_t;
+
+typedef struct nmf_ast_choice {
+    int32_t label;
+    bool otherwise;
+    nmf_span_t label_span;
+    nmf_ast_route_t path;
+} nmf_ast_choice_t;
 
 struct nmf_ast_item {
     nmf_item_kind_t kind;
@@ -486,6 +499,9 @@ struct nmf_ast_item {
             const nmf_ast_value_t *prototype_guid; /* Explicit selector, if written. */
             nmf_ast_arguments_t arguments;
             bool has_arguments;
+            bool positional; /* Compact native inputs, never block parameters. */
+            nmf_ast_name_t alias;
+            nmf_ast_expr_t *destination;
             nmf_ast_items_t body; /* The exact structure or the with overrides. */
             bool exact, with_values;
             /* After elaboration: the slots of its block a with leaves out
@@ -566,13 +582,17 @@ struct nmf_ast_item {
             nmf_ast_block_t body;
         } timer;
         struct {
-            /* `flow (event)` is forwarding links with no name of its own; the
-             * parser gives it a synthetic name `flow@N` no source can write. */
             nmf_ast_name_t name;
             nmf_ast_expr_t *event;
             nmf_ast_block_t body;
-            bool anonymous;
         } handler;
+        struct {
+            nmf_ast_expr_t *source;
+            nmf_ast_route_t path;
+            nmf_ast_choice_t *choices;
+            size_t count;
+            bool loops;
+        } flow;
         struct {
             nmf_ast_name_t name, initial;
             nmf_ast_items_t items;
@@ -606,6 +626,14 @@ struct nmf_ast_item {
         } operation;
     } as;
 };
+
+/* A plain flow has one route. A switch has one per arm, including default. */
+static inline const nmf_ast_route_t *nmf_ast_flow_route(const nmf_ast_item_t *flow, size_t i)
+{
+    if (flow->as.flow.count)
+        return i < flow->as.flow.count ? &flow->as.flow.choices[i].path : NULL;
+    return i == 0 ? &flow->as.flow.path : NULL;
+}
 
 /* ---- Top-level declarations -------------------------------------------- */
 
@@ -689,7 +717,7 @@ typedef enum nmf_root_kind {
     NMF_ROOT_EXTERN, /* `item` holds the declaration. */
     NMF_ROOT_OVERLAY,
     NMF_ROOT_SCRIPT,       /* script with a body */
-    NMF_ROOT_INSTANCE,     /* script Name on owner = Template(...); */
+    NMF_ROOT_INSTANCE,     /* script Name [for owner] = Template(...); */
     NMF_ROOT_EXACT_SCRIPT, /* anchored script of raw records */
     NMF_ROOT_BLOCK,        /* block or extern block */
     NMF_ROOT_TYPE,         /* extern type */

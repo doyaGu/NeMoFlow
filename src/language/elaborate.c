@@ -7,6 +7,7 @@
  * The result shares unchanged subtrees with the trees it was made from, so
  * those must stay alive for as long as it is used. */
 #include "expression.h"
+#include "nmf/block_ids.h"
 #include "block.h"
 #include "frontend.h"
 #include "literal.h"
@@ -331,10 +332,20 @@ static bool items_use(nmf_ast_items_t items, nmf_text_t name)
                 return true;
             break;
         case NMF_ITEM_NODE:
-            if (arguments_use(v->as.node.arguments, name) ||
+            if (arguments_use(v->as.node.arguments, name) || expr_uses(v->as.node.destination, name) ||
                 (v->as.node.with_values && items_use(v->as.node.body, name)))
                 return true;
             break;
+        case NMF_ITEM_FLOW: {
+            if (expr_uses(v->as.flow.source, name))
+                return true;
+            const nmf_ast_route_t *path;
+            for (size_t j = 0; (path = nmf_ast_flow_route(v, j)); ++j)
+                for (size_t k = 0; k < path->count; ++k)
+                    if (expr_uses(path->steps[k], name))
+                        return true;
+            break;
+        }
         case NMF_ITEM_HANDLER:
             if (expr_uses(v->as.handler.event, name) || block_uses(v->as.handler.body, name))
                 return true;
@@ -3361,7 +3372,6 @@ typedef struct vias {
         nmf_ast_type_ref_t type;
     } *writes;
     bool naming; /* via_entry adds an output a statement names. */
-    bool links;  /* The handler is a flow: its statements are links. */
 } vias_t;
 
 static int via_child(const vias_t *v, nmf_text_t name)
@@ -3692,7 +3702,7 @@ static bool via_output(vias_t *v, int at, const char *name, nmf_ast_type_ref_t t
     v->bodies[at].items[v->bodies[at].count - 1]->as.port.alias = alias;
     return true;
 }
-static nmf_ast_expr_t *via_port(elaboration_t *e, nmf_ast_name_t node, const char *lane, int64_t k,
+static nmf_ast_expr_t *pulse_endpoint(elaboration_t *e, nmf_ast_name_t node, const char *lane, int64_t k,
                                 nmf_span_t span)
 {
     nmf_ast_expr_t *path = new_path(e, node, span);
@@ -3813,7 +3823,7 @@ static nmf_ast_stmt_t *via_emit(vias_t *v, const nmf_ast_stmt_t *s, nmf_ast_name
         return NULL;
     x->kind = NMF_STMT_EMIT;
     x->span = s->span;
-    x->as.emit = via_port(e, node, "in", input, s->span);
+    x->as.emit = pulse_endpoint(e, node, "in", input, s->span);
     x->thens = thens;
     x->then_count = then_count;
     return x->as.emit ? x : NULL;
@@ -4218,17 +4228,14 @@ static nmf_ast_block_t via_block(vias_t *v, nmf_ast_block_t b)
             x = via_assignment(v, s, &place);
             if (e->st.failed)
                 return b;
-            via_read_t read = {.scope = v, .place = place, .behavior = !v->links};
+            via_read_t read = {.scope = v, .place = place, .behavior = true};
             if (!s->as.assign.qualified)
                 read.local = s->as.assign.name.text;
             for (size_t j = i + 1; j < b.count; j++) {
                 if (!via_stmt_reads(b.items[j], read))
                     continue;
                 fail(e, b.items[j]->span,
-                     v->links ? "The statement that writes '%s' may run after this: flow statements are links "
-                                "whose order is not fixed by the block; read it in a then"
-                              : "'%s' is written when the node of its via statement runs, after this; "
-                                "read it in a then",
+                     "'%s' is written when the node runs. Read it in an output successor",
                      s->as.assign.name.text.data);
                 return b;
             }
@@ -4405,7 +4412,6 @@ static nmf_ast_items_t vias_to_nodes(elaboration_t *e, nmf_ast_items_t input, co
         nmf_ast_item_t *copy = clone(e, h);
         if (!copy)
             return input;
-        v.links = h->as.handler.anonymous;
         copy->as.handler.body = via_block(&v, h->as.handler.body);
         v.items[i] = copy;
     }
@@ -4650,21 +4656,13 @@ static bool orders(const nmf_ast_qualified_name_t *end, nmf_text_t name)
 {
     return end->count == 1 && nmf_text_equal(end->segments[0].text, name);
 }
-/* The name of the handler a then becomes. A then belongs to the handler it
- * is written in: of a flow it is links too, `flow@N`; of a named handler
- * it is part of the behavior, under a name `parent@N` the graph does not
- * use. */
+/* Generated continuations must not capture any user declaration or order endpoint. */
 static nmf_text_t then_name(thens_t *t)
 {
     elaboration_t *e = t->e;
-    if (t->parent->as.handler.anonymous)
-        return formatted(e, "flow@%lld", (long long)t->next++);
-    /* A handler named flow is legal, but flow@<digits> is reserved for
-     * anonymous forwarding. Keep named continuations in a distinct range. */
     nmf_text_t parent = t->parent->as.handler.name.text;
-    const char *pattern = nmf_text_is(parent, "flow") ? "%s@then%zu" : "%s@%zu";
     for (;;) {
-        nmf_text_t name = formatted(e, pattern, parent.data, t->next++);
+        nmf_text_t name = formatted(e, "%s@%zu", parent.data, t->next++);
         bool used = false;
         for (size_t i = 0; i < t->graph.count && !used; i++) {
             const nmf_ast_item_t *v = t->graph.data[i];
@@ -4677,18 +4675,9 @@ static nmf_text_t then_name(thens_t *t)
             return name;
     }
 }
-/* A flow/handler, `flow (child.out[k]) { body }` or named continuation, for one then. */
 static bool then_handler(thens_t *t, const nmf_ast_name_t *child, const nmf_ast_then_t *then)
 {
     elaboration_t *e = t->e;
-    if (then->chained && then->body.count == 1 && then->body.items[0]->kind == NMF_STMT_ASSIGN) {
-        const nmf_ast_stmt_t *s = then->body.items[0];
-        fail(e, s->span,
-             s->as.assign.declares
-                 ? "A chained let names a node's output with via; use 'then { let ...; }' for a handler local"
-                 : "A chained assignment after then names a node with via; use 'then { ... }' for a handler statement");
-        return false;
-    }
     nmf_ast_item_t *h = new_item(e, NMF_ITEM_HANDLER, then->span);
     nmf_ast_expr_t *event = new_path(e, *child, then->span);
     nmf_ast_postfix_t *step = event ? nmf_static_alloc(&e->st, sizeof(*step)) : NULL;
@@ -4696,8 +4685,7 @@ static bool then_handler(thens_t *t, const nmf_ast_name_t *child, const nmf_ast_
         return false;
     step->kind = NMF_POSTFIX_PORT;
     step->as.port.lane = (nmf_ast_name_t){.text = literal("out"), .span = then->span};
-    step->as.port.index =
-        then->port ? then->port : (nmf_ast_expr_t *)nmf_static_make_int(&e->st, 0, then->span);
+    step->as.port.index = then->port;
     event->as.path.postfix = step;
     event->as.path.count = 1;
     nmf_text_t name = then_name(t);
@@ -4705,7 +4693,6 @@ static bool then_handler(thens_t *t, const nmf_ast_name_t *child, const nmf_ast_
         return false;
     h->as.handler.name = (nmf_ast_name_t){.text = name, .span = then->span, .quoted = true};
     h->as.handler.event = event;
-    h->as.handler.anonymous = t->parent->as.handler.anonymous;
     append(e, &t->handlers, h); /* Before the handlers of thens in its body. */
     /* Its body runs on its own, after the handler that started the node. */
     size_t outer = t->scoped;
@@ -4807,7 +4794,7 @@ static nmf_ast_block_t unthen_block(thens_t *t, nmf_ast_block_t b, unsigned loop
     size_t outer = t->scoped;
     for (size_t i = 0; items && i < b.count && !t->e->st.failed; i++) {
         /* A behavior finishes its handler before any node it started runs. */
-        if (!t->parent->as.handler.anonymous && i + 1 < b.count && stmt_has_thens(b.items[i])) {
+        if (i + 1 < b.count && stmt_has_thens(b.items[i])) {
             fail(t->e, b.items[i + 1]->span,
                  "This runs before the then above it, whose body waits for the whole handler; write the "
                  "statement with then last");
@@ -4942,11 +4929,8 @@ static void count_item_uses(uses_t *u, const slots_t *outputs, const nmf_ast_ite
     }
 }
 
-/* `then` after a statement that starts a child node is a handler of the
- * child's output: `emit a.in[0] then { ... }` is `emit a.in[0];` and
- * `flow (a.out[0]) { ... }`. The node starts only there, and nothing else
- * listens to the outputs its thens follow, so each body runs exactly when
- * that start ends there. */
+/* A successor becomes a separate handler. Check that its node starts
+ * only here and that nobody else listens to the same output. */
 static nmf_ast_items_t thens_to_handlers(elaboration_t *e, nmf_ast_items_t input)
 {
     bool any = false;
@@ -4955,18 +4939,6 @@ static nmf_ast_items_t thens_to_handlers(elaboration_t *e, nmf_ast_items_t input
     if (!any)
         return input;
     thens_t t = {.e = e, .graph = input, .next = 1};
-    for (size_t i = 0; i < input.count; i++) {
-        const nmf_ast_item_t *v = input.data[i];
-        nmf_text_t n = v->kind == NMF_ITEM_HANDLER ? v->as.handler.name.text : (nmf_text_t){0};
-        size_t k = 0;
-        bool digits = n.size > 5 && !memcmp(n.data, "flow@", 5);
-        for (size_t j = 5; digits && j < n.size; j++) {
-            digits = n.data[j] >= '0' && n.data[j] <= '9';
-            k = k * 10 + (size_t)(n.data[j] - '0');
-        }
-        if (digits && k >= t.next)
-            t.next = k + 1;
-    }
     item_list_t out = {0};
     for (size_t i = 0; i < input.count && !e->st.failed; i++) {
         const nmf_ast_item_t *v = input.data[i];
@@ -5021,159 +4993,109 @@ static nmf_ast_items_t thens_to_handlers(elaboration_t *e, nmf_ast_items_t input
     return (nmf_ast_items_t){out.items, out.count};
 }
 
-/* A pulse of the graph, `Name`, or of a node or graph in it,
- * `child.lane[k]`. */
-static bool pulse_of(nmf_ast_items_t items, const nmf_ast_expr_t *e, nmf_port_kind_t own, const char *child)
+/* Resolve the small, unambiguous forwarding subset without turning it into
+ * a handler. Links must remain live independently of the graph lifecycle. */
+static const nmf_ast_item_t *flow_target(nmf_ast_items_t items, const nmf_ast_expr_t *expr)
 {
-    nmf_text_t name = {0};
-    bool bare = false;
-    if (!e)
-        return false;
-    if (e->kind == NMF_EXPR_PATH && !e->as.path.base) {
-        name = e->as.path.name.text;
-        bare = e->as.path.count == 0;
-    } else if (e->kind == NMF_EXPR_VALUE && e->as.value->kind == NMF_VALUE_STRING) {
-        name = e->as.value->as.text;
-        bare = true;
-    } else
-        return false;
+    nmf_text_t name;
+    if (!nmf_ast_endpoint_name(expr, &name))
+        return NULL;
     for (size_t i = 0; i < items.count; i++) {
-        const nmf_ast_item_t *v = items.data[i];
-        const nmf_ast_name_t *n = nmf_ast_item_name(v);
-        if (!n || !nmf_text_equal(n->text, name))
-            continue;
-        if (bare)
-            return v->kind == NMF_ITEM_PORT && v->as.port.pulse && v->as.port.lane == own;
-        return (v->kind == NMF_ITEM_NODE || v->kind == NMF_ITEM_GRAPH) && port_path(e, child);
+        const nmf_ast_name_t *n = nmf_ast_item_name(items.data[i]);
+        if (n && nmf_text_equal(n->text, name))
+            return items.data[i];
     }
-    return false;
+    return NULL;
 }
-/* The pulses a flow's event names, when each is a pulse: `flow (Go)`,
- * `flow (a.out[0])` or `flow (any(Go, a.out[0]))`. */
-static bool forwarded_events(nmf_ast_items_t items, const nmf_ast_expr_t *event, nmf_ast_arguments_t *out,
-                             nmf_ast_argument_t *one)
+
+static bool single_nop(elaboration_t *e, const nmf_ast_item_t *node)
 {
-    if (pulse_of(items, event, NMF_PORT_IN, "out")) {
-        *one = (nmf_ast_argument_t){.value = (nmf_ast_expr_t *)event};
-        *out = (nmf_ast_arguments_t){one, 1};
-        return true;
-    }
-    if (!event || event->kind != NMF_EXPR_PATH || event->as.path.count != 1 ||
-        event->as.path.postfix[0].kind != NMF_POSTFIX_CALL || !nmf_text_is(nmf_ast_callee(event), "any"))
+    const nmf_frontend_catalog_t *c = e->catalog;
+    if (!node || node->kind != NMF_ITEM_NODE)
         return false;
-    *out = event->as.path.postfix[0].as.call;
-    for (size_t i = 0; i < out->count; i++)
-        if (out->items[i].key || !pulse_of(items, out->items[i].value, NMF_PORT_IN, "out"))
+    if (!c) {
+        /* An interpreter has no native catalog. Require explicit evidence
+         * for both the prototype and its shape, never just the name Nop. */
+        const nmf_block_t *block = node->as.node.type.count
+            ? nmf_blocks_resolve(&e->blocks, e->active->scope, node->as.node.type) : NULL;
+        if (!block && !node->as.node.prototype_guid) {
+            e->st.failed = true;
+            nmf_diagnostics_add(e->st.diagnostics, NMF_DIAGNOSTIC_CAPABILITY, e->st.source, node->span,
+                                "Flow shorthand requires a host catalog or an extern block declaration");
             return false;
-    return out->count > 0;
+        }
+        nmf_guid_t guid = block ? block->info.guid : node->as.node.guid;
+        if (!nmf_guid_equal(guid, NMF_BLOCK_NOP) || (block && !block->info.external))
+            return false;
+        if (!node->as.node.exact)
+            return block && !node->as.node.with_values && block->info.slots[NMF_SLOT_PULSE_IN] == 1 &&
+                   block->info.slots[NMF_SLOT_PULSE_OUT] == 1;
+    } else {
+        const void *native = resolve_native_node(e, node);
+        if (!native || !c->prototype_has_guid || !c->prototype_has_guid(c->user, native, NMF_BLOCK_NOP))
+            return false;
+    }
+    /* Exact slots replace the catalog shape, including variable pulse lanes. */
+    if (node->as.node.exact) {
+        size_t inputs = 0, outputs = 0;
+        for (size_t i = 0; i < node->as.node.body.count; ++i) {
+            const nmf_ast_item_t *slot = node->as.node.body.data[i];
+            if (slot->as.port.pulse) {
+                inputs += slot->as.port.lane == NMF_PORT_IN;
+                outputs += slot->as.port.lane == NMF_PORT_OUT;
+            }
+        }
+        return inputs == 1 && outputs == 1;
+    }
+    return node_slots(e, node, NMF_PORT_IN, true).count == 1 &&
+           node_slots(e, node, NMF_PORT_OUT, true).count == 1;
 }
-/* Whether two events may name one pulse, for example `a.out[0]` and
- * `a.out["Out"]`. */
-static bool same_pulse(elaboration_t *e, nmf_ast_items_t items, const nmf_ast_expr_t *a, const nmf_ast_expr_t *b)
-{
-    if (nmf_ast_expr_equal(a, b))
-        return true;
-    if (!port_path(a, "out") || !port_path(b, "out") ||
-        !nmf_text_equal(a->as.path.name.text, b->as.path.name.text))
-        return false;
-    slots_t outputs = {0};
-    for (size_t i = 0; i < items.count; i++)
-        if (items.data[i]->kind == NMF_ITEM_NODE &&
-            nmf_text_equal(items.data[i]->as.node.name.text, a->as.path.name.text))
-            outputs = node_slots(e, items.data[i], NMF_PORT_OUT, true);
-    return same_output(&outputs, a, b);
-}
-/* A flow is links: `flow (Go) { emit a.in[0]; emit Done; }`
- * links each pulse its event names to each pulse it emits, whatever else
- * its graph holds. What links cannot do belongs in a named handler, which
- * is part of the graph's behavior.
- *
- * A node's output wakes what its links reach in the order of the links, and
- * of nodes of equal priority the last one woken runs first, with all it
- * starts in that frame. So the links are made last statement first: the
- * statements then run in the order written, each with its thens. */
+
 static nmf_ast_items_t forwarding_links(elaboration_t *e, nmf_ast_items_t input)
 {
-    bool any = false;
-    for (size_t i = 0; i < input.count && !any; i++)
-        any = input.data[i]->kind == NMF_ITEM_HANDLER && input.data[i]->as.handler.anonymous;
-    if (!any)
+    size_t first = 0;
+    while (first < input.count && input.data[first]->kind != NMF_ITEM_FLOW)
+        ++first;
+    if (first == input.count)
         return input;
     item_list_t out = {0};
-    size_t *places = NULL, links = 0, capacity = 0; /* Where the links made are in `out`. */
-    for (size_t i = 0; i < input.count && !e->st.failed; i++) {
+    for (size_t i = 0; i < input.count && !e->st.failed; ++i) {
         const nmf_ast_item_t *v = input.data[i];
-        if (v->kind != NMF_ITEM_HANDLER || !v->as.handler.anonymous) {
+        if (v->kind != NMF_ITEM_FLOW) {
             append(e, &out, v);
             continue;
         }
-        nmf_ast_arguments_t events;
-        nmf_ast_argument_t one;
-        const nmf_ast_stmt_t *more = NULL; /* What a link cannot do. */
-        for (size_t k = 0; k < v->as.handler.body.count && !more; k++)
-            if (v->as.handler.body.items[k]->kind != NMF_STMT_EMIT)
-                more = v->as.handler.body.items[k];
-        if (!more && !forwarded_events(input, v->as.handler.event, &events, &one)) {
-            fail(e, v->as.handler.event->span,
-                 "A flow is links, and its event is not a pulse of this graph or of a "
-                 "node in it; use a named 'on' handler for a behavior");
+        nmf_ast_expr_t *from = v->as.flow.source;
+        if (v->as.flow.count) {
+            fail(e, from->span, "Flow choice tables cannot be lowered yet");
             return input;
         }
-        for (size_t k = 0; k < v->as.handler.body.count && !more; k++)
-            if (!pulse_of(input, v->as.handler.body.items[k]->as.emit, NMF_PORT_OUT, "in"))
-                more = v->as.handler.body.items[k];
-        if (more) {
-            fail(e, more->span,
-                 "A flow is links: it starts nodes and outputs of this graph, itself or "
-                 "with via; use a named 'on' handler for a behavior");
+        const nmf_ast_item_t *start = flow_target(input, from);
+        if (v->as.flow.loops || !start || start->kind != NMF_ITEM_PORT ||
+            !start->as.port.pulse || start->as.port.lane != NMF_PORT_IN) {
+            fail(e, from->span, "Only a flow from a graph input through single-port Nop nodes can be lowered");
             return input;
         }
-        for (size_t j = 0; j < events.count; j++)
-            for (size_t k = 0; k < v->as.handler.body.count; k++) {
-                const nmf_ast_stmt_t *s = v->as.handler.body.items[k];
-                nmf_ast_item_t *link = new_item(e, NMF_ITEM_CONNECT, s->span);
-                if (!link)
-                    return input;
-                link->as.connect.from = events.items[j].value;
-                link->as.connect.to = s->as.emit;
-                link->as.connect.loops = s->loops;
-                if (links == capacity) {
-                    capacity = capacity ? capacity * 2 : 16;
-                    size_t *grown = nmf_static_alloc(&e->st, capacity * sizeof(*grown));
-                    if (!grown)
-                        return input;
-                    if (links)
-                        memcpy(grown, places, links * sizeof(*grown));
-                    places = grown;
-                }
-                places[links++] = out.count;
-                append(e, &out, link);
+        for (size_t j = 0; j < v->as.flow.path.count; ++j) {
+            const nmf_ast_expr_t *step = v->as.flow.path.steps[j];
+            const nmf_ast_item_t *node = flow_target(input, step);
+            if (!single_nop(e, node)) {
+                if (!e->st.failed)
+                    fail(e, step->span, "Expected a Nop with one pulse input and one pulse output");
+                return input;
             }
-    }
-    if (e->st.failed)
-        return input;
-    /* The links of one pulse, which several handlers can name, trade places. */
-    bool *done = nmf_static_alloc(&e->st, (links + 1) * sizeof(*done));
-    size_t *same = nmf_static_alloc(&e->st, (links + 1) * sizeof(*same));
-    if (!done || !same)
-        return input;
-    memset(done, 0, links * sizeof(*done));
-    for (size_t i = 0; i < links; i++) {
-        size_t n = 0;
-        for (size_t j = i; j < links; j++)
-            if (!done[j] && same_pulse(e, input, out.items[places[i]]->as.connect.from,
-                                       out.items[places[j]]->as.connect.from)) {
-                done[j] = true;
-                same[n++] = places[j];
-            }
-        for (size_t j = 0; j < n / 2; j++) {
-            nmf_ast_item_t *first = out.items[same[j]];
-            out.items[same[j]] = out.items[same[n - 1 - j]];
-            out.items[same[n - 1 - j]] = first;
+            nmf_ast_item_t *link = new_item(e, NMF_ITEM_CONNECT, step->span);
+            if (!link)
+                return input;
+            nmf_ast_name_t name = node->as.node.name;
+            name.span = step->span;
+            link->as.connect.from = from;
+            link->as.connect.to = pulse_endpoint(e, name, "in", 0, step->span);
+            append(e, &out, link);
+            if (j + 1 < v->as.flow.path.count)
+                from = pulse_endpoint(e, name, "out", 0, step->span);
         }
     }
-    if (e->st.failed)
-        return input;
     return (nmf_ast_items_t){out.items, out.count};
 }
 
@@ -5189,13 +5111,18 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
     /* A graph body sees the graph around it, which `around` gives when it
      * is not expanded inside it. */
     via_math_t *math = NULL;
+    for (size_t i = 0; i < input.count; ++i)
+        if (input.data[i]->kind == NMF_ITEM_NODE && input.data[i]->as.node.positional) {
+            fail(e, input.data[i]->span, "Compact native inputs cannot be lowered yet");
+            return;
+        }
     input = vias_to_nodes(e, input, outer ? outer : e->around, &math);
     if (e->st.failed)
         return;
-    input = thens_to_handlers(e, input);
+    input = forwarding_links(e, input);
     if (e->st.failed)
         return;
-    input = forwarding_links(e, input);
+    input = thens_to_handlers(e, input);
     if (e->st.failed)
         return;
     bool behavior = nmf_ast_behavior_items(input);

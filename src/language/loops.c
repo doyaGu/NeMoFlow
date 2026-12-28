@@ -247,14 +247,10 @@ static void flows(flow_t *f, nmf_ast_items_t items)
                 marked(f, from, to, v->span);
             break;
         }
-        case NMF_ITEM_HANDLER: {
-            point_t *handler = f->behavior;
-            if (v->as.handler.anonymous && !(handler = nmf_static_alloc(f->st, sizeof(*handler))))
-                return;
-            event(f, v->as.handler.event, handler);
-            body(f, handler, v->as.handler.body);
+        case NMF_ITEM_HANDLER:
+            event(f, v->as.handler.event, f->behavior);
+            body(f, f->behavior, v->as.handler.body);
             break;
-        }
         case NMF_ITEM_LIFECYCLE:
             lifecycle_pulse(f, v->as.lifecycle.start);
             lifecycle_pulse(f, v->as.lifecycle.stop);

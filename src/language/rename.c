@@ -275,7 +275,7 @@ static void walk_expr(renaming_t *r, const scope_t *scope, nmf_ast_expr_t *e, bo
         return;
     case NMF_EXPR_LIST:
         for (size_t i = 0; i < e->as.list.count; i++)
-            walk_expr(r, scope, e->as.list.items[i], false);
+            walk_expr(r, scope, e->as.list.items[i], endpoint);
         return;
     case NMF_EXPR_UNARY:
         walk_expr(r, scope, e->as.unary.operand, false);
@@ -398,9 +398,18 @@ static void walk_item(renaming_t *r, const scope_t *scope, nmf_ast_item_t *item)
         return;
     case NMF_ITEM_NODE:
         walk_arguments(r, scope, &item->as.node.arguments);
+        walk_expr(r, scope, item->as.node.destination, false);
         for (size_t i = 0; i < item->as.node.body.count; i++)
             walk_item(r, scope, item->as.node.body.data[i]);
         return;
+    case NMF_ITEM_FLOW: {
+        walk_expr(r, scope, item->as.flow.source, true);
+        const nmf_ast_route_t *path;
+        for (size_t i = 0; (path = nmf_ast_flow_route(item, i)); ++i)
+            for (size_t j = 0; j < path->count; ++j)
+                walk_expr(r, scope, path->steps[j], true);
+        return;
+    }
     case NMF_ITEM_HANDLER:
         walk_expr(r, scope, item->as.handler.event, true);
         walk_block(r, scope, &item->as.handler.body);

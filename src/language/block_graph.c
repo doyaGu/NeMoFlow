@@ -228,8 +228,15 @@ static bool missing_pulse(graph_t *g, const nmf_ast_expr_t *e, bool event, bool 
 /* The head of a structural endpoint is lexical even when a later
  * subscript depends on an instance argument. Do not instantiate a template
  * or enter a possibly empty generator just to look up that declaration. */
-static bool missing_endpoint(graph_t *g, const nmf_ast_expr_t *e)
+static bool scan_endpoint(graph_t *g, const nmf_ast_expr_t *e)
 {
+    if (e->kind == NMF_EXPR_LIST) {
+        for (size_t i = 0; i < e->as.list.count; ++i)
+            if (scan_endpoint(g, e->as.list.items[i]))
+                return true;
+        return false;
+    }
+    skip(g, e);
     nmf_text_t name;
     if (e->kind == NMF_EXPR_PATH && !e->as.path.base)
         name = e->as.path.name.text;
@@ -255,15 +262,19 @@ static bool scan_item(const nmf_ast_item_t *v, void *user)
                  v->kind == NMF_ITEM_EXIT || v->kind == NMF_ITEM_REG ||
                  v->kind == NMF_ITEM_TIMER;
     if (v->kind == NMF_ITEM_CONNECT) {
-        /* The ends of a connection are structural names of the graph. */
-        if (missing_endpoint(g, v->as.connect.from) || missing_endpoint(g, v->as.connect.to))
+        if (scan_endpoint(g, v->as.connect.from) || scan_endpoint(g, v->as.connect.to))
             return true;
-        skip(g, v->as.connect.from);
-        skip(g, v->as.connect.to);
+    } else if (v->kind == NMF_ITEM_FLOW) {
+        if (scan_endpoint(g, v->as.flow.source))
+            return true;
+        const nmf_ast_route_t *path;
+        for (size_t i = 0; (path = nmf_ast_flow_route(v, i)); ++i)
+            for (size_t j = 0; j < path->count; ++j)
+                if (scan_endpoint(g, path->steps[j]))
+                    return true;
     } else if (v->kind == NMF_ITEM_EXPOSE) {
-        if (missing_endpoint(g, v->as.expose.parameter))
+        if (scan_endpoint(g, v->as.expose.parameter))
             return true;
-        skip(g, v->as.expose.parameter);
     } else if (v->kind == NMF_ITEM_NODE) {
         size_t target = nmf_scopes_resolve(g->scopes, g->scope, v->as.node.type);
         if (target != NMF_NO_BLOCK && !block_at(g, target)->info.external)

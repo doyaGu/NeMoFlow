@@ -227,9 +227,9 @@ static nmo_status_t build(nmf_structure_t *s, const nmo_object_repository_t *ori
 static nmf_ast_t *anchor_ast(const nmf_ast_t *ast, nmf_report_t *r)
 {
     static const char unit[] =
-        "overlay Probe on script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "
+        "overlay Probe for script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "
         "dst:graph=path(\"Target\");ref old:link="
-        "edge(src.out[0],dst.in[0],delay:0,current_delay:0);delete old;graph bridge {in "
+        "edge(src.out[0],dst.in[0],initial_delay:0,current_delay:0);delete old;graph bridge {in "
         "Activate;out Done;node relay:Nop {in Activate;out Done;}link "
         "Activate -> relay.in[0];link relay.out[0] -> Done;}link src.out[0] -> "
         "bridge.in[0];link bridge.out[0] -> dst.in[0];}";

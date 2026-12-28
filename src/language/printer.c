@@ -448,64 +448,26 @@ static bool group_head(out_t *b, const nmf_ast_expr_t *e, const char *keyword)
            (!b->call_name || !b->call_name(b->user, e)) && bare_path_head(e);
 }
 
-static void write_qualified_name(out_t *b, nmf_text_t path)
+static void route(out_t *b, nmf_ast_route_t path)
 {
-    for (size_t begin = 0, i = 0; i <= path.size; i++) {
-        if (i < path.size && path.data[i] != '.')
-            continue;
-        if (begin)
-            text(b, ".");
-        nmf_literal_write_name(b->text, (nmf_text_t){path.data + begin, i - begin});
-        begin = i + 1;
+    for (size_t i = 0; i < path.count; i++) {
+        text(b, " -> ");
+        expression(b, path.steps[i]);
     }
 }
 
-static void block(out_t *b, nmf_ast_block_t body, unsigned depth);
-/* A statement's `then` clauses and the end of the statement. */
-static void thens(out_t *b, const nmf_ast_stmt_t *s, unsigned depth)
+static void output_binding(out_t *b, nmf_ast_name_t alias, const nmf_ast_expr_t *destination)
 {
-    for (;;) {
-        bool chained = false;
-        for (size_t i = 0; i < s->then_count; i++) {
-            const nmf_ast_then_t *t = s->thens + i;
-            text(b, " then ");
-            if (t->chained) {
-                const nmf_ast_stmt_t *inner = t->body.items[0];
-                if (inner->kind == NMF_STMT_ASSIGN) {
-                    if (inner->as.assign.declares)
-                        text(b, "let ");
-                    if (inner->as.assign.qualified)
-                        write_qualified_name(b, inner->as.assign.name.text);
-                    else
-                        name(b, inner->as.assign.name);
-                    text(b, " = ");
-                    expression(b, inner->as.assign.value);
-                    if (inner->as.assign.via) {
-                        text(b, " via ");
-                        expression(b, inner->as.assign.via);
-                    }
-                } else {
-                    expression(b, inner->as.emit);
-                    if (inner->loops)
-                        text(b, " loops");
-                }
-                s = inner;
-                chained = true;
-                break;
-            }
-            if (t->port) {
-                text(b, "out[");
-                expression(b, t->port);
-                text(b, "]");
-            }
-            block(b, t->body, depth + 1);
-        }
-        if (!chained) {
-            text(b, s->then_count ? "\n" : ";\n");
-            return;
-        }
+    if (alias.text.data) {
+        text(b, " as ");
+        name(b, alias);
+    }
+    if (destination) {
+        text(b, " writes ");
+        expression(b, destination);
     }
 }
+
 /* " {" through the closing brace, without a final newline. */
 static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
 {
@@ -533,11 +495,6 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             text(b, "case ");
             expression_at(b, s->as.select.value, group_head(b, s->as.select.value, NULL)
                                                      ? NMF_PREC_PRIMARY + 1 : NMF_PREC_CONDITIONAL);
-            if (s->as.select.via) {
-                text(b, " via ");
-                expression_at(b, s->as.select.via, group_head(b, s->as.select.via, NULL)
-                                                       ? NMF_PREC_PRIMARY + 1 : NMF_PREC_CONDITIONAL);
-            }
             text(b, " {\n");
             for (size_t j = 0; j < s->as.select.arm_count; j++) {
                 const nmf_ast_case_arm_t *arm = &s->as.select.arms[j];
@@ -566,11 +523,6 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             expression_at(b, s->as.branch.condition, group_head(b, s->as.branch.condition, "let")
                                                         ? NMF_PREC_PRIMARY + 1
                                                         : NMF_PREC_CONDITIONAL);
-            if (s->as.branch.via) {
-                text(b, " via ");
-                expression_at(b, s->as.branch.via, group_head(b, s->as.branch.via, NULL)
-                                                       ? NMF_PREC_PRIMARY + 1 : NMF_PREC_CONDITIONAL);
-            }
             block(b, s->as.branch.then, depth + 1);
             if (s->as.branch.has_else) {
                 text(b, " else");
@@ -608,8 +560,18 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             expression(b, s->as.emit);
             if (s->loops)
                 text(b, " loops");
-            thens(b, s, depth);
-            continue;
+            for (size_t i = 0; i < s->then_count; i++) {
+                const nmf_ast_then_t *t = s->thens + i;
+                text(b, " then out[");
+                expression(b, t->port);
+                text(b, "]");
+                block(b, t->body, depth + 1);
+            }
+            if (s->then_count) {
+                text(b, "\n");
+                continue;
+            }
+            break;
         case NMF_STMT_CALL:
             text(b, "call ");
             expression(b, s->as.call);
@@ -625,23 +587,13 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             expression(b, s->as.let.value);
             break;
         case NMF_STMT_ASSIGN:
-            if (s->as.assign.declares)
-                text(b, "let ");
-            if (s->as.assign.qualified)
-                write_qualified_name(b, s->as.assign.name.text);
-            else
-                name(b, s->as.assign.name);
+            name(b, s->as.assign.name);
             if (s->as.assign.compound)
                 nmf_printf(b->text, " %c= ", s->as.assign.compound);
             else
                 text(b, " = ");
             expression(b, s->as.assign.value);
-            if (s->as.assign.via) {
-                text(b, " via ");
-                expression(b, s->as.assign.via);
-            }
-            thens(b, s, depth);
-            continue;
+            break;
         }
         text(b, ";\n");
     }
@@ -905,16 +857,40 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         block(b, v->as.body, depth + 1);
         text(b, "\n");
         return;
-    case NMF_ITEM_HANDLER:
-        if (v->as.handler.anonymous)
-            text(b, "flow (");
-        else {
-            text(b, "on ");
-            name(b, v->as.handler.name);
-            text(b, "(");
+    case NMF_ITEM_FLOW:
+        text(b, "flow ");
+        expression(b, v->as.flow.source);
+        if (!v->as.flow.count) {
+            route(b, v->as.flow.path);
+            if (v->as.flow.loops)
+                text(b, " loops");
+            break;
         }
+        text(b, " {\n");
+        for (size_t i = 0; i < v->as.flow.count; i++) {
+            const nmf_ast_choice_t *arm = v->as.flow.choices + i;
+            indent(b, depth + 1);
+            if (arm->otherwise)
+                text(b, "default");
+            else {
+                if (!arm->label && b->source && b->source->text[arm->label_span.begin] == '-')
+                    nmf_trivia_omit(b->layout, arm->label_span.begin);
+                nmf_printf(b->text, "case %d", (int)arm->label);
+            }
+            if (arm->path.count)
+                route(b, arm->path);
+            else
+                text(b, " -> _");
+            text(b, ";\n");
+        }
+        indent(b, depth);
+        text(b, "}\n");
+        return;
+    case NMF_ITEM_HANDLER:
+        text(b, "on ");
         expression(b, v->as.handler.event);
-        text(b, ")");
+        text(b, " as ");
+        name(b, v->as.handler.name);
         block(b, v->as.handler.body, depth + 1);
         text(b, "\n");
         return;
@@ -1006,6 +982,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         }
         if (v->as.node.has_arguments)
             arguments(b, v->as.node.arguments);
+        output_binding(b, v->as.node.alias, v->as.node.destination);
         if (v->as.node.exact || v->as.node.with_values) {
             if (v->as.node.with_values)
                 text(b, " with");
@@ -1152,14 +1129,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
                                       ? NMF_PREC_PRIMARY + 1 : NMF_PREC_CONDITIONAL);
             b->object_data = saved;
         }
-        if (v->as.port.destination) {
-            text(b, " -> ");
-            expression(b, v->as.port.destination);
-        }
-        if (v->as.port.alias.text.data) {
-            text(b, " as ");
-            name(b, v->as.port.alias);
-        }
+        output_binding(b, v->as.port.alias, v->as.port.destination);
         if (v->as.port.when.text.data) {
             text(b, " when ");
             name(b, v->as.port.when);
@@ -1489,9 +1459,7 @@ static void definition(out_t *b, const nmf_ast_root_t *r, unsigned depth)
 static void owner(out_t *b, const nmf_ast_value_t *file_id)
 {
     if (file_id->as.unsigned_integer)
-        nmf_printf(b->text, "object(file_id: %llu)", (unsigned long long)file_id->as.unsigned_integer);
-    else
-        text(b, "none");
+        nmf_printf(b->text, " for object(file_id: %llu)", (unsigned long long)file_id->as.unsigned_integer);
 }
 
 static void root(out_t *b, const nmf_ast_root_t *r)
@@ -1526,7 +1494,7 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         attributes(b, r);
         text(b, "overlay ");
         raw(b, r->name);
-        text(b, " on ");
+        text(b, " for ");
         expression(b, r->as.overlay.selector);
         items(b, r->as.overlay.items, 1);
         break;
@@ -1534,7 +1502,7 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         attributes(b, r);
         text(b, "overlay ");
         raw(b, r->name);
-        text(b, " on ");
+        text(b, " for ");
         expression(b, r->as.object_overlay.selector);
         if (r->as.object_overlay.remove) {
             text(b, " {\n    delete;\n}\n");
@@ -1559,10 +1527,10 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         attributes(b, r);
         text(b, "script ");
         name(b, r->name);
-        text(b, " on ");
-        if (r->as.script.owner_symbol.text.size)
+        if (r->as.script.owner_symbol.text.size) {
+            text(b, " for ");
             raw(b, r->as.script.owner_symbol);
-        else
+        } else
             owner(b, r->as.script.owner);
         if (r->kind == NMF_ROOT_INSTANCE) {
             text(b, " = ");
@@ -1578,7 +1546,6 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         editor_state(b, &r->as.script.behavior_state, NULL, "\n");
         text(b, "script ");
         name(b, r->name);
-        text(b, " on ");
         owner(b, r->as.script.owner);
         b->script = r;
         records(b, r->as.script.records, r->as.script.record_count, 1);
