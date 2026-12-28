@@ -8,6 +8,7 @@
 #include "common.h"
 #include "syntax.h"
 #include "behavior.h"
+#include "semantics.h"
 #include "block.h"
 #include "steps.h"
 #include "interpreter.h"

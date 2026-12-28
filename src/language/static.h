@@ -43,6 +43,7 @@ typedef struct nmf_static_scope {
 } nmf_static_scope_t;
 
 typedef struct nmf_static {
+    struct nmf_fact_list *facts;
     const struct nmf_catalog *native_catalog;
     nmf_arena_t *arena; /* Owns computed values and scope tables. */
     /* NULL where no value of a declared type is written. */

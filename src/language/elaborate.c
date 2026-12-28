@@ -10,6 +10,7 @@
 #include "nmf/block_ids.h"
 #include "block.h"
 #include "frontend.h"
+#include "facts.h"
 #include "literal.h"
 #include "selector.h"
 #include "../model/behavior_flags.h"
@@ -844,7 +845,7 @@ static size_t enter(elaboration_t *e, size_t unit)
  * parameters before them. */
 static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_arguments_t args,
                         nmf_span_t site, const nmf_block_t *definition, unsigned depth,
-                        nmf_ast_items_t *out)
+                        nmf_ast_items_t *out, const nmf_static_scope_t **instance)
 {
     /* Recursion is refused where blocks are declared; this only bounds the
      * work. */
@@ -910,6 +911,15 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_ar
     }
     if (e->st.failed)
         return false;
+    if (e->st.facts && env.count) {
+        nmf_static_scope_t *closed = nmf_static_alloc(&e->st, sizeof(*closed));
+        if (!closed)
+            return false;
+        *closed = (nmf_static_scope_t){.bindings = env.bindings, .count = env.count};
+        for (size_t i = 0; i < env.count; ++i)
+            env.bindings[i].source = root->origin;
+        *instance = closed;
+    }
     item_list_t body = {0};
     enter(e, definition->declaration->unit);
     e->depth++;
@@ -2392,7 +2402,7 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
          * inline). */
         nmf_ast_item_t *graph = new_item(e, NMF_ITEM_GRAPH, v->span);
         if (graph && instantiate(e, env, v->as.node.arguments, v->span, block, depth,
-                                 &graph->as.graph.items)) {
+                                 &graph->as.graph.items, &graph->instance)) {
             if (v->as.node.exact)
                 instance_values(e, env, v, block, graph->as.graph.items);
             else if (v->as.node.with_values)
@@ -4456,6 +4466,8 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
     if (!out)
         return NULL;
     *out = *root;
+    if (root->kind == NMF_ROOT_SCRIPT || root->kind == NMF_ROOT_INSTANCE || root->kind == NMF_ROOT_OVERLAY)
+        nmf_fact_root(&e->st, root);
     item_list_t body = {0};
     if (root->kind == NMF_ROOT_OVERLAY) {
         expand(e, globals, NULL, root->as.overlay.items, &body, (nmf_text_t){0}, 0, true);
@@ -4491,9 +4503,12 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
         out->kind = NMF_ROOT_SCRIPT;
         out->as.script.type = (nmf_ast_type_name_t){0};
         out->as.script.arguments = (nmf_ast_arguments_t){0};
+        const nmf_static_scope_t *instance = NULL;
         if (!instantiate(e, globals, root->as.script.arguments, root->span, definition, 0,
-                         &out->as.script.items))
+                         &out->as.script.items, &instance))
             return NULL;
+        if (instance)
+            nmf_fact_arguments(&e->st, e->st.facts->owner, instance);
         keep_identity(e, definition, root->span, &out->as.script.items);
     } else if (root->kind == NMF_ROOT_SCRIPT) {
         expand(e, globals, NULL, root->as.script.items, &body, (nmf_text_t){0}, 0, false);
@@ -4678,8 +4693,18 @@ static nmf_ast_items_t visible_records(assertions_t *s, nmf_ast_record_t *record
                 if (e->st.failed)
                     break;
                 nmf_ast_items_t region = {expanded.items, expanded.count};
+                /* Check the isolated region first. Its identities belong to
+                 * the enclosing projection, which indexes the same body below. */
+                nmf_fact_list_t *facts = e->st.facts;
+                e->st.facts = NULL;
                 nmf_static_connections(&e->st, region, false);
+                e->st.facts = facts;
                 check_handlers(e, region, true);
+                nmf_ast_item_t *copy = clone(e, item);
+                if (!copy)
+                    break;
+                copy->as.graph.items = region;
+                item = copy;
             } else {
                 nmf_ast_item_t *copy = nmf_static_alloc(&s->e->st, sizeof(*copy));
                 if (!copy)
@@ -4690,6 +4715,14 @@ static nmf_ast_items_t visible_records(assertions_t *s, nmf_ast_record_t *record
                 item = copy;
             }
         }
+        if (s->e->st.facts && r->file_id) {
+            nmf_ast_item_t *projected = nmf_static_alloc(&s->e->st, sizeof(*projected));
+            if (!projected)
+                break;
+            *projected = *item;
+            projected->anchor_id = r->file_id;
+            item = projected;
+        }
         body.data[body.count++] = item;
     }
     return body;
@@ -4698,6 +4731,9 @@ static nmf_ast_items_t visible_records(assertions_t *s, nmf_ast_record_t *record
 static void saved_script(assertions_t *s, const nmf_ast_root_t *root)
 {
     bool complete = true;
+    nmf_static_t *st = &s->e->st;
+    if (st->facts)
+        nmf_fact_opaque(st, st->facts->owner, root->as.script.records, root->as.script.record_count);
     nmf_ast_items_t visible = visible_records(s, root->as.script.records, root->as.script.record_count,
                                             &complete);
     if (s->e->st.failed)
@@ -4726,7 +4762,10 @@ static void check_anchors(elaboration_t *e, const nmf_ast_t *ast)
         const nmf_ast_root_t *root = ast->roots[i];
         if (root->kind == NMF_ROOT_EXACT_SCRIPT || root->kind == NMF_ROOT_EXACT_OBJECT ||
             root->kind == NMF_ROOT_EXACT_DOCUMENT)
+        {
+            nmf_fact_root(st, root);
             saved_root(&s, root);
+        }
         if (root->kind == NMF_ROOT_EXACT_SCRIPT && !st->failed)
             saved_script(&s, root);
     }
@@ -4753,10 +4792,17 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_che
     /* The base-free analyzer has to check the visible declarations.
      * Host expansion for exact replay leaves them to field-by-field base
      * verification, whether or not the file also contains imports. */
-    if (!catalog && !e.st.failed)
+    nmf_fact_list_t facts = {.tree = ast};
+    if (!catalog && !e.st.failed) {
+        ast->source = entry->source;
+        e.st.facts = &facts;
         check_anchors(&e, entry);
+    }
     for (size_t i = 0; i < entry->root_count && !e.st.failed; i++) {
         const nmf_ast_root_t *root = entry->roots[i];
+        if (root->kind == NMF_ROOT_DOCUMENT || root->kind == NMF_ROOT_OBJECT ||
+            root->kind == NMF_ROOT_OBJECT_OVERLAY)
+            nmf_fact_root(&e.st, root);
         /* An indexed script binding supplies the native interface, even without a host catalog. */
         if (indexed && root->kind == NMF_ROOT_SCRIPT) {
             roots[count++] = (nmf_ast_root_t *)root;

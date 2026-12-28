@@ -48,6 +48,7 @@ add_library(nmf_core_objects OBJECT
     src/language/compare.c
     src/language/rename.c
     src/language/features.c
+    src/language/facts.c
     src/language/source.c
     src/documents/objects.c
     src/documents/edit.c
@@ -250,7 +251,7 @@ endif()
 install(TARGETS nmf_core nmf_build nmf_runtime nmf_regions nmf_files nmf_workflow
     EXPORT NeMoFlowTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
-install(FILES include/nmf/common.h include/nmf/syntax.h include/nmf/behavior.h
+install(FILES include/nmf/semantics.h include/nmf/common.h include/nmf/syntax.h include/nmf/behavior.h
               include/nmf/block.h include/nmf/steps.h include/nmf/interpreter.h include/nmf/native.h
               include/nmf/core.h include/nmf/host.h include/nmf/build.h include/nmf/runtime.h
               include/nmf/workflow.h include/nmf/files.h include/nmf/library.h include/nmf/export.h

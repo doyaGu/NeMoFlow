@@ -32,6 +32,7 @@ bool nmf_integer_bounds(nmf_operator_t, nmf_interval_t, nmf_interval_t,
 
 /* Literal values in the existing behavior domain. Time and vec3 components
  * are rounded once to binary32. */
+nmf_type_t nmf_handler_port_type(const nmf_ast_item_t *);
 nmf_type_t nmf_scalar_literal(const nmf_ast_expr_t *, int32_t *out);
 bool nmf_vector_literal(const nmf_ast_expr_t *, int32_t out[3]);
 

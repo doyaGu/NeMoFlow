@@ -2030,13 +2030,8 @@ static void data_slot(checker_t *c, const nmf_ast_item_t *v)
         fail(c, v->span, "'%s' is declared twice in this behavior", name.text.data);
         return;
     }
-    nmf_text_t type =
-        v->as.port.type.qualifier.text.data ? (nmf_text_t){0} : v->as.port.type.name.text;
-    nmf_type_t read = nmf_text_is(type, "int")    ? NMF_TYPE_INT
-                      : nmf_text_is(type, "bool") ? NMF_TYPE_BOOL
-                      : nmf_text_is(type, "time") ? NMF_TYPE_TIME
-                                                  : NMF_TYPE_INVALID;
-    if (read == NMF_TYPE_INVALID || (lane == NMF_PORT_OUT && read == NMF_TYPE_TIME)) {
+    nmf_type_t read = nmf_handler_port_type(v);
+    if (read == NMF_TYPE_INVALID) {
         PUSH(c, c->slots, name.text);
         return;
     }

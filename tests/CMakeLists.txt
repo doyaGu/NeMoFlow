@@ -30,6 +30,11 @@ foreach(suite IN ITEMS syntax expansion placement types effects conflicts order 
     add_test(NAME nmf_core_${suite} COMMAND test_nmf_core ${suite})
 endforeach()
 
+add_executable(test_nmf_static_facts static_facts_test.c)
+target_link_libraries(test_nmf_static_facts PRIVATE nmf::core)
+target_compile_features(test_nmf_static_facts PRIVATE c_std_17)
+add_test(NAME nmf_semantics_facts COMMAND test_nmf_static_facts)
+
 add_executable(test_nmf_semantics semantics_test.c)
 target_link_libraries(test_nmf_semantics PRIVATE nmf::core)
 target_compile_features(test_nmf_semantics PRIVATE c_std_17)

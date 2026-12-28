@@ -111,6 +111,19 @@ bool nmf_integer_bounds(nmf_operator_t op, nmf_interval_t a, nmf_interval_t b,
     return true;
 }
 
+nmf_type_t nmf_handler_port_type(const nmf_ast_item_t *v)
+{
+    if (v->as.port.pulse || v->as.port.lane == NMF_PORT_TARGET)
+        return NMF_TYPE_INVALID;
+    nmf_text_t type =
+        v->as.port.type.qualifier.text.data ? (nmf_text_t){0} : v->as.port.type.name.text;
+    nmf_type_t read = nmf_text_is(type, "int")    ? NMF_TYPE_INT
+                      : nmf_text_is(type, "bool") ? NMF_TYPE_BOOL
+                      : nmf_text_is(type, "time") ? NMF_TYPE_TIME
+                                                  : NMF_TYPE_INVALID;
+    return v->as.port.lane == NMF_PORT_OUT && read == NMF_TYPE_TIME ? NMF_TYPE_INVALID : read;
+}
+
 nmf_type_t nmf_scalar_literal(const nmf_ast_expr_t *e, int32_t *out)
 {
     if (!e || e->kind != NMF_EXPR_VALUE)

@@ -435,6 +435,8 @@ struct nmf_ast_item {
      * names the call site; its items name the definition. NULL if synthetic. */
     const nmf_source_t *origin;
     const nmf_operation_binding_t *native_binding;
+    const struct nmf_static_scope *instance; /* Closed argument vector of an expanded block. */
+    uint32_t anchor_id; /* Private saved-record projection only. */
     const struct nmf_ast_item_attributes *annotations;
     /* Elaborated handlers/timers/hooks: the lookup environment for calls. */
     const struct nmf_operation_context *operations;
@@ -877,6 +879,7 @@ typedef struct nmf_ast_warning {
 } nmf_ast_warning_t;
 
 struct nmf_ast {
+    const struct nmf_static_fact *facts;
     nmf_arena_t arena;
     nmf_source_t source;
     const nmf_ast_warning_t *warnings; /* Of an elaborated tree, in source order. */

@@ -1,6 +1,7 @@
 /* Facts available before a host has selected its native prototypes. The
  * builder still checks actual slot identities, producers and value ranges. */
 #include "static.h"
+#include "facts.h"
 #include "expression.h"
 #include "../model/set.h"
 #include "../model/parameter_types.h"
@@ -37,6 +38,7 @@ typedef struct {
 struct binding {
     nmf_text_t name;
     const nmf_ast_item_t *item;
+    nmf_static_fact_t *fact;
     graph_t *child;
     endpoint_t alias;
     const nmf_ast_item_t *incoming;
@@ -62,6 +64,8 @@ struct graph {
     nmf_set_t declarations, unique_links;
     binding_t *bindings, *active_wire;
     size_t count;
+    size_t owner;
+    size_t positions[NMF_FACT_TARGET - NMF_FACT_INPUT + 1];
     bool overlay, native, partial;
 };
 
@@ -103,6 +107,8 @@ static endpoint_t port(const nmf_ast_item_t *item, bool child)
         out.guid = builtin(item->as.port.type);
     return out;
 }
+
+#include "connection_facts.inc"
 
 static endpoint_kind_t lane_kind(nmf_text_t lane)
 {
@@ -156,6 +162,15 @@ static endpoint_t opaque_port(binding_t *owner, const nmf_ast_expr_t *e, endpoin
         p->item = owner->item;
         p->scope = owner->scope;
         p->selector = e;
+        if (owner->fact) {
+            p->fact = nmf_fact(p->scope->st, owner->fact->id, NMF_FACT_UNRESOLVED, NULL,
+                               owner->item->origin, e->span);
+            if (p->fact) {
+                p->fact->selector = nmf_fact_expression(p->scope->st, e);
+                p->fact->needs = NMF_NEEDS_SELECTOR | NMF_NEEDS_TYPE;
+                p->fact->storage = p->fact->id;
+            }
+        }
         p->ports = owner->ports;
         owner->ports = p;
     }
@@ -316,8 +331,21 @@ static scalar_t evaluate(graph_t *g, const nmf_ast_expr_t *e, unsigned depth)
         return error(g, e->span, "wire expression or alias chain is nested too deeply");
     if (e->kind == NMF_EXPR_PATH) {
         endpoint_t x = resolve(g, e);
-        if (g->active_wire)
-            depends(g->st, g->active_wire, x.slot, g->active_wire->item);
+        if (g->active_wire) {
+            binding_t *reader = g->active_wire;
+            depends(g->st, reader, x.slot, reader->item);
+            if (reader->fact) {
+                nmf_static_fact_t *read = nmf_fact(g->st, reader->fact->id, NMF_FACT_READ,
+                                                  NULL, reader->item->origin, e->span);
+                if (read) {
+                    read->from = storage(x.slot);
+                    read->to = storage(reader);
+                    read->type = x.guid;
+                    if (!read->from || !known(x.guid))
+                        read->needs = NMF_NEEDS_SELECTOR | NMF_NEEDS_TYPE;
+                }
+            }
+        }
         if (x.kind == WIRE)
             return wire(g, x.slot, depth + 1);
         nmf_type_t type = nmf_expression_type(x.guid);
@@ -451,7 +479,7 @@ static nmf_ast_expr_t *endpoint_path(graph_t *g, nmf_ast_expr_t *e)
     return path;
 }
 
-static void connection(graph_t *g, const nmf_ast_item_t *v)
+static void connection(graph_t *g, const nmf_ast_item_t *v, nmf_static_fact_t *fact)
 {
     if (v->as.connect.from->kind != NMF_EXPR_PATH || v->as.connect.to->kind != NMF_EXPR_PATH) {
         nmf_ast_item_t *copy = nmf_static_alloc(g->st, sizeof(*copy));
@@ -474,6 +502,7 @@ static void connection(graph_t *g, const nmf_ast_item_t *v)
                                                     : "only an output writes a qualified path");
         return;
     }
+    relation(g, fact, v, a, b);
     /* A raw record can supply an endpoint absent from the projection. */
     if (g->partial && (a.kind == INVALID || b.kind == INVALID))
         return;
@@ -543,12 +572,13 @@ static void connection(graph_t *g, const nmf_ast_item_t *v)
 }
 
 static graph_t *index_graph(nmf_static_t *st, nmf_ast_items_t items, bool native, bool overlay,
-                            bool partial)
+                            bool partial, size_t owner)
 {
     graph_t *g = nmf_static_alloc(st, sizeof(*g));
     if (!g)
         return NULL;
     g->st = st;
+    g->owner = owner;
     g->overlay = overlay;
     g->native = native;
     g->partial = partial;
@@ -578,8 +608,10 @@ static graph_t *index_graph(nmf_static_t *st, nmf_ast_items_t items, bool native
             else if (added != b)
                 nmf_static_fail(st, name->span, "duplicate role path: '%s' is declared twice in this graph", name->text.data);
         }
+        b->fact = declaration(g, v, name);
+        size_t child_owner = b->fact ? b->fact->id : 0;
         if (v->kind == NMF_ITEM_GRAPH) {
-            b->child = index_graph(st, v->as.graph.items, false, overlay, partial);
+            b->child = index_graph(st, v->as.graph.items, false, overlay, partial, child_owner);
             if (b->child)
                 b->child->around = g;
         }
@@ -587,7 +619,7 @@ static graph_t *index_graph(nmf_static_t *st, nmf_ast_items_t items, bool native
             const nmf_ast_items_t *slots = v->as.node.exact || v->as.node.with_values
                                                ? &v->as.node.body : v->as.node.declared_ports;
             if (slots)
-                b->child = index_graph(st, *slots, true, overlay, partial);
+                b->child = index_graph(st, *slots, true, overlay, partial, child_owner);
         }
         if (v->kind == NMF_ITEM_OPERATION) {
             b->child = nmf_static_alloc(st, sizeof(*b->child));
@@ -597,6 +629,16 @@ static graph_t *index_graph(nmf_static_t *st, nmf_ast_items_t items, bool native
                 binding_t *slot = &b->child->bindings[k];
                 slot->item = v;
                 slot->scope = g;
+                if (b->fact && (k == 2 || k < v->as.operation.function.input_count)) {
+                    slot->fact = nmf_fact(st, child_owner, k == 2 ? NMF_FACT_POUT : NMF_FACT_PIN,
+                                          NULL, v->origin, v->span);
+                    if (!slot->fact)
+                        break;
+                    slot->fact->slot = k == 2 ? 0 : k;
+                    slot->fact->storage = slot->fact->id;
+                    nmf_operation_function_t types = v->as.operation.types;
+                    slot->fact->type = k == 2 ? types.result : k ? types.input2 : types.input1;
+                }
                 if (k < v->as.operation.function.input_count)
                     depends(st, &b->child->bindings[2], slot, v);
             }
@@ -626,6 +668,14 @@ static graph_t *index_graph(nmf_static_t *st, nmf_ast_items_t items, bool native
         const nmf_ast_expr_t *e = v->as.expose.parameter;
         binding_t *child = lookup(g, e);
         b->alias = resolve(g, e);
+        if (b->fact) {
+            b->fact->storage = storage(b->alias.slot);
+            b->fact->type = b->alias.guid;
+            b->fact->from = child && child->fact ? child->fact->id : 0;
+            b->fact->selector = nmf_fact_expression(st, e);
+            if (!b->fact->storage || !known(b->alias.guid))
+                b->fact->needs |= NMF_NEEDS_SELECTOR | NMF_NEEDS_TYPE;
+        }
         if (partial && b->alias.kind == INVALID)
             continue;
         if (!child || (child->item->kind != NMF_ITEM_NODE && child->item->kind != NMF_ITEM_GRAPH))
@@ -700,7 +750,7 @@ static void connections(graph_t *g)
         if (v->kind == NMF_ITEM_GRAPH)
             connections(b->child);
         else if (v->kind == NMF_ITEM_CONNECT)
-            connection(g, v);
+            connection(g, v, b->fact);
         else if (v->kind == NMF_ITEM_REF && nmf_text_is(v->as.ref.object.text, "link"))
             edge_assertion(g, v->as.ref.selector);
         else if (v->kind == NMF_ITEM_DELETE) {
@@ -793,7 +843,7 @@ static void check_graph(nmf_static_t *st, nmf_ast_items_t items, bool overlay, b
                         bool partial)
 {
     const nmf_source_t *original = st->source;
-    graph_t *g = index_graph(st, items, false, overlay, partial);
+    graph_t *g = index_graph(st, items, false, overlay, partial, st->facts ? st->facts->owner : 0);
     if (!st->failed)
         connections(g);
     if (!st->failed && !partial)
