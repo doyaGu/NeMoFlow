@@ -210,7 +210,8 @@ def candidates(directory, runtime, data):
                 for field in range(4):
                     changed = [row.copy() for row in rows[side + "_fault"]]
                     old = int(changed[0][field])
-                    changed[0][field] = str(old + (1 if field != 1 else 2) if old < 2147483647 else old - 1)
+                    changed[0][field] = str((ord('%') if old != ord('%') else ord('/')) if field == 1
+                                           else old + 1 if old < 2147483647 else old - 1)
                     if field in (0, 1):
                         try:
                             failure_sites(rows[side], changed)
