@@ -1,3 +1,13 @@
+/* Expressions in static fields and structural wires are not handler
+ * expressions. Diagnose their original span before host name resolution. */
+static bool outside_value_context(const expr_t *x, void *data)
+{
+    if (x->value_expr || x->type_args)
+        error(data, x->span,
+              "Only handler values and pure operations accept make, match or explicit type arguments", NULL);
+    return false;
+}
+
 static void declare(env_t *e, const root_t *r)
 {
     if (r->value_decl && (is(r->name, "int") || is(r->name, "bool") || is(r->name, "time") ||
@@ -6,6 +16,8 @@ static void declare(env_t *e, const root_t *r)
     if (r->kind == NMF_ROOT_CONST) {
         type_t *type = simple(e, r->as.constant.type);
         expr_t *x = r->as.constant.value;
+        const nmf_ast_search_t search = {.expression = outside_value_context, .user = e};
+        nmf_ast_search_expr(&search, x);
         if (!type && x && x->kind == NMF_EXPR_VALUE)
             type = solve(e, x, NULL).type;
         term_t v = term(type, NULL);
@@ -560,6 +572,10 @@ static nmf_ast_items_t graph(env_t *outer, nmf_ast_items_t items)
         default:
             break;
         }
+    }
+    if (!e->symbolic) {
+        const nmf_ast_search_t residual = {.expression = outside_value_context, .user = e, .shallow = true};
+        nmf_ast_search_items(&residual, out);
     }
     if (e->count) {
         item_t **p = NEW(c, item_t *, out.count + e->count);

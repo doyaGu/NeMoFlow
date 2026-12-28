@@ -186,6 +186,16 @@ operation Triangle<A,B,C> { (a:Edge<A,B>,b:Edge<B,C>,c:Edge<C,A>)->int=1; }
     sink = "block Sink<T> { pin value:T; } script Main { node s:Sink"
     check(sink + " with { pin value:int=3; } }")
     check(sink + " { pin value:int=3; } }")
+    check(sink + " with { pin[0]:int=3; } }")
+    check("block Op<T> { pin val:T; } script S {node n:Op<int>;}")
+    native = "block Sink<T> {pin value:T;} script S {local x:int;local y:int;node n:Op"
+    compact = compile_source(folder, "compact", native + "(x+1) writes y;}")
+    expanded = compile_source(folder, "expanded", native +
+        "<Addition> with {pin p1:int=x;pin p2:int=1;pout res:int writes y;}}")
+    assert compact.read_bytes() == expanded.read_bytes()
+    for attribute, external in (("compatible_class:T", "block X {}"), ("derives:T, size:4", "type X;")):
+        check('block Bad<T> { @[guid:guid"12345678-12345678", ' + attribute +
+              '] extern ' + external + ' }' + script(""), "captures")
     check(sink + "<bool> with { pin value:int=3; } }", "Conflicting")
     check(sink + " with { pin value=3; } }", "Undetermined")
     check(sink + "; pin x:int; link x -> s.pin[0]; }", "Undetermined")
@@ -241,6 +251,9 @@ def check_values(folder):
     check(NOMINAL.replace("::Some(v)", "::Other(v)"), "constructor")
     check(NOMINAL.replace("::Some(v)", "::Some(value:v)"), "positional")
     check("refine int=int[1..=3];" + script(""), "built-in")
+    for static in ("wire w:int", "pin p:int", "const c"):
+        check("variant V { A(int); } script S {" + static +
+              "=match(make V::A(1))=>{ A(x)=>x; };}", "Only handler values")
     check(NOMINAL.replace("Some(T);", "Some(Maybe<T>);"), "Recursive")
     check(NOMINAL.replace("0..=100", "100..=0"), "Empty")
     check(NOMINAL.replace("Some(T);", "Some(T); Some();"), "Duplicate constructor")
