@@ -497,7 +497,7 @@ scratch-012	run	agreed	agreed	existing	Direct behavior
 scratch-013	run	agreed	agreed	existing	Direct behavior
 scratch-015	open	no-model	not-driven	structure	Drive the structural script and observe its output
 scratch-016	run	agreed	agreed	existing	Direct behavior
-scratch-017	open	E_FLOW_SYNTAX	not-driven	fragment	Only the Invalid header; core_test.c has two negative bodies (bad assignment and loop bound)
+scratch-017	open	E_FLOW_SYNTAX	not-driven	fragment-reject	Both original Invalid cases from core_test.c must fail at the bool assignment and the 1000-iteration loop
 scratch-018	run	agreed	agreed	existing	Direct behavior
 scratch-019	run	agreed	agreed	existing	Direct behavior
 scratch-022	run	agreed	agreed	existing	Direct behavior

@@ -5075,7 +5075,8 @@ static bool expected_result(const char *row, const char *stem, outcome_t outcome
         if (strcmp(category, "reject") || strcmp(code, "E_FLOW_RTL_CONFLICT"))
             return false;
         routes->conflicts++;
-    } else if (!strcmp(category, "reject") || !strcmp(category, "import-reject"))
+    } else if (!strcmp(category, "reject") || !strcmp(category, "import-reject") ||
+               !strcmp(category, "fragment-reject"))
         routes->refusals++;
     else if (!strcmp(category, "structure"))
         routes->structure++;

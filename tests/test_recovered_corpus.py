@@ -19,7 +19,7 @@ def main(cli, driver, data, library, work):
         if error is None:
             if result.returncode == 0:
                 return
-        elif result.returncode == 1 and error in result.stderr:
+        elif result.returncode == 2 and error in result.stderr:
             return
         raise RuntimeError(f"{args}: {result.returncode}: {result.stdout} {result.stderr}")
 
@@ -35,6 +35,19 @@ def main(cli, driver, data, library, work):
         run("compare", base, output)
         if base.read_bytes() != output.read_bytes():
             raise ValueError(f"{source} changed its base")
+
+    # Both core_test.c rejections in ff9f416 start with the same header.
+    header = (SAMPLES / "scratch-017.nmf").read_text()
+    for case, body, diagnostic in (
+        ("assignment", """in Work; reg score: int = 0;
+in Start; in Stop; lifecycle(start: Start, stop: Stop);
+on Work as work { score = false; }""", "Register 'score' is int but the value is bool"),
+        ("range", """in Work; out Done;
+on Work as work { for i in 0..1000 { emit Done; } }""", "at most 64 iterations"),
+    ):
+        path = work / f"scratch-017-{case}.nmf"
+        path.write_text(header + body + "\n}\n")
+        run("compile", "--new", path, "-o", "invalid.nms", error=diagnostic)
 
     # Reproduced with ff9f416 + libnmo 2cf6645f, compile --new on
     # examples/merge.nmf and tests/corpus/unit-009.nmf, respectively.
