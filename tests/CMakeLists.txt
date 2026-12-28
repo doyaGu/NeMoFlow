@@ -591,6 +591,10 @@ if(TARGET nmf_cli)
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/file_forward_handler.cmake")
         find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
         if(Python3_Interpreter_FOUND)
+            add_test(NAME nmf_file_document_routes
+                COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_document_routes.py"
+                    "$<TARGET_FILE:nmf_cli>" "$<TARGET_FILE:test_nmf_document_dispatch>"
+                    "${libnmo_DATA_DIR}" "${NMF_LIBRARY_DIR}")
             add_test(NAME nmf_document_replay_diagnostics
                 COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_document_inventory.py")
         endif()

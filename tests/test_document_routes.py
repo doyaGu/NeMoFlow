@@ -1,0 +1,123 @@
+"""Bound and independent compilation of the same physical pulse routes."""
+
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+import behavior_graphs
+from document_standalone import unbound
+
+
+def fixture():
+    source = (Path(__file__).resolve().parents[1] / 'examples/native-document.nmf').read_text()
+    routes = ', '.join(
+        f'{{style:1, link:&{name}, from:&relay, out_index:0, out_type:13, points:[[{i},42]], '
+        f'to:&relay, in_index:{int(i == 40)}, in_type:12}}'
+        for name, i in [('last', 40), ('route', 39), ('first', 31)])
+    layout = ('layout:[{node:&relay,style:512,index:1,position:[200,60],start:[20,30],height:100,color:0,'
+              'routes:[' + routes + '],operations:[],comments:[],locals:[],local_styles:[],shared:[],'
+              'shared_styles:[],shared_sources:[]}];')
+    return (source.replace('flags: 2, links:', 'flags: 16402, compatible_class: 23, links:')
+            .replace('name: "Pass";', 'name: "Pass"; ' + layout)
+            .replace('links: [&route]', 'links: [&last,&route,&first]')
+            .replace('outputs: [&finishPort]', 'outputs: [&finishPort,&otherPort]')
+            .replace('object route:', """
+object otherPort: BehaviorIO { id:27; name:"Other"; flags:2; }
+object first: BehaviorLink { id:31; name:"";
+    connection:{current_delay:0, initial_delay:0, from:&startPort, to:&finishPort}; }
+object route:""")
+            .replace('object score:', """
+object last: BehaviorLink { id:40; name:"";
+    connection:{current_delay:0, initial_delay:0, from:&startPort, to:&otherPort}; }
+object score:"""))
+
+
+def check(cli, dispatch, data, work):
+    def run(*args, error=None):
+        r = subprocess.run([*cli, *args], cwd=work, text=True, capture_output=True)
+        if error:
+            assert r.returncode == 2 and error in r.stderr, (args, error, r.stderr)
+        elif r.returncode:
+            raise RuntimeError((args, r.stderr))
+
+    def compile_new(source, stem='candidate', error=None):
+        (work / 'only.nmf').write_text(source)
+        result = work / (stem + '.nmo')
+        run('compile', '--new', 'only.nmf', '-o', result, error=error)
+        return result
+
+    def export(path, *args):
+        run('decompile', '--objects', *args, path, '-o', 'view.nmf')
+        return (work / 'view.nmf').read_text()
+
+    original = compile_new(fixture(), 'original')
+    baseline = export(original)
+    text = export(original, '--compact', '--lift').replace('immediate_3', 'finishNow')
+    assert re.findall(r'"id": (\d+)', text.split('"routes":', 1)[1].split('object_order:')[0]) == ['40', '31', '39']
+    assert '"width": 2' in text
+    rows = [line for line in text.splitlines() if line.startswith('    link ')]
+    first, later, now = rows
+    text = text.replace(first, first.replace('link ', 'flow '))
+    first = first.replace('link ', 'flow ')
+    for permutation in ([first, later, now], [now, first, later], [first, now, later]):
+        source = text.replace('\n'.join([first, later, now]), '\n'.join(permutation))
+        assert compile_new(source).read_bytes() == original.read_bytes()
+        free = compile_new(unbound(source))
+        missing, extra = behavior_graphs.compare(baseline, export(free))
+        if permutation == [first, later, now]:
+            assert not missing and not extra, (missing, extra)
+            rebuilt = compile_new(export(free, '--lift'), 'relift')
+            assert rebuilt.read_bytes() == free.read_bytes()
+            for graph in (original, free):
+                # File IDs change without bindings. Compare by physical slot.
+                _, objects = behavior_graphs.read(export(graph))
+                root = next(f['behavior'] for cls, f in objects.values() if cls == 'Behavior')
+                ids = [str(objects[r.name][1]['id']) for r in root['links']]
+                trace = subprocess.check_output([dispatch, data, graph, 'original', graph], text=True)
+                assert re.findall(r'^edge (\d+)$', trace, re.M) == [ids[0], ids[2]], trace
+                assert 'errors=0 active=1 clean=1' in trace
+        else:
+            assert any(k == 'link' for _, k, _ in missing), missing
+            assert any(k == 'link order' for _, k, _ in missing) == (permutation[0] == now)
+
+    def reject(source, before, after, message):
+        assert before in source
+        compile_new(source.replace(before, after, 1), error=message)
+
+    reject(text, first, '', 'Missing active route for BehaviorLink_7')
+    reject(text, now, now.replace('Out_Finish_1', 'Out_Other_2'), 'endpoints or delays')
+    reject(text, later, later.replace('initial_delay: 7', 'initial_delay: 8'), 'endpoints or delays')
+    reject(text, '"order": 2', '"order": 1', 'duplicate physical')
+    reject(text, '"width": 2', '"width": 4', 'group width')
+    reject(text, '"order": 2', '"width": 1, "order": 2', 'nested route group')
+    reject(text, '"link_name": "finishNow",', '', 'parallel routes')
+    reject(text, '"from": &BehaviorIO_2', '"from": &BehaviorIO_4', 'wrong direction')
+    reject(text, '"current_delay": 2,', '', 'both signed')
+    reject(text, '"initial_delay": 7', '"initial_delay": 32768', 'both signed')
+    handler = 'on In_Start_1 as forward { let n = 3; if n > 0 { emit Out_Other_2; } }'
+    added = text.replace(first, handler + '\n' + first)
+    intent = ('replacements:[{group:&BehaviorLink_7, members:[&BehaviorLink_7,&BehaviorLink_5],'
+              ' handler:"forward"}], ')
+    edited = added.replace(first, '').replace(now, '').replace('"routes":', intent + '"routes":', 1)
+    for source, ids in ((added, [40, 39, 31]), (edited, [39])):
+        saved = compile_new(source)
+        view = export(saved, '--lift')
+        assert 'replacements:' not in view
+        assert 'current_delay: 2, initial_delay: 7' in view
+        assert [int(i) for i in re.findall(r'points: \[\[(\d+), 42\]\]', view)] == ids
+        assert compile_new(view, 'again').read_bytes() == saved.read_bytes()
+    reject(edited, 'id: 45;', 'id: 40;', 'retired route identity reused')
+    reject(edited, handler, handler + '\n' + now, 'already consumed or retired')
+    reject(edited, 'group:&BehaviorLink_7', 'group:&BehaviorLink_5', 'complete route group')
+    reject(edited, ',&BehaviorLink_5]', ']', 'complete route group')
+    reject(edited, '&BehaviorLink_7,&BehaviorLink_5', '&BehaviorLink_5,&BehaviorLink_7', 'member order')
+    reject(edited, 'handler:"forward"', 'handler:"other"', 'direct named handler')
+    reject(edited, '"from": &BehaviorIO_2', '"from": &BehaviorIO_4', 'wrong direction')
+
+
+if __name__ == '__main__':
+    cli, dispatch, data, library = sys.argv[1:]
+    with tempfile.TemporaryDirectory() as tmp:
+        check([cli, '--data-dir', data, '--library', library], dispatch, data, Path(tmp))

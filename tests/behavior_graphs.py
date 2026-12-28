@@ -6,8 +6,8 @@ A script is placed by its owner and its place in the owner's script list, a
 child by its place in the order loading the file runs it (CK's sort by
 priority), and a slot by its lane and index. A free local is described by its
 value and the outputs that write it; an operation by its function and inputs.
-Of the order of a graph's links only what the engine follows counts: the
-order of each pulse's immediate links. Values no load reads are left out: a
+Check the complete physical link sequence, including delayed links, and
+keep the per-source immediate order for diagnostics. Values no load reads are left out: a
 string's bytes after its end, a raw buffer's and a pointer's.
 """
 
@@ -397,7 +397,7 @@ class Graphs:
                     else:
                         p = self.fields(r.name)
                         out.append((at, 'value', self.parameter(p.get('parameter'))))
-                        dest = sorted(self.ref(d) for d in p.get('destinations') or [])
+                        dest = [self.ref(d) for d in p.get('destinations') or []]
                         out.append((at, 'destinations', str(dest)))
             if isinstance(b.get('target'), Ref):
                 out.append((f'{where}.target', 'input', self.pin(b['target'].name)))
@@ -406,13 +406,13 @@ class Graphs:
                 out.append((where, 'locals', str(len(refs))))
                 for i, r in enumerate(refs):
                     out.append((f'{where}.locals[{i}]', 'value', self.local(r.name)))
-            if 'nodes' in b:
+            if not b.get('prototype'):
                 out.append((where, 'nodes', str(len(b.get('nodes') or []))))
                 fans = collections.defaultdict(list)
-                for r in b.get('links') or []:
+                for index, r in enumerate(b.get('links') or []):
                     c = self.fields(r.name).get('connection', {})
                     source, to = self.ref(c.get('from')), self.ref(c.get('to'))
-                    out.append((where, 'link', f'{source} -> {to} '
+                    out.append((f'{where}.links[{index}]', 'link', f'{source} -> {to} '
                                                f'delay {c.get("current_delay")}/{c.get("initial_delay")}'))
                     if number(c.get('initial_delay')) == 0:
                         fans[source].append(to)

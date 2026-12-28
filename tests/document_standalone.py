@@ -9,8 +9,8 @@ own, then runs `compile --new` and lifts the result again. Documents listed in
 KNOWN must still fail with the reason given there, so a gap that closes or
 changes is noticed.
 
-With --compare it also checks that the standalone build runs like the
-original: both are decompiled and their behavior graphs compared in the form
+With --compare it also checks the physical link sequence and data graph.
+This is a structural check only. Both documents are compared in the form
 behavior_graphs.py describes, which leaves out names, IDs and editor data.
 """
 
@@ -100,12 +100,27 @@ def check(cli, path, compare=False):
         if result.returncode:
             return 'lift', first_error(result)
         text = lifted.read_text(encoding='utf-8')
+        # Keep this result independent of the unbound compiler. Recompile
+        # in an empty directory with neither the original nor a companion.
+        detached = work / 'detached'
+        detached.mkdir()
+        only = detached / 'only.nmf'
+        only.write_text(text, encoding='utf-8')
+        bound = detached / 'bound.nmo'
+        result = run('compile', '--new', only, '-o', bound)
+        if result.returncode:
+            return 'bound compile', first_error(result)
+        if bound.read_bytes() != path.read_bytes():
+            return 'bound bytes', 'first rebuild differs'
         if not re.search(r'^script ', text, re.M):
+            if re.search(r'^object .*: Behavior ', text, re.M):
+                return 'records only', ''
             return 'no scripts', ''
         source.write_text(unbound(text), encoding='utf-8')
         result = run('compile', '--new', source, '-o', built)
         if result.returncode:
-            return 'compile', first_error(result)
+            detail = first_error(result)
+            return ('static rejection' if 'E_FLOW_STATIC' in detail else 'compile'), detail
         result = run('decompile', '--objects', '--lift', built, '-o', work / 'again.nmf')
         if result.returncode:
             return 'relift', first_error(result)
@@ -141,6 +156,8 @@ def main():
     totals, documents = collections.Counter(), collections.Counter()
     for path, (stage, why) in zip(paths, results):
         known = KNOWN.get(path.name)
+        if stage not in ('lift', 'bound compile', 'bound bytes'):
+            print(f'{path.relative_to(root)}: bound bytes identical, unbound {stage}, execution not run')
         if stage == 'no scripts':
             without += 1
         elif stage == 'ok' and not known:
@@ -148,7 +165,7 @@ def main():
             if opts.compare and not why:
                 same += 1
             elif opts.compare:
-                failures.append(f'{path.relative_to(root)}: runs differently: '
+                failures.append(f'{path.relative_to(root)}: structure differs: '
                                 f'{sum(why.values())} differences')
                 totals.update(why)
                 documents.update(why.keys())
@@ -159,7 +176,7 @@ def main():
     print(f'{passed} documents with scripts compile standalone, {len(KNOWN)} known gaps, '
           f'{without} without scripts')
     if opts.compare:
-        print(f'{same} of {passed} run like the original')
+        print(f'{same} of {passed} match the original graph and link order')
         for kind, count in totals.most_common():
             print(f'{count:7} in {documents[kind]:2} documents: {kind}')
     if failures:
