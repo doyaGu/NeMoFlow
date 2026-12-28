@@ -42,17 +42,17 @@ struct binding {
     const nmf_ast_item_t *incoming;
     graph_t *producer_scope;
     graph_t *scope;
-    binding_t *source; /* Pout publication only. */
+    dependency_t *forward; /* All direct pout to pout publications. */
     dependency_t *reads, *cursor;
     binding_t *parent;
     dependency_t *publishes, *fires;
     size_t epoch;
     binding_t *work;
-    bool complete;
+    bool complete[2];
     binding_t *ports;
     const nmf_ast_expr_t *selector;
     graph_t *exposed_by;
-    unsigned mark, visited;
+    unsigned mark;
     scalar_t result;
 };
 
@@ -530,8 +530,13 @@ static void connection(graph_t *g, const nmf_ast_item_t *v)
          * form chains. A publication is not a dependency of an input read. */
         if (b.kind == PIN || b.kind == TARGET)
             depends(g->st, dst, a.slot, v);
-        if (b.kind == POUT && a.kind == POUT)
-            dst->source = a.slot;
+        if (b.kind == POUT && a.kind == POUT && a.slot && !why) {
+            dependency_t *edge = nmf_static_alloc(g->st, sizeof(*edge));
+            if (edge) {
+                *edge = (dependency_t){dst, v, a.slot->forward, false};
+                a.slot->forward = edge;
+            }
+        }
     }
     if (why)
         error(g, v->span, why);
@@ -710,48 +715,21 @@ static void connections(graph_t *g)
     }
 }
 
-/* A publishing output has at most one incoming edge.
- * Walk iteratively so a long chain of aliases does not consume C stack. */
-static void chain(graph_t *g, binding_t *start)
-{
-    binding_t *b = start;
-    while (b && !b->visited) {
-        b->visited = 1;
-        b = b->source;
-    }
-    if (b && b->visited == 1) {
-        binding_t *first = b, *last = b;
-        do {
-            if (b->incoming->span.begin > last->incoming->span.begin)
-                last = b;
-            b = b->source;
-        } while (b != first);
-        const nmf_ast_item_t *v = last->incoming;
-        g->st->source = v->origin;
-        nmf_static_fail(g->st, v->span, "%s: %s -> %s",
-                        "cyclic parameter output propagation",
-                        v->as.connect.from->as.path.name.text.data,
-                        v->as.connect.to->as.path.name.text.data);
-        return;
-    }
-    for (b = start; b && b->visited == 1; b = b->source)
-        b->visited = 2;
-}
-
 /* Follow lazy reads separately from publication. An operation reads each
  * input to compute its output. Reading an ordinary stored output stops.
  * Keep the traversal stack on bindings, not the C stack. */
-static void read_chain(nmf_static_t *st, binding_t *b)
+static void check_chain(nmf_static_t *st, binding_t *b, bool publication)
 {
-    if (b->complete || st->failed)
+    if (b->complete[publication] || st->failed)
         return;
-    b->cursor = b->reads;
+    b->parent = NULL;
+    b->cursor = publication ? b->forward : b->reads;
     while (b) {
         dependency_t *edge = b->cursor;
         if (!edge) {
-            b->complete = true;
+            b->complete[publication] = true;
             b = b->parent;
-        } else if (edge->slot->complete) {
+        } else if (edge->slot->complete[publication]) {
             b->cursor = edge->next;
         } else if (edge->slot->cursor) {
             nmf_buffer_t path = {0};
@@ -762,20 +740,20 @@ static void read_chain(nmf_static_t *st, binding_t *b)
                                       ? v->as.connect.to->as.path.name.text
                                       : nmf_ast_item_name(v)->text;
                 nmf_printf(&path, "%s%s", path.size ? " -> " : "", name.data);
-                if (v->kind == NMF_ITEM_CONNECT)
+                if (v->kind == NMF_ITEM_CONNECT && (!publication || v->span.begin > site->span.begin))
                     site = v;
                 if (at == edge->slot)
                     break;
             }
             st->source = site->origin;
-            nmf_static_fail(st, site->span, "cyclic parameter reference: %s",
-                            path.data ? path.data : "");
+            nmf_static_fail(st, site->span, "cyclic parameter %s: %s",
+                            publication ? "output propagation" : "reference", path.data ? path.data : "");
             free(path.data);
             return;
         } else {
             edge->slot->parent = b;
             b = edge->slot;
-            b->cursor = b->reads;
+            b->cursor = publication ? b->forward : b->reads;
         }
     }
 }
@@ -785,14 +763,14 @@ static void check_cycles(graph_t *g)
     for (size_t i = 0; i < g->count && !g->st->failed; ++i) {
         binding_t *b = &g->bindings[i];
         if (b->item->kind == NMF_ITEM_OPERATION)
-            read_chain(g->st, &b->child->bindings[2]);
+            check_chain(g->st, &b->child->bindings[2], false);
         else if (b->child)
             check_cycles(b->child);
         for (; b && !g->st->failed; b = b->ports) {
-            if (b->source)
-                chain(g, b);
+            if (b->forward)
+                check_chain(g->st, b, true);
             if (b->reads)
-                read_chain(g->st, b);
+                check_chain(g->st, b, false);
         }
     }
 }

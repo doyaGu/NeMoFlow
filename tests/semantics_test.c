@@ -115,6 +115,12 @@ static const sample_t standalone[] = {
                "\vlink x->A.pin[0];}", "multiple producers"),
     BAD(SCRIPT "pin p:int; pin q:int; link p->q; \vlink q->p;}", "cyclic parameter reference"),
     BAD(SCRIPT "pout a:int; pout b:int; link a->b; \vlink b->a;}", "output propagation"),
+    OK(SCRIPT "pout a:int; pout b:int; pout c:int; link a->b; link c->b;}"),
+    BAD(SCRIPT "pout a:int; pout b:int; pout c:int; link a->b; \vlink b->a; link c->a;}",
+        "output propagation"),
+    BAD(SCRIPT "pout x:int; graph g {pout a:int; pout b:int; link a->b;}"
+               "expose g.pout[0] as pout p; expose g.pout[1] as pout q; \vlink q->p; link x->p;}",
+        "output propagation"),
     BAD(OP SCRIPT INV "\vlink inv.pout[0]->inv.pin[\"Pin 0\"];}", "cyclic parameter reference"),
     BAD(OP SCRIPT INV "pin x:bool; \vlink x->inv.pin[\"Unknown\"];}", "unbound"),
     BAD(SCRIPT "graph A {pin p:int;} expose A.pin[0] as pin x; "
