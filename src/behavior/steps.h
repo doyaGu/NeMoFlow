@@ -95,7 +95,7 @@ typedef struct nmf_step {
             nmf_compute_t compute;
             unsigned dst;
             nmf_operand_t a, b, c;
-            bool required;  /* A source operation argument must be evaluated. */
+            bool required;  /* Observable source evaluation, even when unused. */
             bool inclusive; /* TRIPS */
             unsigned limit; /* TRIPS */
         } capture;
@@ -108,6 +108,7 @@ typedef struct nmf_step {
         struct {
             nmf_invoke_kind_t kind;
             unsigned target; /* A column, an instance or an entity. */
+            unsigned samples; /* CALL: final argument pin plus one, zero if none. */
             unsigned entity; /* CALL: the entity a transform moves. */
             nmf_operand_t a, b; /* READ/WRITE: row and value. CALL: vector or actual and expected. */
             unsigned dst;

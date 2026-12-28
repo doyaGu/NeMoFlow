@@ -114,7 +114,10 @@ static int capture(builder_t *d, nmf_span_t span, nmf_compute_t compute, unsigne
     nmf_step_t s = {.op = NMF_STEP_CAPTURE, .span = span, .next = next};
     s.as.capture.compute = compute;
     s.as.capture.dst = dst;
-    s.as.capture.required = d->required_cell == dst + 1;
+    /* The checked step engine observes register reads even on a failing
+     * prefix. A native private cell without a host pull may be elided. */
+    s.as.capture.required = d->required_cell == dst + 1 ||
+        (!d->native && (a.kind == NMF_OPERAND_REGISTER || b.kind == NMF_OPERAND_REGISTER));
     s.as.capture.a = a;
     s.as.capture.b = b;
     return add(d, s);
@@ -436,46 +439,41 @@ static int call(builder_t *d, const nmf_action_t *a, int next)
     nmf_step_t step = {.op = NMF_STEP_INVOKE, .span = a->span, .next = next};
     step.as.invoke.kind = NMF_INVOKE_CALL;
     step.as.invoke.target = a->as.call.instance;
-    /* The host consumes arguments in pin order. Materialize the values
-     * in source order, so a failed copy even of a constant suppresses all
-     * later pulls. Native synthesis supplies its own argument protocol. */
-    if (!d->native) {
-        const nmf_value_t *vector = a->as.call.vector;
-        size_t count = vector ? 1 : a->as.call.argument_count;
-        nmf_operand_t pins[] = {{0}, number(0)};
-        for (size_t i = 0; i < count; ++i) {
-            unsigned pin = vector ? 0 : a->as.call.arguments[i].parameter;
-            nmf_type_t type = vector ? NMF_TYPE_VEC3 : NMF_TYPE_INT;
-            pins[pin] = cell(new_cells(d, type), type);
-        }
-        step.as.invoke.a = pins[0];
-        step.as.invoke.b = pins[1];
-        step.as.invoke.entity = a->as.call.entity;
-        int entry = add(d, step);
-        for (size_t i = count; i-- > 0;) {
-            unsigned pin = vector ? 0 : a->as.call.arguments[i].parameter;
-            const nmf_value_t *value = vector ? vector : a->as.call.arguments[i].value;
-            entry = snapshot(d, value, pins[pin].index, entry, NMF_FX_CALL_ARGUMENT, pin);
-        }
-        return entry;
-    }
     if (a->as.call.vector) {
         step.as.invoke.a = place(d, a->as.call.vector);
         step.as.invoke.entity = a->as.call.entity;
+        step.as.invoke.samples = d->native ? 0 : 1;
         return evaluate(d, a->as.call.vector, step.as.invoke.a, add(d, step));
     }
-    if (!a->as.call.argument_count)
-        return add(d, step);
 
+    /* The host consumes pins in physical order. Admit arguments in source
+     * order. The final argument can use the invocation's own value buffer.
+     * An earlier one must finish copying before the next pull can begin. */
+    size_t count = a->as.call.argument_count;
+    if (!count)
+        return add(d, step);
     nmf_operand_t pins[] = {{0}, number(0)};
-    for (size_t i = 0; i < a->as.call.argument_count; i++)
-        pins[a->as.call.arguments[i].parameter] = bound(d, a->as.call.arguments[i].value);
+    for (size_t i = 0; i < count; i++) {
+        unsigned pin = a->as.call.arguments[i].parameter;
+        const nmf_value_t *value = a->as.call.arguments[i].value;
+        if (!d->native && i + 1 < count)
+            pins[pin] = cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT);
+        else
+            pins[pin] = bound(d, value);
+    }
     step.as.invoke.a = pins[0];
     step.as.invoke.b = pins[1];
+    if (!d->native)
+        step.as.invoke.samples = a->as.call.arguments[count - 1].parameter + 1;
     int entry = add(d, step);
-    for (size_t i = a->as.call.argument_count; i-- > 0;)
-        entry = sample_bound(d, a->as.call.arguments[i].value,
-                             pins[a->as.call.arguments[i].parameter], entry);
+    for (size_t i = count; i-- > 0;) {
+        unsigned pin = a->as.call.arguments[i].parameter;
+        const nmf_value_t *value = a->as.call.arguments[i].value;
+        if (!d->native && i + 1 < count)
+            entry = snapshot(d, value, pins[pin].index, entry, NMF_FX_CALL_ARGUMENT, pin);
+        else
+            entry = sample_bound(d, value, pins[pin], entry);
+    }
     return entry;
 }
 

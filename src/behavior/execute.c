@@ -46,6 +46,12 @@ static bool invoke(nmf_interpreter_t *in, const nmf_step_t *s)
     case NMF_INVOKE_WRITE:
         return nmf_runtime_cell(in, s->as.invoke.target, a[0], b, s->as.invoke.dst);
     case NMF_INVOKE_CALL:
+        if (s->as.invoke.samples) {
+            unsigned pin = s->as.invoke.samples - 1;
+            if (!nmf_snapshot(in, NMF_FX_CALL_ARGUMENT, pin,
+                              pin ? s->as.invoke.b.type : s->as.invoke.a.type, pin ? b : a))
+                return false;
+        }
         return nmf_runtime_call(in, s->as.invoke.target, s->as.invoke.entity, a, b);
     case NMF_INVOKE_POSITION:
         return nmf_runtime_position(in, s->as.invoke.target, in->cells + s->as.invoke.dst);
