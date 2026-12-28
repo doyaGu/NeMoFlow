@@ -84,7 +84,7 @@ typedef struct events {
     bool internal_relays, prefer_if, inline_tests;
     unsigned arm_depth;
     nmo_object_id_t routine_exit;
-    bool no_lifecycle, ordinary;
+    bool no_lifecycle, ordinary, staged;
 } events_t;
 
 static const nmo_object_t *event_object(const events_t *e, nmo_object_id_t id, nmo_class_id_t type)
@@ -988,7 +988,15 @@ static bool sample_update(const events_t *e, nmf_arena_t *arena, nmo_object_id_t
     return true;
 }
 
+/* A folded-out assignment can leave a hole in the positive commit
+ * positions. Both its surviving producer and equality test must agree. */
+typedef struct {
+    nmo_object_id_t written, tested;
+    int32_t position;
+} commit_rank_t;
+
 typedef struct update_commit {
+    commit_rank_t rank;
     const event_storage_t *dest;
     nmo_object_id_t cell, order;
     event_scalar_t literal;
@@ -1151,7 +1159,7 @@ static bool straight_update(const events_t *e, nmf_arena_t *arena, nmo_object_id
         port = literals[--folded].port;
     }
     const size_t total = count + folded;
-    if (total == 1) {
+    if (total == 1 && !e->staged) {
         *stmt = update_assignment(arena, &samples[0]);
         *next = port;
         return true;
@@ -1387,16 +1395,22 @@ static bool int_literal_pin(const events_t *e, const nmo_parameterin_state_t *pi
 }
 
 static bool capture_position(const events_t *e, nmo_object_id_t port, nmo_object_id_t *order,
-                              int32_t *position, nmo_object_id_t *next)
+                              int32_t *position, nmo_object_id_t *next, nmo_object_id_t *literal)
 {
     const nmo_object_t *node = node_at(e, port);
-    return role_name(node, "$flow.capture.") &&
-           int_literal_pin(e, read_copy(e, port, node, order, next), position) && private_cell(e, *order);
+    if (!role_name(node, "$flow.capture."))
+        return false;
+    const nmo_parameterin_state_t *pin = read_copy(e, port, node, order, next);
+    if (!int_literal_pin(e, pin, position) || !private_cell(e, *order))
+        return false;
+    if (literal)
+        *literal = nmo_parameterin_source_id(pin);
+    return true;
 }
 
 /* Each commit guard tests the position of the last selected assignment to
  * one slot. Its write rejoins the skipped path immediately. */
-static bool guarded_commit(const events_t *e, nmo_object_id_t port, int32_t position,
+static bool guarded_commit(const events_t *e, nmo_object_id_t port,
                             update_commit_t *commit, nmo_object_id_t *next)
 {
     saved_switch_t guard;
@@ -1409,13 +1423,15 @@ static bool guarded_commit(const events_t *e, nmo_object_id_t port, int32_t posi
     const nmo_parameterin_state_t *b = input_state(e, nmo_parameteroperation_in2_id(eq));
     int32_t value;
     if (!a || a->is_disabled || a->is_shared || scalar_type(a->type_guid) != NMF_TYPE_INT ||
-        !int_literal_pin(e, b, &value) || value != position)
+        !int_literal_pin(e, b, &value) || value < 1 || value > NMF_FLOW_NODES)
         return false;
     const nmo_object_id_t order = nmo_parameterin_source_id(a);
     nmo_object_id_t link;
     if (!commit_update(e, guard.target[0], commit, &link) || !private_cell(e, order) ||
         commit->cell == order || link != guard.target[1])
         return false;
+    commit->rank.position = value;
+    commit->rank.tested = nmo_parameterin_source_id(b);
     commit->order = order;
     *next = link;
     return true;
@@ -1431,6 +1447,8 @@ static size_t order_slot(const nmo_object_id_t *cells, size_t count, nmo_object_
 
 static nmo_object_id_t find_commit_start(const events_t *e, const nmo_object_id_t *clears, size_t count)
 {
+    int32_t first = INT32_MAX;
+    nmo_object_id_t start = 0;
     const nmo_array_t *nodes = &e->graph->sub_behaviors;
     for (size_t i = 0; i < nodes->count; i++) {
         const nmo_object_t *node = event_object(e, nmo_behavior_ref_array_get_id(nodes, i), NMO_CID_BEHAVIOR);
@@ -1440,21 +1458,30 @@ static nmo_object_id_t find_commit_start(const events_t *e, const nmo_object_id_
         const nmo_object_id_t port = nmo_behavior_ref_array_get_id(&body->inputs, 0);
         update_commit_t commit;
         nmo_object_id_t next;
-        if (guarded_commit(e, port, 1, &commit, &next) && order_slot(clears, count, commit.order) < count)
-            return port;
+        if (guarded_commit(e, port, &commit, &next) && commit.rank.position < first &&
+            order_slot(clears, count, commit.order) < count) {
+            start = port;
+            first = commit.rank.position;
+        }
     }
-    return 0;
+    return start;
 }
 
 static update_commit_t *assignment_position(const events_t *e, nmo_object_id_t port,
     update_commit_t *commits, size_t writes, nmo_object_id_t *next)
 {
-    nmo_object_id_t order;
+    nmo_object_id_t order, literal;
     int32_t position;
-    if (!capture_position(e, port, &order, &position, next) || position < 1 || (size_t)position > writes)
+    if (!capture_position(e, port, &order, &position, next, &literal))
         return NULL;
-    update_commit_t *commit = &commits[position - 1];
-    return commit->order == order && !commit->claimed ? commit : NULL;
+    for (size_t i = 0; i < writes; ++i) {
+        update_commit_t *commit = &commits[i];
+        if (!commit->claimed && commit->order == order && commit->rank.position == position) {
+            commit->rank.written = literal;
+            return commit;
+        }
+    }
+    return NULL;
 }
 
 static bool conditional_assignment(const events_t *e, nmf_arena_t *arena, nmo_object_id_t port,
@@ -1486,6 +1513,8 @@ static bool conditional_assignment(const events_t *e, nmf_arena_t *arena, nmo_ob
     return false;
 }
 
+static bool remember_ranks(struct protocol *, const update_commit_t *, size_t);
+
 static bool conditional_update(const events_t *e, nmf_arena_t *arena, nmo_object_id_t port,
                                 nmf_ast_stmt_t *stmt, nmo_object_id_t *next)
 {
@@ -1493,7 +1522,7 @@ static bool conditional_update(const events_t *e, nmf_arena_t *arena, nmo_object
     size_t cleared = 0;
     for (; cleared < NMF_FLOW_NODES; cleared++) {
         int32_t position;
-        if (!capture_position(e, port, &clears[cleared], &position, &after[cleared]) || position != 0 ||
+        if (!capture_position(e, port, &clears[cleared], &position, &after[cleared], NULL) || position != 0 ||
             order_slot(clears, cleared, clears[cleared]) != cleared)
             break;
         port = after[cleared];
@@ -1507,8 +1536,10 @@ static bool conditional_update(const events_t *e, nmf_arena_t *arena, nmo_object
     nmo_object_id_t resume = commit_start;
     for (; writes < NMF_FLOW_NODES; writes++) {
         nmo_object_id_t following;
-        if (!guarded_commit(e, resume, (int32_t)writes + 1, &commits[writes], &following))
+        if (!guarded_commit(e, resume, &commits[writes], &following))
             break;
+        if (writes && commits[writes].rank.position <= commits[writes - 1].rank.position)
+            return false;
         const size_t k = order_slot(clears, cleared, commits[writes].order);
         if (k == cleared)
             return false;
@@ -1548,7 +1579,25 @@ static bool conditional_update(const events_t *e, nmf_arena_t *arena, nmo_object
             return false;
     }
     nmf_ast_block_t body = {0};
-    if (!branched || !finish_flow(e, arena, &flow, entry, &body))
+    if (!finish_flow(e, arena, &flow, entry, &body))
+        return false;
+    if (!branched) {
+        /* All branch choices folded away. Force the verifier to reproduce
+         * the guarded commit protocol even for the surviving straight line.
+         * The constant guard is removed once the records match. */
+        if (!e->staged)
+            return false;
+        nmf_ast_stmt_t *guard = nmf_arena_alloc(arena, sizeof(*guard));
+        nmf_ast_stmt_t **list = nmf_arena_alloc(arena, sizeof(*list));
+        if (!guard || !list)
+            return false;
+        *guard = (nmf_ast_stmt_t){.kind = NMF_STMT_IF, .as.branch = {
+            .condition = scalar_value(arena, (event_scalar_t){NMF_TYPE_BOOL, 1}), .then = body}};
+        *list = guard;
+        body = (nmf_ast_block_t){.items = list, .count = 1};
+    }
+    if (writes && commits[writes - 1].rank.position != (int32_t)writes &&
+        !remember_ranks(e->protocol, commits, writes))
         return false;
     *stmt = (nmf_ast_stmt_t){.kind = NMF_STMT_UPDATE, .as.update = body};
     *next = resume;
@@ -2233,6 +2282,8 @@ static bool build_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate, nmf_
         slot_plan_t slots = {0};
         if (!folded_slots(nmo_document_get_repository(doc), objects, count, &slots))
             goto done;
+        if (!align_commit_ranks(p, e->repo, objects, count))
+            goto done;
         if (slots.count && p->sampled_update) {
             /* A folded constructor tag is absent from both control flow and
              * data flow. Compare modulo the proven increasing renaming of
@@ -2387,6 +2438,8 @@ static nmo_status_t project_events(nmo_document_t *doc, const events_t *e, const
     if (!valid)
         return status == NMO_ERR_NOMEM ? status : NMO_OK;
 
+    if (e->protocol && e->protocol->sampled_update)
+        simplify_samples(candidate.as.script.items);
     items = candidate.as.script.items.data;
     const size_t total = candidate.as.script.items.count;
     nmf_ast_record_t *records = nmf_arena_alloc(arena, total * sizeof(*records));
@@ -2496,15 +2549,19 @@ nmo_status_t nmf_lift_events(nmo_document_t *doc, const nmo_script_model_t *mode
          * Accept a choice only after rebuilding the complete graph. */
         enum { PREFER_IF = 1, INLINE_TESTS = 2, TRAILING_LITERALS = 4, ALTERNATE_RELAYS = 8 };
         const unsigned choices = relays ? 2 * ALTERNATE_RELAYS : ALTERNATE_RELAYS;
-        for (unsigned flags = 0; flags < choices && !out->count && status == NMO_OK && !arena->failed; ++flags) {
+        for (unsigned flags = 0; flags <= choices && !out->count && status == NMO_OK && !arena->failed; ++flags) {
             events_t candidate = e;
+            /* Try a separate capture phase before the commit-only update
+             * after direct expressions and inline operations. */
+            candidate.staged = flags == choices;
             candidate.prefer_if = (flags & PREFER_IF) != 0;
             candidate.inline_tests = (flags & INLINE_TESTS) != 0;
             candidate.trailing_literals = (flags & TRAILING_LITERALS) != 0;
             /* Across timer or state boundaries prefer explicit relay ports. */
             const bool as_pulses = (flags & ALTERNATE_RELAYS) ? scheduled : !scheduled;
             candidate.internal_relays = relays && as_pulses;
-            if (capture_protocol(doc, &candidate, scratch, arena))
+            if (capture_protocol(doc, &candidate, scratch, arena) &&
+                (!candidate.staged || candidate.protocol->sampled_update))
                 status = project_events(doc, &candidate, libraries, arena, out);
         }
     }

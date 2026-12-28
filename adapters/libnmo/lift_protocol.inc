@@ -7,7 +7,14 @@ typedef struct {
     nmo_object_id_t entry, end;
 } lifted_timer_t;
 
+typedef struct {
+    commit_rank_t saved;
+    int32_t dense;
+} rank_pair_t;
+
 typedef struct protocol {
+    rank_pair_t ranks[NMF_FLOW_NODES];
+    size_t rank_count;
     event_batch_t batch;
     lifted_timer_t timers[EVENT_PORTS];
     size_t timer_count, owner, serial;
@@ -29,6 +36,98 @@ typedef struct protocol {
     unsigned high_cell, loop_count;
     bool in_loop;
 } protocol_t;
+
+static bool remember_ranks(protocol_t *p, const update_commit_t *commits, size_t count)
+{
+    if (!p)
+        return false;
+    for (size_t i = 0; i < count; ++i) {
+        const commit_rank_t *r = &commits[i].rank;
+        if (r->position == (int32_t)i + 1)
+            continue;
+        if (p->rank_count == NMF_FLOW_NODES || !r->written || r->written == r->tested)
+            return false;
+        p->ranks[p->rank_count++] = (rank_pair_t){*r, (int32_t)i + 1};
+    }
+    return true;
+}
+
+/* Only the two private int literals in an established rank pair can
+ * change. All references to those objects, and all other literal values,
+ * are still checked by the full native snapshot. */
+static bool align_commit_ranks(const protocol_t *p, const nmo_object_repository_t *repo,
+                               nmo_object_t **objects, size_t count)
+{
+    if (!p->rank_count)
+        return true;
+    if (!p->sampled_update)
+        return false;
+    size_t found = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const nmo_object_t *original = nmo_object_repository_get_by_index(repo, i);
+        for (size_t j = 0; j < p->rank_count; ++j) {
+            const rank_pair_t *pair = &p->ranks[j];
+            if (original->id != pair->saved.tested && original->id != pair->saved.written)
+                continue;
+            nmo_object_t *fresh = objects[i];
+            if (fresh->class_id != NMO_CID_PARAMETERLOCAL || !role_name(fresh, "$flow.literal."))
+                return false;
+            const nmo_parameter_state_t *value = local_storage(fresh);
+            event_scalar_t literal;
+            if (!scalar(value, &literal) || literal.type != NMF_TYPE_INT || literal.value != pair->dense)
+                return false;
+            memcpy(value->buffer_data.data, &pair->saved.position, sizeof(int32_t));
+            ++found;
+        }
+    }
+    return found == 2 * p->rank_count;
+}
+
+static bool immutable_test(const nmf_ast_expr_t *expr, const nmf_ast_block_t *body, size_t before)
+{
+    if (expr->kind == NMF_EXPR_BINARY && !strcmp(expr->as.binary.op, "&&"))
+        return immutable_test(expr->as.binary.left, body, before) &&
+               immutable_test(expr->as.binary.right, body, before);
+    if (expr->kind == NMF_EXPR_UNARY && expr->as.unary.op == '!')
+        return immutable_test(expr->as.unary.operand, body, before);
+    if (expr->kind != NMF_EXPR_PATH || expr->as.path.count)
+        return false;
+    for (size_t i = 0; i < before; ++i) {
+        const nmf_ast_stmt_t *s = body->items[i];
+        if (s->kind == NMF_STMT_LET && nmf_text_equal(s->as.let.name.text, expr->as.path.name.text))
+            return true;
+    }
+    return false;
+}
+
+/* A dead payload lane can leave a switch that only re-reads a saved
+ * Boolean. Keep that switch through native verification. Never discard
+ * a pin read, arithmetic, a call, or a branch with a live body. */
+static void simplify_samples(nmf_ast_items_t items)
+{
+    for (size_t i = 0; i < items.count; ++i) {
+        nmf_ast_item_t *v = items.data[i];
+        if (v->kind != NMF_ITEM_HANDLER)
+            continue;
+        nmf_ast_block_t *body = &v->as.handler.body;
+        size_t kept = 0;
+        for (size_t j = 0; j < body->count; ++j) {
+            nmf_ast_stmt_t *s = body->items[j];
+            if (s->kind == NMF_STMT_IF && !s->as.branch.then.count &&
+                !s->as.branch.otherwise.count && immutable_test(s->as.branch.condition, body, kept))
+                continue;
+            if (s->kind == NMF_STMT_UPDATE && s->as.update.count == 1) {
+                const nmf_ast_stmt_t *guard = s->as.update.items[0];
+                int32_t value;
+                if (guard->kind == NMF_STMT_IF &&
+                    nmf_scalar_literal(guard->as.branch.condition, &value) == NMF_TYPE_BOOL && value)
+                    s->as.update = guard->as.branch.then;
+            }
+            body->items[kept++] = s;
+        }
+        body->count = kept;
+    }
+}
 
 static nmf_ast_expr_t *protocol_binding(const protocol_t *p, nmo_object_id_t cell)
 {
@@ -398,6 +497,27 @@ static bool lazy_time_test(const events_t *e, nmf_arena_t *a, nmo_object_id_t at
 static bool protocol_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t port, nmo_object_id_t exit,
                           nmf_ast_stmt_t *stmt, nmo_object_id_t *next)
 {
+    if (e->staged) {
+        update_sample_t sample = {0};
+        saved_switch_t gate;
+        bool_value_t flag = {0};
+        unsigned budget = 4 * NMF_FLOW_NODES;
+        if (recover_bool(e, a, port, 0, 0, &budget, &flag) &&
+            read_switch(e, flag.next, "$flow.test.", &gate) && tests_cell(&gate, flag.cell)) {
+            /* A Boolean shared by multiple lanes is evaluated once, outside
+             * the first choice. Its other consumers require a real binding. */
+            if (flag.expr->kind != NMF_EXPR_BINARY ||
+                (strcmp(flag.expr->as.binary.op, "&&") && strcmp(flag.expr->as.binary.op, "||"))) {
+                *next = flag.next;
+                return handler_let(e->protocol, a, flag.cell, flag.expr, stmt);
+            }
+        }
+        bool orient = false;
+        if (capture_branch(e, a, port, stmt, next, &orient) && !orient && next[0] == next[1])
+            return true;
+        if (staged_choice(e, a, port, &sample, next, 0) || staged_value(e, a, port, &sample, next))
+            return handler_let(e->protocol, a, sample.cell, sample.value, stmt);
+    }
     if (e->inline_tests && handler_step(e, a, port, exit, stmt, next))
         return true;
     if (e->inline_tests && role_name(node_at(e, port), "$flow.capture.")) {

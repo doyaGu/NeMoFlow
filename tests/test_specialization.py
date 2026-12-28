@@ -348,6 +348,7 @@ def check_detached_update(folder, graph, scenario):
     assert header.startswith("// nmf raw sidecar sha256:")
     assert all(word not in text for word in ("$flow", "raw ", "file_id", "ref ", "@[")), text
     assert "update {" in text and "on Run as " in text, text
+    assert "if true" not in text and "if false" not in text and not re.search(r"if [^{}]+\{\s*\}", text), text
     names = set(re.findall(r"\blet (\w+) =", text))
     assert names, text
     renamed = re.sub(r"\b\w+\b", lambda m: "renamed_" + m[0] if m[0] in names else m[0], text)
@@ -370,6 +371,43 @@ def check_detached_update(folder, graph, scenario):
     return text
 
 
+def check_guarded_updates(folder):
+    declarations = """variant V { A(int); }
+variant Pair { Both(int,int); }
+variant Maybe { Empty(); Some(int); }
+script Core {
+    in Start; in Stop; in Run; out Done;
+    reg x:int=5; reg y:int=2;
+    pin flag:bool=false; pin divisor:int=0; pout result:int=0;
+    lifecycle(start:Start, stop:Stop);
+    on Run as run { update {
+"""
+    guarded = "x=match(make V::A(x/divisor))=>{A(n)=>n;};"
+    # Drive both choices, including a zero divisor on a suppressed path,
+    # and re-enter after faults to expose any partial or stale writes.
+    steps = ("visit 1 0 Start\nvisit 2 0 Run\ninput flag true\nvisit 3 0 Run\n"
+             "input divisor 2\nvisit 4 0 Run\ninput flag false\nvisit 5 0 Run\n")
+    for label, body in (
+        ("conditional", "if flag {" + guarded + "} else {y=x;} result=y+1;"),
+        ("last", "if flag {" + guarded + "} else {y=x;} y=y+1;"),
+        ("compare", "if divisor!=0 {" + guarded + "} y=y+1;"),
+        ("nested", "if flag {if divisor>0 {x=match(make V::A(y))=>{A(n)=>n;};}} y=y+1;"),
+        ("single", "result=match(make V::A(y))=>{A(n)=>n;};"),
+        ("publish", "result=match(make V::A(y))=>{A(n)=>n;}; y=x/divisor;"),
+        ("overwrite", guarded + " x=y; y=x;"),
+        ("choice", "x=match(make V::A(flag ? y : x/divisor))=>{A(n)=>n;}; y=x;"),
+        ("tag", "x=match(flag ? make Maybe::Some(y) : make Maybe::Empty())=>"
+                "{Some(n)=>n;Empty()=>x/divisor;}; y=x;"),
+        ("pair", "x=match(make Pair::Both(x/divisor,match(make V::A(y))=>{A(n)=>n;}))"
+                 "=>{Both(a,b)=>a+b;}; y=x;"),
+        ("math", "x=match(make V::A(x/divisor+y*divisor))=>{A(n)=>n;}; y=x;"),
+    ):
+        graph = compile_source(folder, "sample-" + label, declarations + body + "} emit Done; } }")
+        scenario = graph.with_suffix(".scn")
+        scenario.write_text(steps)
+        check_detached_update(folder, graph, scenario)
+
+
 def check_update_values(folder):
     declaration = "variant V { A(int); }"
     compile_source(folder, "update-user-let", declaration + script("update { let a=x; output=a; }"), "assignments and if")
@@ -386,6 +424,8 @@ def check_update_values(folder):
     scenario.write_text("visit 1 0 Start\nvisit 2 0 Run\nexpect reg x 2\nexpect reg y 5\n"
                         "expect fault no\nvisit 3 0 Fail\nexpect fault yes\nexpect reg x 2\nexpect reg y 5\n"
                         "visit 4 0 Skip\nexpect fault no\nexpect reg x 2\nexpect reg y 6\n")
+    recovered = check_detached_update(folder, graph, scenario)
+    assert recovered.count("update {") == 3 and recovered.count(" / divisor") == 1, recovered
     manifest = folder / "update.list"
     manifest.write_text(str(scenario)+"\n")
     subprocess.run([SCENARIOS, "update", manifest], check=True)
@@ -404,8 +444,7 @@ on Run as run {{ update {{ {body} }} emit Done; }} }}"""
             scenario = folder / (name+".scn")
             scenario.write_text("visit 1 0 Start\nvisit 2 0 Run\n")
             manifest.write_text(str(scenario)+"\n")
-            if mode != "skip":
-                check_detached_update(folder, small, scenario)
+            check_detached_update(folder, small, scenario)
             raw = subprocess.check_output([RUNTIME[0], DATA, folder, manifest, "--kernel"], text=True)
             for side in ("source", "engine"):
                 frames = [line.split()[1:] for line in raw.splitlines() if line.startswith(side+" ")]
@@ -414,11 +453,6 @@ on Run as run {{ update {{ {body} }} emit Done; }} }}"""
                 assert reads == expected, (mode, side, expected, reads, raw)
                 if mode == "fault":
                     assert not any(t.startswith("10:") for t in frames[1]), raw
-    source = folder / "update.lift.nmf"
-    cli("decompile", graph, "--lift", "-o", source)
-    rebuilt = folder / "update.rebuilt.nms"
-    cli("compile", source, graph, "-o", rebuilt)
-    assert rebuilt.read_bytes() == graph.read_bytes()
 
 
 def check_capture_order(folder):
@@ -585,6 +619,7 @@ if __name__ == "__main__":
         check_values(Path(tmp))
         check_execution(Path(tmp))
         check_update_values(Path(tmp))
+        check_guarded_updates(Path(tmp))
         check_capture_order(Path(tmp))
         check_regions(Path(tmp))
         check_inverse(Path(tmp))

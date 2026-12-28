@@ -24,6 +24,60 @@ static bool handler_integer(const events_t *e, nmf_arena_t *a, nmo_object_id_t a
     return true;
 }
 
+/* The result of a checked expression can have two computed operands.
+ * Retain the longest complete reduction and leave the next independent
+ * read to the following binding. */
+static bool staged_value(const events_t *e, nmf_arena_t *a, nmo_object_id_t port,
+                         update_sample_t *value, nmo_object_id_t *next)
+{
+    update_sample_t stack[NMF_FLOW_NODES];
+    size_t count = 0;
+    bool found = false;
+    for (size_t i = 0; i < NMF_FLOW_NODES; ++i) {
+        nmo_object_id_t after;
+        if (!sample_update(e, a, port, stack, &count, &after, NULL))
+            break;
+        if (count == 1) {
+            *value = stack[0];
+            *next = after;
+            found = true;
+        }
+        port = after;
+    }
+    return found;
+}
+
+/* A conditional payload is one value only when both paths define the
+ * same cell and immediately rejoin. Preserve laziness of both arms. */
+static bool staged_choice(const events_t *e, nmf_arena_t *a, nmo_object_id_t port,
+                          update_sample_t *value, nmo_object_id_t *next, unsigned depth)
+{
+    if (depth > 8)
+        return false;
+    nmf_ast_stmt_t gate = {0};
+    nmo_object_id_t arms[2];
+    bool orient = false;
+    if (!capture_branch(e, a, port, &gate, arms, &orient) || orient || arms[0] == arms[1])
+        return false;
+    update_sample_t values[2];
+    nmo_object_id_t ends[2];
+    for (size_t i = 0; i < 2; ++i)
+        if (!staged_choice(e, a, arms[i], &values[i], &ends[i], depth + 1) &&
+            !staged_value(e, a, arms[i], &values[i], &ends[i]))
+            return false;
+    if (values[0].cell != values[1].cell || ends[0] != ends[1])
+        return false;
+    *next = ends[0];
+    value->cell = values[0].cell;
+    value->value = nmf_arena_alloc(a, sizeof(*value->value));
+    if (!value->value)
+        return false;
+    *value->value = (nmf_ast_expr_t){.kind = NMF_EXPR_CONDITIONAL,
+        .as.conditional = {.condition = gate.as.branch.condition, .then = values[0].value,
+                           .otherwise = values[1].value}};
+    return true;
+}
+
 static bool handler_let(protocol_t *p, nmf_arena_t *a, nmo_object_id_t cell, nmf_ast_expr_t *value,
                         nmf_ast_stmt_t *stmt)
 {
