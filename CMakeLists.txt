@@ -50,6 +50,7 @@ add_library(nmf_core_objects OBJECT
     src/language/features.c
     src/language/source.c
     src/documents/objects.c
+    src/documents/edit.c
     src/documents/indexed_objects.c
     src/documents/document_scripts.c
     src/language/readable.c

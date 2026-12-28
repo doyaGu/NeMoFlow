@@ -158,6 +158,22 @@ static const sample_t managed[] = {
 };
 
 static const sample_t anchored[] = {
+    OK("overlay A for object(\"x\"){set rows[0][0]=1;set rows[0][1]=2;}"),
+    OK(BASE "overlay M for document(){set files=[];set plugins=[];}"),
+    BAD("overlay A for object(\"x\"){set rows[0][0]=1;set \vrows=[];}", "overlapping"),
+    BAD("overlay A for object(\"x\"){set local_position=vec3(0,0,0);}"
+        "overlay B for object(\"x\"){set \vworld_matrix[1]=0;}", "overlapping"),
+    BAD("overlay A for object(\"x\"){set value=1;set \vreference=none;}", "overlapping"),
+    BAD("overlay A for object(\"x\"){set member(\"a\").initial_position=vec3(0,0,0);"
+        "set \vmember(\"a\").initial_condition=none;}", "overlapping"),
+    BAD("overlay A for object(\"x\"){set \vid=2;}", "immutable"),
+    BAD("overlay A for object(\"x\"){set members=\v[object(file_id:2)];}", "base_sha256"),
+    BAD("overlay A for \vobject(file_id:2){delete;}", "base_sha256"),
+    BAD(BASE "overlay A for object(file_id:2){delete;}" BASE
+        "overlay B for object(file_id:2){set \vname=\"x\";}", "edit and delete"),
+    BAD(BASE "overlay A for document(){set \vformat=8;}", "writable document fields"),
+    BAD(BASE "overlay A for manager(guid\"12345678-12345678\"){set chunk=bytes\"01\";}"
+        BASE "overlay B for document(){set \vmanagers=[];}", "overlapping manager"),
     RTL(EVENTS "in A; on A as go{let p=\vGetPosition(3);}}", "Unknown operation 'GetPosition'"),
     OK(SAVED SCRIPT "in A; out B; @[file_id:2] link L=A->B {current_delay:-2, initial_delay:5};}"),
     OK(SAVED SCRIPT "pin a:int; pin b:int; link a->b; link b->a;}"),

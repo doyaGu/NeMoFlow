@@ -245,6 +245,10 @@ nmo_status_t nmf_document_change(nmo_document_t *doc, const char *path, const ch
                                  nmf_buffer_t *out, nmf_report_t *report)
 {
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmf_span_t site;
+    const char *why = nmf_doc_edit_error(edits, &site);
+    if (why)
+        return nmf_error(report, NMO_ERR_INVALID_STATE, "%s (byte %zu)", why, site.begin);
     const size_t count = edits->root_count;
     nmf_ast_t fields = {.source = edits->source, .roots = calloc(count,sizeof(*fields.roots))};
     uint32_t *ids = calloc(count,sizeof(*ids));

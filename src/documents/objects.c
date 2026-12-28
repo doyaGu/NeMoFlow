@@ -627,7 +627,14 @@ void nmf_doc_check(nmf_static_t *s, const nmf_sources_t *sources, nmf_ast_t *a)
     for (size_t i = 0; i < sources->count && !s->failed; ++i)
         check_classes(s, sources, i, a);
     s->source = &source->source;
-    if (s->failed || !nmf_doc_authored(a)) return;
+    if (s->failed) return;
+    nmf_span_t site;
+    const char *why = nmf_doc_edit_error(a, &site);
+    if (why) {
+        nmf_static_fail(s, site, "%s", why);
+        return;
+    }
+    if (!nmf_doc_authored(a)) return;
     for (size_t i = 0; i < a->root_count; ++i) {
         root_t *r = a->roots[i];
         if (r->kind == NMF_ROOT_OBJECT)

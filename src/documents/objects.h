@@ -8,6 +8,9 @@
 #include "../language/frontend.h"
 #include "../language/readable.h"
 
+bool nmf_doc_alternative(nmf_text_t, nmf_text_t);
+const char *nmf_doc_edit_error(const nmf_ast_t *, nmf_span_t *site);
+
 /* IDs in the Virtools class registry. Never parameter or prototype GUIDs. */
 typedef enum {
     NMF_DOC_OBJECT = 1, NMF_DOC_SCRIPT = 8, NMF_DOC_SCENE = 10, NMF_DOC_SCENE_OBJECT = 11,

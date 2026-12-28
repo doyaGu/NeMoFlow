@@ -121,19 +121,6 @@ static nmo_status_t bind_references(batch_t *b, value_t *v)
     return NMO_OK;
 }
 
-static bool alternative(nmf_text_t a, nmf_text_t b)
-{
-    static const char *const pairs[][2] = {{"texture", "textures"}, {"local_position", "world_matrix"},
-                                           {"primitive", "obj"},    {"initial_position", "initial_condition"},
-                                           {"data", "value"},       {"data", "reference"},
-                                           {"reference", "value"},  {"chunk", "sections"}};
-    for (size_t i = 0; i < sizeof(pairs) / sizeof(*pairs); ++i)
-        if ((nmf_text_is(a, pairs[i][0]) && nmf_text_is(b, pairs[i][1])) ||
-            (nmf_text_is(b, pairs[i][0]) && nmf_text_is(a, pairs[i][1])))
-            return true;
-    return false;
-}
-
 static value_t *field(batch_t *b, value_t *record, nmf_text_t key, bool create, bool aliases)
 {
     if (!record || record->kind != NMF_VALUE_RECORD || !key.size)
@@ -146,7 +133,7 @@ static value_t *field(batch_t *b, value_t *record, nmf_text_t key, bool create, 
     if (!create)
         return NULL;
     for (size_t i = 0; aliases && i < n; ++i)
-        if (alternative(fields[i].key, key)) {
+        if (nmf_doc_alternative(fields[i].key, key)) {
             fields[i].key = key;
             return fields[i].value;
         }
