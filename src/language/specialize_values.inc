@@ -212,6 +212,12 @@ static term_t algebraic(env_t *e, expr_t *x, type_t *want)
                 bind(&scope, n, payload, true, false);
             } else {
                 term_t item = infer(&scope, args.items[j].value, ft);
+                if (committing(e) && e->prefix)
+                    for (size_t next = j + 1; next < f.count; ++next)
+                        if (needs_capture(e, args.items[next].value)) {
+                            item = capture_value(&scope, item, args.items[j].value->span);
+                            break;
+                        }
                 if (bottom(item.range))
                     scope.unreachable = true;
                 if (committing(e))

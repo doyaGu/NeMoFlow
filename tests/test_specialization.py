@@ -337,6 +337,34 @@ def check_execution(folder):
         subprocess.run([RUNTIME[0], DATA, folder, cases], check=True)
 
 
+def check_capture_order(folder):
+    if not RUNTIME:
+        return
+    cases = []
+    for x, y in ((8, 0), (8, 2), (-2147483648, -1)):
+        name = f"ordered{x}_{y}"
+        program = """variant V { Both(int,int); }
+script Core { in Start; in Stop; in Run; out Done;
+reg x:int=X; reg y:int=Y; reg flag:bool=true;
+lifecycle(start:Start,stop:Stop);
+on Run as run {
+ let v=make V::Both(x/y, match(make V::Both(y,y))=>{Both(a,b)=>a;});
+ x=match(v)=>{Both(a,b)=>a;}; emit Done;
+} }""".replace("X", str(x)).replace("Y", str(y))
+        compile_source(folder, name, program)
+        scenario = folder / (name+".scn")
+        scenario.write_text("visit 1 0 Start\nvisit 2 0 Run\n")
+        manifest = folder / "capture.list"
+        manifest.write_text(str(scenario)+"\n")
+        raw = subprocess.check_output([RUNTIME[0], DATA, folder, manifest, "--kernel"], text=True)
+        for side in ("source", "engine"):
+            frames = [line.split()[1:] for line in raw.splitlines() if line.startswith(side+" ")]
+            assert len(frames) == 2, raw
+            reads = [int(token.split(":")[1]) for token in frames[1] if token.startswith("4:")]
+            expected = [0, 1] if y in (0, -1) else [0, 1, 1, 1]
+            assert reads == expected, (side, expected, reads, raw)
+
+
 def check_inverse(folder):
     path = folder / "Templates.nmf"
     declaration = "block Entry<T>(tag:int) { pin value:T; pin code:int=tag; }"
@@ -453,5 +481,6 @@ if __name__ == "__main__":
         check_frontend(Path(tmp))
         check_values(Path(tmp))
         check_execution(Path(tmp))
+        check_capture_order(Path(tmp))
         check_regions(Path(tmp))
         check_inverse(Path(tmp))
