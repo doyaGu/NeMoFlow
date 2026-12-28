@@ -1475,6 +1475,53 @@ static nmo_status_t document_root(records_t *b, nmo_document_t *document, const 
     return b->failed ? NMO_ERR_NOMEM : NMO_OK;
 }
 
+/* Ledger-private operation names restart in every region. Qualify only
+ * resolved calls in the export copy, never a port or a local of that name. */
+typedef struct {
+    nmf_ast_t *source;
+    nmf_ast_name_t *names;
+} region_names_t;
+
+static bool qualify_call(const nmf_ast_expr_t *expr, void *user)
+{
+    region_names_t *map = user;
+    if (expr->kind == NMF_EXPR_PATH && expr->as.path.count == 1 &&
+        expr->as.path.postfix[0].kind == NMF_POSTFIX_CALL)
+        for (size_t i = 1; i < map->source->root_count; ++i)
+            if (nmf_text_equal(expr->as.path.name.text, map->source->roots[i]->name.text)) {
+                ((nmf_ast_expr_t *)expr)->as.path.name = map->names[i];
+                break;
+            }
+    return false;
+}
+
+static void export_operations(nmf_ast_t *tree, nmf_ast_t *source, nmf_ast_items_t body, uint32_t graph)
+{
+    if (source->root_count <= 1)
+        return;
+    nmf_ast_name_t *names = nmf_arena_alloc(&tree->arena, source->root_count * sizeof(*names));
+    size_t count = tree->root_count + source->root_count - 1;
+    nmf_ast_root_t **roots = nmf_arena_alloc(&tree->arena, count * sizeof(*roots));
+    if (!names || !roots)
+        return;
+    memcpy(roots, tree->roots, tree->root_count * sizeof(*roots));
+    region_names_t map = {source, names};
+    nmf_ast_search_t search = {.expression = qualify_call, .user = &map};
+    for (size_t i = 1; i < source->root_count; ++i) {
+        char label[64];
+        snprintf(label, sizeof(label), "Region%uOperation%zu", graph, i);
+        names[i].text = nmf_arena_text(&tree->arena, label, strlen(label));
+    }
+    nmf_ast_search_items(&search, body);
+    for (size_t i = 1; i < source->root_count; ++i)
+        nmf_ast_search_expr(&search, source->roots[i]->as.operation_definition.overloads[0].body);
+    for (size_t i = 1; i < source->root_count; ++i) {
+        source->roots[i]->name = names[i];
+        roots[tree->root_count++] = source->roots[i];
+    }
+    tree->roots = roots;
+}
+
 /* Preserve every raw record and external link. Only the body of a verified
  * managed graph with a region_lift anchor is projected. */
 static void project_regions(nmf_ast_t *tree, const char *sha, const nmf_ast_t *input,
@@ -1491,7 +1538,8 @@ static void project_regions(nmf_ast_t *tree, const char *sha, const nmf_ast_t *i
             continue;
         for (size_t j = 0; j < root->as.script.record_count; ++j) {
             nmf_ast_record_t *record = &root->as.script.records[j];
-            if (!record->item || record->item->kind != NMF_ITEM_GRAPH || !record->file_id)
+            uint32_t id = record->file_id ? record->file_id : record->behavior_file_id;
+            if (!record->item || record->item->kind != NMF_ITEM_GRAPH || !id)
                 continue;
             if (input && (i >= input->root_count || input->roots[i]->kind != NMF_ROOT_EXACT_SCRIPT ||
                 j >= input->roots[i]->as.script.record_count ||
@@ -1500,12 +1548,16 @@ static void project_regions(nmf_ast_t *tree, const char *sha, const nmf_ast_t *i
             for (size_t k = 0; k < views->count; ++k) {
                 const nmf_ast_item_t *graph = views->entries[k].body;
                 if (views->entries[k].owner == owner->value->as.unsigned_integer &&
-                    views->entries[k].graph == record->file_id &&
+                    views->entries[k].graph == id &&
+                    (record->file_id || views->entries[k].source->root_count > 1) &&
                     nmf_text_equal(record->symbol.text, graph->as.graph.name.text)) {
                     record->item->as.graph.items = graph->as.graph.items;
                     record->item->as.graph.records = NULL;
                     record->item->as.graph.record_count = 0;
+                    record->file_id = id;
                     record->region_lift = true;
+                    if (!input)
+                        export_operations(tree, views->entries[k].source, graph->as.graph.items, record->file_id);
                     break;
                 }
             }
@@ -1956,6 +2008,8 @@ static nmo_status_t written_tree(nmo_document_t *workspace, const char *sha, nmf
                                  nmf_report_t *report)
 {
     project_regions(tree, sha, NULL, views);
+    if (tree->arena.failed)
+        return NMO_ERR_NOMEM;
     NMO_RETURN_IF_ERROR(nmf_libnmo_fold_constants(tree, nmo_document_get_repository(workspace), NULL, 0));
     nmf_type_names_t types;
     nmf_type_names_open(&types, libraries, nmo_context_get_type_registry(nmo_document_get_context(workspace)));

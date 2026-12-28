@@ -8,6 +8,8 @@
 #include "src/build/script.h"
 #include "structure.h"
 #include "expand.h"
+#include "region_ledger.h"
+#include "src/build/region_source.h"
 #include "edit/nmo_behavior_execute.h"
 #include "document/nmo_document_load.h"
 #include "document/nmo_document_edit.h"
@@ -54,6 +56,8 @@ typedef struct compile_state {
     bool require_schedule_preserved;
     nmf_instances_t instances; /* What an anchored source may write as items. */
 } compile_state_t;
+#include "region_projection.inc"
+
 static nmo_status_t check_action(nmo_behavior_execution_t *execution, void *data)
 {
     compile_state_t *s = data;
@@ -62,11 +66,16 @@ static nmo_status_t check_action(nmo_behavior_execution_t *execution, void *data
     nmf_plan_dispose(&s->plan);
     nmf_ast_t *ast = NULL;
     NMO_RETURN_IF_ERROR(nmf_source_parse(s->source, &ast, s->report));
-    nmo_status_t status = nmf_document_report_data_cycles(workspace, s->report);
+    nmf_ast_t *closed[NMF_REGION_LIMIT] = {0};
+    nmo_status_t status = close_projections(s, ast, closed);
+    if (status == NMO_OK)
+        status = nmf_document_report_data_cycles(workspace, s->report);
     if (status == NMO_OK)
         status = nmf_document_report_control_cycles(workspace, s->report);
     if (status == NMO_OK)
         status = nmf_plan_build(workspace, s->sha, ast, &s->instances, &s->plan, s->report);
+    for (size_t i = 0; i < NMF_REGION_LIMIT; ++i)
+        nmf_ast_destroy(closed[i]);
     nmf_ast_destroy(ast);
     if (status != NMO_OK)
         return status;

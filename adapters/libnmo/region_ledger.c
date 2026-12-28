@@ -529,14 +529,20 @@ static nmo_status_t region_views(const nmf_ledger_t *catalog, const char *sha,
             return NMO_ERR_NOMEM;
         if (parsed != NMF_OK)
             continue;
+        for (size_t j = 1; j < source->root_count; ++j)
+            if (source->roots[j]->kind != NMF_ROOT_OPERATION_DEFINITION ||
+                source->roots[j]->as.operation_definition.count != 1) {
+                nmf_ast_destroy(source);
+                return NMO_ERR_VALIDATION_FAILED;
+            }
         nmf_ast_item_t *graph = NULL;
-        if (source->root_count == 1 && source->roots[0]->kind == NMF_ROOT_OVERLAY) {
+        if (source->root_count && source->roots[0]->kind == NMF_ROOT_OVERLAY) {
             const nmf_ast_items_t items = source->roots[0]->as.overlay.items;
             for (size_t j = 0; j < items.count; ++j) {
                 nmf_ast_item_t *item = items.data[j];
                 if (item->kind == NMF_ITEM_GRAPH &&
                     nmf_text_is(item->as.graph.name.text, v->plan.graph_name) &&
-                    nmf_ast_search_items(&search, item->as.graph.items))
+                    (source->root_count > 1 || nmf_ast_search_items(&search, item->as.graph.items)))
                     graph = item;
             }
         }
@@ -777,7 +783,7 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
         if (input.present)
             status = region_views(&catalog, base_sha, &views);
         if (status == NMO_OK)
-            status = nmf_compile_with_views(ctx, NULL, source.data, source.size,
+            status = nmf_compile_with_views(ctx, source_path, source.data, source.size,
                                             input.present ? input.paths[0] : input.logical,
                                             NULL, &check, &raw, NULL, &views);
         nmf_region_views_dispose(&views);

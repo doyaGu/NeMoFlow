@@ -1,6 +1,7 @@
 """Compile closed specializations and check diagnostics against the real frontend."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import json
 import re
 import subprocess
 import sys
@@ -15,7 +16,8 @@ def cli(*args, reject=None):
         assert proc.returncode == 0, (args, proc.stderr)
     else:
         assert proc.returncode and reject in proc.stderr, (reject, proc.stderr)
-        assert re.search(r"\d+:\d+", proc.stderr), proc.stderr
+        if reject != "PRECONDITION":
+            assert re.search(r"\d+:\d+", proc.stderr), proc.stderr
 
 
 def compile_source(folder, name, source, reject=None):
@@ -175,8 +177,70 @@ def check_execution(folder):
         subprocess.run([RUNTIME[0], DATA, folder, cases], check=True)
 
 
+def check_regions(folder):
+    base = compile_source(folder, "base", """script Main {
+        in Start;
+        node Source: Nop { in In; out Out; }
+        graph Target { in In; out Out; node inner:Nop { in In; out Out; }
+                       link In -> inner.in[0]; link inner.out[0] -> Out; }
+        link Start -> Source.in[0]; link Source.out[0] -> Target.in[0];
+    }""")
+    library = folder / "helpers.nmf"
+    source = folder / "overlay.nmf"
+    helpers = """operation Keep<T> { (x:T) -> T=x; }
+operation Copy<T> { (x:T) -> T=Keep(x); }
+"""
+    for order, body in enumerate(("seen=Lib.Copy(!seen); n=Lib.Copy(n);",
+                                  "n=Lib.Copy(n); seen=Lib.Copy(!seen);")):
+        library.write_text(helpers)
+        source.write_text("""import "helpers.nmf" as Lib;
+block Worker<T>(initial:T) {
+    in Start; in Stop; in Run; out Done;
+    reg seen:bool=false; reg n:T=initial;
+    lifecycle(start:Start, stop:Stop);
+    on Run as run { BODY emit Done; }
+}
+overlay Edit for script("Main") {
+    ref src:node<Nop> = path("Source"); ref dst:graph=path("Target");
+    ref old:link=edge(src.out[0],dst.in[0],initial_delay:0,current_delay:0); delete old;
+    graph bridge {
+        in Activate; out Done;
+        node task:Worker<int>(initial:42);
+        link Activate -> task.in["Start"]; link Activate -> task.in["Run"];
+        link task.out["Done"] -> Done;
+    }
+    link src.out[0] -> bridge.in[0]; link bridge.out[0] -> dst.in[0];
+}
+""".replace("BODY", body))
+        graph = folder / f"managed{order}.nms"
+        patch = folder / f"change{order}.patch.json"
+        cli("compile", source, base, "-o", graph, "--managed", "--emit-patch", patch)
+        ledger = Path(str(graph)+".flow-map.json").read_bytes()
+        closure = json.loads(ledger)["regions"][0]["region_source"]
+        assert closure.count("operation NmfRegionOp") == 4 and "Lib." not in closure, closure
+        library.unlink()
+        source.unlink()
+        replay = folder / f"replay{order}.nms"
+        cli("apply-patch", patch, base, "-o", replay)
+        assert replay.read_bytes() == graph.read_bytes()
+        export = folder / f"export{order}.nmf"
+        cli("decompile", "--lift", "--inline-raw", replay, "-o", export)
+        text = export.read_text()
+        assert "region_lift:" in text and "on Run as run" in text and text.count("operation Region") == 4
+        export.write_text(text.replace("Region", "Private") + "operation Unused { ()->int=42; }")
+        rebuilt = folder / f"anchored{order}.nms"
+        cli("compile", export, replay, "-o", rebuilt, "--managed")
+        assert rebuilt.read_bytes() == replay.read_bytes()
+        assert Path(str(graph)+".flow-map.json").read_bytes() == ledger
+        export.write_text(text.replace("-> int = x;", "-> int = x+1;"))
+        cli("check", export, replay, reject="PRECONDITION")
+        source.write_text('overlay Edit for script("Main") { delete region "bridge"; }')
+        cli("compile", source, replay, "-o", folder / f"deleted{order}.nms", "--managed")
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
         check_frontend(Path(tmp))
         check_values(Path(tmp))
         check_execution(Path(tmp))
+        check_regions(Path(tmp))
