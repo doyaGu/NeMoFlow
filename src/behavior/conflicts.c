@@ -140,6 +140,10 @@ static void block(analysis_t *a, nmf_actions_t actions, unsigned owner)
             value(a, action->as.assign.value);
             touch(a, action->as.assign.index + (action->as.assign.parameter ? a->outputs : 0),
                   true, action->span);
+            if (action->as.assign.parameter)
+                for (size_t j = 0; j < b->publication_count; j++)
+                    if (b->publications[j].output == action->as.assign.index)
+                        touch(a, a->outputs + b->publications[j].local, true, action->span);
             break;
         case NMF_ACTION_IF: {
             nmf_interval_t condition = action->as.branch.condition->bounds;

@@ -47,6 +47,7 @@ typedef struct checker {
     VECTOR(nmf_pulse_t) inputs, outputs;
     VECTOR(const nmf_ast_item_t *) siblings; /* The structure beside the behavior. */
     VECTOR(nmf_parameter_t) parameters;
+    VECTOR(nmf_publication_t) publications;
     VECTOR(nmf_register_t) registers;
     VECTOR(nmf_text_t) slots; /* The graph's data slots the behavior does not read. */
     VECTOR(nmf_column_t) columns;
@@ -2268,6 +2269,17 @@ static void connection(checker_t *c, const nmf_ast_item_t *v)
             return;
         }
     }
+    /* Only a local can receive another handler-visible parameter here.
+     * Pout targets were rejected above, so this closure has depth one. */
+    if (bare(from) && bare(to)) {
+        int src = find_parameter(c, from->as.path.name.text);
+        int dst = find_parameter(c, to->as.path.name.text);
+        if (src >= 0 && dst >= 0 && c->parameters.items[src].lane == NMF_PORT_OUT &&
+            c->parameters.items[dst].lane == NMF_PORT_LOCAL) {
+            nmf_publication_t pair = {(size_t)src, (size_t)dst};
+            PUSH(c, c->publications, pair);
+        }
+    }
     const nmf_ast_postfix_t *port = port_of(to);
     int reg = bare(from) ? find_register(c, from->as.path.name.text) : -1;
     if (reg >= 0) {
@@ -2435,6 +2447,7 @@ nmf_behavior_t *nmf_behavior_check_bindings(nmf_ast_items_t items, const nmf_sou
         nmf_arena_release(&arena);
         return NULL;
     }
+    b->publications = c.publications.items, b->publication_count = c.publications.count;
     b->inputs = c.inputs.items, b->input_count = c.inputs.count;
     b->outputs = c.outputs.items, b->output_count = c.outputs.count;
     b->parameters = c.parameters.items, b->parameter_count = c.parameters.count;

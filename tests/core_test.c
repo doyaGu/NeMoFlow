@@ -858,6 +858,11 @@ static void checks_resource_aliases(void)
 
 static void checks_order(void)
 {
+#define PUBLISH "in A; in B; pout x: int; local dst: int = 0; link x -> dst; " \
+                "on A as set { update { x = 2; } } on B as readDst { let q = dst; } "
+    rejects(SCRIPT(PUBLISH), NMF_INVALID_SOURCE, "set and readDst access local dst without ordering");
+    accepts(SCRIPT(PUBLISH "order set < readDst;"));
+#undef PUBLISH
 #define CHAIN " in A; in B; in C; reg n: int = 0; " \
               "on A as first { n = 1; } on B as middle {} on C as last { let saved = n; } "
     accepts(SCRIPT(CHAIN "order last < middle; order middle < first;"));

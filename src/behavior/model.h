@@ -177,6 +177,10 @@ typedef struct nmf_parameter {
     const char *literal; /* Its default as a NeMoFlow literal; NULL for none. */
 } nmf_parameter_t;
 
+typedef struct nmf_publication {
+    size_t output, local;
+} nmf_publication_t;
+
 typedef struct nmf_column {
     nmf_text_t array, column, object;
     size_t storage; /* First declaration of this saved array and column. */
@@ -289,6 +293,8 @@ struct nmf_behavior {
     size_t input_count, output_count;
     int start, stop; /* The lifecycle inputs, or -1. */
     nmf_parameter_t *parameters;
+    nmf_publication_t *publications;
+    size_t publication_count;
     size_t parameter_count;
     nmf_register_t *registers;
     size_t register_count;
