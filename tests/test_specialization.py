@@ -357,6 +357,7 @@ overlay Edit for script("Main") {
         ledger = Path(str(graph)+".flow-map.json").read_bytes()
         closure = json.loads(ledger)["regions"][0]["region_source"]
         assert closure.count("operation NmfRegionOp") == 4 and "Lib." not in closure, closure
+        worker = source.read_text().split("block Worker", 1)[1].split("overlay Edit", 1)[0]
         library.unlink()
         source.unlink()
         replay = folder / f"replay{order}.nms"
@@ -371,6 +372,19 @@ overlay Edit for script("Main") {
         cli("compile", export, replay, "-o", rebuilt, "--managed")
         assert rebuilt.read_bytes() == replay.read_bytes()
         assert Path(str(graph)+".flow-map.json").read_bytes() == ledger
+        # Replace the lifted graph with an independently supplied generic block.
+        # Its imported definition has to re-close to the same four private operations.
+        library.write_text(helpers + "block Worker" + worker.replace("Lib.Copy", "Copy"))
+        compact, count = re.subn(r"graph task \{.*?\n        \}",
+                                 "node task:Lib.Worker<int>(initial:42);", text, flags=re.S)
+        assert count == 1
+        compact = 'import "helpers.nmf" as Lib;\n' + compact.split("operation Region", 1)[0]
+        export.write_text(compact)
+        cli("compile", export, replay, "-o", rebuilt, "--managed")
+        assert rebuilt.read_bytes() == replay.read_bytes()
+        export.write_text(compact.replace("initial:42", "initial:43"))
+        cli("check", export, replay, reject="PRECONDITION")
+        library.unlink()
         export.write_text(text.replace("-> int = x;", "-> int = x+1;"))
         cli("check", export, replay, reject="PRECONDITION")
         source.write_text('overlay Edit for script("Main") { delete region "bridge"; }')

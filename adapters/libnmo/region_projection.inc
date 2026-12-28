@@ -89,7 +89,9 @@ static nmo_status_t close_projections(compile_state_t *s, nmf_ast_t *input, nmf_
     const nmf_region_views_t *views = s->instances.regions;
     if (!views || !views->count || strcmp(views->sha, s->sha))
         return NMO_OK;
-    bool checked = false;
+    bool checked = false, helpers = input->extensions;
+    for (size_t i = 0; i < input->root_count; ++i)
+        helpers |= helper_root(input->roots[i]);
     for (size_t i = 0; i < input->root_count; ++i) {
         nmf_ast_root_t *root = input->roots[i];
         if (root->kind != NMF_ROOT_EXACT_SCRIPT)
@@ -104,7 +106,7 @@ static nmo_status_t close_projections(compile_state_t *s, nmf_ast_t *input, nmf_
             for (size_t k = 0; k < views->count; ++k) {
                 if (views->entries[k].owner != owner->value->as.unsigned_integer ||
                     views->entries[k].graph != r->file_id ||
-                    (views->entries[k].source->root_count == 1 && !input->extensions))
+                    (views->entries[k].source->root_count == 1 && !helpers))
                     continue;
                 if (closed[k])
                     return nmf_error(s->report, NMO_ERR_VALIDATION_FAILED,

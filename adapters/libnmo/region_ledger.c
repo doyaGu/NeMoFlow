@@ -163,12 +163,15 @@ static nmo_status_t read_requests(nmo_document_t *w, const nmf_sources_t *source
     nmf_ast_t *d = NULL;
     NMO_RETURN_IF_ERROR(nmf_source_elaborate(ctx, sources, &d, r));
     nmo_status_t status = NMO_OK;
-    bool complete = false, overlay = false;
+    bool complete = false, overlay = false, lifted = false;
     for (size_t ri = 0; ri < d->root_count; ri++) {
         const nmf_ast_root_t *root = d->roots[ri];
         if (root->kind == NMF_ROOT_EXACT_SCRIPT || root->kind == NMF_ROOT_EXACT_OBJECT ||
             root->kind == NMF_ROOT_EXACT_DOCUMENT) {
             complete = true;
+            if (root->kind == NMF_ROOT_EXACT_SCRIPT)
+                for (size_t j = 0; j < root->as.script.record_count; ++j)
+                    lifted |= root->as.script.records[j].region_lift;
             continue;
         }
         if (root->kind == NMF_ROOT_OBJECT_OVERLAY) {
@@ -340,9 +343,9 @@ static nmo_status_t read_requests(nmo_document_t *w, const nmf_sources_t *source
     }
     if (complete && overlay && status == NMO_OK)
         status = fail(r, "mixed complete/overlay requests are not enabled");
-    /* Imported files can change, and what they expand to with them; a
-     * library only declares. */
-    if (complete && nmf_sources_has_file_imports(sources) && status == NMO_OK)
+    /* A lifted graph's imports are closed against the ledger and its raw
+     * records below. File dependencies are rechecked before publication. */
+    if (complete && !lifted && nmf_sources_has_file_imports(sources) && status == NMO_OK)
         status = fail(r, "imports require managed structural overlays");
     q->complete = complete;
     nmf_ast_destroy(d);
