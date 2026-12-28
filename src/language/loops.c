@@ -232,6 +232,35 @@ static void lifecycle_pulse(flow_t *f, nmf_ast_name_t name)
         join(f, point(f, name.text), f->behavior);
 }
 
+/* Bound documents check marks before ordinary flow lowering. Include
+ * bare child names and every segment, including choice branches. */
+static point_t *flow_point(flow_t *f, const nmf_ast_expr_t *e)
+{
+    return named(e) ? point(f, e->as.path.name.text) : pulse(f, e);
+}
+
+static void forward(flow_t *f, const nmf_ast_item_t *v)
+{
+    const nmf_ast_route_t *path;
+    for (size_t r = 0; (path = nmf_ast_flow_route(v, r)); ++r) {
+        const nmf_ast_expr_t *src = v->as.flow.source;
+        for (size_t k = 0; k < path->count; ++k) {
+            const nmf_ast_expr_t *dst = path->steps[k];
+            bool many = src->kind == NMF_EXPR_LIST, list = dst->kind == NMF_EXPR_LIST;
+            for (size_t i = 0; i < (many ? src->as.list.count : 1); ++i) {
+                point_t *from = flow_point(f, many ? src->as.list.items[i] : src);
+                for (size_t j = 0; j < (list ? dst->as.list.count : 1); ++j) {
+                    point_t *to = flow_point(f, list ? dst->as.list.items[j] : dst);
+                    join(f, from, to);
+                    if (v->as.flow.loops)
+                        marked(f, from, to, v->span);
+                }
+            }
+            src = dst;
+        }
+    }
+}
+
 static void flows(flow_t *f, nmf_ast_items_t items)
 {
     for (size_t i = 0; i < items.count && !f->st->failed; i++) {
@@ -239,6 +268,9 @@ static void flows(flow_t *f, nmf_ast_items_t items)
         if (v->origin)
             f->st->source = v->origin;
         switch (v->kind) {
+        case NMF_ITEM_FLOW:
+            forward(f, v);
+            break;
         case NMF_ITEM_CONNECT: {
             point_t *from = pulse(f, v->as.connect.from), *to = pulse(f, v->as.connect.to);
             join(f, from, to);
@@ -316,6 +348,10 @@ static bool has_mark(nmf_ast_items_t items)
     for (size_t i = 0; i < items.count; i++) {
         const nmf_ast_item_t *v = items.data[i];
         switch (v->kind) {
+        case NMF_ITEM_FLOW:
+            if (v->as.flow.loops)
+                return true;
+            break;
         case NMF_ITEM_CONNECT:
             if (v->as.connect.loops ||
                 (v->as.connect.delays && nmf_ast_record_field(v->as.connect.delays, "loops")))
