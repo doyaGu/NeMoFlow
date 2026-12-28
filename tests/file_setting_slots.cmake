@@ -137,6 +137,19 @@ foreach(version IN ITEMS 8 9)
         COMMAND_ERROR_IS_FATAL ANY)
 endforeach()
 
+# The lookup name used by Activate Script need not be a source identifier.
+string(REPLACE "script S for host" [=[@[name: "Level_Init script"] script S for host]=] public "${source}")
+file(WRITE "${stem}.public.nmf" "${public}")
+run_cli(0 "" compile --new "${stem}.public.nmf" -o "${stem}.public.nmo")
+run_cli(0 "" decompile --objects "${stem}.public.nmo" -o "${stem}.public.objects")
+file(READ "${stem}.public.objects" named)
+if(NOT named MATCHES [=[name: "Level_Init script"]=])
+    message(FATAL_ERROR "Missing public script name")
+endif()
+string(REPLACE "Level_Init script" "" invalid "${public}")
+file(WRITE "${stem}.invalid.nmf" "${invalid}")
+run_cli(2 "A public name requires" compile --new "${stem}.invalid.nmf" -o "${stem}.invalid.nmo")
+
 # A bound switch must validate labels even before its saved choice routes are checked.
 string(REPLACE "(count, [0, 1])" "(count, [0, 0])" duplicate "${lifted}")
 file(WRITE "${stem}.duplicate.nmf" "${duplicate}")

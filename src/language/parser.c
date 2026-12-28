@@ -2528,7 +2528,7 @@ static const struct {
     {"section", 0, false},                 {"format", 0, false},
     {"saved_by", ON_TYPE, false},          {"variable_size", ON_TYPE, false},
     {"no_endian_conversion", ON_TYPE, false}, {"components", ON_TYPE, false},
-    {"active", ON_BLOCK, false},           {"name", ON_BLOCK, false},
+    {"active", ON_BLOCK, false},           {"name", ON_BLOCK | ON_SCRIPT, false},
     {"raw_name", ON_SCRIPT | ON_OBJECT | ON_PORT, false}, {"lift", ON_SCRIPT, false},
     {"control_lift", ON_SCRIPT, false},
     {"behavior_state", ON_SCRIPT | ON_NODE | ON_GRAPH, false},
@@ -3511,6 +3511,12 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
     bool hosted = word(p, "for");
     size_t begin = hosted ? p->lex.span.begin : root->name.span.end;
     uint64_t owner = 0;
+    const nmf_ast_value_t *public_name = attribute(root, "name");
+    if (public_name && (!hosted || anchored || public_name->kind != NMF_VALUE_STRING ||
+                        !public_name->as.text.size || has_nul(public_name->as.text))) {
+        fail_at(p, public_name->span, "A public name requires a hosted script and a nonempty string without NUL");
+        return false;
+    }
     if (hosted && !anchored) {
         if (!identifier(p, &root->as.script.owner_symbol))
             return false;

@@ -253,6 +253,14 @@ nmo_status_t nmf_document_compile_scripts(nmo_context_t *ctx, const nmf_ast_t *t
         st = nmf_structure_connect_remotes(tx, graphs, n, report);
     for (size_t i = 0; i < n && st == NMO_OK; i++)
         st = replace_stubs(tx, repo, tree->roots[i + 1], graphs[i], report);
+    /* Resolve source paths before publishing external script names.
+     * Host lookups (including names with spaces) use the latter. */
+    for (size_t i = 0; i < n && st == NMO_OK; ++i) {
+        const nmf_ast_attribute_t *name = nmf_ast_attribute(tree->roots[i + 1], "name");
+        if (name)
+            st = nmo_object_edit_rename(nmo_script_edit_document_edit(tx),
+                                        graphs[i]->roles[graphs[i]->root].id, name->value->as.text.data);
+    }
     if (st == NMO_OK) {
         st = nmo_script_edit_commit(tx);
         if (st == NMO_ERR_VALIDATION_FAILED && stubbed(tree))
