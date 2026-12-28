@@ -2191,6 +2191,8 @@ static bool build_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate, nmf_
     nmo_object_id_t *order = NULL;
     nmo_object_t **objects = NULL;
     bool matched = false;
+    const char **names = NULL;
+    size_t count = 0;
     nmf_sources_t loaded = {0};
     nmf_ast_t *expanded = NULL;
     char *text = NULL;
@@ -2214,7 +2216,7 @@ static bool build_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate, nmf_
     if (nmf_structure_create_script(tx, candidate, libraries, &plan, NULL) != NMO_OK)
         goto done;
     const nmf_structure_t *built = plan.structure;
-    const size_t count = built->count;
+    count = built->count;
     const nmo_object_repository_t *repo = nmo_document_get_repository(scratch);
     if (count != nmo_object_repository_get_count(nmo_document_get_repository(doc)))
         goto done;
@@ -2231,7 +2233,15 @@ static bool build_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate, nmf_
         slot_plan_t slots = {0};
         if (!folded_slots(nmo_document_get_repository(doc), objects, count, &slots))
             goto done;
-        if (slots.count) {
+        if (slots.count && p->sampled_update) {
+            /* A folded constructor tag is absent from both control flow and
+             * data flow. Compare modulo the proven increasing renaming of
+             * private cells, never by fabricating an unused source binding. */
+            names = calloc(count, sizeof(*names));
+            if (!names)
+                goto done;
+            align_private_names(e->repo, objects, count, names);
+        } else if (slots.count) {
             /* Rebuild the recovered source before accepting any binding. */
             matched = recover_bindings(arena, text, roots[0]->as.script.items, candidate->as.script.items,
                                        &slots, &roots[0]->as.script.items);
@@ -2241,6 +2251,11 @@ static bool build_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate, nmf_
     map = nmo_save_id_remap_plan_create(repo, objects, count);
     matched = map && nmf_snapshot_native(scratch, nmo_save_id_remap_plan_get_table(map), order, count, out) == NMO_OK;
 done:
+    if (names) {
+        for (size_t i = 0; i < count; ++i)
+            objects[i]->name = names[i];
+        free(names);
+    }
     nmo_save_id_remap_plan_destroy(map);
     nmf_structure_destroy(plan.structure);
     if (tx)

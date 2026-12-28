@@ -131,3 +131,21 @@ static bool slot_sites(nmf_ast_items_t input, nmf_ast_items_t printed, const slo
     nmf_behavior_destroy(b);
     return ok;
 }
+
+/* Called only after folded_slots checked the prefix, serial suffix and
+ * one-to-one slot mapping for every private name in the scratch build. */
+static void align_private_names(const nmo_object_repository_t *repo, nmo_object_t **fresh,
+                                size_t count, const char **names)
+{
+    for (size_t i = 0; i < count; ++i) {
+        nmo_object_t *node = fresh[i];
+        names[i] = node->name;
+        const char *prefix = node->class_id == NMO_CID_PARAMETERLOCAL ? "$flow.cell." :
+            role_name(node, "$flow.capture.") ? "$flow.capture." : "$flow.value.";
+        unsigned number;
+        const char *suffix;
+        if ((node->class_id == NMO_CID_PARAMETERLOCAL || node->class_id == NMO_CID_BEHAVIOR) &&
+            private_number(node->name, prefix, &number, &suffix))
+            node->name = nmo_object_repository_get_by_index(repo, i)->name;
+    }
+}

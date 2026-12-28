@@ -337,6 +337,39 @@ def check_execution(folder):
         subprocess.run([RUNTIME[0], DATA, folder, cases], check=True)
 
 
+def check_detached_update(folder, graph, scenario):
+    # Replaying an anchored assertion alone can pass even for a raw export.
+    source = graph.with_suffix(".lift.nmf")
+    cli("decompile", graph, "--lift", "-o", source)
+    anchored = graph.with_suffix(".replay.nms")
+    cli("compile", source, graph, "-o", anchored)
+    assert anchored.read_bytes() == graph.read_bytes()
+    header, text = source.read_text().split("\n", 1)
+    assert header.startswith("// nmf raw sidecar sha256:")
+    assert all(word not in text for word in ("$flow", "raw ", "file_id", "ref ", "@[")), text
+    assert "update {" in text and "on Run as " in text, text
+    names = set(re.findall(r"\blet (\w+) =", text))
+    assert names, text
+    renamed = re.sub(r"\b\w+\b", lambda m: "renamed_" + m[0] if m[0] in names else m[0], text)
+    assert text != renamed
+    with TemporaryDirectory() as tmp:
+        isolated = Path(tmp)
+        cases = []
+        for label, program in (("plain", text), ("renamed", renamed)):
+            rebuilt = compile_source(isolated, label, program)
+            run = rebuilt.with_suffix(".scn")
+            run.write_text(scenario.read_text())
+            cases.append(run)
+        assert cases[0].with_suffix(".nms").read_bytes() == cases[1].with_suffix(".nms").read_bytes()
+        manifest = isolated / "update.list"
+        manifest.write_text("".join(f"{run}\n" for run in cases))
+        subprocess.run([SCENARIOS, "update", manifest], check=True)
+        if RUNTIME:
+            manifest.write_text("".join(f"{run}\t{scenario}\n" for run in cases))
+            subprocess.run([RUNTIME[0], DATA, isolated, manifest], check=True)
+    return text
+
+
 def check_update_values(folder):
     declaration = "variant V { A(int); }"
     compile_source(folder, "update-user-let", declaration + script("update { let a=x; output=a; }"), "assignments and if")
@@ -367,10 +400,12 @@ def check_update_values(folder):
             text = declaration + f"""script Core {{ in Start; in Stop; in Run; out Done;
 reg x:int=5; reg y:int={y}; reg flag:bool=false; lifecycle(start:Start,stop:Stop);
 on Run as run {{ update {{ {body} }} emit Done; }} }}"""
-            compile_source(folder, name, text)
+            small = compile_source(folder, name, text)
             scenario = folder / (name+".scn")
             scenario.write_text("visit 1 0 Start\nvisit 2 0 Run\n")
             manifest.write_text(str(scenario)+"\n")
+            if mode != "skip":
+                check_detached_update(folder, small, scenario)
             raw = subprocess.check_output([RUNTIME[0], DATA, folder, manifest, "--kernel"], text=True)
             for side in ("source", "engine"):
                 frames = [line.split()[1:] for line in raw.splitlines() if line.startswith(side+" ")]

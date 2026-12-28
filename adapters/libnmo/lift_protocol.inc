@@ -12,7 +12,7 @@ typedef struct protocol {
     lifted_timer_t timers[EVENT_PORTS];
     size_t timer_count, owner, serial;
     nmf_ast_item_t *instances[EVENT_PORTS];
-    bool has_calls;
+    bool has_calls, sampled_update;
     unsigned case_arms;
     nmf_ast_root_t *operations[EVENT_PORTS];
     size_t operation_count;
@@ -581,6 +581,25 @@ static bool timer_declaration(events_t *e, nmf_arena_t *a, const nmo_object_t *n
     return !a->failed;
 }
 
+/* Product values become a sequence of immutable captures and a final
+ * simultaneous store. A path here must be the actual bound expression,
+ * not a user variable with a generated-looking spelling. */
+static bool sampled_store(const nmf_ast_stmt_t *stmt, void *user)
+{
+    const protocol_t *p = user;
+    if (stmt->kind == NMF_STMT_ASSIGN)
+        for (size_t i = 0; i < p->binding_count; ++i)
+            if (stmt->as.assign.value == p->bindings[i].value)
+                return true;
+    return false;
+}
+
+static bool sampled_update(const nmf_ast_stmt_t *stmt, void *user)
+{
+    const nmf_ast_search_t stores = {.statement = sampled_store, .user = user};
+    return stmt->kind == NMF_STMT_UPDATE && nmf_ast_search_block(&stores, stmt->as.update);
+}
+
 static bool routine_body(events_t *e, nmf_arena_t *a, size_t owner, nmo_object_id_t port, nmo_object_id_t end,
                          nmf_ast_block_t *out)
 {
@@ -591,6 +610,9 @@ static bool routine_body(events_t *e, nmf_arena_t *a, size_t owner, nmo_object_i
     size_t saved = p->binding_count;
     saved_event_t body = { 0 };
     bool ok = capture_until(e, a, port, end, &body);
+    const nmf_ast_search_t updates = {.statement = sampled_update, .user = p};
+    if (ok && p->binding_count > saved && nmf_ast_search_block(&updates, body.body))
+        p->sampled_update = true;
     p->binding_count = saved;
     *out = body.body;
     if (ok && !p->in_loop)
