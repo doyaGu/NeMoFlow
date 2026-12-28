@@ -451,6 +451,54 @@ static bool trace_control_frame(nmo_document_t *doc, int32_t budget, float delta
     return trace_control_frames(doc, budget, delta, trace, 1);
 }
 
+static bool reject_exposure_alias(nmo_document_t *doc, nmo_object_id_t root, nmo_object_id_t child)
+{
+    const char sha[] = "0000000000000000000000000000000000000000000000000000000000000000";
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_behavior_state_t *parent = nmo_object_repository_find_by_id(repo, root)->state;
+    const nmo_behavior_state_t *node = nmo_object_repository_find_by_id(repo, child)->state;
+    if (parent->in_parameters.count != 1 || node->in_parameters.count < 3)
+        return false;
+    nmo_behavior_ref_t *alias = parent->in_parameters.data;
+    nmo_behavior_ref_t original = alias[0];
+    nmo_object_id_t pin = nmo_behavior_ref_runtime_id(&original);
+    nmo_object_id_t other = nmo_behavior_ref_array_get_id(&node->in_parameters, 2);
+    nmo_parameterin_state_t *p = nmo_object_repository_find_by_id(repo, pin)->state;
+    nmo_parameterin_state_t *q = nmo_object_repository_find_by_id(repo, other)->state;
+    nmo_parameterin_state_t saved = *q, saved_p = *p;
+    char *source = NULL;
+    size_t size;
+    nmf_report_t report = {0};
+    bool ok = nmf_libnmo_decompile(doc, sha, nmf_test_libraries(), NULL, 0,
+                                    &source, &size, &report) == NMO_OK &&
+              nmf_libnmo_check(doc, sha, source, size, nmf_test_libraries(), &report) == NMO_OK;
+    if (ok) {
+        /* The other input has the same type and direct source, hence the
+         * same current value. It still cannot replace the exposed identity. */
+        q->source = p->source;
+        q->has_source = p->has_source;
+        q->is_shared = p->is_shared;
+        alias[0] = nmo_behavior_ref_from_id(other);
+        ok = nmf_libnmo_check(doc, sha, source, size, nmf_test_libraries(), &report) != NMO_OK &&
+             report.detail && strstr(report.detail, "E_FLOW_PRECONDITION");
+        alias[0] = original;
+        /* A shared input forwarding the same value also changes the
+         * declaration's direct-source contract. */
+        p->source = nmo_ref_from_id(other);
+        p->is_shared = 1;
+        ok = ok && nmf_libnmo_check(doc, sha, source, size, nmf_test_libraries(), &report) != NMO_OK &&
+             report.detail && strstr(report.detail, "E_FLOW_PRECONDITION");
+    }
+    alias[0] = original;
+    *q = saved;
+    *p = saved_p;
+    if (ok)
+        ok = nmf_libnmo_check(doc, sha, source, size, nmf_test_libraries(), &report) == NMO_OK;
+    nmf_free(source);
+    nmf_report_release(&report);
+    return ok;
+}
+
 static bool check_native_exposure(nmo_context_t *ctx, const char *scratch)
 {
     static const char input[] =
@@ -479,7 +527,8 @@ static bool check_native_exposure(nmo_context_t *ctx, const char *scratch)
         const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
         trace = (control_feedback_t){.script = behavior_named(repo, "DirectExposure"),
                                      .relay = behavior_named(repo, "Tally"), .published = local_named(repo, "Sink")};
-        ok = trace.script && trace.relay && trace.published && bind_control_script(doc, trace.script) &&
+        ok = trace.script && trace.relay && trace.published &&
+             reject_exposure_alias(doc, trace.script, trace.relay) && bind_control_script(doc, trace.script) &&
              trace_control_frame(doc, 0, 0.0f, &trace) && !trace.exhausted &&
              trace.executions == 1 && trace.word == 7;
     }
