@@ -178,7 +178,19 @@ operation Triangle<A,B,C> { (a:Edge<A,B>,b:Edge<B,C>,c:Edge<C,A>)->int=1; }
     budget = concrete + f"operation Many<{','.join(params)}> {{ ({formals},y:bool)->bool=y; }}"
     check(budget + script("let n=Many(" + "L(),"*16 + "0);"), "65537 > 65536")
     check("operation F<T> { (x:int)->int=x; }" + script("let y=F(x);"), "Unused")
-    check("operation F<T> { (x:int)->int=x; (x:T,y:T)->T=x; }" + script("let y=F(x);"), "Undetermined")
+    check("operation F<T> { (x:int)->int=x; (x:T,y:T)->T=x; }" + script("let y=F(x);"), "Unused")
+    # Declaration validity is independent of which overload is called.
+    for source in (
+        "operation F<T> { (x:int)->int=x; (x:T,y:T)->T=x; }",
+        "operation F<T> { (x:int)->int=x; (x:T,y:T)->T=x; }" + script("output=F::<Bogus>(1);"),
+    ):
+        check(source + script("") if "script" not in source else source, "Unused")
+    for name in ("int", "float", "str", "bool", "time", "vec3"):
+        check(f"block B<{name}>{{pin v:{name};}} script S=B<int>;", "shadowing")
+        check(f"operation F<{name}>{{(x:{name})->{name}=x;}}" + script(""), "shadowing")
+    for ty in ("Foo.int", "file.Missing", "Unknown"):
+        check(identity + script(f"output=Id::<{ty}>(1);"), "Unknown")
+        check(f"block B<T>{{pin v:T;}} script S=B<{ty}>;", "Unknown")
     block = "block B<T>(x:T=0) { pin value:T=x; } script Main = "
     for tail in ("B;", "B<bool>(x:true);", "B(x:true);"):
         check(block + tail)

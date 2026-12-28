@@ -96,7 +96,7 @@ static void check_definition(def_t *d)
         name_t n = p.items[i];
         if (variable(r, (ref_t){.name = n}) != i || find(e, n, true) ||
             definition(e, (ref_t){.name = n}, NMF_ROOT_TYPE) || is(n, "int") || is(n, "bool") ||
-            is(n, "time") || is(n, "vec3"))
+            is(n, "time") || is(n, "vec3") || is(n, "float") || is(n, "str"))
             error(e, n.span, "Duplicate or shadowing type parameter", n.text.data);
     }
     for (size_t i = 0; i < p.bound_count; i++) {
@@ -108,19 +108,16 @@ static void check_definition(def_t *d)
                   p.bounds[i].name.text.data);
     }
     if (r->kind == NMF_ROOT_OPERATION_DEFINITION) {
-        for (size_t j = 0; j < p.count; ++j) {
-            name_t n = p.items[j];
-            capture_t use = {.scope = e, .variable = n};
-            const nmf_ast_search_t search = {.expression = type_use, .user = &use};
-            bool used = false;
-            for (size_t i = 0; !used && i < r->as.operation_definition.count; ++i) {
-                fn_t *f = r->as.operation_definition.overloads + i;
-                used = mentions(f->result, n) || nmf_ast_search_expr(&search, f->body);
+        for (size_t i = 0; i < r->as.operation_definition.count; ++i) {
+            fn_t *f = r->as.operation_definition.overloads + i;
+            for (size_t j = 0; j < p.count; ++j) {
+                name_t n = p.items[j];
+                bool used = mentions(f->result, n);
                 for (size_t k = 0; !used && k < f->parameter_count; ++k)
                     used = mentions(f->parameters[k].type, n);
+                if (!used)
+                    error(e, n.span, "Unused type parameter in overload signature", n.text.data);
             }
-            if (!used)
-                error(e, n.span, "Unused type parameter", n.text.data);
         }
     }
     if (r->kind == NMF_ROOT_BLOCK && p.count)

@@ -264,6 +264,11 @@ static type_t *resolve(env_t *e, ref_t ref)
     if (b && !ref.args)
         return b->value.type;
     def_t *d = definition(e, ref, NMF_ROOT_TYPE);
+    if (!d && ref.qualifier.text.data)
+        error(e, ref.qualifier.span, "Unknown qualified value type", ref.name.text.data);
+    if (!d && !is(ref.name, "int") && !is(ref.name, "bool") && !is(ref.name, "time") &&
+        !is(ref.name, "vec3") && !is(ref.name, "float") && !is(ref.name, "str"))
+        error(e, ref.name.span, "Unknown value type", ref.name.text.data);
     size_t n = ref.args ? ref.args->count : 0;
     if (n != (d ? d->root->parameters.count : 0))
         error(e, ref.name.span, "Wrong number of value type arguments", ref.name.text.data);
