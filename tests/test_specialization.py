@@ -244,6 +244,30 @@ def check_execution(folder):
         subprocess.run([RUNTIME[0], DATA, folder, cases], check=True)
 
 
+def check_inverse(folder):
+    path = folder / "Templates.nmf"
+    declaration = "block Entry<T>(tag:int) { pin value:T; pin code:int=tag; }"
+    path.write_text(declaration)
+    source = folder / "entry.nmf"
+    source.write_text("import Templates as T; script Main = T.Entry<int>(tag:7);")
+    args = ("--library", folder)
+    graph = folder / "entry.nms"
+    cli(*args, "compile", "--new", source, "-o", graph)
+    source.unlink()
+    lifted = folder / "entry-back.nmf"
+    cli(*args, "decompile", graph, "--import", "Templates", "--lift", "-o", lifted)
+    assert "script Main = Templates.Entry<int>(tag: 7);" in lifted.read_text()
+    rebuilt = folder / "entry-back.nms"
+    cli(*args, "compile", "--new", lifted, "-o", rebuilt)
+    assert rebuilt.read_bytes() == graph.read_bytes()
+    for uncertain in (declaration.replace("Entry", "Second"),
+                      declaration.replace("Entry", "Unknown").replace("=tag", "=7"),
+                      declaration.replace("Entry", "Indirect").replace("=tag", "=tag+1")):
+        path.write_text(declaration+"\n"+uncertain)
+        cli(*args, "decompile", graph, "--import", "Templates", "--lift", "-o", lifted)
+        assert "script Main {" in lifted.read_text() and "Entry<int>" not in lifted.read_text()
+
+
 def check_regions(folder):
     base = compile_source(folder, "base", """script Main {
         in Start;
@@ -311,3 +335,4 @@ if __name__ == "__main__":
         check_values(Path(tmp))
         check_execution(Path(tmp))
         check_regions(Path(tmp))
+        check_inverse(Path(tmp))

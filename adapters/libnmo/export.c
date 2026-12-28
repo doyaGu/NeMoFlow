@@ -2111,6 +2111,8 @@ static nmo_status_t decompile_file(nmo_document_t *workspace, const char *base, 
         status = written_tree(workspace, sha, tree, libraries, views, report);
     if (status == NMO_OK)
         status = rename_from(tree, names_from, &edited, report);
+    if (status == NMO_OK && lift && !names_from && (!views || !views->count))
+        status = nmf_lift_template(workspace, libraries, imports, import_count, tree, report);
     if (status == NMO_OK)
         status = nmf_core_status(report, nmf_ast_print_detached_raw(tree, &source, &size, &raw), NULL);
     if (status == NMO_OK)

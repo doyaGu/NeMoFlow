@@ -2169,15 +2169,20 @@ static bool capture_batch(nmo_document_t *doc, events_t *e, nmo_arena_t *scratch
 #include "lift_slots.inc"
 #include "lift_constants.inc"
 
-static bool build_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate,
+static bool build_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate, nmf_ast_root_t *import,
                             const nmf_libraries_t *libraries, const events_t *e, nmf_arena_t *arena,
                             nmf_libnmo_snapshot_t **out)
 {
-    const protocol_t *p = e->protocol;
-    nmf_ast_root_t *roots[EVENT_PORTS + 1] = {candidate};
+    const protocol_t *p = e ? e->protocol : NULL;
+    nmf_ast_root_t *roots[EVENT_PORTS + 2] = {candidate};
     if (p)
         memcpy(roots + 1, p->operations, p->operation_count * sizeof(*roots));
     nmf_ast_t ast = {.roots = roots, .root_count = 1 + (p ? p->operation_count : 0)};
+    if (import) {
+        roots[0] = import;
+        roots[1] = candidate;
+        ast.root_count = 2;
+    }
     nmo_context_t *ctx = nmo_document_get_context(doc);
     nmo_document_t *scratch = nmo_document_create(ctx, NULL);
     nmo_script_edit_tx_t *tx = NULL;
@@ -2259,6 +2264,8 @@ static bool records_match(const nmf_libnmo_snapshot_t *original, nmf_libnmo_snap
     return matched;
 }
 
+#include "lift_templates.inc"
+
 static bool verify_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate, nmf_ast_item_t *lifecycle,
                              const nmf_libraries_t *libraries, const nmf_libnmo_snapshot_t *original,
                              const events_t *e, nmf_arena_t *arena)
@@ -2269,9 +2276,9 @@ static bool verify_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate, nmf
     for (size_t i = 0; i < 2; i++) {
         nmf_libnmo_snapshot_t *fresh = NULL;
         nmf_ast_root_t trial = *candidate;
-        bool built = build_candidate(doc, &trial, libraries, e, arena, &fresh);
+        bool built = build_candidate(doc, &trial, NULL, libraries, e, arena, &fresh);
         if (built && !fresh)
-            built = build_candidate(doc, &trial, libraries, e, NULL, &fresh);
+            built = build_candidate(doc, &trial, NULL, libraries, e, NULL, &fresh);
         bool matched = built && records_match(original, fresh, count);
         if (matched)
             *candidate = trial;

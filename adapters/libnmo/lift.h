@@ -5,6 +5,9 @@
 #include "behavior/nmo_script_model.h"
 #include "object/nmo_ref_graph.h"
 
+nmo_status_t nmf_lift_template(nmo_document_t *, const nmf_libraries_t *, const char *const *, size_t,
+                                nmf_ast_t *, nmf_report_t *);
+
 bool nmf_source_wire_lift(const nmf_ast_t *);
 
 /* Apply the wire projection to an exact export. Its saved IDs,
