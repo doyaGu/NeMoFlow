@@ -133,11 +133,48 @@ static bool same_postfix(const nmf_ast_postfix_t *x, const nmf_ast_postfix_t *y)
     return false;
 }
 
+static bool same_types(const nmf_type_args_t *a, const nmf_type_args_t *b)
+{
+    if (!a || !b)
+        return a == b;
+    if (a->count != b->count)
+        return false;
+    for (size_t i = 0; i < a->count; ++i) {
+        nmf_ast_type_ref_t x = a->items[i], y = b->items[i];
+        if (!same_text(x.name.text, y.name.text) || !same_text(x.qualifier.text, y.qualifier.text) ||
+            !same_types(x.args, y.args))
+            return false;
+    }
+    return true;
+}
+
+static bool same_algebraic(const nmf_value_expr_t *a, const nmf_value_expr_t *b)
+{
+    if (!a || !b)
+        return a == b;
+    if (!same_text(a->make.name.text, b->make.name.text) ||
+        !same_text(a->make.qualifier.text, b->make.qualifier.text) ||
+        !same_types(a->make.args, b->make.args) ||
+        !nmf_ast_expr_equal(a->subject, b->subject) || a->count != b->count)
+        return false;
+    for (size_t i = 0; i < a->count; ++i) {
+        const nmf_match_arm_t *x = &a->arms[i], *y = &b->arms[i];
+        if (!same_text(x->name.text, y->name.text) || x->count != y->count ||
+            !nmf_ast_expr_equal(x->value, y->value))
+            return false;
+        for (size_t j = 0; j < x->count; ++j)
+            if (!same_text(x->bindings[j].text, y->bindings[j].text))
+                return false;
+    }
+    return true;
+}
+
 bool nmf_ast_expr_equal(const nmf_ast_expr_t *a, const nmf_ast_expr_t *b)
 {
     if (!a || !b)
         return a == b;
-    if (a->kind != b->kind)
+    if (a->kind != b->kind || !same_types(a->type_args, b->type_args) ||
+        !same_algebraic(a->value_expr, b->value_expr))
         return false;
     switch (a->kind) {
     case NMF_EXPR_VALUE:

@@ -1,0 +1,246 @@
+/* D7. A node suffix is deliberately not classified by the spelling of
+ * its head. A value application, unlike a block instance, may nest. */
+static bool qualified_type(parser_t *, nmf_ast_type_ref_t *);
+
+static bool close_types(parser_t *p)
+{
+    if (p->lex.kind == NMF_TOKEN_GREATER_EQUAL) {
+        p->previous_end = ++p->lex.span.begin;
+        p->lex.kind = '=';
+        return true;
+    }
+    return need(p, '>');
+}
+
+static nmf_type_args_t *type_list(parser_t *p, bool nested, unsigned depth)
+{
+    if (depth > EXPRESSION_DEPTH) {
+        fail(p, "Type arguments are nested too deeply");
+        return NULL;
+    }
+    size_t begin = p->lex.span.begin;
+    advance(p);
+    struct { nmf_ast_type_ref_t *items; size_t count, capacity; } list = {0};
+    bool trailing = false;
+    if (p->lex.kind == '>' || p->lex.kind == NMF_TOKEN_GREATER_EQUAL)
+        fail(p, "Expected a nonempty list of type arguments");
+    while (!p->failed) {
+        nmf_ast_type_ref_t t = {0};
+        if (!qualified_type(p, &t))
+            return NULL;
+        if (nested && p->lex.kind == '<')
+            t.args = type_list(p, true, depth + 1);
+        PUSH(p, list, t);
+        if (!take(p, ','))
+            break;
+        if (p->lex.kind == '>' || p->lex.kind == NMF_TOKEN_GREATER_EQUAL) {
+            trailing = true;
+            break;
+        }
+    }
+    if (!close_types(p))
+        return NULL;
+    nmf_type_args_t *out = allocate(p, sizeof(*out));
+    if (out)
+        *out = (nmf_type_args_t){list.items, list.count, trailing, span_from(p, begin)};
+    return out;
+}
+
+static bool value_type(parser_t *p, nmf_ast_type_ref_t *t)
+{
+    if (!qualified_type(p, t))
+        return false;
+    if (p->lex.kind == '<') {
+        p->extensions = true;
+        t->args = type_list(p, true, 0);
+    }
+    return !p->failed;
+}
+
+static void type_params(parser_t *p, nmf_ast_root_t *root)
+{
+    if (!take(p, '<'))
+        return;
+    p->extensions = true;
+    struct { nmf_ast_name_t *items; size_t count, capacity; } list = {0};
+    do {
+        nmf_ast_name_t name = {0};
+        if (!identifier(p, &name))
+            return;
+        PUSH(p, list, name);
+    } while (take(p, ',') && p->lex.kind != '>');
+    need(p, '>');
+    root->parameters.items = list.items;
+    root->parameters.count = list.count;
+}
+
+static void constraints(parser_t *p, nmf_ast_root_t *root)
+{
+    if (!word(p, "where"))
+        return;
+    if (!root->parameters.count) {
+        fail(p, "A where clause requires type parameters");
+        return;
+    }
+    struct { nmf_constraint_t *items; size_t count, capacity; } list = {0};
+    do {
+        nmf_constraint_t c = {0};
+        if (!identifier(p, &c.name) || !need(p, '<') || !identifier(p, &c.variable) || !need(p, '>'))
+            return;
+        PUSH(p, list, c);
+    } while (take(p, ','));
+    root->parameters.bounds = list.items;
+    root->parameters.bound_count = list.count;
+}
+
+static int64_t endpoint_integer(parser_t *p)
+{
+    bool neg = take(p, '-');
+    uint64_t n = 0;
+    if (integer(p, &n) && n > INT32_MAX + (uint64_t)neg) {
+        fail(p, "A refinement endpoint must fit int32");
+        return 0;
+    }
+    return neg ? -(int64_t)n : (int64_t)n;
+}
+
+static bool value_declaration(parser_t *p, nmf_ast_root_t *r)
+{
+    p->extensions = true;
+    r->kind = NMF_ROOT_TYPE;
+    if (r->attribute_count)
+        fail(p, "A variant or refinement cannot have attributes");
+    bool refinement = at_word(p, "refine");
+    advance(p);
+    nmf_value_decl_t *d = r->value_decl = allocate(p, sizeof(*d));
+    if (!d || !identifier(p, &r->name))
+        return false;
+    if (refinement) {
+        d->refinement = true;
+        need(p, '=');
+        need_word(p, "int");
+        need(p, '[');
+        d->low = endpoint_integer(p);
+        need(p, NMF_TOKEN_RANGE_INCLUSIVE);
+        d->high = endpoint_integer(p);
+        return need(p, ']') && need(p, ';');
+    }
+    type_params(p, r);
+    need(p, '{');
+    struct { nmf_constructor_t *items; size_t count, capacity; } list = {0};
+    do {
+        nmf_constructor_t c = {0};
+        if (!identifier(p, &c.name) || !need(p, '('))
+            return false;
+        struct { nmf_ast_type_ref_t *items; size_t count, capacity; } fields = {0};
+        while (!p->failed && p->lex.kind != ')') {
+            nmf_ast_type_ref_t t = {0};
+            if (!value_type(p, &t))
+                return false;
+            PUSH(p, fields, t);
+            if (!take(p, ','))
+                break;
+        }
+        c.fields.items = fields.items;
+        c.fields.count = fields.count;
+        need(p, ')');
+        need(p, ';');
+        PUSH(p, list, c);
+    } while (!p->failed && p->lex.kind != '}');
+    d->constructors = list.items;
+    d->count = list.count;
+    return need(p, '}');
+}
+
+/* Trial reads use a copied lexer. Only the complete delimiter commits. */
+static bool value_head(parser_t *p, bool make)
+{
+    nmf_lexer_t l = p->lex;
+    nmf_lexer_next(&l);
+    if (make) {
+        if (l.kind != NMF_TOKEN_IDENTIFIER)
+            return false;
+        nmf_lexer_next(&l);
+        if (l.kind == '.') {
+            nmf_lexer_next(&l);
+            if (l.kind != NMF_TOKEN_IDENTIFIER)
+                return false;
+            nmf_lexer_next(&l);
+        }
+    }
+    if (!make && l.kind != '(')
+        return false;
+    if (!make || l.kind == '<') {
+        unsigned level = 1;
+        do {
+            nmf_lexer_next(&l);
+            if (!l.kind)
+                return false;
+            if (l.kind == (make ? '<' : '('))
+                ++level;
+            if (l.kind == (make ? '>' : ')'))
+                --level;
+        } while (level);
+        nmf_lexer_next(&l);
+    }
+    return l.kind == (make ? NMF_TOKEN_SCOPE : NMF_TOKEN_FAT_ARROW);
+}
+
+static nmf_ast_expr_t *algebraic(parser_t *p, unsigned depth, bool make)
+{
+    p->extensions = true;
+    size_t begin = p->lex.span.begin;
+    advance(p);
+    nmf_value_expr_t *v = allocate(p, sizeof(*v));
+    nmf_ast_expr_t *e = new_expr(p, NMF_EXPR_PATH, begin);
+    if (!v || !e)
+        return NULL;
+    e->value_expr = v;
+    if (make) {
+        if (!value_type(p, &v->make) || !take(p, NMF_TOKEN_SCOPE) ||
+            !identifier(p, &e->as.path.name) || !need(p, '('))
+            return NULL;
+        nmf_ast_postfix_t *call = allocate(p, sizeof(*call));
+        if (!call)
+            return NULL;
+        call->kind = NMF_POSTFIX_CALL;
+        call->as.call = arguments(p, depth + 1);
+        need(p, ')');
+        e->as.path.postfix = call;
+        e->as.path.count = 1;
+    } else {
+        need(p, '(');
+        v->subject = selector(p, depth + 1);
+        if (!need(p, ')') || !take(p, NMF_TOKEN_FAT_ARROW) || !need(p, '{'))
+            return NULL;
+        struct { nmf_match_arm_t *items; size_t count, capacity; } arms = {0};
+        do {
+            nmf_match_arm_t a = {0};
+            if (!identifier(p, &a.name) || !need(p, '('))
+                return NULL;
+            struct { nmf_ast_name_t *items; size_t count, capacity; } bindings = {0};
+            while (!p->failed && p->lex.kind != ')') {
+                nmf_ast_name_t b = {0};
+                if (!binding_name(p, &b))
+                    return NULL;
+                PUSH(p, bindings, b);
+                if (!take(p, ','))
+                    break;
+            }
+            a.bindings = bindings.items;
+            a.count = bindings.count;
+            if (!need(p, ')') || !take(p, NMF_TOKEN_FAT_ARROW)) {
+                fail(p, "Expected '=>' after a match pattern");
+                return NULL;
+            }
+            a.value = selector(p, depth + 1);
+            need(p, ';');
+            PUSH(p, arms, a);
+        } while (!p->failed && p->lex.kind != '}');
+        need(p, '}');
+        v->arms = arms.items;
+        v->count = arms.count;
+    }
+    e->span = span_from(p, begin);
+    return e;
+}

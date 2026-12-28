@@ -139,7 +139,17 @@ void nmf_lexer_next(nmf_lexer_t *l)
         l->kind = ch;
         if (p < end) {
             char c = s[p];
-            if (ch == '.' && c == '.') {
+            if (ch == ':' && c == ':') {
+                ++p;
+                l->kind = NMF_TOKEN_SCOPE;
+                if (p < end && s[p] == '<') {
+                    ++p;
+                    l->kind = NMF_TOKEN_SPECIALIZE;
+                }
+            } else if (ch == '=' && c == '>') {
+                ++p;
+                l->kind = NMF_TOKEN_FAT_ARROW;
+            } else if (ch == '.' && c == '.') {
                 p++;
                 l->kind = NMF_TOKEN_RANGE;
                 if (p < end && s[p] == '=') {

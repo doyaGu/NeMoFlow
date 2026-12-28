@@ -32,6 +32,7 @@ typedef struct parser {
     nmf_diagnostics_t *diagnostics;
     size_t previous_end; /* End of the last consumed token. */
     unsigned field_depth;
+    bool extensions;
     bool external; /* In an extern block's body. */
     bool failed;
 } parser_t;
@@ -760,6 +761,8 @@ static bool port_lane(nmf_text_t name)
     return false;
 }
 
+#include "generic_parse.inc"
+
 /* A name followed by calls, indices and members. */
 static nmf_ast_expr_t *path(parser_t *p, unsigned depth, nmf_ast_name_t name, nmf_ast_expr_t *base,
                             bool port_lanes)
@@ -768,8 +771,9 @@ static nmf_ast_expr_t *path(parser_t *p, unsigned depth, nmf_ast_name_t name, nm
         nmf_ast_postfix_t *items;
         size_t count, capacity;
     } chain = {0};
+    nmf_type_args_t *explicit_types = NULL;
     bool called = false;
-    if (base && base->kind == NMF_EXPR_PATH) {
+    if (base && base->kind == NMF_EXPR_PATH && !base->value_expr && !base->type_args) {
         name = base->as.path.name;
         for (size_t i = 0; i < base->as.path.count; ++i) {
             nmf_ast_postfix_t step = base->as.path.postfix[i];
@@ -780,6 +784,16 @@ static nmf_ast_expr_t *path(parser_t *p, unsigned depth, nmf_ast_name_t name, nm
     }
     for (;;) {
         nmf_ast_postfix_t step = {0};
+        if (p->lex.kind == NMF_TOKEN_SPECIALIZE) {
+            if (base || called || chain.count > 1 || (chain.count && chain.items[0].kind != NMF_POSTFIX_MEMBER)) {
+                fail(p, "Only a source operation name can take explicit type arguments");
+                break;
+            }
+            p->extensions = true;
+            explicit_types = type_list(p, true, depth);
+            if (p->lex.kind != '(')
+                fail(p, "Expected '(' after explicit type arguments");
+        }
         if (take(p, '(')) {
             if (called) {
                 fail(p, "A path can contain only one call");
@@ -830,6 +844,7 @@ static nmf_ast_expr_t *path(parser_t *p, unsigned depth, nmf_ast_name_t name, nm
     }
     nmf_ast_expr_t *e = new_expr(p, NMF_EXPR_PATH, name.span.begin);
     if (e) {
+        e->type_args = explicit_types;
         e->as.path.name = name;
         e->as.path.base = base;
         e->as.path.postfix = chain.items;
@@ -919,11 +934,15 @@ static nmf_ast_expr_t *primary(parser_t *p, unsigned depth)
         return NULL;
     }
     nmf_ast_name_t name = {0};
+    if (at_word(p, "make") && value_head(p, true))
+        return algebraic(p, depth, true);
+    if (at_word(p, "match") && value_head(p, false))
+        return algebraic(p, depth, false);
     if (kind == NMF_TOKEN_STRING) {
         bool have = string(p, &name);
         /* A quoted name is a path when a member or a call follows it, as a
          * bare one is; otherwise it is a string. */
-        if (p->lex.kind != '.' && p->lex.kind != '(') {
+        if (p->lex.kind != '.' && p->lex.kind != '(' && p->lex.kind != NMF_TOKEN_SPECIALIZE) {
             nmf_ast_value_t *v = have ? new_value(p, NMF_VALUE_STRING, begin) : NULL;
             if (v)
                 v->as.text = name.text;
@@ -965,6 +984,8 @@ static nmf_ast_expr_t *expression(parser_t *p, unsigned depth, int minimum)
     size_t begin = p->lex.span.begin;
     nmf_ast_expr_t *left = primary(p, depth + 1);
     if (left && !p->failed && (p->lex.kind == '.' || p->lex.kind == '[' || p->lex.kind == '(')) {
+        if (p->lex.kind == '(' && left->kind == NMF_EXPR_VALUE && left->as.value->kind == NMF_VALUE_STRING)
+            fail(p, "A parenthesized string is not callable");
         nmf_ast_name_t head = {.text = {"", 0}, .span = left->span};
         left = path(p, depth + 1, head, left, true);
     }
@@ -1058,8 +1079,13 @@ static const nmf_ast_value_t *prototype_selector(parser_t *p, nmf_ast_type_name_
                                                 nmf_guid_t *guid)
 {
     if (p->failed || type->count != 1 || type->segments[0].quoted ||
-        !nmf_text_is(type->segments[0].text, "prototype") || !take(p, '<'))
+        !nmf_text_is(type->segments[0].text, "prototype") || p->lex.kind != '<')
         return NULL;
+    nmf_lexer_t token = p->lex;
+    nmf_lexer_next(&token);
+    if (!nmf_lexer_is(&token, "guid") || token.cursor >= token.source.size || token.source.text[token.cursor] != '"')
+        return NULL;
+    advance(p);
     if (!at_word(p, "guid")) {
         fail_found(p, "Expected a GUID literal but found %s");
         return NULL;
@@ -1088,6 +1114,7 @@ static bool qualified_type(parser_t *p, nmf_ast_type_ref_t *out)
         fail_at(p, span_from(p, begin), "A type is named 'Name' or 'Qualifier.Name'");
         return false;
     }
+    out->args = NULL;
     out->qualifier = type.count == 2 ? type.segments[0] : (nmf_ast_name_t){0};
     out->name = type.segments[type.count - 1];
     return true;
@@ -1125,16 +1152,24 @@ static nmf_ast_value_t *type_value(parser_t *p)
 
 static nmf_ast_block_t block(parser_t *p, unsigned depth);
 
+static nmf_ast_expr_t *header_expr(parser_t *p)
+{
+    nmf_ast_expr_t *e = selector(p, 0);
+    if (e && e->value_expr && e->value_expr->subject && !e->grouping)
+        fail_at(p, e->span, "Parenthesize match in a statement header");
+    return e;
+}
+
 static nmf_ast_range_t range(parser_t *p)
 {
-    nmf_ast_range_t r = {.start = selector(p, 0)};
+    nmf_ast_range_t r = {.start = header_expr(p)};
     r.inclusive = p->lex.kind == NMF_TOKEN_RANGE_INCLUSIVE;
     if (!take(p, NMF_TOKEN_RANGE) && !take(p, NMF_TOKEN_RANGE_INCLUSIVE))
         fail_found(p, "Expected '..' or '..=' but found %s");
-    r.end = selector(p, 0);
+    r.end = header_expr(p);
     /* Only a word after a complete end expression introduces the stride. */
     if (word(p, "step"))
-        r.step = selector(p, 0);
+        r.step = header_expr(p);
     return r;
 }
 
@@ -1217,7 +1252,7 @@ static nmf_ast_expr_t *head(parser_t *p)
         fail(p, "A record in a condition must be parenthesized");
         return NULL;
     }
-    return selector(p, 0);
+    return header_expr(p);
 }
 
 /* After a block, "then" may instead be the next assignment target. */
@@ -1281,7 +1316,7 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
             binding_name(p, &s.as.if_let.name);
             need(p, ')');
             need(p, '=');
-            s.as.if_let.value = selector(p, 0);
+            s.as.if_let.value = header_expr(p);
             then = &s.as.if_let.then;
             otherwise = &s.as.if_let.otherwise;
             has_else = &s.as.if_let.has_else;
@@ -1384,8 +1419,8 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
     } else if (word(p, "let")) {
         s.kind = NMF_STMT_LET;
         binding_name(p, &s.as.let.name);
-        if (take(p, ':'))
-            single_type(p, &s.as.let.type);
+        if (take(p, ':') && value_type(p, &s.as.let.annotation))
+            s.as.let.type = s.as.let.annotation.name;
         need(p, '=');
         s.as.let.value = selector(p, 0);
         reject_via(p);
@@ -2371,12 +2406,12 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             need(p, ':');
             item.as.node.type = type_name(p);
             item.as.node.prototype_guid = prototype_selector(p, &item.as.node.type, &item.as.node.guid);
-            /* `Op<Name>` names the operation, as a call names it. */
-            if (!item.as.node.prototype_guid && take(p, '<')) {
-                if (structural_name(p, &item.as.node.operation) &&
-                    (!item.as.node.operation.text.size || has_nul(item.as.node.operation.text)))
-                    fail_at(p, item.as.node.operation.span, "An operation name cannot be empty or contain NUL");
-                need(p, '>');
+            if (!item.as.node.prototype_guid && p->lex.kind == '<') {
+                nmf_type_args_t *suffix = item.as.node.suffix = type_list(p, false, 0);
+                if (suffix && suffix->count == 1 && !suffix->items[0].qualifier.text.data && !suffix->trailing)
+                    item.as.node.operation = suffix->items[0].name;
+                else
+                    p->extensions = true;
             }
             if (p->lex.kind == '(') {
                 item.as.node.has_arguments = true;
@@ -3474,6 +3509,10 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
     if (take(p, '=')) {
         root->kind = NMF_ROOT_INSTANCE;
         root->as.script.type = type_name(p);
+        if (p->lex.kind == '<') {
+            p->extensions = true;
+            root->type_args = type_list(p, false, 0);
+        }
         if (p->lex.kind == '(')
             root->as.script.arguments = type_arguments(p, NULL);
         need(p, ';');
@@ -3497,8 +3536,11 @@ static bool block_declaration(parser_t *p, nmf_ast_root_t *root, bool external, 
     root->as.block.external = external;
     if (!structural_name(p, &root->name))
         return false;
+    if (!external)
+        type_params(p, root);
     if (p->lex.kind == '(')
         parameters(p, root);
+    constraints(p, root);
     p->external = external;
     root->as.block.items = items(p, depth, BODY_GRAPH);
     p->external = false;
@@ -3600,7 +3642,11 @@ static bool operation_definition(parser_t *p, nmf_ast_root_t *root)
         return false;
     }
     root->kind = NMF_ROOT_OPERATION_DEFINITION;
-    if (!structural_name(p, &root->name) || !need(p, '{'))
+    if (!structural_name(p, &root->name))
+        return false;
+    type_params(p, root);
+    constraints(p, root);
+    if (!need(p, '{'))
         return false;
     if (p->lex.kind == '}') {
         fail(p, "A source operation needs at least one overload");
@@ -3621,7 +3667,7 @@ static bool operation_definition(parser_t *p, nmf_ast_root_t *root)
         while (!p->failed && p->lex.kind != ')') {
             nmf_ast_formal_t parameter = {0};
             if (!identifier(p, &parameter.name) || !need(p, ':') ||
-                !qualified_type(p, &parameter.type))
+                !value_type(p, &parameter.type))
                 break;
             PUSH(p, parameters, parameter);
             if (!take(p, ','))
@@ -3630,7 +3676,7 @@ static bool operation_definition(parser_t *p, nmf_ast_root_t *root)
         nmf_ast_overload_t overload = {.parameters = parameters.items,
                                        .parameter_count = parameters.count};
         if (!need(p, ')') || !arrow(p) ||
-            !qualified_type(p, &overload.result) || !need(p, '='))
+            !value_type(p, &overload.result) || !need(p, '='))
             break;
         overload.body = selector(p, 0);
         if (!need(p, ';'))
@@ -3755,6 +3801,8 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
         out->as.overlay.items = items(p, 0, BODY_GRAPH);
         return true;
     }
+    if (at_word(p, "variant") || at_word(p, "refine"))
+        return value_declaration(p, out);
     if (word(p, "script"))
         return script(p, out);
     if (word(p, "object"))
@@ -3809,6 +3857,7 @@ nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
         nmf_arena_release(&arena);
         return NULL;
     }
+    ast->extensions = p.extensions;
     ast->roots = roots.items;
     ast->root_count = roots.count;
     ast->arena = arena;

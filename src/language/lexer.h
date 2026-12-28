@@ -10,6 +10,7 @@ typedef enum nmf_token_kind {
     NMF_TOKEN_STRING,          /* "..." with JSON escapes, still encoded */
     NMF_TOKEN_INTEGER,         /* decimal or 0x hexadecimal */
     NMF_TOKEN_REAL,
+    NMF_TOKEN_SPECIALIZE, NMF_TOKEN_SCOPE, NMF_TOKEN_FAT_ARROW,
     NMF_TOKEN_RANGE,           /* ..  */
     NMF_TOKEN_RANGE_INCLUSIVE, /* ..= */
     NMF_TOKEN_EQUAL,           /* ==  */

@@ -28,10 +28,54 @@ typedef struct nmf_ast_name {
 
 /* A type where a declared type may be named: `Name`, or `Qualifier.Name`
  * where the qualifier is an import's alias or `file`. */
+typedef struct nmf_type_args {
+    struct nmf_ast_type_ref *items;
+    size_t count;
+    bool trailing;
+    nmf_span_t span;
+} nmf_type_args_t;
+
 typedef struct nmf_ast_type_ref {
     nmf_ast_name_t qualifier; /* Empty for none. */
     nmf_ast_name_t name;
+    nmf_type_args_t *args; /* Only source value types can be applied. */
 } nmf_ast_type_ref_t;
+
+typedef struct nmf_constraint {
+    nmf_ast_name_t name, variable;
+} nmf_constraint_t;
+
+typedef struct nmf_type_params {
+    nmf_ast_name_t *items;
+    size_t count;
+    nmf_constraint_t *bounds;
+    size_t bound_count;
+} nmf_type_params_t;
+
+typedef struct nmf_constructor {
+    nmf_ast_name_t name;
+    nmf_type_args_t fields;
+} nmf_constructor_t;
+
+typedef struct nmf_value_decl {
+    bool refinement;
+    int64_t low, high;
+    nmf_constructor_t *constructors;
+    size_t count;
+} nmf_value_decl_t;
+
+typedef struct nmf_match_arm {
+    nmf_ast_name_t name, *bindings;
+    size_t count;
+    nmf_ast_expr_t *value;
+} nmf_match_arm_t;
+
+typedef struct nmf_value_expr {
+    nmf_ast_type_ref_t make;
+    nmf_ast_expr_t *subject;
+    nmf_match_arm_t *arms;
+    size_t count;
+} nmf_value_expr_t;
 
 /* A function of an operation (§3.10.18), as the original registers one:
  * the types of its inputs, none, one or two, and of its result. */
@@ -176,6 +220,8 @@ struct nmf_ast_expr {
     nmf_expr_kind_t kind;
     nmf_span_t span;
     nmf_grouping_t *grouping;
+    nmf_type_args_t *type_args;
+    nmf_value_expr_t *value_expr;
     union {
         nmf_ast_value_t *value;
         struct {
@@ -269,6 +315,7 @@ struct nmf_ast_stmt {
     union {
         struct {
             nmf_ast_name_t name; /* "_" discards the value. */
+            nmf_ast_type_ref_t annotation;
             nmf_ast_name_t type; /* Optional; empty text when absent. */
             nmf_ast_expr_t *value;
         } let;
@@ -537,6 +584,7 @@ struct nmf_ast_item {
             nmf_ast_priority_t priority;
             /* `Op<Name>`: the parameter operation an Op node computes. */
             nmf_ast_name_t operation;
+            nmf_type_args_t *suffix;
             bool private_behavior; /* Registered definition checked as a pure behavior. */
             bool synthesized;      /* Lowering adapted the slot types. */
         } node;
@@ -783,6 +831,9 @@ typedef struct nmf_ast_stub {
 } nmf_ast_stub_t;
 
 typedef struct nmf_ast_root {
+    nmf_type_params_t parameters;
+    nmf_type_args_t *type_args;
+    nmf_value_decl_t *value_decl;
     nmf_root_kind_t kind;
     nmf_span_t span;
     const nmf_source_t *origin; /* As for an item. */
@@ -880,6 +931,7 @@ typedef struct nmf_ast_warning {
 } nmf_ast_warning_t;
 
 struct nmf_ast {
+    bool extensions;
     const struct nmf_static_fact *facts;
     nmf_arena_t arena;
     nmf_source_t source;

@@ -459,6 +459,13 @@ static void formats_expressions(void)
         {"\"message\"(\"Go\")", "message(\"Go\")"},
         {"\"rise\"(true)", "rise(true)"},
         {"\"any\"", "\"any\""},
+        {"f(a<b,c>(d))", "f(a < b, c > d)"},
+        {"f(a::<B,C>(d))", "f(a::<B, C>(d))"},
+        {"\"call\"::<int>(1)", "\"call\"::<int>(1)"},
+        {"\"call\"(1)", "\"call\"(1)"},
+        {"Lib.F ::< Maybe<int>,bool >(x)", "Lib.F::<Maybe<int>, bool>(x)"},
+        {"make Lib.Maybe<int>::Some(3)", "make Lib.Maybe<int>::Some(3)"},
+        {"match(x)=>{Some(v)=>v;Empty()=>0;}", "match (x) => { Some(v) => v; Empty() => 0; }"},
         {"lifecycle.start", "lifecycle.start"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
@@ -469,6 +476,8 @@ static void formats_expressions(void)
         REQUIRE(e);
         nmf_buffer_t out = {0};
         nmf_ast_write_expr(&out, e);
+        if (out.data && strcmp(out.data, cases[i].expected))
+            fprintf(stderr, "Expected %s, got %s\n", cases[i].expected, out.data);
         REQUIRE(out.data && !strcmp(out.data, cases[i].expected));
         const nmf_ast_expr_t *back = nmf_syntax_parse_expression(&arena, out.data, out.size, &d);
         REQUIRE(back && nmf_ast_expr_equal(e, back));
