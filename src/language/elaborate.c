@@ -2845,7 +2845,7 @@ static nmf_ast_expr_t *alias_path(elaboration_t *e, const nmf_ast_item_t *slot, 
     return slot_path(e, slot->as.port.alias_owner, &output);
 }
 /* A link for a pin whose value names the parameter it reads, or for an
- * output to the parameter `->` names. */
+ * output to the parameter `writes` names. */
 static nmf_ast_item_t *slot_link(elaboration_t *e, nmf_ast_name_t owner, const nmf_ast_item_t *port,
                                  nmf_ast_expr_t *other)
 {
@@ -3018,7 +3018,10 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
                 continue;
             }
             const nmf_ast_item_t *read = out || !connectable(port) ? NULL : named_slot(env, syms, port->as.port.value);
-            bool remote = !read && !out && connectable(port) &&
+            const nmf_ast_expr_t *source = port->as.port.value;
+            bool direct = !out && connectable(port) && source && source->kind == NMF_EXPR_PATH &&
+                          source->as.path.count && source->as.path.postfix[source->as.path.count - 1].kind == NMF_POSTFIX_PORT;
+            bool remote = !direct && !read && !out && connectable(port) &&
                           qualified_slot(e, env, syms, port->as.port.value);
             bool bare_path = !read && !remote && !out && connectable(port) && port->as.port.value &&
                              port->as.port.value->kind == NMF_EXPR_PATH &&
@@ -3034,13 +3037,13 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
                      port->as.port.value->as.path.name.text.data);
                 break;
             }
-            if (!read && !remote) {
+            if (!read && !remote && !direct) {
                 append(e, &kept, port);
                 continue;
             }
             nmf_ast_item_t *link = slot_link(e, owner, port,
                                              outer    ? outer
-                                             : remote ? port->as.port.value
+                                             : remote || direct ? port->as.port.value
                                                       : alias_path(e, read, port->as.port.value));
             if (link)
                 link->as.connect.remote_from = remote;
@@ -3162,6 +3165,19 @@ static nmf_ast_type_ref_t child_slot_type(elaboration_t *e, nmf_static_scope_t *
         if (!native_schema(e, child, native, &schema))
             return empty;
     }
+    /* Match a numeric read to a named override through the schema, not
+     * through the source order of the (possibly sparse) with entries. */
+    nmf_text_t original = {0};
+    size_t base_count = 0;
+    for (size_t i = 0; i < schema.count; ++i) {
+        const nmf_ast_item_t *p = schema.data[i];
+        if (p->as.port.pulse || p->as.port.lane != lane)
+            continue;
+        if ((int64_t)base_count == want_ord)
+            original = p->as.port.name.text;
+        ++base_count;
+    }
+    size_t added = base_count;
     nmf_ast_items_t lists[2] = {child->as.node.body, schema};
     for (int pass = 0; pass < 2; pass++) {
         for (size_t i = 0, ord = 0; i < lists[pass].count; i++) {
@@ -3179,7 +3195,11 @@ static nmf_ast_type_ref_t child_slot_type(elaboration_t *e, nmf_static_scope_t *
                 match = !e->st.failed && nmf_static_int(o, &ov) && ov == want_ord;
             } else if (pass == 1 || child->as.node.exact)
                 match = (int64_t)ord == want_ord;
-            if (match && p->as.port.type.name.text.data)
+            else if (p->as.port.added)
+                match = (int64_t)added++ == want_ord;
+            else if (original.data)
+                match = nmf_text_equal(original, p->as.port.name.text);
+            if (match && (p->as.port.type.name.text.data || child->as.node.positional))
                 return p->as.port.type;
             ord++;
         }
@@ -4256,8 +4276,14 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
                 /* The builder resolves a qualified path's end. */
                 if (!v->as.connect.remote_from)
                     o->as.connect.from = endpoint(e, env, &syms, v->as.connect.from);
-                if (!v->as.connect.remote_to)
+                if (!v->as.connect.remote_to) {
+                    const nmf_ast_item_t *target = named_slot(env, &syms, v->as.connect.to);
+                    if (target && target->kind == NMF_ITEM_PORT && target->as.port.alias_owner.text.data) {
+                        fail(e, v->as.connect.to->span, "An output alias is read-only");
+                        return;
+                    }
                     o->as.connect.to = endpoint(e, env, &syms, v->as.connect.to);
+                }
                 append(e, output, o);
             }
             break;

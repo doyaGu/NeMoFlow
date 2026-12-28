@@ -495,7 +495,9 @@ static void connection(graph_t *g, const nmf_ast_item_t *v)
         const nmf_ast_item_t *p = dst->item;
         bool locked = p->kind == NMF_ITEM_PORT && p->as.port.value &&
                       (b.kind == TARGET || (b.kind == PIN && p->as.port.given));
-        if (locked && p->as.port.overridden && !g->overlay)
+        if (a.kind == POUT && b.kind == POUT && dst->scope->native)
+            why = "only the native node writes its own output";
+        else if (locked && p->as.port.overridden && !g->overlay)
             why = "a slot overridden by 'with' cannot have an explicit data source";
         else if (locked && g->overlay && !dst->scope->native)
             why = "a pin with an explicit instance value cannot have a data source";

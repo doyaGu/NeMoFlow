@@ -148,3 +148,21 @@ string(REPLACE "add out \"Out 2\";" "" unbalanced "${slots}")
 reject(unbalanced "${unbalanced} ${table}" "one arm per label")
 string(REPLACE "pin Test: int = x" "pin Test: float = 1.0" floating "${slots}")
 reject(float "${floating} ${table}" "int test and label")
+
+set(pre "in Go; local x: int; local y: int;")
+set(producer "node n: Identity(x) as a; expose n.pout[0] as pout result;")
+equivalent(exposed "${producer} node m: Identity(result) writes y;"
+    "${producer} node m: Identity(a) writes y;")
+equivalent(physical "${producer} node m: Identity(n.pout[0]) writes y;"
+    "${producer} node m: Identity(a) writes y;")
+equivalent(snapshot "node n: Identity(x) as a writes y; wire w: int = a; node m: Identity(w) writes x;
+    on Go as h {let snap = y;}"
+    [=[node n: Identity with {pin "pIn 0": int = x; pout "pOut 0": int as a writes y;}
+       wire w: int = a; node m: Identity with {pin "pIn 0": int = w; pout "pOut 0": int writes x;}
+       on Go as h {let snap = y;}]=])
+reject(aliasWrite "${producer} node m: Identity(x); link m.pout[0] -> a;" "alias is read-only")
+reject(nativeWrite "${producer} node m: Identity(x); link m.pout[0] -> n.pout[0];" "only the native")
+reject(aliasDuplicate "${producer} link result -> y; link a -> y;" "duplicate publication")
+reject(handler "${producer} on Go as h {let q = result;}" "not a register")
+reject(snapshotScope "node n: Identity(q) writes y; on Go as h {let q = x;}" "not a constant")
+reject(wireWrite "wire w: int = x; node n: Identity(x) writes w;" "Local or graph output")

@@ -424,7 +424,7 @@ static bool compact_shape(elaboration_t *e, nmf_static_scope_t *env, compact_nod
     }
     node->as.node.body = (nmf_ast_items_t){body.items, body.count};
     node->as.node.with_values = true;
-    node->as.node.positional = node->as.node.has_arguments = false;
+    node->as.node.has_arguments = false;
     node->as.node.arguments = (nmf_ast_arguments_t){0};
     node->as.node.alias = (nmf_ast_name_t){0};
     node->as.node.destination = NULL;
@@ -606,6 +606,7 @@ static nmf_ast_items_t compact_nodes(elaboration_t *e, nmf_static_scope_t *env, 
             changed |= compact_types(&g, c);
     } while (changed && !e->st.failed);
     for (compact_node_t *c = nodes; c && !e->st.failed; c = c->next) {
+        c->node->as.node.positional = false;
         nmf_ast_item_t *ports[] = {c->pin[0], c->pin[1], c->pin[2], c->result};
         for (int i = c->kind == COMPARE; i < 4; ++i)
             if (ports[i] && !ports[i]->as.port.type.name.text.size) {
