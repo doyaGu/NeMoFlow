@@ -2614,12 +2614,11 @@ static bool named_entry(const nmo_document_t *doc, bool message, const nmf_ast_e
     if (!args || args->items[0].key)
         return false;
     uint64_t number = 0;
-    if (nmf_literal_unsigned(args->items[0].value, &number)) {
-        *entry = (uint32_t)number;
-        return number <= INT32_MAX;
-    }
+    bool numbered = nmf_literal_unsigned(args->items[0].value, &number);
+    if (numbered && number > INT32_MAX)
+        return false;
     const char *name = nmf_literal_text(args->items[0].value, NMF_VALUE_STRING);
-    nmo_arena_t *arena = name && *name ? nmo_arena_create(NULL, 0) : NULL;
+    nmo_arena_t *arena = numbered || (name && *name) ? nmo_arena_create(NULL, 0) : NULL;
     const char **messages = NULL;
     uint32_t count = 0;
     nmo_attributemanager_state_t attributes = {0};
@@ -2628,7 +2627,12 @@ static bool named_entry(const nmo_document_t *doc, bool message, const nmf_ast_e
                           : nmo_document_attribute_types(doc, arena, &attributes)) == NMO_OK) {
         if (!message)
             count = attributes.attribute_count;
-        for (uint32_t i = 0; i < count; ++i) {
+        if (numbered) {
+            *entry = (uint32_t)number;
+            found = number < count && (message ? messages[number] != NULL
+                                                : attributes.attributes[number].present);
+        }
+        for (uint32_t i = 0; !numbered && i < count; ++i) {
             const char *at = message ? messages[i] : attributes.attributes[i].name;
             if (at && !strcmp(at, name)) {
                 unique = !found;

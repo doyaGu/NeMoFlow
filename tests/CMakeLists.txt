@@ -515,6 +515,7 @@ if(TARGET nmf_cli)
     add_test(NAME nmf_file_script_values
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"
+            "-DDATA_DIR=${libnmo_DATA_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-script-values"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_script_values.cmake")
     add_test(NAME nmf_file_script_refs
