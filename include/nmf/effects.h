@@ -35,6 +35,11 @@ typedef struct nmf_effect {
     nmf_type_t type;
     int32_t words[3]; /* The value at this instant, never a borrowed host pointer. */
     nmf_failure_t failure;
+    /* Arithmetic fault provenance. Operation is the source spelling
+     * ('+', '-', '*', '/', '%'), '~' for unary negation, or zero when
+     * the failure is not an arithmetic expression. Operands are raw words. */
+    char arithmetic;
+    int32_t operands[2];
 } nmf_effect_t;
 
 typedef struct nmf_observer {

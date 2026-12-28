@@ -48,7 +48,7 @@ static bool evaluate(nmf_interpreter_t *in, const nmf_value_t *v, int32_t out[3]
                                                              : nmf_word_float(a[0]));
         else if (v->op == NMF_OP_NEGATE) {
             if (a[0] == INT32_MIN)
-                return false;
+                return nmf_runtime_arithmetic_failure(in, '~', a[0], 0);
             out[0] = -a[0];
         } else
             out[0] = a[0];
@@ -75,7 +75,8 @@ static bool evaluate(nmf_interpreter_t *in, const nmf_value_t *v, int32_t out[3]
         case NMF_OP_SUB:
             r = v->op == NMF_OP_ADD ? x + y : x - y;
             out[0] = nmf_float_word(r);
-            return isfinite(r);
+            return isfinite(r) || nmf_runtime_arithmetic_failure(in,
+                v->op == NMF_OP_ADD ? '+' : '-', a[0], b[0]);
         case NMF_OP_EQ: out[0] = x == y; return true;
         case NMF_OP_NE: out[0] = x != y; return true;
         case NMF_OP_LT: out[0] = x < y; return true;
@@ -93,7 +94,7 @@ static bool evaluate(nmf_interpreter_t *in, const nmf_value_t *v, int32_t out[3]
     case NMF_OP_MOD:
         /* Division truncates toward zero; the remainder matches it. */
         if (!y || (x == INT32_MIN && y == -1))
-            return false;
+            return nmf_runtime_arithmetic_failure(in, v->op == NMF_OP_DIV ? '/' : '%', a[0], b[0]);
         r = v->op == NMF_OP_DIV ? x / y : x % y;
         break;
     case NMF_OP_EQ: r = x == y; break;
@@ -104,7 +105,8 @@ static bool evaluate(nmf_interpreter_t *in, const nmf_value_t *v, int32_t out[3]
     default: r = x >= y; break;
     }
     if (r < INT32_MIN || r > INT32_MAX)
-        return false;
+        return nmf_runtime_arithmetic_failure(in,
+            v->op == NMF_OP_ADD ? '+' : v->op == NMF_OP_SUB ? '-' : '*', a[0], b[0]);
     out[0] = (int32_t)r;
     return true;
 }

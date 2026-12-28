@@ -107,6 +107,22 @@ def term(events, fault):
     return f"([{pairs}], {str(fault).lower()})"
 
 
+def failure_sites(frames, sites):
+    """Keep the operation, operands and public trace position of every fault."""
+    _, run = frames
+    expected = [i for i, row in enumerate(run) if row.startswith("20:")]
+    require(len(sites) == len(expected), "missing fault provenance")
+    result = []
+    operators = dict(zip(map(ord, "+-*/%"), OPS))
+    for row, index in zip(sites, expected):
+        at, op, a, b = map(int, row)
+        require(at == index and op in operators, "fault provenance location or operation")
+        require(all(-2147483648 <= v <= 2147483647 for v in (a, b)), "fault operand width")
+        handled = sum(row.startswith("14:") and row.endswith(":5") for row in run[2:index])
+        result.append(f"({index - 2 + handled}, .{operators[op]}, {a}, {b})")
+    return "[" + ", ".join(result) + "]"
+
+
 HEADER = """import Kernel
 open Flow
 
@@ -114,6 +130,11 @@ def observe (r : Result) : List (Tag × Int32) × Bool :=
   (r.trace.map (fun e => (e.tag, match e with
     | .value _ v => v
     | _ => 0)), r.fault.isSome)
+
+def failureSites (r : Result) : List (Nat × Op × Int32 × Int32) :=
+  r.trace.zipIdx.filterMap fun (e, i) => match e with
+    | .arithFault op a b => some (i, op, a, b)
+    | _ => none
 """
 
 
@@ -183,6 +204,20 @@ def candidates(directory, runtime, data):
                             ("engine", f"execute g{serial} s{serial} {{}}")]:
             events, fault = observe(rows[side], initial)
             goals.append(f"example : observe ({model}) = {term(events, fault)} := by decide")
+            sites = failure_sites(rows[side], rows[side + "_fault"])
+            goals.append(f"example : failureSites ({model}) = {sites} := by decide")
+            if fault:
+                for field in range(4):
+                    changed = [row.copy() for row in rows[side + "_fault"]]
+                    old = int(changed[0][field])
+                    changed[0][field] = str(old + (1 if field != 1 else 2) if old < 2147483647 else old - 1)
+                    if field in (0, 1):
+                        try:
+                            failure_sites(rows[side], changed)
+                        except ValueError:
+                            continue
+                    wrong = failure_sites(rows[side], changed)
+                    goals.append(f"example : failureSites ({model}) ≠ {wrong} := by decide")
         if serial == 1:
             mutations(rows)
         goals.extend(bounds(rows, serial))

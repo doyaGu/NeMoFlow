@@ -30,9 +30,22 @@ static bool read(nmf_interpreter_t *in, const nmf_operand_t *o, int32_t out[3])
 static bool capture(nmf_interpreter_t *in, const nmf_step_t *s)
 {
     int32_t a[3], b[3], c[3];
-    return read(in, &s->as.capture.a, a) && read(in, &s->as.capture.b, b) &&
-           read(in, &s->as.capture.c, c) &&
-           nmf_capture_compute(s, a, b, c, in->cells + s->as.capture.dst);
+    if (!read(in, &s->as.capture.a, a) || !read(in, &s->as.capture.b, b) ||
+        !read(in, &s->as.capture.c, c))
+        return false;
+    if (nmf_capture_compute(s, a, b, c, in->cells + s->as.capture.dst))
+        return true;
+    const char *op = NULL;
+    switch (s->as.capture.compute) {
+    case NMF_COMPUTE_ADD: op = "+"; break;
+    case NMF_COMPUTE_SUB: op = "-"; break;
+    case NMF_COMPUTE_MUL: op = "*"; break;
+    case NMF_COMPUTE_DIV: op = "/"; break;
+    case NMF_COMPUTE_MOD: op = "%"; break;
+    case NMF_COMPUTE_NEGATE: op = "~"; break;
+    default: break;
+    }
+    return op ? nmf_runtime_arithmetic_failure(in, *op, a[0], *op == '~' ? 0 : b[0]) : false;
 }
 
 static bool invoke(nmf_interpreter_t *in, const nmf_step_t *s)

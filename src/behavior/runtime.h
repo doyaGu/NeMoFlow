@@ -92,6 +92,8 @@ struct nmf_interpreter {
     bool quiet_trace;
     nmf_observer_t observer;
     nmf_failure_t failure;
+    char arithmetic;
+    int32_t fault_operands[2];
     int32_t (*registers)[3];
     int32_t *data; /* Data outputs, and locals no host holds, by parameter. */
     int32_t *cells; /* The model's local slots, then the step form's temporaries. */
@@ -139,6 +141,7 @@ __attribute__((format(printf, 2, 3)))
 void nmf_runtime_note(nmf_interpreter_t *, const char *format, ...);
 
 void nmf_runtime_store(nmf_interpreter_t *, unsigned reg, const int32_t *words);
+bool nmf_runtime_arithmetic_failure(nmf_interpreter_t *, char op, int32_t a, int32_t b);
 bool nmf_runtime_parameter(nmf_interpreter_t *, unsigned index, int32_t *word);
 void nmf_effect(nmf_interpreter_t *, nmf_effect_kind_t, unsigned, int32_t, nmf_type_t,
                 const int32_t *, nmf_failure_t);

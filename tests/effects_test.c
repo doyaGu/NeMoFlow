@@ -139,6 +139,22 @@ static void publication(const char *body, const char *order, int final, bool fau
         nmf_world_destroy(w);
     }
     compare(b, &ref, &actual, NULL);
+    if (fault) {
+        size_t at = 0;
+        while (at < ref.n && ref.items[at].kind != NMF_FX_FAULT)
+            ++at;
+        CHECK(at < ref.n && ref.items[at].arithmetic == '/');
+        CHECK(ref.items[at].operands[0] == 1 && ref.items[at].operands[1] == 0);
+        log_t changed = ref;
+        changed.items[at].arithmetic = '%';
+        compare(b, &ref, &changed, "E_FLOW_TRACE");
+        changed = ref;
+        changed.items[at].operands[0] = 2;
+        compare(b, &ref, &changed, "E_FLOW_TRACE");
+        changed = ref;
+        changed.items[at].operands[1] = 1;
+        compare(b, &ref, &changed, "E_FLOW_TRACE");
+    }
     if (!fault)
         reversed(b, &ref, NMF_FX_PENDING_PARAMETER, NMF_FX_PUBLISH, 2);
     nmf_runtime_library_t *lib = NULL;

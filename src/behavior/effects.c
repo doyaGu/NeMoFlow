@@ -15,6 +15,10 @@ static nmf_effect_t event(const nmf_interpreter_t *in, nmf_effect_kind_t kind, u
                       .type = type, .failure = failure};
     if (words)
         memcpy(e.words, words, nmf_type_width(type) * sizeof(*words));
+    if (kind == NMF_FX_FAULT) {
+        e.arithmetic = in->arithmetic;
+        memcpy(e.operands, in->fault_operands, sizeof(e.operands));
+    }
     return e;
 }
 
@@ -234,7 +238,8 @@ nmf_status_t nmf_effects_verify(bounds_t b, const nmf_effect_t *reference, size_
         const nmf_effect_t *r = &reference[i];
         if (r->frame != e->frame || r->kind != e->kind || r->index != e->index ||
             r->detail != e->detail || r->type != e->type || r->failure != e->failure ||
-            memcmp(r->words, e->words, sizeof(r->words)))
+            memcmp(r->words, e->words, sizeof(r->words)) || r->arithmetic != e->arithmetic ||
+            memcmp(r->operands, e->operands, sizeof(r->operands)))
             return nmf_core_error(d, NMF_INVALID_SOURCE,
                                   "E_FLOW_TRACE: event %zu differs (frame %llu/%llu, kind %u/%u, "
                                   "index %u/%u, detail %d/%d, word %d/%d, failure %u/%u)",

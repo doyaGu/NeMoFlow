@@ -60,7 +60,16 @@ static void fault(nmf_interpreter_t *in)
     nmf_effect(in, NMF_FX_FAULT, 0, 0, NMF_TYPE_INVALID, NULL,
                in->failure ? in->failure : NMF_FAILURE_ARITHMETIC);
     in->failure = NMF_FAILURE_NONE;
+    in->arithmetic = 0;
+    memset(in->fault_operands, 0, sizeof(in->fault_operands));
     note(in, "fault");
+}
+bool nmf_runtime_arithmetic_failure(nmf_interpreter_t *in, char op, int32_t a, int32_t b)
+{
+    in->arithmetic = op;
+    in->fault_operands[0] = a;
+    in->fault_operands[1] = b;
+    return false;
 }
 /* Text for a state is "Machine.State". */
 static void state_event(nmf_interpreter_t *in, const char *what, unsigned state)

@@ -20,6 +20,12 @@ void nmf_kernel_events(bool engine, const nmf_effect_t *events, size_t count)
         printf(" %d:%u:%d:%d:%d:%d", e->kind, e->index, e->detail, e->type, e->words[0], e->failure);
     }
     puts("");
+    for (size_t i = 0; i < count; ++i)
+        if (events[i].kind == NMF_FX_FAULT) {
+            const nmf_effect_t *e = events + i;
+            printf("%s_fault %zu %u %d %d\n", engine ? "engine" : "source", i,
+                   (unsigned char)e->arithmetic, e->operands[0], e->operands[1]);
+        }
 }
 
 static void operand(nmf_operand_t v)
