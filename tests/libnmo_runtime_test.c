@@ -170,6 +170,20 @@ static bool test_list(nmo_context_t *ctx, const char *scratch, const char *list_
                 printf("%s%s: registered and inline agreed with interpreter\n", written ? "" : "corpus/", stem);
             }
         }
+        if (written && !strcmp(stem, "entity-position")) {
+            /* Destroy after capture, before the timer callback. The original
+             * saved target and a lookup by the old name must both fail. */
+            char drive[] = "entity trap 1 2 3\ninput ShakeTime 40\nvisit 1 16 Start\n"
+                           "visit 2 16 Shake\nentity trap replace\nvisit 3 30\nexpect sinks\n"
+                           "visit 4 16 Shake\nexpect sinks\n";
+            nmf_test_scenario_t retry = scenario;
+            retry.script = drive;
+            if (nmf_test_run_libnmo(ctx, scratch, "recreate.inl", &retry, NULL, NULL, NULL, &err) != AGREED ||
+                nmf_test_run_libnmo(ctx, scratch, "recreate.reg", &retry, wrapped, rt_lib, NULL, &err) != AGREED) {
+                fprintf(stderr, "FAIL entity recreation: %s\n", err.data ? err.data : "");
+                failures++;
+            }
+        }
         if (reference) {
             scenario.recovered = true;
             err.size = 0;

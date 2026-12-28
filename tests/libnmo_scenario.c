@@ -353,7 +353,7 @@ typedef struct resources {
     const nmo_object_repository_t *repo;
     const nmf_behavior_t *b;
     nmf_world_t *world;
-    nmo_object_id_t array;
+    nmo_object_id_t array, replacement;
     bool detached;
 } resources_t;
 
@@ -369,6 +369,20 @@ static bool set_resources(resources_t *r, size_t n, char **w)
             if (n == 3 && !strcmp(w[2], "gone")) {
                 nmo_engine_destroy_object(e, id);
                 return nmf_world_entity(r->world, w[1], false, NULL) == NMF_OK;
+            }
+            if (n == 3 && !strcmp(w[2], "replace")) {
+                nmo_engine_entity_handle_t old, fresh;
+                if (b->entity_count != 1 || !nmo_engine_entity_handle(e, id, &old))
+                    return false;
+                nmo_engine_destroy_object(e, id);
+                r->replacement = nmo_engine_object_create(e, NMO_CID_3DENTITY,
+                                                          b->entities[i].object.data, false);
+                float matrix[16];
+                return r->replacement && !nmo_engine_entity_resolve(e, old) &&
+                       nmo_engine_entity_handle(e, r->replacement, &fresh) &&
+                       old.instance != fresh.instance &&
+                       nmo_engine_entity_world_matrix(e, r->replacement, matrix) &&
+                       nmf_world_replace_entity(r->world, w[1], matrix + 12) == NMF_OK;
             }
             if (n != 5)
                 return false;
@@ -439,7 +453,7 @@ static bool resources_match(const resources_t *r)
     }
     for (size_t i = 0; i < r->b->entity_count; ++i) {
         float expected[3], pose[16];
-        nmo_object_id_t id = object_named(r->repo, r->b->entities[i].object.data);
+        nmo_object_id_t id = r->replacement ? r->replacement : object_named(r->repo, r->b->entities[i].object.data);
         bool exists = nmf_world_position(r->world, (unsigned)i, expected);
         if (exists != nmo_engine_entity_world_matrix(r->engine, id, pose) ||
             (exists && memcmp(expected, pose + 12, sizeof(expected))))
