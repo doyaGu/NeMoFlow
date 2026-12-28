@@ -606,6 +606,9 @@ if(TARGET nmf_cli)
                 "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-forward-handler"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/file_forward_handler.cmake")
         if(Python3_Interpreter_FOUND)
+            add_test(NAME nmf_file_evidence
+                COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_evidence_files.py"
+                    "$<TARGET_FILE:nmf_cli>" "${NMF_LIBRARY_DIR}" "${libnmo_DATA_DIR}")
             add_test(NAME nmf_file_document_routes
                 COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_document_routes.py"
                     "$<TARGET_FILE:nmf_cli>" "$<TARGET_FILE:test_nmf_document_dispatch>"
