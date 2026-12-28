@@ -13,6 +13,9 @@
 #include "edit/nmo_script_edit.h"
 #include "object/builtin/nmo_behavior_schemas.h"
 #include "type/nmo_type_guids.h"
+#include "type/nmo_param_guids.h"
+#include "format/nmo_chunk_api.h"
+#include "object/builtin/nmo_parameter_schemas.h"
 
 typedef struct observation {
     nmo_object_id_t entry, sink, second;
@@ -121,6 +124,18 @@ static bool compile(nmo_context_t *ctx, const char *name, const char *base, cons
     char source[160];
     snprintf(source, sizeof(source), "%s.nmf", name);
     nmf_compile_options_t opts = {.libraries = test_libraries(), .managed = base != NULL};
+    if (!strcmp(name, "cli-storage-000")) {
+        const char *patch = "storage.patch.json", *replay = "storage-replayed.nms";
+        char before[65], after[65];
+        opts.emit_patch_path = patch;
+        if (nmf_libnmo_compile_ex(ctx, source, base, out, &opts, report) != NMO_OK)
+            return false;
+        opts.emit_patch_path = NULL;
+        return nmf_libnmo_apply_patch(ctx, patch, base, replay, &opts, report) == NMO_OK &&
+               nmf_libnmo_compare_files(ctx, out, replay, opts.libraries, report) == NMO_OK &&
+               nmf_file_sha256(out, before) == NMO_OK && nmf_file_sha256(replay, after) == NMO_OK &&
+               !strcmp(before, after);
+    }
     return (base ? nmf_libnmo_compile_ex(ctx, source, base, out, &opts, report)
                  : nmf_libnmo_compile_new(ctx, source, out, &opts, report)) == NMO_OK;
 }
@@ -153,7 +168,78 @@ static bool iterator_resources(nmo_document_t *doc, nmo_object_id_t *group, nmo_
 
 /* StoredListener uses literal file IDs. Build a fresh document in that
  * order rather than rewriting the sample or resolving a different object. */
-static bool message_origin(nmo_context_t *ctx, bool curve)
+/* The multi-storage fixture behind test_cli_flow_storage.py used a plain
+ * curve and one with a tracked reference to the receiver. Only the plain
+ * payload may also be constructed as a literal. */
+static bool seed_curve(nmo_script_edit_tx_t *tx, nmo_object_id_t id, nmo_object_id_t receiver)
+{
+    nmo_arena_t *arena = nmo_arena_create(NULL, 4096);
+    if (!arena)
+        return false;
+    nmo_chunk_t *chunk = nmo_chunk_create(arena);
+    void *bytes;
+    size_t size;
+    bool ok = chunk && nmo_chunk_start_write(chunk) == NMO_OK &&
+              nmo_chunk_write_identifier(chunk, 0x1234) == NMO_OK &&
+              nmo_chunk_write_float(chunk, 1.25f) == NMO_OK &&
+              nmo_chunk_write_float(chunk, -2.5f) == NMO_OK &&
+              (!receiver || nmo_chunk_write_object_id(chunk, receiver) == NMO_OK);
+    if (ok) {
+        nmo_chunk_close(chunk);
+        ok = nmo_chunk_serialize_version1(chunk, &bytes, &size, arena) == NMO_OK &&
+             nmo_script_edit_set_parameter_subchunk(tx, id, bytes, size) == NMO_OK;
+    }
+    nmo_arena_destroy(arena);
+    return ok;
+}
+
+static const uint8_t borrowed[] = {0xa1, 0xb2, 0xc3, 0xd4, 0xe5};
+
+static const nmo_parameter_state_t *stored_local(const nmo_object_repository_t *repo, const char *name)
+{
+    const nmo_object_t *o = nmo_object_repository_find_by_id(repo, local_named(repo, name));
+    return o ? nmo_parameter_get_state(o) : NULL;
+}
+
+static bool buffer_matches(const nmo_parameter_state_t *p, const uint8_t *data, size_t size)
+{
+    return p && p->mode == CKPARAM_MODE_BUFFER && p->buffer_data.count == size &&
+           !memcmp(p->buffer_data.data, data, size);
+}
+
+static bool manager_matches(const nmo_parameter_state_t *p, uint32_t value)
+{
+    return p && p->mode == CKPARAM_MODE_MANAGER && p->manager_value == value;
+}
+
+static bool curve_matches(const nmo_parameter_state_t *p, nmo_object_id_t owner)
+{
+    nmo_chunk_t *c = p && p->mode == CKPARAM_MODE_SUBCHUNK ? p->subchunk : NULL;
+    float a, b;
+    nmo_object_id_t id;
+    return c && nmo_chunk_start_read(c) == NMO_OK &&
+           nmo_chunk_seek_identifier(c, 0x1234) == NMO_OK &&
+           nmo_chunk_read_float(c, &a) == NMO_OK && a == 1.25f &&
+           nmo_chunk_read_float(c, &b) == NMO_OK && b == -2.5f &&
+           (!owner || (nmo_chunk_read_object_id(c, &id) == NMO_OK && id == owner)) &&
+           !nmo_chunk_identifier_remaining_dwords(c);
+}
+
+static bool storage_matches(const nmo_object_repository_t *repo)
+{
+    const uint8_t literal[] = {1, 2, 3};
+    nmo_object_id_t owner = object_named(repo, "Receiver");
+    return owner && buffer_matches(stored_local(repo, "buffer"), literal, sizeof(literal)) &&
+           buffer_matches(stored_local(repo, "borrowed"), borrowed, sizeof(borrowed)) &&
+           manager_matches(stored_local(repo, "ping"), 1) &&
+           manager_matches(stored_local(repo, "copied_message"), 1) &&
+           manager_matches(stored_local(repo, "attribute_id"), 0) &&
+           curve_matches(stored_local(repo, "curve"), 0) &&
+           curve_matches(stored_local(repo, "literal"), 0) &&
+           curve_matches(stored_local(repo, "refs"), owner);
+}
+
+static bool message_origin(nmo_context_t *ctx, const char *name)
 {
     nmo_document_t *doc = nmo_document_create(ctx, NULL);
     nmo_script_edit_tx_t *tx = NULL;
@@ -162,10 +248,12 @@ static bool message_origin(nmo_context_t *ctx, bool curve)
         goto done;
     nmo_document_edit_t *edit = nmo_script_edit_document_edit(tx);
     uint32_t index;
+    bool storage = !strcmp(name, "cli-storage-000");
     nmo_object_id_t receiver, root, source, sink, start, end, target, in, out, edge;
     const nmo_guid_t nop = NMO_GUID(0x302561c4, 0x0d282980);
     if (nmo_object_edit_create(edit, &(nmo_object_create_desc_t){.class_id = NMO_CID_BEOBJECT,
                                                                 .name = "Receiver"}, &receiver) != NMO_OK ||
+        (storage && nmo_object_edit_ensure_message_manager_entry(edit, "OnClick", &index) != NMO_OK) ||
         nmo_object_edit_ensure_message_manager_entry(edit, "Custom Ping", &index) != NMO_OK ||
         nmo_script_edit_add_graph(tx, 0, "Script", &root) != NMO_OK ||
         nmo_script_edit_add_io(tx, root, NMO_SCRIPT_EDIT_IO_INPUT, "Go", &start) != NMO_OK ||
@@ -189,7 +277,7 @@ static bool message_origin(nmo_context_t *ctx, bool curve)
     for (size_t i = 0; i < sizeof(links) / sizeof(*links); i++)
         if (nmo_script_edit_add_behavior_link(tx, links[i][0], links[i][1], links[i][2], 0, &edge) != NMO_OK)
             goto done;
-    if (curve) {
+    if (storage || !strcmp(name, "design-018")) {
         const nmo_manager_entry_create_options_t attr = {.enabled = true, .attribute_type_guid = CKPGUID_INT,
             .category = "Gameplay", .has_compatible_class_id = true, .compatible_class_id = NMO_CID_BEOBJECT,
             .has_flags = true};
@@ -200,9 +288,22 @@ static bool message_origin(nmo_context_t *ctx, bool curve)
             if (nmo_object_edit_create(edit, &(nmo_object_create_desc_t){.class_id = NMO_CID_BEOBJECT,
                                                                         .name = "Reserved"}, &id) != NMO_OK)
                 goto done;
-        if (nmo_script_edit_add_parameter(tx, root, NMO_SCRIPT_EDIT_PARAM_LOCAL, NMO_GUID(0x20ad345d, 0x1afb25b1),
-                                          "Curve", &id) != NMO_OK)
+        const nmo_guid_t curve = NMO_GUID(0x20ad345d, 0x1afb25b1);
+        if (nmo_script_edit_add_parameter(tx, root, NMO_SCRIPT_EDIT_PARAM_LOCAL, curve,
+                                          storage ? "SeedCurve" : "Curve", &id) != NMO_OK)
             goto done;
+        if (storage) {
+            const nmo_parameter_write_options_t write = {
+                .resize = true, .manager_entry = nmo_manager_entry_options_default()};
+            if (!seed_curve(tx, id, 0) ||
+                nmo_script_edit_add_parameter(tx, root, NMO_SCRIPT_EDIT_PARAM_LOCAL, curve, "SeedRefs", &id) != NMO_OK ||
+                !seed_curve(tx, id, receiver) ||
+                nmo_script_edit_add_parameter(tx, root, NMO_SCRIPT_EDIT_PARAM_LOCAL, CKPGUID_VOIDBUF, "SeedBuffer", &id) != NMO_OK ||
+                nmo_object_edit_set_parameter_bytes_ex(edit, id, borrowed, sizeof(borrowed), &write) != NMO_OK ||
+                nmo_script_edit_add_parameter(tx, root, NMO_SCRIPT_EDIT_PARAM_LOCAL, CKPGUID_MESSAGE, "SeedMessage", &id) != NMO_OK ||
+                nmo_script_edit_set_parameter_value(tx, id, "Custom Ping") != NMO_OK)
+                goto done;
+        }
     }
     ok = nmo_script_edit_commit(tx) == NMO_OK && nmo_document_save_file(doc, "base.nms", NULL) == NMO_OK;
     tx = NULL;
@@ -227,7 +328,7 @@ static bool run(nmo_context_t *ctx, const char *name, const char *script, const 
     snprintf(prior, sizeof(prior), "%s.prior.nms", name);
     bool message = !strcmp(kind, "message");
     if (message) {
-        if (!message_origin(ctx, !strcmp(name, "design-018")))
+        if (!message_origin(ctx, name))
             goto done;
         base = "base.nms";
     } else if (!strcmp(script, "Script") || !strcmp(script, "Gameplay_Energy")) {
@@ -245,6 +346,10 @@ static bool run(nmo_context_t *ctx, const char *name, const char *script, const 
         goto done;
 
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    if (!strcmp(name, "cli-storage-000") && !storage_matches(repo)) {
+        fprintf(stderr, "Stored payload mismatch\n");
+        goto done;
+    }
     nmo_object_id_t root = behavior_named(repo, script);
     o.entry = behavior_named(repo, entry);
     o.sink = behavior_named(repo, sink);

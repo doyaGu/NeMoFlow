@@ -21,7 +21,7 @@ def graph(row):
     if row["category"] in ("structure", "structural-fragment", "passive", "plugin"):
         return "structural-corpus"
     if row["category"] not in ("reject", "import-reject", "host-base",
-                               "declaration", "fragment", "fragment-reject"):
+                               "declaration", "fragment-reject"):
         raise ValueError(f"Unclassified source: {row['source']}")
     return None
 

@@ -87,6 +87,38 @@ foreach(key IN LISTS structural ITEMS qualified-nop qualified-relay)
         set(block lib.Wrapper)
     elseif(key STREQUAL "cli-imports-008")
         set(block inner.Relay)
+    elseif(key STREQUAL "cli-storage-000")
+        # Restore Stored from the multi-storage template. message_origin
+        # reserves IDs 99..102 for the two curves, buffer and message.
+        set(script Script)
+        set(entry Source)
+        set(reference message)
+        string(APPEND source [=[
+    in Activate; out Done;
+    local actor: "Behavioral Object" = object(file_id: 1);
+    local ping: Message = message("Custom Ping");
+    local attribute_id: Attribute = attribute("Energy");
+    local buffer: Buffer = bytes"010203";
+    local borrowed: Buffer = saved_value(file_id: 101);
+    local curve: "2D Curve" = saved_value(file_id: 99);
+    local refs: "2D Curve" = saved_value(file_id: 100);
+    local literal: "2D Curve" = subchunk(bytes"000007000400000034120000000000000000A03F000020C0");
+    local copied_message: Message = saved_value(file_id: 102);
+    node listener: "Wait Message" {
+        target Target: "Behavioral Object";
+        in In; in Stop; out Out; pin Message: Message;
+    }
+    link actor -> listener.target[0];
+    link ping -> listener.pin[0];
+    link Activate -> listener.in[0];
+    link listener.out[0] -> Done;
+}
+]=])
+        read_sample(design-018 route)
+        string(FIND "${route}" "overlay StoredRoute" start)
+        string(SUBSTRING "${route}" ${start} -1 route)
+        string(REPLACE "StoredListener" "Stored" route "${route}")
+        string(APPEND source "${route}")
     elseif(key MATCHES "^cli-imports-02[012]$")
         set(block lib.Relay)
     elseif(key MATCHES "^(cli-imports-00[23]|cli-patch-004|design-018)$")

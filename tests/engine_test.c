@@ -5040,7 +5040,7 @@ done:
 /* These are routes to independent tests, not successes inferred from
  * the absence of a model in the behavior driver. */
 typedef struct corpus_routes {
-    size_t conflicts, refusals, structure, passive, plugins, controls, bases, declarations, fragments;
+    size_t conflicts, refusals, structure, passive, plugins, controls, bases, declarations;
 } corpus_routes_t;
 
 /* Every corpus entry has a required result. Match the diagnostic family
@@ -5091,8 +5091,6 @@ static bool expected_result(const char *row, const char *stem, outcome_t outcome
         routes->bases++;
     else if (!strcmp(category, "declaration"))
         routes->declarations++;
-    else if (!strcmp(category, "fragment"))
-        routes->fragments++;
     else
         return false;
     return true;
@@ -5229,9 +5227,9 @@ int main(int argc, char **argv)
     if (manifest) {
         printf("Corpus routes: %zu behavior, %zu conflicts, %zu expected refusals, "
                "%zu structural, %zu passive, %zu plugin, %zu completions, "
-               "%zu missing base, %zu declaration-only, %zu incomplete\n",
+               "%zu missing base, %zu declaration-only\n",
                counts[AGREED], routes.conflicts, routes.refusals, routes.structure, routes.passive,
-               routes.plugins, routes.controls, routes.bases, routes.declarations, routes.fragments);
+               routes.plugins, routes.controls, routes.bases, routes.declarations);
     }
     free(manifest);
     nmf_append(&agreed, "", 1);
