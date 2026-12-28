@@ -1883,6 +1883,25 @@ reject("${bad}" "unsupported mesh storage")
 string(REPLACE "storage_class: 0" "storage_class: 6" bad "${versioned}")
 reject("${bad}" "unsupported mesh storage")
 
+# Manager-free v9 deletion must not expand another texture's sampling
+# record or renumber the saved maximum file ID.
+set(texture_doc [=[
+document {
+    format: 9; engine: 318906370; mode: 8; max_id: 65; product: 3; build: 33619982;
+    compression: [5,2,6,2]; managers: []; plugins: []; files: [];
+}
+object kept: Texture { id:62; name:"Cloud"; files:[{path:"cloud.png"}]; sampling:[66048,6]; }
+]=])
+set(tex "${SCRATCH}/short-texture")
+file(WRITE "${tex}.nmf" "object unused: Texture { id:61; name:\"Old\"; files:[{path:\"old.png\"}]; sampling:[66048,6]; }\n${texture_doc}")
+file(WRITE "${tex}.expected.nmf" "${texture_doc}")
+run(0 "" compile --new "${tex}.nmf" -o "${tex}.nmo")
+run(0 "" compile --new "${tex}.expected.nmf" -o "${tex}.expected.nmo")
+file(SHA256 "${tex}.nmo" digest)
+file(WRITE "${tex}.delete.nmf" "@[base_sha256:\"${digest}\"] overlay Drop for object(file_id:61) { delete; }")
+run(0 "" compile "${tex}.delete.nmf" "${tex}.nmo" -o "${tex}.edited.nmo")
+same("${tex}.expected.nmo" "${tex}.edited.nmo")
+
 # Rendered identifiers and native strings live in different namespaces.
 require_text("${SCRATCH}/assets.exact.readable.nmf" "object coatingMaterial2: Material")
 require_text("${SCRATCH}/assets.exact.readable.nmf" "texture: &sharedTexture")

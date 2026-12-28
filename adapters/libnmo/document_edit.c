@@ -174,7 +174,11 @@ static nmo_status_t remove_objects(nmo_document_t *doc, uint32_t *ids, size_t n,
          * embedded scene. Rebind them together with the other indexed
          * references, even in v9 files without manager records. */
         const nmo_level_state_t *level = type == NMF_DOC_LEVEL ? object->state : NULL;
-        indexed = type == NMF_DOC_OBJECT || nmf_plugin_class(type) || (level && level->level_scene_chunk);
+        /* Native reserialization expands the short v9 sampling record on
+         * surviving textures even when only another object was deleted. */
+        bool texture = file && file->info.file_version == 9 && type == NMF_DOC_TEXTURE &&
+                       !selected(ids, n, object->id);
+        indexed = texture || type == NMF_DOC_OBJECT || nmf_plugin_class(type) || (level && level->level_scene_chunk);
     }
     if (indexed) {
         if (!staged->size) NMO_RETURN_IF_ERROR(nmf_read(base_path,staged));
