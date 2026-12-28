@@ -6,6 +6,9 @@
 #include "../adapters/libnmo/fs.h"
 #include "../adapters/libnmo/structure.h"
 #include "../src/build/script.h"
+#include "../src/files/import.h"
+#include <stdlib.h>
+#include <string.h>
 #include "object/nmo_context.h"
 
 #include <inttypes.h>
@@ -31,10 +34,27 @@ static int inspect(nmo_context_t *ctx, const char *file, const nmf_libraries_t *
     if (nmf_file_source_sha256(fs, file, hash, d) != NMF_OK ||
         nmf_file_source_read(fs, file, NULL, &text, &size, d) != NMF_OK)
         return 1;
-    nmf_source_t source = {"entry.nmf", text, size};
+    nmf_sources_t loaded = {0};
+    nmf_source_t sources[NMF_SOURCE_LIMIT];
+    nmf_file_group_t group = {0};
+    nmf_buffer_t bytes = {.data = text, .size = size};
     int result = 1;
+    if (nmf_file_sources_open(fs, &loaded, file, &bytes, &group, &group, libraries, d) != NMF_OK)
+        goto done;
+    size_t count = 0;
+    for (size_t i = 0; i < loaded.count; ++i) {
+        if (loaded.units[i].library)
+            continue;
+        sources[count] = *nmf_sources_text(&loaded, i);
+        // The memory loader adds its virtual leading slash. Preserve the
+        // real relative import relationships beneath that root.
+        sources[count].path = loaded.units[i].path ? loaded.units[i].path : file;
+        if (sources[count].path[0] == '/')
+            ++sources[count].path;
+        ++count;
+    }
     nmf_catalog_t catalog = nmf_libnmo_catalog(ctx);
-    if (nmf_analyze_expansion(&source, 1, libraries, nmf_build_expand_facts, &catalog, &program, d) != NMF_OK)
+    if (nmf_analyze_expansion(sources, count, libraries, nmf_build_expand_facts, &catalog, &program, d) != NMF_OK)
         goto done;
     nmf_file_protocol_hashes(rules, structure);
     const char *host = NULL;
@@ -59,6 +79,15 @@ static int inspect(nmo_context_t *ctx, const char *file, const nmf_libraries_t *
     nmf_effect_bounds_t b = nmf_program_effect_bounds(program);
     printf("%s %s %s %s %" PRIu64 " %" PRIu64 "\n", hash, rules, structure, binary,
            b.effects, b.failures);
+    for (size_t i = 1; i < loaded.count; ++i) {
+        const nmf_source_unit_t *unit = &loaded.units[i];
+        if (unit->library)
+            continue;
+        printf("dependency %s ", unit->sha);
+        for (const unsigned char *p = (const unsigned char *)unit->path; *p; ++p)
+            printf("%02x", *p);
+        putchar('\n');
+    }
     for (const nmf_static_fact_t *f = nmf_program_facts(program); f; f = f->next) {
         printf("%zu %zu %d %zu %zu %zu %zu %u %u %u %08x%08x %08x%08x %d %d %d %s",
                f->id, f->owner, f->kind, f->slot, f->storage, f->from, f->to, f->needs,
@@ -71,7 +100,10 @@ static int inspect(nmo_context_t *ctx, const char *file, const nmf_libraries_t *
                (unsigned)f->bound, (unsigned)f->overridden, (unsigned)f->added);
     }
     result = ferror(stdout) ? 1 : 0;
+    if (!result && nmf_file_sources_recheck(fs, &loaded, file, d) != NMF_OK)
+        result = 1;
 done:
+    nmf_sources_dispose(&loaded);
     nmf_program_destroy(program);
     nmf_free(text);
     return result;

@@ -71,10 +71,20 @@ class Target:
     def inspect(self, source):
         args = [self.probe, self.library, self.data, source]
         header, sep, facts = run(args + ([self.profile] if self.profile else [])).partition(b"\n")
+        dependencies, records = {}, []
+        for line in facts.splitlines(keepends=True):
+            if line.startswith(b"dependency "):
+                _, fingerprint, path = line.decode().split()
+                path = Path(bytes.fromhex(path).decode()).relative_to(source.resolve().parent).as_posix()
+                require(path not in dependencies, "duplicate dependency")
+                dependencies[path] = sha(fingerprint)
+            else:
+                records.append(line)
+        facts = b"".join(records)
         source_hash, rules, structure, host, effects, failures = header.decode().split()
         require(sep and facts, "missing expanded identities")
         return dict(source=sha(source_hash), rules=sha(rules), structure=sha(structure), host=sha(host),
-                    facts=digest(facts), effects=int(effects), failures=int(failures))
+                    facts=digest(facts), dependencies=dependencies, effects=int(effects), failures=int(failures))
 
     def compile(self, directory, source, base):
         graph = directory / "graph.nms"
@@ -109,6 +119,7 @@ class Target:
         host = authored["host"]
         env["host"] = host
         env["profile"] = key(env)
+        inputs["imports"] = authored["dependencies"]
         artifacts = dict(graph=file_hash(graph), inputs=inputs)
         with TemporaryDirectory() as tmp:
             work = Path(tmp)
@@ -127,6 +138,7 @@ class Target:
             else:
                 require(not adjacent(graph, ".flow-commit.json").exists(), "unexpected managed generation")
         current, current_inputs = self.inputs(source, base)
+        current_inputs["imports"] = self.inspect(source)["dependencies"]
         require(current_inputs == inputs and all(env[k] == v for k, v in current.items())
                 and self.inspect(source) == authored and file_hash(graph) == artifacts["graph"],
                 "inputs changed during replay")

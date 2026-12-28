@@ -12,6 +12,25 @@ from evidence.proof import Store
 
 
 def exercise(folder, target):
+    # Relative file imports must carry their transitive source identity.
+    leaf = folder / "leaf.nmf"
+    leaf.write_text("block Relay { in Enter; out Exit; link Enter -> Exit; }\n")
+    imported = folder / "imported.nmf"
+    imported.write_text('import "leaf.nmf" as inner; script Imported = inner.Relay;\n')
+    imports = folder / "imports"
+    imports.mkdir()
+    target.compile(imports, imported, None)
+    imported_policy = target.assess(imports, imported, None)
+    leaf.write_text(leaf.read_text() + "// affects source identity, not topology\n")
+    changed_policy = target.assess(imports, imported, None)
+    assert imported_policy.index() != changed_policy.index()
+    leaf.unlink()
+    try:
+        target.assess(imports, imported, None)
+    except ValueError as exc:
+        assert "IMPORT" in str(exc)
+    else:
+        raise AssertionError("removed dependency was accepted")
     source = folder / "source.nmf"
     source.write_text("""import operations as O;
 script Main {
