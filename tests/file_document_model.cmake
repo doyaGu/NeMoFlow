@@ -666,6 +666,32 @@ endforeach()
 require_text("${v8}.speeds.readable.nmf" "    graph inner {\n        in Enter;\n\n        local speed: int = 1;\n")
 require_text("${v8}.speeds.readable.nmf" "object \"pass.inner.speed\": ParameterLocal { id: 37; name: \"Speed\"; }")
 
+# Adding the same handler in either view must reuse the packed child IO
+# and leave the existing graph local in place exactly once.
+foreach(sample IN ITEMS speeds packed)
+    if(sample MATCHES "^speeds$")
+        set(owner inner)
+        set(port Notify_17)
+    else()
+        set(owner twin)
+        set(port Notify_12)
+    endif()
+    set(sample_file "${v8}.${sample}")
+    run(0 "" decompile --objects --compact --lift "${sample_file}.nmo" -o "${sample_file}.ports.nmf")
+    file(READ "${sample_file}.ports.nmf" ports)
+    file(READ "${sample_file}.readable.nmf" human)
+    string(REPLACE "node ${port}:" "on In_Enter_1 as audit { emit ${port}.in[0]; } node ${port}:" ports "${ports}")
+    string(REPLACE "graph ${owner} {" "graph ${owner} { on Enter as audit { emit notify.in[0]; }" human "${human}")
+    foreach(form IN ITEMS ports human)
+        if(NOT "${${form}}" MATCHES "as audit")
+            message(FATAL_ERROR "No handler added to ${sample} in ${form}")
+        endif()
+        file(WRITE "${sample_file}.added.${form}.nmf" "${${form}}")
+        run(0 "" compile --new "${sample_file}.added.${form}.nmf" -o "${sample_file}.added.${form}.nmo")
+    endforeach()
+    same("${sample_file}.added.ports.nmo" "${sample_file}.added.human.nmo")
+endforeach()
+
 # Decompiling again with --names-from keeps the names a source gave, by
 # file ID: a renamed node, its graph's local, a renamed graph and pulse.
 file(READ "${v8}.speeds.readable.nmf" named)

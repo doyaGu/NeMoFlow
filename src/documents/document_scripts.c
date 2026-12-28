@@ -5380,7 +5380,10 @@ static bool partition(lowering *l, const val *id, nmf_text_t name, nmf_span_t sp
         bool saved = saved_item(l, id, *items, x);
         if (saved || x->kind == NMF_ITEM_HANDLER)
             kept[n++] = x;
-        if (!saved || x->kind == NMF_ITEM_PORT)
+        /* bind_interface reuses only pulse lanes. Re-declaring a saved
+         * data slot here would allocate a second, disconnected parameter
+         * and reinterpret its document value as a standalone initializer. */
+        if (!saved || (x->kind == NMF_ITEM_PORT && x->as.port.pulse))
             added[m++] = x;
     }
     bridges ports = {.l = l, .scope = *items};
@@ -7193,6 +7196,25 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t
         if (l->objects[i] != doc)
             l->objects[kept++] = l->objects[i];
     l->count = kept;
+    /* Authored endpoints can point at packed child pulses. Their file
+     * IDs are known only after number_run has reconstructed the node. */
+    for (size_t i = 0; i < l->script_count; i++) {
+        nmf_ast_items_t items = l->scripts[i]->as.script.items;
+        for (size_t j = 0; j < items.count; j++) {
+            item *port = items.data[j];
+            const val *id = port->kind == NMF_ITEM_PORT ? port->as.port.native_identity : NULL;
+            if (!id || get(id, "id"))
+                continue;
+            const val *symbol = get(id, "symbol");
+            if (!is(symbol, REF))
+                return reject(l, port->span, "missing saved pulse symbol");
+            packed_record key = {.symbol = symbol->as.text};
+            const packed_record *entry = nmf_set_find(&l->packed, nmf_hash_text(key.symbol), &key);
+            if (!entry || !type(entry->object, "BehaviorIO") || !get(entry->object->as.object.fields, "id"))
+                return reject(l, port->span, "missing packed pulse identity");
+            port->as.port.native_identity = entry->object->as.object.fields;
+        }
+    }
     *scripts_out = l->scripts;
     *count_out = l->script_count;
     l->objects[l->count] = doc;
