@@ -1,4 +1,5 @@
 #include "nmf/core.h"
+#include "nmf/syntax.h"
 #include "libraries.h"
 #include "../src/behavior/runtime.h"
 
@@ -674,10 +675,14 @@ static void checks_operation_bodies(void)
             NMF_INVALID_SOURCE, "arguments are positional");
     rejects("operation F { (x: int) -> int = x; } operation G { () -> int = F(true); }",
             NMF_INVALID_SOURCE, "No overload of 'F' matches");
-    rejects("operation F { () -> int = 1; () -> bool = true; }\n"
-            "operation Pick { (x: int) -> bool = x != 0; (x: bool) -> bool = x; }\n"
-            "operation G { () -> bool = Pick(F()); }", NMF_INVALID_SOURCE,
-            "Call to 'F' is ambiguous");
+    const char ambiguous[] =
+        "operation F { () -> int = 1; () -> bool = true; }\n"
+        "operation Pick { (x: int) -> bool = x != 0; (x: bool) -> bool = x; }\n"
+        "operation G { () -> bool = Pick(F()); }";
+    nmf_language_revision_t previous = nmf_language_select(NMF_LANGUAGE_CORE);
+    rejects(ambiguous, NMF_INVALID_SOURCE, "Call to 'F' is ambiguous");
+    REQUIRE(nmf_language_select(previous) == NMF_LANGUAGE_CORE);
+    rejects(ambiguous, NMF_INVALID_SOURCE, "Ambiguous operation overload after joint inference");
     rejects("operation F { () -> int = true ? 0 : F(); }", NMF_INVALID_SOURCE,
             "Recursive source operation call to 'F'");
     rejects("operation F { () -> int = G(); } operation G { () -> int = F(); }",
