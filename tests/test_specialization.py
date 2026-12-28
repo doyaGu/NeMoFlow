@@ -235,6 +235,12 @@ operation Outer<T> where Ordered<T> { (x:T)->T=Inner(x); }
         graph = compile_source(folder, "shared", repeated)
         plain = repeated.replace("B<T>(x:T) {pin v:T", "B(x:int) {pin v:int").replace("B<int>", "B")
         assert graph.read_bytes() == compile_source(folder, "plain", plain).read_bytes()
+    timed = """operation Pick { ()->int=3; ()->bool=true; }
+script Timed { in Start; in Stop; in Go; lifecycle(start:Start,stop:Stop);
+reg n:int; on Go as go { after job(2,v:Pick()); }
+timer job(v:int):frames { n=v; } }"""
+    for extension in ("", identity, "variant V { A(); }"):
+        check(extension + timed)
     check(KEEP + "script A=Register<int>(initial:0); script B=Register(initial:false);")
     check("refine P=int[0..=1];" + block + "B<P>;", "Nominal block")
     check("refine P=int[0..=1];" + script("").replace("pin x:int", "pin x:P"), "native storage")
@@ -258,6 +264,14 @@ def check_values(folder):
     for loop in ("0..=100 step 2", "100..=0 step -2"):
         check(types + script(f"for i in {loop} {{ let p:P=i; output=p; }}"))
     check(types + script("for i in 0..=101 step 2 { let p:P=i; }"), "Cannot prove")
+    # A guaranteed failure has no normal successor in every evaluation use.
+    for action in ("output=x/z;", "if x/z==3 { let p:P=x; }",
+                   "let _=true && x/z==3;", "let _=false || x/z==3;"):
+        check(types + script("let z=0;" + action + "let p:P=x;"))
+    # Unreachable code still resolves names and checks nominal identities.
+    check(types + script("let z=0; output=x/z; let p:P=missing;"), "Incompatible")
+    for short in ("false && x/z==3", "true || x/z==3"):
+        check(types + script(f"let z=0; let _={short}; let p:P=x;"), "Cannot prove")
     check(types + "operation Narrow { (x:P,y:int)->P=x<0 || y==50 ? y : 0; }" + script(""))
     check(types + "operation Bad { (x:int,y:int)->P=x<0 || y==50 ? y : 0; }" + script(""), "Cannot prove")
     check(types + "operation Dup { (x:P)->int=x; (x:H)->int=x; }" + script(""), "Duplicate erased")

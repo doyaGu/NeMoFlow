@@ -512,7 +512,10 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
                                                                  : INTEGER,
                            x->span);
         term_t v = term(eq || compare || logic ? c->boolean : t, r);
-        if (bottom(a.range) || (!logic && bottom(b.range)))
+        env_t bypass = child(e);
+        if (logic)
+            narrow(&bypass, x->as.binary.left, *op != '&');
+        if (bottom(a.range) || (bottom(b.range) && (!logic || bypass.unreachable)))
             v.range = empty;
         else if (v.type == c->integer)
             v.range = arithmetic(*op, a.range, b.range);

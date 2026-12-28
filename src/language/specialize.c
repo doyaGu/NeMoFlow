@@ -100,6 +100,7 @@ struct env {
     size_t unit;
     env_t *parent;
     def_t *defs;
+    nmf_ast_items_t graph_items;
     binding_t *names;
     bool unreachable, pure, symbolic;
     nmf_ast_block_t *prefix;

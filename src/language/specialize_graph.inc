@@ -357,7 +357,25 @@ static void push_stmt(env_t *e, body_t *body, size_t *cap, stmt_t *s)
     body->items[body->count++] = s;
 }
 
+static body_t statements_result(env_t *, body_t, bool *);
+
 static body_t statements(env_t *outer, body_t input)
+{
+    return statements_result(outer, input, NULL);
+}
+
+static const item_t *timer_named(env_t *e, name_t name)
+{
+    for (; e; e = e->parent)
+        for (size_t i = 0; i < e->graph_items.count; ++i) {
+            const item_t *item = e->graph_items.data[i];
+            if (item->kind == NMF_ITEM_TIMER && same(item->as.timer.name, name))
+                return item;
+        }
+    return NULL;
+}
+
+static body_t statements_result(env_t *outer, body_t input, bool *normal)
 {
     env_t local = child(outer), *e = &local;
     context_t *c = e->c;
@@ -410,21 +428,30 @@ static body_t statements(env_t *outer, body_t input)
             if (variant(v.type))
                 error(e, s->span, "Cannot store a variant", NULL);
             s->as.assign.value = v.expr;
+            e->unreachable |= bottom(v.range);
             break;
         }
         case NMF_STMT_IF: {
             env_t yes = child(e), no = child(e);
             expr_t *cond = s->as.branch.condition;
-            s->as.branch.condition = solve(e, cond, c->boolean).expr;
+            term_t value = solve(e, cond, c->boolean);
+            s->as.branch.condition = value.expr;
+            yes.unreachable |= bottom(value.range);
+            no.unreachable |= bottom(value.range);
             narrow(&yes, cond, true);
             narrow(&no, cond, false);
-            s->as.branch.then = statements(&yes, s->as.branch.then);
-            s->as.branch.otherwise = statements(&no, s->as.branch.otherwise);
+            bool yes_normal, no_normal;
+            s->as.branch.then = statements_result(&yes, s->as.branch.then, &yes_normal);
+            s->as.branch.otherwise = statements_result(&no, s->as.branch.otherwise, &no_normal);
+            e->unreachable |= !yes_normal && !no_normal;
             break;
         }
-        case NMF_STMT_UPDATE:
-            s->as.update = statements(e, s->as.update);
+        case NMF_STMT_UPDATE: {
+            bool normal_update;
+            s->as.update = statements_result(e, s->as.update, &normal_update);
+            e->unreachable |= !normal_update;
             break;
+        }
         case NMF_STMT_IF_LET:
             s->as.if_let.then = statements(e, s->as.if_let.then);
             s->as.if_let.otherwise = statements(e, s->as.if_let.otherwise);
@@ -464,8 +491,21 @@ static body_t statements(env_t *outer, body_t input)
         case NMF_STMT_AFTER: {
             args_t *args = &s->as.after.arguments;
             args->items = copy(c, args->items, args->count * sizeof(*args->items));
-            for (size_t j = 0; j < args->count; j++)
-                args->items[j].value = solve(e, args->items[j].value, NULL).expr;
+            const item_t *timer = timer_named(e, s->as.after.name);
+            for (size_t j = 0; j < args->count; j++) {
+                type_t *want = NULL;
+                if (timer && !j)
+                    want = is(timer->as.timer.clock, "frames") ? c->integer : c->time;
+                if (timer && j && args->items[j].key && args->items[j].key->kind == NMF_EXPR_PATH)
+                    for (size_t k = 0; k < timer->as.timer.parameter_count; ++k) {
+                        const nmf_ast_column_t *p = timer->as.timer.parameters + k;
+                        if (same(p->name, args->items[j].key->as.path.name))
+                            want = simple(e, p->type);
+                    }
+                term_t value = solve(e, args->items[j].value, want);
+                args->items[j].value = value.expr;
+                e->unreachable |= bottom(value.range);
+            }
             break;
         }
         default:
@@ -478,6 +518,8 @@ static body_t statements(env_t *outer, body_t input)
         }
         push_stmt(e, &out, &cap, s);
     }
+    if (normal)
+        *normal = !e->unreachable;
     return out;
 }
 
@@ -487,6 +529,7 @@ static nmf_ast_items_t graph(env_t *outer, nmf_ast_items_t items)
 {
     context_t *c = outer->c;
     env_t scope = child(outer), *e = &scope;
+    scope.graph_items = items;
     nmf_ast_items_t out = {NEW(c, item_t *, items.count), 0};
     for (size_t i = 0; i < items.count; i++)
         if (items.data[i]->kind == NMF_ITEM_DECLARATION)
