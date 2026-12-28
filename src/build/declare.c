@@ -35,6 +35,7 @@ static written_t written(const nmf_ast_item_t *v, written_t fallback)
 typedef struct pending_remote {
     int owner, role;
     bool reads;
+    size_t wire_position; /* Preserve writes order while resolving qualified paths. */
     const nmf_ast_expr_t *path;
     written_t at;
 } pending_remote_t;
@@ -1485,7 +1486,7 @@ static nmf_status_t connect(declaring_t *c, int owner, const nmf_ast_item_t *v,
             c->remote_capacity = n;
         }
         c->remotes[c->remote_count++] =
-            (pending_remote_t){owner, local, reads, reads ? from : to, c->at};
+            (pending_remote_t){owner, local, reads, s->wire_count, reads ? from : to, c->at};
         return NMF_OK;
     }
     if (find_wire(bindings, count, to))
@@ -1713,6 +1714,7 @@ static nmf_status_t resolve_remotes(declaring_t *c)
 {
     nmf_structure_t *s = c->s;
     nmf_status_t status = NMF_OK;
+    size_t inserted = 0;
     for (size_t i = 0; status == NMF_OK && i < c->remote_count; i++) {
         const pending_remote_t *r = &c->remotes[i];
         const nmf_ast_expr_t *e = r->path;
@@ -1741,9 +1743,30 @@ static nmf_status_t resolve_remotes(declaring_t *c)
             status = NMF_OUT_OF_MEMORY;
         else if (here && found < 0)
             status = fail(c, "the qualified path names no slot of that graph or node");
-        else if (here)
-            status = r->reads ? wire(c, r->owner, found, r->role) : wire(c, r->owner, r->role, found);
-        else if (!s->standalone)
+        else if (here && r->reads)
+            status = wire(c, r->owner, found, r->role);
+        else if (here) {
+            const nmf_role_t *dst = &s->roles[found];
+            if ((dst->kind != NMF_ROLE_LOCAL && dst->kind != NMF_ROLE_POUT) ||
+                dst->parent < 0 || s->roles[dst->parent].kind != NMF_ROLE_GRAPH)
+                status = fail(c, "writes requires a Local or graph output");
+            /* Only deferred publications can collide with a different
+             * spelling not visible to the per-graph connection checker. */
+            if (dst->source >= 0)
+                for (size_t j = 0; j < s->wire_count; ++j)
+                    if (s->wires[j].from == r->role && s->wires[j].to == found) {
+                        status = fail(c, "duplicate publication destination");
+                        break;
+                    }
+            if (status == NMF_OK)
+                status = wire(c, r->owner, r->role, found);
+            if (status == NMF_OK) {
+                size_t at = r->wire_position + inserted++, last = s->wire_count - 1;
+                nmf_wire_t publication = s->wires[last];
+                memmove(s->wires + at + 1, s->wires + at, (last - at) * sizeof(*s->wires));
+                s->wires[at] = publication;
+            }
+        } else if (!s->standalone)
             status = fail(c, "the qualified path names no graph here");
         else {
             nmf_remote_t *grown = realloc(s->remotes, (s->remote_count + 1) * sizeof(*grown));
@@ -1760,6 +1783,12 @@ static nmf_status_t resolve_remotes(declaring_t *c)
             free(path[k]);
         free(path);
     }
+    /* The last writer cached by nmf_structure_wire follows the final
+     * publication order, including the links that were already present. */
+    if (inserted && status == NMF_OK)
+        for (size_t j = 0; j < s->wire_count; ++j)
+            if (s->roles[s->wires[j].from].kind == NMF_ROLE_POUT)
+                s->roles[s->wires[j].to].source = s->wires[j].from;
     free(c->remotes);
     c->remotes = NULL;
     c->remote_count = c->remote_capacity = 0;
