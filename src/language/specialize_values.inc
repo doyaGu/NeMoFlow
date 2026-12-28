@@ -51,7 +51,7 @@ static term_t solve(env_t *e, expr_t *x, type_t *expected)
         if (!t->used)
             break;
     }
-    if (!winner)
+    if (!winner || t->undetermined)
         error(e, t->at, t->undetermined ? "Undetermined type argument" : "No matching specialization",
               t->reason);
     t->choice = winner;

@@ -38,9 +38,12 @@ static bool contract_item(const item_t *a, void *user)
     case NMF_ITEM_NODE: {
         nmf_type_args_t *args = a->as.node.suffix;
         nmf_ast_type_name_t name = a->as.node.type;
-        if (name.count != 1)
+        if (!name.count || name.count > 2)
             break;
-        def_t *d = definition(state->scope, (ref_t){.name = name.segments[0]}, NMF_ROOT_BLOCK);
+        ref_t ref = {.name = name.segments[name.count - 1]};
+        if (name.count == 2)
+            ref.qualifier = name.segments[0];
+        def_t *d = definition(state->scope, ref, NMF_ROOT_BLOCK);
         if (!d)
             break;
         for (size_t j = 0; args && j < args->count; j++)
@@ -104,8 +107,7 @@ static bool uses_parameter(const root_t *r, capture_t *state)
         for (size_t i = 0; i < r->as.block.parameter_count; i++)
             if (mentions((ref_t){.name = r->as.block.parameters[i].type}, n))
                 return true;
-        const nmf_ast_search_t search = {
-            .user = state, .item = contract_item, .expression = type_use, .shallow = true};
+        const nmf_ast_search_t search = {.user = state, .item = contract_item, .expression = type_use};
         return nmf_ast_search_items(&search, r->as.block.items);
     }
     return false;

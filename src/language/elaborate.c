@@ -872,15 +872,16 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_ar
             fail(e, args.items[i].value->span, "Block arguments are written 'name: value'");
             return false;
         }
-        bool known = false;
-        for (size_t j = 0; j < parameter_count; j++)
-            known |= nmf_text_equal(parameters[j].name.text, name);
-        if (!known) {
+        size_t j = 0;
+        while (j < parameter_count && !nmf_text_equal(parameters[j].name.text, name))
+            ++j;
+        if (j == parameter_count) {
             fail(e, key->span, "Block '%s' has no parameter '%s'", definition->info.name, name.data);
             return false;
         }
-        if (!nmf_static_bind(&e->st, &actual, name, key->span,
-                              nmf_static_eval(&e->st, caller, args.items[i].value, 0)))
+        const nmf_ast_expr_t *argument = nmf_static_argument(
+            &e->st, caller, args.items[i].value, 0, nmf_text_is(parameters[j].type.text, "float"));
+        if (!nmf_static_bind(&e->st, &actual, name, key->span, argument))
             return false;
     }
     /* Missing and mistyped arguments are reported where the instance is. */
@@ -891,7 +892,8 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_ar
         const nmf_ast_expr_t *value = given ? given->value : NULL;
         if (!value && parameter->fallback) {
             enter(e, definition->declaration->unit);
-            value = nmf_static_eval(&e->st, &env, parameter->fallback, 0);
+            value = nmf_static_argument(&e->st, &env, parameter->fallback, 0,
+                                        nmf_text_is(parameter->type.text, "float"));
             enter(e, outer_unit);
             if (!value)
                 return false;

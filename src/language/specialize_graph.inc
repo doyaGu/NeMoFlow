@@ -71,6 +71,8 @@ static void check_definition(def_t *d)
     context_t *c = e->c;
     if (d->checking)
         error(e, r->span, "Recursive generic or value definition", r->name.text.data);
+    if (++c->depth > DEPTH)
+        error(e, r->span, "Definition dependency depth exhausted (33 > 32)", r->name.text.data);
     d->checking = true;
     nmf_type_params_t p = r->parameters;
     if (p.count > DEPTH)
@@ -165,6 +167,7 @@ static void check_definition(def_t *d)
     }
     d->checking = false;
     d->checked = true;
+    --c->depth;
 }
 
 static type_t *storage(env_t *e, ref_t *ref)
@@ -185,9 +188,34 @@ static type_t *slot(env_t *e, name_t *n)
     return t;
 }
 
-static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *args, args_t actual,
-                        name_t *operation)
+/* Only explicitly typed slots constrain a block. The concrete elaborator still
+ * checks labels, layout, allowed overrides and default/link conflicts. */
+static void slot_evidence(env_t *e, const root_t *r, const item_t *node, type_t **types)
 {
+    nmf_ast_items_t formal = r->as.block.items, actual = node->as.node.body;
+    for (size_t i = 0; i < actual.count; i++) {
+        const item_t *a = actual.data[i];
+        if (a->kind != NMF_ITEM_PORT || a->as.port.pulse || !a->as.port.type.name.text.data)
+            continue;
+        int64_t index = -1;
+        if (a->as.port.override_index && !nmf_static_int(a->as.port.override_index, &index))
+            continue;
+        for (size_t j = 0; j < formal.count; j++) {
+            const item_t *b = formal.data[j];
+            if (b->kind != NMF_ITEM_PORT || a->as.port.lane != b->as.port.lane)
+                continue;
+            if (a->as.port.override_index ? index-- != 0 : !same(a->as.port.name, b->as.port.name))
+                continue;
+            unify(e, r, b->as.port.type, resolve(e, a->as.port.type), types, a->span);
+            break;
+        }
+    }
+}
+
+static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *args, args_t actual,
+                        item_t *node)
+{
+    name_t *operation = node ? &node->as.node.operation : NULL;
     if (!name->count)
         return;
     name_t last = name->segments[name->count - 1];
@@ -205,12 +233,15 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
     size_t n = r->parameters.count, m = r->as.block.parameter_count;
     if (d->checking)
         error(e, last.span, "Recursive block specialization", last.text.data);
+    check_definition(d);
     if (args && args->count != n)
         error(e, last.span, "Wrong number of block type arguments", last.text.data);
     type_t **types = NEW(c, type_t *, n);
     if (args)
         for (size_t i = 0; i < n; i++)
             types[i] = resolve(e, args->items[i]);
+    if (node)
+        slot_evidence(e, r, node, types);
     expr_t **given = NEW(c, expr_t *, m);
     for (size_t i = 0; i < actual.count; i++) {
         expr_t *key = actual.items[i].key;
@@ -226,11 +257,34 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
         if (j == m || given[j])
             error(e, key->span, "Unknown or duplicate block argument", NULL);
         given[j] = actual.items[i].value;
-        if (!args) {
+        if (!args && given[j]->kind != NMF_EXPR_VALUE) {
             term_t v = solve(e, given[j], NULL);
             unify(e, r, (ref_t){.name = r->as.block.parameters[j].type}, v.type, types, given[j]->span);
         }
     }
+    /* Default a group of numeric literals together, after hard evidence.
+     * Positional order must not turn Mix(0,1.5) into an int instance. */
+    type_t **literals = NEW(c, type_t *, n);
+    for (size_t j = 0; j < m; ++j) {
+        const nmf_ast_parameter_t *p = &r->as.block.parameters[j];
+        expr_t *x = given[j] ? given[j] : p->fallback;
+        size_t k = variable(r, (ref_t){.name = p->type});
+        if (!x || x->kind != NMF_EXPR_VALUE || k == SIZE_MAX || types[k])
+            continue;
+        type_t *t = solve(given[j] ? e : d->env, x, NULL).type;
+        if (!t)
+            continue;
+        if (literals[k] && literals[k] != t) {
+            type_t *real = simple(e, word("float"));
+            if ((t != c->integer || literals[k] != real) && (literals[k] != c->integer || t != real))
+                error(e, x->span, "Conflicting literal types", p->name.text.data);
+            t = real;
+        }
+        literals[k] = t;
+    }
+    for (size_t i = 0; i < n; i++)
+        if (!types[i])
+            types[i] = literals[i];
     env_t defaults = child(d->env);
     nmf_ast_parameter_t *params = copy(c, r->as.block.parameters, m * sizeof(*params));
     for (size_t i = 0; i < m; i++) {
@@ -253,6 +307,7 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
     root_t *out = COPY(c, r);
     out->name = unique(c, "block", r->name.span);
     out->parameters = (nmf_type_params_t){0};
+    out->as.block.specialized = true;
     out->as.block.parameters = params;
     for (size_t i = 0; i < m; i++) {
         type_t *t = slot(&scope, &params[i].type);
@@ -455,8 +510,7 @@ static nmf_ast_items_t graph(env_t *outer, nmf_ast_items_t items)
         switch (a->kind) {
         case NMF_ITEM_NODE:
             if (!a->as.node.prototype_guid)
-                instantiate(e, &a->as.node.type, a->as.node.suffix, a->as.node.arguments,
-                            &a->as.node.operation);
+                instantiate(e, &a->as.node.type, a->as.node.suffix, a->as.node.arguments, a);
             a->as.node.suffix = NULL;
             a->as.node.body = graph(e, a->as.node.body);
             break;

@@ -893,6 +893,7 @@ typedef struct nmf_ast_root {
         } document;
         struct {
             nmf_ast_items_t items; /* Slots, then for a definition its implementation. */
+            bool specialized;      /* Closed block after type substitution. */
             bool external;         /* Implemented by the host: slots only. */
             nmf_ast_parameter_t *parameters; /* Compile-time parameters. */
             size_t parameter_count;

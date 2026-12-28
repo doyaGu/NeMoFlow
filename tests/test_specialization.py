@@ -147,6 +147,16 @@ operation R { ()->int=2; ()->time=2ms; }
     for tail in ("B;", "B<bool>(x:true);", "B(x:true);"):
         check(block + tail)
     check(block + "B<bool>;", "bool")
+    sink = "block Sink<T> { pin value:T; } script Main { node s:Sink"
+    check(sink + " with { pin value:int=3; } }")
+    check(sink + " { pin value:int=3; } }")
+    check(sink + "<bool> with { pin value:int=3; } }", "Conflicting")
+    check(sink + " with { pin value=3; } }", "Undetermined")
+    check(sink + "; pin x:int; link x -> s.pin[0]; }", "Undetermined")
+    mix = "block Mix<T>(x:T=0,y:T=1.5) { pin p:T=x; } script Main=Mix"
+    for actual in ("", "(x:0,y:1.5)", "(y:1.5,x:0)"):
+        check(mix + actual + ";")
+    check(mix + "<int>;", "int")
     check(block.replace("x:T=0", "x:T=missing") + "B(x:true);", "default")
     check(block.replace("x:T=0", "x:T=true+false") + "B(x:true);", "default")
     check("block D<T>(x:T,y:T=x+x){pin value:T=y;} script Main=D<bool>(x:true,y:false);")

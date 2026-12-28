@@ -310,6 +310,7 @@ static bool parameters(declaring_t *d, nmf_block_t *block)
             ok = false;
         } else if (!nmf_text_is(type, "int") && !nmf_text_is(type, "bool") &&
                    !nmf_text_is(type, "str") && !nmf_text_is(type, "time") &&
+                   !(root->as.block.specialized && nmf_text_is(type, "float")) &&
                    !(block->behavior && nmf_text_is(type, "Entity3D"))) {
             fail(d, parameter->type.span, "A block parameter is int, bool, str or time, or "
                                           "Entity3D for a block with registers or handlers");
