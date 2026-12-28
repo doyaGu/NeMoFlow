@@ -87,6 +87,23 @@ static void compare(const nmf_behavior_t *b, const log_t *ref, const log_t *actu
     nmf_diagnostic_release(&d);
 }
 
+/* Swap occurrences from a real trace. Keep payloads and bounds intact. */
+static void reversed(const nmf_behavior_t *b, const log_t *ref, nmf_effect_kind_t first,
+                     nmf_effect_kind_t second, uint64_t frame)
+{
+    log_t changed = *ref;
+    size_t i = 0;
+    while (i < ref->n && (ref->items[i].kind != first || ref->items[i].frame != frame))
+        i++;
+    size_t j = i + 1;
+    while (j < ref->n && (ref->items[j].kind != second || ref->items[j].frame != frame))
+        j++;
+    CHECK(j < ref->n);
+    changed.items[i] = ref->items[j];
+    changed.items[j] = ref->items[i];
+    compare(b, ref, &changed, "E_FLOW_TRACE");
+}
+
 static void publication(const char *body, const char *order, int final, bool fault)
 {
     char text[1024];
@@ -122,6 +139,8 @@ static void publication(const char *body, const char *order, int final, bool fau
         nmf_world_destroy(w);
     }
     compare(b, &ref, &actual, NULL);
+    if (!fault)
+        reversed(b, &ref, NMF_FX_PENDING_PARAMETER, NMF_FX_PUBLISH, 2);
     nmf_runtime_library_t *lib = NULL;
     nmf_runtime_instance_t *instance = NULL;
     CHECK(nmf_runtime_compile_behavior(b, "S", (nmf_guid_t){1,2}, 1, &lib, NULL) == NMF_OK);
@@ -234,10 +253,14 @@ static void staged_failure(void)
         CHECK(occurrences(log, NMF_FX_PARAMETER) == 0 && occurrences(log, NMF_FX_CALL) == 0);
         CHECK(nmf_interpreter_visit(in, 4, 3, 1, &r) == NMF_OK && !r.fault);
         CHECK(*nmf_interpreter_register(in, "n") == 9);
+        log->reject = NMF_FX_VISIT;
+        CHECK(nmf_interpreter_visit(in, 2, 4, 1, &r) == NMF_OK && !r.fault);
+        CHECK(occurrences(log, NMF_FX_CALL_ARGUMENT) == 3);
         nmf_interpreter_destroy(in);
         nmf_world_destroy(w);
     }
     compare(b, &ref, &actual, NULL);
+    reversed(b, &ref, NMF_FX_CALL_ARGUMENT, NMF_FX_CALL_ARGUMENT, 4);
     nmf_steps_destroy(steps);
     nmf_program_destroy(p);
 }

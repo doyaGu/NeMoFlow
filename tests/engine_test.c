@@ -784,8 +784,40 @@ static bool check_node_priority(nmo_context_t *ctx, const char *scratch)
     return ok;
 }
 
-/* The statements of unnamed handlers run in the order written, each with its
- * thens and what it starts in that frame. */
+/* A compact operation in a flow is an independently activated node. A
+ * synchronous expression or one coalesced dispatch could yield the same
+ * final number, but would lose these physical activations. */
+typedef struct route_trace {
+    nmo_object_id_t nodes[7];
+    nmf_effect_t events[8];
+    size_t count;
+} route_trace_t;
+
+static void observe_route(const nmo_engine_event_t *event, void *user)
+{
+    route_trace_t *route = user;
+    if (event->kind != NMO_ENGINE_EVENT_EXECUTE || route->count == 8)
+        return;
+    for (unsigned i = 0; i < 7; ++i)
+        if (route->nodes[i] == event->behavior_id)
+            route->events[route->count++] = (nmf_effect_t){.kind = NMF_FX_NATIVE, .index = i};
+}
+
+static bool verify_route(const route_trace_t *route)
+{
+    nmf_effect_t expected[7], folded[6];
+    for (unsigned i = 0; i < 7; ++i)
+        expected[i] = (nmf_effect_t){.kind = NMF_FX_NATIVE, .index = i};
+    nmf_effect_bounds_t bounds = {.effects = UINT64_C(1) << NMF_FX_NATIVE};
+    if (nmf_effects_verify(bounds, expected, 7, route->events, route->count, NULL) != NMF_OK)
+        return false;
+    /* Remove the first Op, retaining its publication, or collapse the chain. */
+    memcpy(folded, route->events, 2 * sizeof(*folded));
+    memcpy(folded + 2, route->events + 3, 4 * sizeof(*folded));
+    return nmf_effects_verify(bounds, expected, 7, folded, 6, NULL) == NMF_INVALID_SOURCE &&
+           nmf_effects_verify(bounds, expected, 7, route->events, 1, NULL) == NMF_INVALID_SOURCE;
+}
+
 static bool check_statement_order(nmo_context_t *ctx, const char *scratch)
 {
     nmf_report_t report = {0};
@@ -798,14 +830,23 @@ static bool check_statement_order(nmo_context_t *ctx, const char *scratch)
         const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
         const nmo_object_id_t script = behavior_named(repo, "StatementOrder");
         const nmo_object_id_t output = object_named(repo, "Trace");
+        const char *names[] = {"Go", "copy", "A", "B", "test", "C", "D"};
+        route_trace_t route = {0};
+        for (unsigned i = 0; i < 7; ++i)
+            route.nodes[i] = behavior_named(repo, names[i]);
         ok = output && bind_control_script(doc, script) &&
-             nmo_engine_create(doc, NULL, &engine) == NMO_OK && nmo_bb_virtools_register(engine) == NMO_OK &&
-             nmo_engine_start(engine, NMO_ENGINE_START_NONE) == NMO_OK &&
+             nmo_engine_create(doc, NULL, &engine) == NMO_OK && nmo_bb_virtools_register(engine) == NMO_OK;
+        if (ok)
+            nmo_engine_set_trace(engine, observe_route, &route);
+        ok = ok && nmo_engine_start(engine, NMO_ENGINE_START_NONE) == NMO_OK &&
              nmo_engine_activate_script(engine, script, true, true) == NMO_OK &&
-             nmo_engine_step(engine, 0) == NMO_OK && word(engine, output, &result) && result == 7234;
+             nmo_engine_step(engine, 0) == NMO_OK && word(engine, output, &result) && result == 7234 &&
+             verify_route(&route);
+        if (engine)
+            nmo_engine_set_trace(engine, NULL, NULL);
     }
     if (!ok)
-        fprintf(stderr, "Statements ran in the order %d, not 7234 %s\n", (int)result,
+        fprintf(stderr, "Flow activation or publication mismatch (got %d, expected 7234) %s\n", (int)result,
                 report.detail ? report.detail : "");
     nmo_engine_destroy(engine);
     nmo_document_release(doc);
