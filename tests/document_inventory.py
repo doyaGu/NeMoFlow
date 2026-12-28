@@ -470,6 +470,51 @@ def level_returns(number, trace, docs, groups, placeholders, successes, replay=N
     return observed
 
 
+def run_project(dispatch, root, rebuilt, mode, docs, points, replay=None, saved=None):
+    """Run paired engines with private player data and the same host inputs."""
+    data = None
+    args = [*dispatch, 'project', mode]
+    for path in docs:
+        args.extend((path.relative_to(root), path, rebuilt[path]))
+    if mode != 'hosted':
+        # Only non-document assets are shared. Map the relative paths
+        # used by the player and the texture search directory explicitly.
+        assets = [root / 'Database.tdb']
+        for folder in ('Textures', 'Sounds', 'Text'):
+            assets.extend(sorted(p for p in (root / folder).rglob('*') if p.is_file() and p not in rebuilt))
+        for asset in assets:
+            name = asset.relative_to(root)
+            args.extend((Path('..') / name, asset, asset, name, asset, asset))
+            if asset.parent == root / 'Textures':
+                args.extend((asset.name, asset, asset))
+    with tempfile.TemporaryDirectory(prefix='nmf-player-') as cwd:
+        schedule = None
+        if replay:
+            schedule = replay.schedule(points)
+            database = root / 'Database.tdb'
+            initial = saved[0] if saved else initial_database(replay, database.read_bytes())
+            copies = [Path(cwd) / f'player-{side}.tdb' for side in (0, 1)]
+            for copy in copies:
+                copy.write_bytes(initial)
+            # Replace both aliases, including the parent-relative request.
+            for k in range(len(dispatch) + 2, len(args), 3):
+                if args[k + 1] == database:
+                    args[k + 1:k + 3] = copies
+                elif replay in HIDDEN_ASSETS and args[k + 1] not in rebuilt:
+                    asset = args[k + 1]
+                    if re.search(HIDDEN_ASSETS[replay], asset.name, re.I):
+                        # All aliases resolve to a nonexistent file in this run's private directory.
+                        args[k + 1:k + 3] = [Path(cwd) / 'missing' / asset.name] * 2
+        result = subprocess.run(args, cwd=cwd, input=schedule, capture_output=True,
+                                text=True, errors='replace', timeout=300)
+        if replay and not result.returncode:
+            if any(copy.read_bytes() != initial for copy in copies):
+                raise ValueError(f'{replay.title}: input database was modified')
+            data = paired_saves(Path(cwd), len(replay.saves), initial)
+            check_profile(replay, result.stdout, initial, data)
+    return result, data
+
+
 def project_audit(dispatch, root, rebuilt, coverage, ledger):
     """Resolve every Object Load separately for the two engines."""
     entities = root / '3D Entities'
@@ -489,47 +534,9 @@ def project_audit(dispatch, root, rebuilt, coverage, ledger):
                     '|---|---:|---:|---:|---:|']
 
     def run(mode, docs, expected, number=0, groups=None, replay=None, saved=None):
-        args = [*dispatch, 'project', mode]
-        for path in docs:
-            args.extend((path.relative_to(root), path, rebuilt[path]))
-        if mode != 'hosted':
-            # Only non-document assets are shared. Map the relative paths
-            # used by the player and the texture search directory explicitly.
-            assets = [root / 'Database.tdb']
-            for folder in ('Textures', 'Sounds', 'Text'):
-                assets.extend(sorted(p for p in (root / folder).rglob('*') if p.is_file() and p not in rebuilt))
-            for asset in assets:
-                name = asset.relative_to(root)
-                args.extend((Path('..') / name, asset, asset, name, asset, asset))
-                if asset.parent == root / 'Textures':
-                    args.extend((asset.name, asset, asset))
-        with tempfile.TemporaryDirectory(prefix='nmf-player-') as cwd:
-            schedule = None
-            if replay:
-                points = (coverage[entities / f'Level/Level_{number:02}.NMO']['positions']
-                          if number in (3, 8, 12) else positions)
-                schedule = replay.schedule(points)
-                database = root / 'Database.tdb'
-                initial = saved[0] if saved else initial_database(replay, database.read_bytes())
-                copies = [Path(cwd) / f'player-{side}.tdb' for side in (0, 1)]
-                for copy in copies:
-                    copy.write_bytes(initial)
-                # Replace both aliases, including the parent-relative request.
-                for k in range(len(dispatch) + 2, len(args), 3):
-                    if args[k + 1] == database:
-                        args[k + 1:k + 3] = copies
-                    elif replay in HIDDEN_ASSETS and args[k + 1] not in rebuilt:
-                        asset = args[k + 1]
-                        if re.search(HIDDEN_ASSETS[replay], asset.name, re.I):
-                            # All aliases resolve to a nonexistent file in this run's private directory.
-                            args[k + 1:k + 3] = [Path(cwd) / 'missing' / asset.name] * 2
-            result = subprocess.run(args, cwd=cwd, input=schedule, capture_output=True,
-                                    text=True, errors='replace', timeout=300)
-            if replay and not result.returncode:
-                if any(copy.read_bytes() != initial for copy in copies):
-                    raise ValueError(f'{replay.title}: input database was modified')
-                data = paired_saves(Path(cwd), len(replay.saves), initial)
-                check_profile(replay, result.stdout, initial, data)
+        points = (coverage[entities / f'Level/Level_{number:02}.NMO']['positions']
+                  if replay and number in (3, 8, 12) else positions)
+        result, data = run_project(dispatch, root, rebuilt, mode, docs, points, replay, saved)
         trace = result.stdout
         stats = {k: int(v) for k, v in re.findall(r'(\w+)=(\d+)', trace)}
         modules = [docs[int(i)] for i in re.findall(r'^module (\d+)$', trace, re.M)]

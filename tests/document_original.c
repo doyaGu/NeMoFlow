@@ -1003,6 +1003,49 @@ done:
     return ok;
 }
 
+/* An unconnected default cannot be observed through a saved edge.
+ * Check the producer before its parent consumes the output pulses. */
+static bool compare_choice(nmo_document_t **docs, const nmo_object_repository_t **repos,
+                           unsigned saved, int32_t value, unsigned output)
+{
+    nmo_engine_t *engines[2] = {0};
+    event_log logs[2] = {0};
+    bool ok = false;
+    for (int i = 0; i < 2; ++i) {
+        const nmo_object_t *obj = NULL;
+        for (size_t j = 0; j < nmo_object_repository_get_count(repos[i]); ++j) {
+            const nmo_object_t *o = nmo_object_repository_get_by_index(repos[i], j);
+            if (o->file_id == saved && o->class_id == NMO_CID_BEHAVIOR)
+                obj = o;
+        }
+        const nmo_behavior_state_t *b = obj ? obj->state : NULL;
+        if (!b || !nmo_guid_equals(b->block_guid, NMO_GUID(0x4c42aace, 0x1da45635)) ||
+            b->inputs.count != 1 || output >= b->outputs.count || !make_engine(docs[i], &engines[i]))
+            goto done;
+        nmo_engine_t *engine = engines[i];
+        if (nmo_engine_start(engine, NMO_ENGINE_START_NONE) != NMO_OK ||
+            !stage_value(engine, repos[i], obj->id, &value, sizeof(value)) ||
+            nmo_engine_set_io_active(engine, nmo_behavior_ref_array_get_id(&b->inputs, 0), true) != NMO_OK)
+            goto done;
+        for (size_t j = 0; j < b->outputs.count; ++j)
+            if (nmo_engine_set_io_active(engine, nmo_behavior_ref_array_get_id(&b->outputs, j), false) != NMO_OK)
+                goto done;
+        nmo_engine_set_trace(engine, record, &logs[i]);
+        nmo_engine_call_behavior(engine, obj->id, false);
+        for (size_t j = 0; j < b->outputs.count; ++j)
+            if (!!nmo_engine_io_is_active(engine, nmo_behavior_ref_array_get_id(&b->outputs, j)) != (j == output))
+                goto done;
+    }
+    ok = same_events(repos, &logs[0], &logs[1]) && route_state(repos[0], engines);
+done:
+    for (int i = 0; i < 2; ++i) {
+        if (engines[i])
+            nmo_engine_destroy(engines[i]);
+        free(logs[i].events);
+    }
+    return ok;
+}
+
 bool compare_routes(nmo_context_t *ctx, const char *path, const char *rebuilt)
 {
     nmo_document_t *docs[2] = {0};
@@ -1016,6 +1059,15 @@ bool compare_routes(nmo_context_t *ctx, const char *path, const char *rebuilt)
         repos[i] = nmo_document_get_repository(docs[i]);
     }
     while (fgets(line, sizeof(line), stdin)) {
+        int value;
+        unsigned output;
+        if (sscanf(line, "choice %u %d %u %c", &edge, &value, &output, &extra) == 3) {
+            if (!compare_choice(docs, repos, edge, value, output))
+                goto done;
+            printf("choice %u %d %u\n", edge, value, output);
+            ++count;
+            continue;
+        }
         route_case a = {0}, b = {0};
         int fields = sscanf(line, "%u %23s %c", &edge, a.profile, &extra);
         if (fields < 1 || fields > 2 || !edge)
