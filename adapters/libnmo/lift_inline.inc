@@ -283,7 +283,9 @@ static bool captured_call(const events_t *e, nmf_arena_t *a, nmo_object_id_t por
     update_commit_t write;
     nmo_object_id_t after;
     bool store = commit_update(e, end, &write, &after) && write.cell == result.cell;
-    if (!store && !role_name(node_at(e, end), "$flow.capture."))
+    /* Consecutive ordinary lets are equally good evidence for a copy
+     * followed by another capture. Preserve those local bindings. */
+    if (!store && (identity || !role_name(node_at(e, end), "$flow.capture.")))
         return false;
     nmf_ast_expr_t *call = typed_operation_call(p, a, args, count, result.value,
                                                 identity && booleans[0] ? "bool" : "int", booleans);
