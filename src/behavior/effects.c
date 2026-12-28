@@ -242,11 +242,14 @@ nmf_status_t nmf_effects_verify(bounds_t b, const nmf_effect_t *reference, size_
             memcmp(r->operands, e->operands, sizeof(r->operands)))
             return nmf_core_error(d, NMF_INVALID_SOURCE,
                                   "E_FLOW_TRACE: event %zu differs (frame %llu/%llu, kind %u/%u, "
-                                  "index %u/%u, detail %d/%d, word %d/%d, failure %u/%u)",
+                                  "index %u/%u, detail %d/%d, word %d/%d, failure %u/%u, "
+                                  "arithmetic %d(%d,%d)/%d(%d,%d))",
                                   i, (unsigned long long)r->frame, (unsigned long long)e->frame,
                                   (unsigned)r->kind, (unsigned)e->kind, r->index, e->index,
                                   r->detail, e->detail, r->words[0], e->words[0],
-                                  (unsigned)r->failure, (unsigned)e->failure);
+                                  (unsigned)r->failure, (unsigned)e->failure,
+                                  r->arithmetic, r->operands[0], r->operands[1],
+                                  e->arithmetic, e->operands[0], e->operands[1]);
     }
     if (count != expected)
         return nmf_core_error(d, NMF_INVALID_SOURCE, "E_FLOW_TRACE: missing event %zu", count);
