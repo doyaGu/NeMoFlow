@@ -1,0 +1,56 @@
+{
+  "NeMoFlow": "77eae265f98268380101d9d95da3037ccd022ed9",
+  "history": "47b83158c77ab538ff04a85b5410b39bb6b21e2d",
+  "libnmo": "c7115b7a79842f862fe18dd51501a74568b4c347",
+  "libnmo_submodules": {
+    "deps/miniz": "77d0dce8627735138c51770d1799a1ef48f2117d",
+    "deps/stb": "21866938dc8288aec83f31bb02e655a0d3847cd7",
+    "deps/yyjson": "6447536015f3d600f3d65323b10976103b337ca7"
+  },
+  "syntax": "0.2",
+  "source_set": {
+    "*.nmf": {
+      "count": 665,
+      "git_ls_tree_r_sha256": "e66b314237e86ebbb711c793d59d0c0a68ab13c3137007e3acb4f0d2c1e06c5a"
+    },
+    "*.golden": {
+      "count": 623,
+      "git_ls_tree_r_sha256": "06692361cef447b0e37e4070368b34aa835297b6686bdedbdc57c24424dfb6dd"
+    },
+    "*.scn": {
+      "count": 64,
+      "git_ls_tree_r_sha256": "486adf042ab7cd30c9004fb942ccfb9e7e04cfcdb7f0f3feb6ac2af0288cb04a"
+    },
+    "*.trace": {
+      "count": 57,
+      "git_ls_tree_r_sha256": "58701fcf9c63b984aeaa7366102dd90e4bc85eeed7021183fcf24512af4ffe0a"
+    }
+  },
+  "target": "nmo-ext",
+  "compile_profile": "libnmo-message-v1",
+  "fixture_profile": "libnmo-wire-v1",
+  "seeds": [
+    "first",
+    "second"
+  ],
+  "sha256": {
+    "cli/nemoflow": "49fe3713dec9ade0579c8b4c8393bcb40a6b2bb18f15e34e70e8e4e5a684b403",
+    "debug/test_nmf_corpus": "9e2996715889288ff8e6e30862323a6455cba8047321915bc9a2ebaa6e464668",
+    "lib/libnmo.3.dylib": "8868153dc5e51c9099b614059d70d5365004424c34c23f6aa8408285bed39f88",
+    "share/libnmo/data/virtools_building_block_layouts.json": "d4f661815ac7bb7919b50c064b11fe1f6336bb8794165323a977632514c532eb",
+    "share/libnmo/data/virtools_building_blocks.json": "fc3e0ef9b8bdd425513690bfbbe271d17b05ce10d35beda1bf6e08056f64d17a",
+    "share/libnmo/data/virtools_building_blocks_ext.json": "c171ecec930576105f0d4fd9d894100e8ac78975656f36bc997ce628cfa3d64e",
+    "share/libnmo/data/virtools_operation_functions.json": "6b4b10dc6ad0cacd8f0d71aebd4d449175d5feeb9a591aaf4bf32d5061c3e7a7",
+    "share/libnmo/data/virtools_operation_types.json": "8908507e7500fa4c6ca41b6d43b5199a774d7cda62863b9202f1fa851df932f9",
+    "share/libnmo/data/virtools_parameter_types.json": "2d9a276d41d49f67ec52cd620eafe5660af0e7411562f12ff204b4b1bcf65358",
+    "share/libnmo/data/virtools_plugins.json": "e6619ac483751e4dfb4909df8258e60f26e2cbef2269688e27ba664575a6f9cb",
+    "tests/test_nmf_corpus": "32d3979951a2fe4d981d3fef993a84cd7161af67ce8691ee0fbce3dad6d7900f",
+    "tests/test_nmf_document_dispatch": "5271e46c496fa3f6393b6c73cf5898e9da6fcbfa1b5310b4bca92064757b9df6",
+    "tests/test_nmf_engine": "f41052590e4cd622693be910b863cebf9878559809009c32832d137dad247b3d",
+    "tests/test_nmf_libnmo_runtime": "b59b26106efe09b45fac2bbdd5383f4a84e039d30be2767e562a5b1031bea420",
+    "tests/test_nmf_managed_scenarios": "8d90f7cededc71b986e35f648c15ed79e93bad739991276ae11d76395b297276",
+    "tests/test_nmf_semantics": "bc3395d59b490507d97a99fa4dc647e6872271ea972888d7e57c2caec7cb8e7e",
+    "tests/test_nmf_structural_corpus": "80b1a7851420843973d0f315836b8ce30d3af0a5c482e0c0080bdfe2d64ae12c"
+  },
+  "library_tree": "2edfdc0113a40406e39389c0b2472154056d2d1e"
+}
