@@ -71,6 +71,8 @@ static const sample_t standalone[] = {
     OK(SCRIPT "in Start;in Stop;lifecycle(start:Start,stop:Stop);"
               "generate empty for i in 0..0 {timer t(v:int):frames{let n:int=v;}}}"),
     BAD(SCRIPT "generate empty for i in 0..0 {\von frame as h{}}}", "needs lifecycle"),
+    BAD(SCRIPT "generate empty for i in 0..0 {\von lifecycle.start as h{}}}", "needs lifecycle"),
+    BAD(SCRIPT "generate empty for i in 0..0 {\vpin t:time=0ms;}}", "needs lifecycle"),
     OK(SCRIPT "in Start;in Stop;lifecycle(start:Start,stop:Stop);"
               "generate empty for i in 0..0 {on frame as h{}}}"),
     BAD(SCRIPT "reg r:int=0; generate empty for i in 0..0 {generate row for j in i..\vr {}}}",

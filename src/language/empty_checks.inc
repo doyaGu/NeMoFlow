@@ -333,11 +333,16 @@ static bool empty_needs_lifecycle(const nmf_ast_item_t *v)
 {
     if (v->kind == NMF_ITEM_REG || v->kind == NMF_ITEM_TIMER || v->kind == NMF_ITEM_FSM)
         return true;
+    if (v->kind == NMF_ITEM_PORT && !v->as.port.pulse && v->as.port.lane == NMF_PORT_IN &&
+        !v->as.port.type.qualifier.text.data && nmf_text_is(v->as.port.type.name.text, "time"))
+        return true;
     if (v->kind != NMF_ITEM_HANDLER)
         return false;
     const nmf_ast_expr_t *x = v->as.handler.event;
     if (x->kind != NMF_EXPR_PATH)
         return false;
+    if (nmf_text_is(x->as.path.name.text, "lifecycle"))
+        return true;
     nmf_text_t name = nmf_ast_callee(x);
     if (!name.data && !x->as.path.count)
         name = x->as.path.name.text;
