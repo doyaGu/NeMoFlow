@@ -100,7 +100,11 @@ struct env {
     env_t *parent;
     def_t *defs;
     binding_t *names;
-    bool unreachable, pure, managed, symbolic;
+    bool unreachable, pure, symbolic;
+    nmf_ast_block_t *prefix;
+    size_t *prefix_capacity;
+    expr_t *guard;
+    fn_t *enclosing;
     root_t **extra;
     size_t count, capacity;
 };
@@ -284,7 +288,10 @@ static env_t child(env_t *parent)
                    .parent = parent,
                    .pure = parent->pure,
                    .symbolic = parent->symbolic,
-                   .managed = parent->managed,
+                   .prefix = parent->prefix,
+                   .prefix_capacity = parent->prefix_capacity,
+                   .guard = parent->guard,
+                   .enclosing = parent->enclosing,
                    .unreachable = parent->unreachable};
 }
 
@@ -393,6 +400,7 @@ static void check_definition(def_t *);
 static term_t solve(env_t *, expr_t *, type_t *);
 static term_t infer(env_t *, expr_t *, type_t *);
 static nmf_ast_items_t graph(env_t *, nmf_ast_items_t);
+static void push_stmt(env_t *, nmf_ast_block_t *, size_t *, nmf_ast_stmt_t *);
 #include "refinement.inc"
 #include "specialize_values.inc"
 #include "specialize_graph.inc"

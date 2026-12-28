@@ -145,7 +145,8 @@ static term_t adapt(env_t *e, term_t v, type_t *want, nmf_span_t at)
                      (long long)need.lo, (long long)need.hi, (long long)v.range.lo, (long long)v.range.hi);
             error(e, at, reason, want->name.text.data);
         }
-    } else if (!(refined(v.type) && want == e->c->integer) && (v.type || e->pure))
+    } else if (!(refined(v.type) && want == e->c->integer) &&
+               (v.type || e->pure || refined(want) || variant(want)))
         mismatch(e, at, "Incompatible nominal types at value boundary");
     v.type = want;
     return v;

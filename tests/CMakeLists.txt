@@ -629,7 +629,8 @@ if(TARGET nmf_cli)
             endif()
             add_test(NAME nmf_file_specialization
                 COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_specialization.py"
-                    "$<TARGET_FILE:nmf_cli>" "${NMF_LIBRARY_DIR}" "${libnmo_DATA_DIR}" ${specialization_runtime})
+                    "$<TARGET_FILE:nmf_cli>" "${NMF_LIBRARY_DIR}" "${libnmo_DATA_DIR}"
+                    "$<TARGET_FILE:test_nmf_scenarios>" ${specialization_runtime})
             add_test(NAME nmf_file_evidence
                 COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_evidence_files.py"
                     "$<TARGET_FILE:nmf_cli>" "${NMF_LIBRARY_DIR}" "${libnmo_DATA_DIR}")

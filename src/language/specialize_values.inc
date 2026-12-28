@@ -159,6 +159,8 @@ static term_t layout(env_t *e, type_t *t, nmf_span_t at, size_t depth)
     return v;
 }
 
+#include "value_capture.inc"
+
 static term_t algebraic(env_t *e, expr_t *x, type_t *want)
 {
     context_t *c = e->c;
@@ -174,6 +176,14 @@ static term_t algebraic(env_t *e, expr_t *x, type_t *want)
         src = layout(e, src.type, x->span, 0);
     if (match && v->count != decl->count)
         mismatch(e, x->span, "Non-exhaustive match");
+    term_t subject = src;
+    fn_t *helper = NULL;
+    if (match && committing(e) && !bare(e, v->subject)) {
+        if (e->prefix)
+            src = capture_value(e, src, x->span);
+        else if (e->enclosing)
+            helper = bind_subject(e, &src, x->span);
+    }
     term_t result = {0};
     bool *seen = NEW(c, bool, decl->count);
     type_t *nominal = NULL;
@@ -216,6 +226,17 @@ static term_t algebraic(env_t *e, expr_t *x, type_t *want)
             return src;
         }
         scope.unreachable |= bottom(src.range);
+        if (helper)
+            scope.enclosing = helper;
+        if (committing(e) && e->prefix) {
+            expr_t *selected = NEW(c, expr_t, 1);
+            selected->kind = NMF_EXPR_BINARY;
+            selected->span = ctor.span;
+            selected->as.binary.op = "==";
+            selected->as.binary.left = src.parts[0].expr;
+            selected->as.binary.right = literal(c, (int32_t)k, false, ctor.span);
+            guard_path(&scope, selected, true);
+        }
         term_t arm = infer(&scope, a->value, want);
         if (refined(arm.type)) {
             if (nominal && nominal != arm.type)
@@ -237,6 +258,8 @@ static term_t algebraic(env_t *e, expr_t *x, type_t *want)
             result = branch(e, test, arm, result, x->span);
         }
     }
+    if (helper)
+        result = call_subject(e, helper, subject, result, x->span);
     return result;
 }
 static ref_t concrete(type_t *t, nmf_span_t at) { return (ref_t){.name = erased(t, at)}; }
@@ -298,6 +321,7 @@ static term_t apply_operation(env_t *e, expr_t *x, def_t *d, size_t index, type_
             }
             bind(&scope, name, value, true, false);
         }
+        scope.enclosing = body;
         term_t out = solve(&scope, f->body, result);
         if (variant(result)) {
             /* A value result is a product of private lanes. Keep the scalar
@@ -322,6 +346,9 @@ static term_t apply_operation(env_t *e, expr_t *x, def_t *d, size_t index, type_
         c->depth--;
     }
     if (variant(result)) {
+        if (e->prefix)
+            for (size_t i = 0; i < f->parameter_count; i++)
+                argv[i] = capture_value(e, argv[i], x->span);
         term_t out = layout(e, result, x->span, 0);
         for (size_t j = 0; j < lane_count(out); j++)
             lane(&out, j)->expr =
@@ -360,6 +387,12 @@ static term_t call(env_t *e, expr_t *x, def_t *d, args_t args, type_t *want)
         size_t k = variable(r, param);
         type_t *expected = k != SIZE_MAX ? fixed[k] : !param.args ? resolve(&scope, param) : NULL;
         values[i] = infer(&next, arg, expected);
+        if (committing(e) && e->prefix)
+            for (size_t j = i + 1; j < args.count; j++)
+                if (needs_capture(e, args.items[j].value)) {
+                    values[i] = capture_value(e, values[i], arg->span);
+                    break;
+                }
         if (bottom(values[i].range))
             next.unreachable = true;
         if (!expected && arg->kind != NMF_EXPR_VALUE)
@@ -455,6 +488,11 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
             right.unreachable = true;
         if (logic)
             narrow(&right, x->as.binary.left, *op == '&');
+        if (r && e->prefix && needs_capture(e, x->as.binary.right)) {
+            a = capture_value(e, a, x->span);
+            if (logic)
+                guard_path(&right, a.expr, *op == '&');
+        }
         term_t b = infer(&right, x->as.binary.right, logic ? c->boolean : NULL);
         if (r) {
             r->as.binary.left = a.expr;
@@ -487,6 +525,12 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
             yes.unreachable = no.unreachable = true;
         narrow(&yes, x->as.conditional.condition, true);
         narrow(&no, x->as.conditional.condition, false);
+        if (r && e->prefix &&
+            (needs_capture(e, x->as.conditional.then) || needs_capture(e, x->as.conditional.otherwise))) {
+            cond = capture_value(e, cond, x->span);
+            guard_path(&yes, cond.expr, true);
+            guard_path(&no, cond.expr, false);
+        }
         term_t a = infer(&yes, x->as.conditional.then, want);
         term_t b = infer(&no, x->as.conditional.otherwise, want);
         return branch(e, cond.expr, a, b, x->span);

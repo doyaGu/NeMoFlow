@@ -217,8 +217,11 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
         if (!key)
             error(e, last.span, "Generic blocks require named arguments", last.text.data);
         size_t j = 0;
-        while (j < m &&
-               !(key->kind == NMF_EXPR_PATH && same(key->as.path.name, r->as.block.parameters[j].name)))
+        nmf_text_t label = key->kind == NMF_EXPR_PATH ? key->as.path.name.text
+                           : key->kind == NMF_EXPR_VALUE && key->as.value->kind == NMF_VALUE_STRING
+                               ? key->as.value->as.text
+                               : (nmf_text_t){0};
+        while (j < m && !nmf_text_equal(label, r->as.block.parameters[j].name.text))
             j++;
         if (j == m || given[j])
             error(e, key->span, "Unknown or duplicate block argument", NULL);
@@ -286,6 +289,8 @@ static body_t statements(env_t *outer, body_t input)
     context_t *c = e->c;
     body_t out = {.unbraced = input.unbraced};
     size_t cap = 0;
+    local.prefix = &out;
+    local.prefix_capacity = &cap;
     for (size_t i = 0; i < input.count; i++) {
         stmt_t *s = COPY(c, input.items[i]);
         switch (s->kind) {
@@ -298,6 +303,7 @@ static body_t statements(env_t *outer, body_t input)
             if (variant(v.type)) {
                 if (!is(n, "_") && find(e, n, false))
                     error(e, n.span, "Shadowed variant binding", n.text.data);
+                term_t saved = layout(e, v.type, n.span, 0);
                 for (size_t j = 0; j < lane_count(v); j++) {
                     term_t *field = lane(&v, j);
                     stmt_t *part = COPY(c, s);
@@ -306,9 +312,9 @@ static body_t statements(env_t *outer, body_t input)
                     part->as.let.annotation = concrete(field->type, n.span);
                     part->as.let.value = field->expr;
                     push_stmt(e, &out, &cap, part);
-                    field->expr = path(c, part->as.let.name);
+                    lane(&saved, j)->expr = path(c, part->as.let.name);
                 }
-                bind(e, n, v, true, false);
+                bind(e, n, saved, true, false);
                 continue;
             }
             if (t) {

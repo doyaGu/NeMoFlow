@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 
-CLI, LIB, DATA, *RUNTIME = sys.argv[1:]
+CLI, LIB, DATA, SCENARIOS, *RUNTIME = sys.argv[1:]
 
 
 def cli(*args, reject=None):
@@ -65,6 +65,46 @@ script Test {
         result = ReadOr(y,0);
     }
 }
+"""
+
+
+PAYLOAD = """variant Maybe<T> { Empty(); Some(T); }
+operation Wrap<T> { (x:T)->Maybe<T> = make Maybe<T>::Some(x); }
+operation Ignore { (x:int)->int = match (make Maybe<int>::Some(1/x)) => { Empty()=>1; Some(_)=>7; }; }
+script Main {
+ in Start; in Stop; in Run; in Fail; in Skip; in Direct;
+ lifecycle(start:Start, stop:Stop);
+ reg result:int=2;
+ reg divisor:int=0;
+ order run < skip; order skip < fail; order fail < direct;
+ on Run as run {
+    let a = Wrap(4);
+    let b = a;
+    result = match (a) => { Some(v)=>v+v; Empty()=>1/divisor; };
+ }
+ on Skip as skip {
+    result = divisor==0 ? 6 : match (make Maybe<int>::Some(1/divisor)) => { Some(_)=>9; Empty()=>4; };
+ }
+ on Fail as fail { result=Ignore(divisor); }
+ on Direct as direct {
+    result = match (make Maybe<int>::Some(1/divisor)) => { Some(_)=>9; Empty()=>4; };
+ }
+}
+"""
+
+PAYLOAD_STEPS = """visit 1 0 Start
+visit 2 0 Run
+expect reg result 8
+expect fault no
+visit 3 0 Skip
+expect reg result 6
+expect fault no
+visit 4 0 Fail
+expect fault yes
+expect reg result 6
+visit 5 0 Direct
+expect fault yes
+expect reg result 6
 """
 
 
@@ -163,7 +203,7 @@ def check_execution(folder):
     for name, program, action in (
         ("integer", KEEP+"script Main=Register<int>(initial:0);", "input value 7\nvisit 2 0 Run\nexpect reg saved 7"),
         ("boolean", KEEP+"script Main=Register(initial:false);", "input value true\nvisit 2 0 Run\nexpect reg saved true"),
-        ("score", SCORE, "input points 31\nvisit 1 0 Run\ninput points 5\nvisit 2 0 Run"),
+        ("score", SCORE, "input points 31\nvisit 1 0 Run\nexpect saw publish result = 31\ninput points 5\nvisit 2 0 Run\nexpect saw publish result = 0"),
         ("nominal", NOMINAL, "visit 2 0 Run\nexpect reg result 100"),
     ):
         graph = compile_source(folder, name, program)
@@ -186,6 +226,18 @@ def check_execution(folder):
             scn = rebuilt.with_suffix(".scn")
             scn.write_text(scenario.read_text())
             manifest.append(f"{scn}\t{scenario}")
+    compile_source(folder, "payload", PAYLOAD)
+    payload = folder / "payload.scn"
+    payload.write_text(PAYLOAD_STEPS)
+    manifest.append(str(payload))
+    # Check hand-written expectations as well as leading and simplified steps.
+    cases = folder / "models.list"
+    cases.write_text("\n".join(row.split("\t")[0] for row in manifest)+"\n")
+    subprocess.run([SCENARIOS, "update", cases], check=True)
+    for row in manifest:
+        if "\t" in row:
+            lifted, original = row.split("\t")
+            assert Path(lifted).with_suffix(".trace").read_bytes() == Path(original).with_suffix(".trace").read_bytes()
     if RUNTIME:
         cases = folder / "scenarios.list"
         cases.write_text("\n".join(manifest)+"\n")
