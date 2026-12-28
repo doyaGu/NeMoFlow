@@ -2287,11 +2287,23 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                 nmf_ast_t *tree = NULL;
                 nmf_buffer_t pretty = {0};
                 status = nmf_source_parse((nmf_source_t){"objects.nmf", source, size}, &tree, report);
-                if (status == NMO_OK && !nmf_readable_document(tree, &pretty, kept))
-                    status = NMO_ERR_NOMEM;
-                nmf_ast_destroy(tree);
-                if (status == NMO_OK)
+                /* Verify the concise presentation in isolation. A different
+                 * catalog or a noncanonical saved slot can require the full
+                 * declarations. Both paths must prove the entire file. */
+                for (bool concise = lift; status == NMO_OK; concise = false) {
+                    if (!nmf_readable_document(tree, &pretty, kept, concise)) {
+                        status = NMO_ERR_NOMEM;
+                        break;
+                    }
                     status = nmf_prove_objects(document, libraries, &pretty, sha, report);
+                    if (!concise || (status != NMO_ERR_INVALID_FORMAT && status != NMO_ERR_NOT_SUPPORTED &&
+                                     status != NMO_ERR_VALIDATION_FAILED))
+                        break;
+                    nmf_report_clear_diagnostic(report);
+                    pretty.size = 0;
+                    status = NMO_OK;
+                }
+                nmf_ast_destroy(tree);
                 if (status == NMO_OK) {
                     nmf_free(source);
                     source = pretty.data;

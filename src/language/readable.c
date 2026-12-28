@@ -92,19 +92,19 @@ nmf_text_t nmf_readable_name(nmf_set_t *names, nmf_text_t display, const char *p
 }
 
 typedef struct {
-    nmf_text_t original, alias;
+    nmf_text_t original, alias, slot_type;
     const nmf_ast_root_t *object;
     /* In a lifted document, an object that scripts name only inside one
      * graph is declared under that graph's path; scripts use `local`. */
     nmf_text_t scope, local;
     nmf_text_t owner; /* The graph whose `local` line declares it. */
     nmf_text_t value_of; /* An implied pin's constant: the pin it feeds. */
-    bool seen;
+    bool seen, output_alias;
 } rename_entry;
 
 typedef struct {
     const char *source;
-    bool indexed, lifted;
+    bool indexed, lifted, positional, operations;
     nmf_set_t aliases, classes;
     nmf_set_t *visible; /* Names scripts use, and objects they name. */
     const nmf_readable_kept_t *kept;
@@ -242,12 +242,25 @@ static void wrap_assignment(nmf_buffer_t *out, size_t split)
     memset(out->data + split + 1, ' ', indent);
 }
 
+#include "readable_nodes.inc"
+
 /* Only the generated script can refer to objects by bare identifier. Avoid
  * capture by script declarations, and never substitute inside a literal,
  * prototype selector, member name or imported class. */
 static bool script(writer *w, const nmf_ast_root_t *r, nmf_set_t *reserve_only, nmf_arena_t *arena)
 {
     nmf_text_t body = slice(w->source, r->span);
+    if (w->positional && w->lifted && !reserve_only) {
+        nmf_buffer_t rendered = {0};
+        size_t offset = r->span.begin;
+        positional_items(w, &rendered, r->as.script.items, 4, &offset);
+        nmf_append(&rendered, w->source + offset, r->span.end - offset);
+        if (!rendered.failed)
+            body = nmf_arena_text(arena, rendered.data, rendered.size);
+        free(rendered.data);
+        if (rendered.failed || !body.data)
+            return false;
+    }
     nmf_lexer_t lex;
     nmf_lexer_start(&lex, (nmf_source_t){"script", body.data, body.size});
     size_t last = 0, split = 0;
@@ -604,11 +617,18 @@ static bool names_for_objects(writer *w, nmf_ast_t *tree)
             if (!nmf_set_add(index, nmf_hash_text(r->name.text), &entries[i]))
                 return false;
         }
+        if (r->kind == NMF_ROOT_IMPORT && r->as.import.library && nmf_text_is(r->as.import.path, "operations") &&
+            nmf_text_is(r->name.text, "O"))
+            w->operations = true;
         if (r->kind == NMF_ROOT_DOCUMENT) {
             w->indexed = nmf_ast_record_field(r->as.object.fields, "format") != NULL;
             w->lifted = nmf_ast_record_field(r->as.object.fields, "script_bindings") != NULL;
         }
     }
+    if (w->positional && w->lifted)
+        for (size_t i = 0; i < tree->root_count; i++)
+            if (tree->roots[i]->kind == NMF_ROOT_SCRIPT)
+                remember_types(w, tree->roots[i]->as.script.items);
     /* Kept with the tree, so the writer never points at a finished frame. */
     w->visible = nmf_arena_alloc(&tree->arena, sizeof(nmf_set_t));
     if (!w->visible)
@@ -826,11 +846,12 @@ static void value(writer *w, const nmf_ast_value_t *v, nmf_text_t key, int inden
     nmf_printf(b, "\n%*s%s", indent, "", record ? "}" : v->vector_literal ? ")" : "]");
 }
 
-bool nmf_readable_document(nmf_ast_t *tree, nmf_buffer_t *out, const nmf_readable_kept_t *kept)
+bool nmf_readable_document(nmf_ast_t *tree, nmf_buffer_t *out, const nmf_readable_kept_t *kept, bool positional)
 {
     writer w = {.source = tree->source.text,
                 .out = out,
                 .kept = kept,
+                .positional = positional,
                 .aliases = {.arena = &tree->arena, .same = nmf_set_same_text},
                 .classes = {.arena = &tree->arena, .same = nmf_set_same_text}};
     if (!names_for_objects(&w, tree))

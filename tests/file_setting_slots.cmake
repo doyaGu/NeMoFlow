@@ -83,6 +83,8 @@ foreach(fragment IN ITEMS
         "pin \"Maximum Speed\": float = 100;"
         "local blank: string = bytes\"00000000\";"
         "wire fontNameOutput: str = O.Convert(other.total);"
+        "node setCount: Identity(2) writes count;"
+        "node sw: \"Switch On Parameter\"(count, [0, 1]);"
         "flow sw {" "case 0 -> output;" "case 1 -> output;" "default -> output;"
         "flow input -> pick.in[1];" "flow again -> pick.in[1];")
     string(FIND "${lifted}" "${fragment}" at)
@@ -96,6 +98,11 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${stem}.nmo" "${ste
 if(differs)
     message(FATAL_ERROR "The lifted script did not rebuild the same file")
 endif()
+
+# A bound switch must validate labels even before its saved choice routes are checked.
+string(REPLACE "(count, [0, 1])" "(count, [0, 0])" duplicate "${lifted}")
+file(WRITE "${stem}.duplicate.nmf" "${duplicate}")
+run_cli(2 "Duplicate switch label" compile --new "${stem}.duplicate.nmf" -o "${stem}.duplicate.nmo")
 
 # A setting adds its slots only while it says so, and the two starts of a
 # Selector's input give it the same value.

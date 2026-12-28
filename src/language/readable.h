@@ -37,6 +37,6 @@ nmf_text_t nmf_readable_kept(const nmf_readable_kept_t *, const nmf_ast_value_t 
  * (1 for outputs) and its place there. */
 nmf_text_t nmf_readable_kept_pulse(const nmf_readable_kept_t *, const nmf_ast_value_t *node, int output,
                                    size_t place);
-bool nmf_readable_document(nmf_ast_t *, nmf_buffer_t *, const nmf_readable_kept_t *);
+bool nmf_readable_document(nmf_ast_t *, nmf_buffer_t *, const nmf_readable_kept_t *, bool);
 
 #endif

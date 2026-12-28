@@ -2215,18 +2215,18 @@ reject("${invalid}" "add cannot name a prototype slot")
 string(REPLACE "add pin Second: int = right;" "add pin Second: bool;" invalid "${pulse_tree}")
 reject("${invalid}" "the added pin's type is not")
 # Shared switch labels and noncanonical fan-out stay in explicit slot form.
-foreach(expr IN ITEMS "pin Condition: bool = true;" "add pin Second: int = right;"
+foreach(expr IN ITEMS "node check: \"Binary Switch\"(true);" "add pin Second: int = right;"
         "flow pick.out[\"None\"] -> no;" "flow pick.out[\"First\"] -> add.in[0];"
         "pout res: int as computedOutput;" "flow add.out[0] -> yes;")
     require_text("${v8}.tree.readable.nmf" "${expr}")
 endforeach()
 string(REPLACE "int = sumOutput;" "int = right;" edited "${pulse_tree}")
-string(REPLACE "bool = true;" "bool = false;" edited "${edited}")
+string(REPLACE "\"Binary Switch\"(true)" "\"Binary Switch\"(false)" edited "${edited}")
 string(REPLACE "pin p1: int = left;" "pin p1: int = right;" edited "${edited}")
 string(REPLACE "pin p2: int = right;" "pin p2: int = left;" edited "${edited}")
 build_pulse_variant(slot_edit "${edited}")
 readable("${v8}.slot_edit.nmo" "${v8}.slot_edit.readable" --lift)
-foreach(expr IN ITEMS "pin \"pIn 0\": int = right;" "pin Condition: bool = false;"
+foreach(expr IN ITEMS "pin \"pIn 0\": int = right;" "node check: \"Binary Switch\"(false);"
         "pin p1: int = right;" "pin p2: int = left;")
     require_text("${v8}.slot_edit.readable.nmf" "${expr}")
 endforeach()
