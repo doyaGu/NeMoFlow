@@ -18,16 +18,15 @@
 
 int main(int argc, char **argv)
 {
-    CHECK(argc == 4); /* Data directory, input graph, output graph. */
+    CHECK(argc == 4 || (argc == 5 && !strcmp(argv[4], "--nested")));
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
     nmo_document_t *doc = NULL;
     CHECK(nmo_document_load_file(context, argv[2], NULL, &doc) == NMO_OK);
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     char reserved[32];
-    const struct {
-        const char *before, *after;
-    } changes[] = {
+    struct rename_pair { const char *before, *after; };
+    const struct rename_pair names[] = {
         {"PulseNames", "Root\xe0\x80\xaf"},
         {"First", "Shared"},
         {"Second", "Shared"},
@@ -40,7 +39,12 @@ int main(int argc, char **argv)
         {"Inline", "\xff\x81"},
         {"Blank", ""},
     };
-    const size_t count = sizeof(changes) / sizeof(*changes);
+    const struct rename_pair nested[] = {
+        {"script_7", "\xff"}, {"in_8", "Shared"}, {"out_9", "Shared"},
+        {"graph_13", ""}, {"local_14", ""}, {"node_12", ""},
+    };
+    const struct rename_pair *changes = argc == 5 ? nested : names;
+    const size_t count = (argc == 5 ? sizeof(nested) : sizeof(names)) / sizeof(*changes);
     for (size_t i = 0; i < count; ++i) {
         const nmo_object_t *match = NULL;
         for (size_t j = 0; j < nmo_object_repository_get_count(repo); ++j) {

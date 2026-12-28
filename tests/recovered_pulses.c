@@ -21,15 +21,22 @@ static bool replay(nmo_context_t *ctx, const char *path, const char *root_name,
     if (nmo_document_load_file(ctx, path, NULL, &doc) != NMO_OK)
         goto done;
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-    nmo_object_id_t root = behavior_named(repo, root_name);
+    nmo_object_id_t root = behavior_named(repo, !strcmp(root_name, "--ff") ? "\xff" : root_name);
     if (!bind_control_script(doc, root) || nmo_engine_create(doc, NULL, &engine) != NMO_OK ||
         nmo_bb_virtools_register(engine) != NMO_OK ||
         nmo_engine_start(engine, NMO_ENGINE_START_NONE) != NMO_OK ||
-        nmo_engine_activate_script(engine, root, true, true) != NMO_OK ||
+        nmo_engine_activate_script(engine, root, true, true) != NMO_OK)
+        goto done;
+    const nmo_behavior_state_t *state = nmo_object_repository_find_by_id(repo, root)->state;
+    if (!model) {
+        ok = !state->inputs.count && !state->outputs.count &&
+             nmo_engine_step(engine, 16.0f) == NMO_OK;
+        goto done;
+    }
+    if (state->inputs.count != model->input_count || state->outputs.count != 1 ||
         nmf_world_create(model, &world) != NMF_OK ||
         nmf_interpreter_create(model, world, &in) != NMF_OK)
         goto done;
-    const nmo_behavior_state_t *state = nmo_object_repository_find_by_id(repo, root)->state;
     nmo_object_id_t output = nmo_behavior_ref_array_get_id(&state->outputs, 0);
     const unsigned merge[] = {1, 4, 8, 12, 2, 1, 12};
     const unsigned relay[] = {1, 1};
@@ -71,15 +78,15 @@ done:
 
 int main(int argc, char **argv)
 {
-    char *source;
+    char *source = NULL;
     size_t size;
-    if (argc < 5 || !nmf_test_read_file(argv[2], &source, &size))
+    if (argc < 5 || (strcmp(argv[2], "-") && !nmf_test_read_file(argv[2], &source, &size)))
         return EXIT_FAILURE;
     nmo_context_t *ctx = nmf_libnmo_create_wire_context(argv[1]);
     behavior_set_t set = {0};
-    bool ok = ctx && behaviors_open(&set, source, size) && set.count == 1;
+    bool ok = ctx && (!source || (behaviors_open(&set, source, size) && set.count == 1));
     for (int i = 4; ok && i < argc; ++i) {
-        ok = replay(ctx, argv[i], argv[3], set.items[0].model);
+        ok = replay(ctx, argv[i], argv[3], source ? set.items[0].model : NULL);
         if (!ok)
             fprintf(stderr, "replay failed: %s\n", argv[i]);
     }

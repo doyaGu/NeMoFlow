@@ -1,5 +1,5 @@
 source	stage	result	baseline	category	reason
-accept-attribute-groups	open	no-model	not-driven	host-base	Anchored IDs and base digest require the matching saved document
+accept-attribute-groups	open	no-model	not-driven	rebound	Split attribute groups use a sample digest; bind to a fresh empty S at file ID 1
 accept-behavior-beside-any	run	agreed	agreed	existing	Direct behavior
 accept-behavior-beside-graph	run	agreed	agreed	existing	Direct behavior
 accept-behavior-beside-retyped-node	run	agreed	agreed	existing	Direct behavior
@@ -29,9 +29,9 @@ accept-canonical-block-attributes	open	E_FLOW_SYNTAX	not-driven	reject	A constan
 accept-canonical-call-after-member	open	E_FLOW_STATIC	not-driven	reject	'lifecycle' is not a constant
 accept-canonical-record-named-name	open	E_FLOW_STATIC	not-driven	reject	'path' is not a static function
 accept-canonical-time-in-record	open	no-model	not-driven	passive	Type or constant storage only, no event or data consumer
-accept-exact-kinds	open	no-model	not-driven	host-base	Anchored IDs and base digest require the matching saved document
-accept-exact-pulse	open	no-model	not-driven	host-base	Anchored IDs and base digest require the matching saved document
-accept-exact-script	open	no-model	not-driven	host-base	Anchored IDs and base digest require the matching saved document
+accept-exact-kinds	open	no-model	not-driven	anchor-reject	Grammar sample uses empty raw self and placeholder child records; raw schema absent
+accept-exact-pulse	open	no-model	not-driven	rebound	Recreate the nested graph and labels, bind the saved IDs and assert both signed delay pairs
+accept-exact-script	open	no-model	not-driven	anchor-reject	Grammar sample with arbitrary JSON fields and dummy behavior owner; raw schema absent
 accept-expressions	open	E_FLOW_STATIC	not-driven	reject	Conditional alternatives must have the same type
 accept-import-libraries	open	no-model	not-driven	declaration	Declarations only, no connected behavior or pulse path
 accept-import-library-instance-body	open	no-model	not-driven	passive	No connected path or handlers on the declared inputs
@@ -44,7 +44,7 @@ accept-node-body	open	no-model	not-driven	reject	The Nop instance body does not 
 accept-operation-beside-behavior	run	agreed	agreed	catalog	Test host registers unary bool Not under the declared 6DF3B5E2-4EE45A4B
 accept-operation-declarations	open	no-model	not-driven	passive	Declarations only, no connected behavior or pulse path
 accept-operation-items	open	no-model	not-driven	plugin	Register Share and four operation families; demand five results in an instrumented copy
-accept-overlay-attributes	open	no-model	not-driven	host-base	Anchored IDs and base digest require the matching saved document
+accept-overlay-attributes	open	no-model	not-driven	rebound	Empty overlay with sample digest and selector; rebind to the saved Standalone root
 accept-parameter-type-value	open	no-model	not-driven	passive	Type or constant storage only, no event or data consumer
 accept-pin-link-block-default	run	agreed	agreed	existing	Direct behavior
 accept-pin-link-library-default	open	no-model	not-driven	structure	Linked false switch must suppress both sinks
@@ -327,7 +327,7 @@ reject-import-library-unknown	open	E_FLOW_IMPORT	not-driven	reject	no library ha
 reject-import-standard	open	E_FLOW_IMPORT	not-driven	reject	the standard declaration is around every source and is not imported: standard
 reject-import-word	open	E_FLOW_IMPORT	not-driven	reject	no library has this name: x
 reject-instance-empty-arguments	open	E_FLOW_SYNTAX	not-driven	reject	An instance without arguments is written without parentheses
-reject-integer-double-minus	open	no-model	not-driven	host-base	Anchored IDs and base digest require the matching saved document
+reject-integer-double-minus	open	no-model	not-driven	anchor-reject	Double minus parses in the current grammar; the two-key raw object lacks a schema
 reject-integer-far-negative	open	E_FLOW_SYNTAX	not-driven	reject	Integer does not fit a 32-bit field
 reject-integer-huge	open	E_FLOW_SYNTAX	not-driven	reject	Integer does not fit a 32-bit field
 reject-integer-too-large	open	E_FLOW_SYNTAX	not-driven	reject	Integer does not fit a 32-bit field

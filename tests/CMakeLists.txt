@@ -630,7 +630,8 @@ if(TARGET nmf_cli)
                 add_test(NAME nmf_file_recovered_corpus
                     COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_recovered_corpus.py"
                         "$<TARGET_FILE:nmf_cli>" "$<TARGET_FILE:test_nmf_recovered_pulses>"
-                        "${libnmo_DATA_DIR}" "${NMF_LIBRARY_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/recovered")
+                        "${libnmo_DATA_DIR}" "${NMF_LIBRARY_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/recovered"
+                        "$<TARGET_FILE:make_nmf_pulse_names>")
             endif()
             set(specialization_runtime)
             if(TARGET test_nmf_libnmo_runtime)

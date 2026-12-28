@@ -5040,7 +5040,7 @@ done:
 /* These are routes to independent tests, not successes inferred from
  * the absence of a model in the behavior driver. */
 typedef struct corpus_routes {
-    size_t conflicts, refusals, structure, passive, plugins, controls, bases, declarations;
+    size_t conflicts, refusals, structure, passive, plugins, controls, rebound, declarations;
 } corpus_routes_t;
 
 /* Every corpus entry has a required result. Match the diagnostic family
@@ -5076,7 +5076,7 @@ static bool expected_result(const char *row, const char *stem, outcome_t outcome
             return false;
         routes->conflicts++;
     } else if (!strcmp(category, "reject") || !strcmp(category, "import-reject") ||
-               !strcmp(category, "fragment-reject"))
+               !strcmp(category, "fragment-reject") || !strcmp(category, "anchor-reject"))
         routes->refusals++;
     else if (!strcmp(category, "structure"))
         routes->structure++;
@@ -5087,8 +5087,8 @@ static bool expected_result(const char *row, const char *stem, outcome_t outcome
     else if (!strcmp(category, "completed") || !strcmp(category, "structural-fragment") ||
              !strcmp(category, "recovered"))
         routes->controls++;
-    else if (!strcmp(category, "host-base"))
-        routes->bases++;
+    else if (!strcmp(category, "rebound"))
+        routes->rebound++;
     else if (!strcmp(category, "declaration"))
         routes->declarations++;
     else
@@ -5227,9 +5227,9 @@ int main(int argc, char **argv)
     if (manifest) {
         printf("Corpus routes: %zu behavior, %zu conflicts, %zu expected refusals, "
                "%zu structural, %zu passive, %zu plugin, %zu completions, "
-               "%zu missing base, %zu declaration-only\n",
+               "%zu rebound samples, %zu declaration-only\n",
                counts[AGREED], routes.conflicts, routes.refusals, routes.structure, routes.passive,
-               routes.plugins, routes.controls, routes.bases, routes.declarations);
+               routes.plugins, routes.controls, routes.rebound, routes.declarations);
     }
     free(manifest);
     nmf_append(&agreed, "", 1);

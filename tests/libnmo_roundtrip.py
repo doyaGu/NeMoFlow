@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def graph(row):
-    if row["category"] == "recovered":
+    if row["category"] in ("recovered", "rebound"):
         return "recovered"
     if row["stage"] == "run":
         return "engine-corpus"
@@ -20,7 +20,7 @@ def graph(row):
         return "corpus-hosts/controls/first"
     if row["category"] in ("structure", "structural-fragment", "passive", "plugin"):
         return "structural-corpus"
-    if row["category"] not in ("reject", "import-reject", "host-base",
+    if row["category"] not in ("reject", "import-reject", "anchor-reject",
                                "declaration", "fragment-reject"):
         raise ValueError(f"Unclassified source: {row['source']}")
     return None
