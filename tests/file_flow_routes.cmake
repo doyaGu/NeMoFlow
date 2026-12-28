@@ -158,6 +158,18 @@ set(pick [=[node work: "Parameter Selector" with {
 }]=])
 exercise(pending "${pick} flow Go -> [work.in[0], work.in[1]];")
 exercise(again "@[priority: 9] ${pick} node n: Nop; flow Go -> [n, work.in[0]]; flow n -> work.in[1];")
+# A handler may observe initialized storage after Out. It must see the
+# old 7 rather than the node's saved 9 or an invented successful copy.
+set(pre "in Go; out Done; local total: int = 7; local seen: int = 4;")
+exercise(follow [=[
+    node work: Identity {in In; out Out; pin "pIn 0": int; pout "pOut 0": int = 9 writes total;}
+    on Go as run {emit work.in[0] then out[0] {seen = total; emit Done;}}
+]=])
+file(READ "${SCRATCH}/detached.nmf" split)
+if(NOT split MATCHES "on work.out" OR split MATCHES "then out")
+    message(FATAL_ERROR "An independent outlet handler was lost or fused without evidence")
+endif()
+set(pre "in Go; local total: int = 7;")
 exercise(failure [=[
     out Done;
     node work: Identity {in In; out Out; pin "pIn 0": int; pout "pOut 0": int = 9 writes total;}

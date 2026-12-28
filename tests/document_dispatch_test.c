@@ -277,7 +277,8 @@ static bool drive_ordinary(nmo_document_t *doc, const char *test, int32_t choice
     const nmo_behavior_state_t *node = o ? o->state : NULL;
     if (!script || !node)
         return false;
-    bool failed = !strcmp(test, "failure"), again = !strcmp(test, "again");
+    bool follow = !strcmp(test, "follow");
+    bool failed = follow || !strcmp(test, "failure"), again = !strcmp(test, "again");
     bool selector = again || !strcmp(test, "pending");
     nmo_object_id_t key = local_named(repo, "choice");
     ordinary_trace_t t = {.repo = repo, .work = work, .total = local_named(repo, "total"),
@@ -288,11 +289,13 @@ static bool drive_ordinary(nmo_document_t *doc, const char *test, int32_t choice
     t.join = behavior_named(repo, "join");
     for (unsigned i = 0; i < 5; ++i)
         t.branch[i] = behavior_named(repo, (char[]){(char)('a' + i), 0});
-    int32_t before = -1, result = -1;
+    int32_t before = -1, result = -1, observed = -1;
+    nmo_object_id_t seen = local_named(repo, "seen");
     bool ok = bind_control_script(doc, script) && nmo_engine_create(doc, NULL, &t.engine) == NMO_OK &&
               nmo_bb_virtools_register(t.engine) == NMO_OK &&
               nmo_engine_start(t.engine, NMO_ENGINE_START_NONE) == NMO_OK &&
               word(t.engine, t.total, &before) && before == 7 &&
+              (!follow || (word(t.engine, seen, &observed) && observed == 4)) &&
               (selector || failed || (key && nmo_engine_set_param_value(t.engine, key, &choice, sizeof(choice)) == NMO_OK));
     if (ok) {
         nmo_engine_set_trace(t.engine, observe_ordinary, &t);
@@ -305,6 +308,8 @@ static bool drive_ordinary(nmo_document_t *doc, const char *test, int32_t choice
         if (selector)
             ok = ok && t.saved[0] == 11 && t.published[0] == 11 &&
                  (!again || (t.saved[1] == 22 && t.published[1] == 22));
+        if (follow)
+            ok = ok && word(t.engine, seen, &observed) && observed == 7;
         if (failed)
             ok = ok && t.outputs == 1 && t.saved[0] == 9 && t.published[0] == 7;
     }
@@ -321,7 +326,7 @@ static bool ordinary(nmo_context_t *ctx, const char *path, const char *test)
     static const struct { const char *name; int32_t choice, expected; } cases[] = {
         {"menu", 0, 10}, {"menu", 4, 14}, {"menu", 6, 7},
         {"gameplay", 0, 10}, {"gameplay", 1, 11}, {"gameplay", 2, 12},
-        {"pending", 0, 11}, {"again", 0, 22}, {"failure", 0, 7}
+        {"pending", 0, 11}, {"again", 0, 22}, {"failure", 0, 7}, {"follow", 0, 7}
     };
     unsigned ran = 0;
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {

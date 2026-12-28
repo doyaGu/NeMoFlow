@@ -31,10 +31,7 @@ static nmf_ast_expr_t *ordinary_source(const events_t *e, nmf_arena_t *a, nmo_ob
         const nmo_object_t *owner = event_object(e, param->owner_id, NMO_CID_BEHAVIOR);
         if (!owner || !identifier(owner->name))
             return NULL;
-        nmf_ast_expr_t *port = relay_port(a, owner->name, "pout");
-        if (port && !a->failed)
-            port->as.path.postfix->as.port.index->as.value->as.unsigned_integer = param->index;
-        return port;
+        return native_port(a, owner->name, "pout", param->index);
     }
     return ordinary_value(a, local_storage(event_object(e, id, NMO_CID_PARAMETERLOCAL)));
 }
@@ -89,49 +86,57 @@ static bool ordinary_parameter(const events_t *e, nmf_arena_t *a, const nmo_scri
     return slot->as.port.value && !a->failed;
 }
 
-static bool ordinary_graph(events_t *e, nmf_arena_t *a)
+static bool ordinary_node(events_t *e, nmf_arena_t *a, const nmo_object_t *o)
 {
     size_t ni, np;
     const nmo_script_io_t *ios = nmo_script_model_ios(e->model, &ni);
     const nmo_script_param_t *params = nmo_script_model_params(e->model, &np);
+    const nmo_script_node_t *n = o ? nmo_script_model_find_node(e->model, o->id) : NULL;
+    if (!n || n->kind != NMO_SCRIPT_NODE_BUILDING_BLOCK || !identifier(n->name) ||
+        !n->prototype_name || !*n->prototype_name || n->first_io > ni || n->first_param > np)
+        return false;
+    size_t pulses = n->input_count + n->output_count, count = pulses + n->param_count;
+    if (pulses > ni - n->first_io || n->param_count > np - n->first_param || !count)
+        return false;
+    nmf_ast_item_t *v = protocol_item(e, a, 0, NMF_ITEM_NODE);
+    nmf_ast_name_t *type = nmf_arena_alloc(a, sizeof(*type));
+    nmf_ast_item_t **slots = nmf_arena_alloc(a, count * sizeof(*slots));
+    if (!v || !type || !slots)
+        return false;
+    v->as.node.name = event_name(a, n->name);
+    *type = event_name(a, n->prototype_name);
+    v->as.node.type = (nmf_ast_type_name_t){type, 1};
+    v->as.node.priority = (nmf_ast_priority_t){.present = n->priority != 0, .value = n->priority};
+    v->as.node.exact = true;
+    v->as.node.body = (nmf_ast_items_t){slots, count};
+    for (size_t j = 0; j < count; j++) {
+        nmf_ast_item_t *slot = slots[j] = nmf_arena_alloc(a, sizeof(*slot));
+        if (!slot)
+            return false;
+        if (j < pulses) {
+            const nmo_script_io_t *io = &ios[n->first_io + j];
+            if (!io->name || !*io->name)
+                return false;
+            slot->kind = NMF_ITEM_PORT;
+            slot->as.port.pulse = true;
+            slot->as.port.lane = io->is_output ? NMF_PORT_OUT : NMF_PORT_IN;
+            slot->as.port.name = event_name(a, io->name);
+        } else if (!ordinary_parameter(e, a, &params[n->first_param + j - pulses], slot))
+            return false;
+    }
+    return !a->failed;
+}
+
+static bool ordinary_graph(events_t *e, nmf_arena_t *a)
+{
     e->no_lifecycle = e->ordinary = true;
     bool has_data = false;
     for (size_t i = 0; i < e->graph->sub_behaviors.count; i++) {
         const nmo_object_t *o = event_child(e, i);
-        const nmo_script_node_t *n = o ? nmo_script_model_find_node(e->model, o->id) : NULL;
-        if (!n || n->kind != NMO_SCRIPT_NODE_BUILDING_BLOCK || !identifier(n->name) ||
-            !n->prototype_name || !*n->prototype_name || n->first_io > ni || n->first_param > np)
+        if (!ordinary_node(e, a, o))
             return false;
-        size_t pulses = n->input_count + n->output_count, count = pulses + n->param_count;
-        if (pulses > ni - n->first_io || n->param_count > np - n->first_param || !count)
-            return false;
-        has_data |= n->param_count != 0;
-        nmf_ast_item_t *v = protocol_item(e, a, 0, NMF_ITEM_NODE);
-        nmf_ast_name_t *type = nmf_arena_alloc(a, sizeof(*type));
-        nmf_ast_item_t **slots = nmf_arena_alloc(a, count * sizeof(*slots));
-        if (!v || !type || !slots)
-            return false;
-        v->as.node.name = event_name(a, n->name);
-        *type = event_name(a, n->prototype_name);
-        v->as.node.type = (nmf_ast_type_name_t){type, 1};
-        v->as.node.priority = (nmf_ast_priority_t){.present = n->priority != 0, .value = n->priority};
-        v->as.node.exact = true;
-        v->as.node.body = (nmf_ast_items_t){slots, count};
-        for (size_t j = 0; j < count; j++) {
-            nmf_ast_item_t *slot = slots[j] = nmf_arena_alloc(a, sizeof(*slot));
-            if (!slot)
-                return false;
-            if (j < pulses) {
-                const nmo_script_io_t *io = &ios[n->first_io + j];
-                if (!io->name || !*io->name)
-                    return false;
-                slot->kind = NMF_ITEM_PORT;
-                slot->as.port.pulse = true;
-                slot->as.port.lane = io->is_output ? NMF_PORT_OUT : NMF_PORT_IN;
-                slot->as.port.name = event_name(a, io->name);
-            } else if (!ordinary_parameter(e, a, &params[n->first_param + j - pulses], slot))
-                return false;
-        }
+        const nmo_behavior_state_t *node = o->state;
+        has_data |= node->in_parameters.count || node->out_parameters.count;
     }
     return has_data && protocol_links(e, a);
 }

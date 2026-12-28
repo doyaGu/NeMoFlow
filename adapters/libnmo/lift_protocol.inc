@@ -678,15 +678,15 @@ static bool lifecycle_hooks(events_t *e, nmf_arena_t *a, const nmo_object_t *sta
     return true;
 }
 
-static nmf_ast_expr_t *relay_port(nmf_arena_t *a, const char *name, const char *lane)
+static nmf_ast_expr_t *native_port(nmf_arena_t *a, const char *name, const char *lane, uint32_t index)
 {
     nmf_ast_expr_t *expr = event_path(a, name);
     nmf_ast_postfix_t *port = nmf_arena_alloc(a, sizeof(*port));
-    if (!expr || !port)
+    if (!expr || !port || index > INT32_MAX)
         return NULL;
     *port = (nmf_ast_postfix_t){ .kind = NMF_POSTFIX_PORT,
                                  .as.port = { .lane = event_name(a, lane),
-                                              .index = scalar_value(a, (event_scalar_t){ NMF_TYPE_INT, 0 }) } };
+                                              .index = scalar_value(a, (event_scalar_t){ NMF_TYPE_INT, (int32_t)index }) } };
     expr->as.path.postfix = port;
     expr->as.path.count = 1;
     return expr;
@@ -699,17 +699,17 @@ static nmf_ast_expr_t *pulse_expr(const events_t *e, nmf_arena_t *a, int index)
     if ((size_t)index >= e->graph->inputs.count) {
         for (size_t i = 0; i < e->graph->sub_behaviors.count; ++i) {
             const nmo_object_t *n = event_child(e, i);
-            if (!n || !identifier(n->name) || !prototype(n, NMF_BLOCK_NOP, NMF_BLOCK_NOP_VERSION))
+            if (!n || !identifier(n->name))
                 continue;
             const nmo_behavior_state_t *s = n->state;
-            if (!s->outputs.count)
-                continue;
-            size_t count;
-            const nmo_script_link_t *const *links = nmo_script_model_links_from_io(
-                e->model, nmo_behavior_ref_array_get_id(&s->outputs, 0), &count);
-            for (size_t j = 0; j < count; ++j)
-                if (role_slot(node_at(e, links[j]->target_io_id), "$flow.latch.") == index)
-                    return e->internal_relays ? event_path(a, n->name) : relay_port(a, n->name, "out");
+            for (size_t k = 0; k < s->outputs.count; k++) {
+                size_t count;
+                nmo_object_id_t id = nmo_behavior_ref_array_get_id(&s->outputs, k);
+                const nmo_script_link_t *const *links = nmo_script_model_links_from_io(e->model, id, &count);
+                for (size_t j = 0; j < count; ++j)
+                    if (role_slot(node_at(e, links[j]->target_io_id), "$flow.latch.") == index)
+                        return protocol_endpoint(e, a, id, true);
+            }
         }
         return NULL;
     }
@@ -1058,15 +1058,9 @@ static nmf_ast_expr_t *protocol_endpoint(const events_t *e, nmf_arena_t *a, nmo_
     const nmo_object_t *n = node_at(e, id);
     if (!n || io->is_output != source || !identifier(n->name))
         return NULL;
-    if (e->ordinary) {
-        nmf_ast_expr_t *port = relay_port(a, n->name, source ? "out" : "in");
-        if (port && !a->failed)
-            port->as.path.postfix->as.port.index->as.value->as.unsigned_integer = io->index;
-        return port;
-    }
-    if (!prototype(n, NMF_BLOCK_NOP, NMF_BLOCK_NOP_VERSION))
-        return NULL;
-    return e->internal_relays ? event_path(a, n->name) : relay_port(a, n->name, source ? "out" : "in");
+    if (!e->ordinary && e->internal_relays && prototype(n, NMF_BLOCK_NOP, NMF_BLOCK_NOP_VERSION))
+        return event_path(a, n->name);
+    return native_port(a, n->name, source ? "out" : "in", io->index);
 }
 
 static bool protocol_links(events_t *e, nmf_arena_t *a)
@@ -1153,6 +1147,9 @@ static bool capture_protocol(nmo_document_t *doc, events_t *e, nmo_arena_t *scra
     }
     for (size_t i = e->graph->sub_behaviors.count; i-- > 0;) {
         const nmo_object_t *n = event_child(e, i);
+        if (!e->detached_ids && identifier(n->name) && !prototype(n, NMF_BLOCK_NOP, NMF_BLOCK_NOP_VERSION) &&
+            !ordinary_node(e, a, n))
+            return false;
         if (!e->internal_relays && identifier(n->name) && prototype(n, NMF_BLOCK_NOP, NMF_BLOCK_NOP_VERSION)) {
             nmf_ast_item_t *relay = protocol_item(e, a, 0, NMF_ITEM_NODE);
             nmf_ast_name_t *type = nmf_arena_alloc(a, sizeof(*type));

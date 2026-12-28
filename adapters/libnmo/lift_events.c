@@ -1177,7 +1177,8 @@ static bool straight_update(const events_t *e, nmf_arena_t *arena, nmo_object_id
     return true;
 }
 
-static nmf_ast_expr_t *relay_port(nmf_arena_t *, const char *, const char *);
+static nmf_ast_expr_t *protocol_endpoint(const events_t *, nmf_arena_t *, nmo_object_id_t, bool);
+static bool ordinary_node(events_t *, nmf_arena_t *, const nmo_object_t *);
 
 static bool capture_emit(const events_t *e, nmf_arena_t *arena, const nmo_object_t *node,
                           nmf_ast_stmt_t *stmt, nmo_object_id_t *next)
@@ -1201,8 +1202,7 @@ static bool capture_emit(const events_t *e, nmf_arena_t *arena, const nmo_object
         } else if (e->protocol && count == 2 && i == 1 && *next &&
                    node_at(e, io->id) && identifier(node_at(e, io->id)->name)) {
             *stmt = (nmf_ast_stmt_t){.kind = NMF_STMT_EMIT,
-                .as.emit = e->internal_relays ? event_path(arena, node_at(e, io->id)->name)
-                                               : relay_port(arena, node_at(e, io->id)->name, "in")};
+                .as.emit = protocol_endpoint(e, arena, io->id, false)};
             return stmt->as.emit != NULL;
         } else {
             if (*next)
