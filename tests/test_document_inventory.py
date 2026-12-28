@@ -442,6 +442,14 @@ class ProjectEvidence(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'expected disconnected'):
             missing_condition('Gameplay', source, 4992, unwired_inputs(typed, lifted))
 
+    def test_tutorial_fade_uses_owning_path(self):
+        path = 'gameplayTutorial/kapitelAktion/moveKeys/fadeOut'
+        source = Handler(path, 1, 'edge8750', 'linearProgression2.out[0]', 'Linear Progression')
+        self.assertIn('iterateGroup', missing_condition('Gameplay', source, 8750, {})[1])
+        other = Handler('gameplayTutorial/other/fadeOut', 1, 'edge1', 'input', 'input')
+        with self.assertRaises(KeyError):
+            missing_condition('Gameplay', other, 1, {})
+
     def test_only_entry_pulses_count_with_a_frame_and_a_checked_scenario(self):
         path = Path('root/base.cmo')
         source = Handler('defaultLevel/playerActive', 7, 'active', 'player.out[off]', 'TT Player Active')

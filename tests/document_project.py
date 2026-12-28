@@ -41,6 +41,8 @@ def missing_condition(doc, h, edge, unwired):
         if unwired.get(node) != [pin]:
             raise ValueError(f'{doc}/{node}: expected disconnected input {pin}')
         return '缺少原始连线', f'{node} 的入口 IO {pin} 没有入边，需由外部调用'
+    if doc == 'Gameplay' and h.path == 'gameplayTutorial/kapitelAktion/moveKeys/fadeOut':
+        return '教程状态', '移动键提示淡出时 iterateGroup 需为假，改为读取单个对象的当前材质'
     if doc == 'Gameplay' and graph in ('key', 'key2', 'key3', 'key4', 'key5', 'key6'):
         key = 'Q' if graph == 'key3' else '回车'
         if edge in (7668, 9304, 9486, 9985, 10125, 10388):
@@ -63,7 +65,6 @@ def missing_condition(doc, h, edge, unwired):
         ('AnimTrafo', 'native'): ('变身对象', '目标缺少所测属性或变身类型未匹配任何选择项'),
         ('Gameplay', 'kapitelWait'): ('教程状态', '进入等待加分章节时 TutorialTransExtrapoint 已置位，跳过距离检测'),
         ('Gameplay', 'waitForExtrapoint'): ('教程状态', '需提前执行教程 setPosition3 并置位 TutorialTransExtrapoint，普通拾分消息未置位'),
-        ('Gameplay', 'fadeOut2'): ('教程状态', '移动键提示淡出时 iterateGroup 需为假，改为读取单个对象的当前材质'),
         ('Intro', 'atariLogo'): ('片头状态', '启动 atariLogo 时选择值需为 1，视频缺失已触发初始化回退，尚未经过此展示分支'),
         ('Levelinit', 'loadLevelXx'): ('关卡数据', '需使选中的关卡文档本身加载失败；本轮保留了 13 份关卡文档'),
         ('Levelinit', 'groupToArray'): ('关卡数据', '占位组中需有缺少 hasAttribute 所查属性的成员，触发诊断字符串拼接'),
