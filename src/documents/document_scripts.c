@@ -233,6 +233,7 @@ typedef struct symbol {
     bool name_shown;
     bool added; /* A pulse the node has beyond its block's. */
     bool extra; /* A pin or output the node has beyond its block's. */
+    bool conditional; /* Supplied by the imported block through a when clause. */
     bool lined; /* A slot a with line shows. */
     /* ` = VALUE` of an output saved holding other than its block's default. */
     nmf_text_t value_text;
@@ -1969,7 +1970,7 @@ static void slot_word(projection *p, const char *lane_word, symbol *s, nmf_text_
         s->name_shown = true;
         return;
     }
-    if (s && (s->extra || s->added))
+    if (s && !s->conditional && (s->extra || s->added))
         nmf_printf(p->out, "add ");
     nmf_printf(p->out, "%s ", lane_word);
     nmf_literal_write_name(p->out, s && s->block_name ? word(s->block_name) : name);
@@ -2296,7 +2297,28 @@ static bool name_taken(projection *p, const val *list, size_t skip, nmf_text_t n
     }
     return false;
 }
-static void label_slots(projection *p, const val *b, nmf_entry_t entry)
+/* The native catalog omits callback-created slots. A matching declaration
+ * in the imported block already creates that slot, so spelling it as add
+ * would ask the unbound compiler to create a second one. */
+static bool conditional_slot(const char *block, bool output, nmf_text_t name)
+{
+    for (size_t i = 0; block && i < nmf_setting_slot_count; ++i) {
+        const nmf_setting_slot_t *slot = &nmf_setting_slots[i];
+        if (slot->output != output || strcmp(block, slot->block))
+            continue;
+        if (!slot->count && nmf_text_is(name, slot->name))
+            return true;
+        for (unsigned j = 1; j <= slot->count; ++j) {
+            char numbered[64];
+            int n = snprintf(numbered, sizeof(numbered), "%u%s", j, slot->name);
+            if (n > 0 && (size_t)n < sizeof(numbered) && nmf_text_is(name, numbered))
+                return true;
+        }
+    }
+    return false;
+}
+
+static void label_slots(projection *p, const val *b, nmf_entry_t entry, const char *block)
 {
     static const char *const lists[] = {"inputs", "outputs", "pins", "pouts"};
     const nmf_catalog_t *c = p->catalog;
@@ -2312,6 +2334,8 @@ static void label_slots(projection *p, const val *b, nmf_entry_t entry)
             if (place == SIZE_MAX || c->slot(c->user, entry, (nmf_slot_kind_t)kind, place, &slot) || !slot.name) {
                 s->added = kind <= NMF_SLOT_IN;
                 s->extra = kind >= NMF_SLOT_IN;
+                s->conditional = s->extra && conditional_slot(block, kind == NMF_SLOT_OUT, name->as.text) &&
+                                 !name_taken(p, list, i, name->as.text);
                 continue;
             }
             nmf_slot_info_t other = {0};
@@ -3442,7 +3466,7 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
     nmf_entry_t entry = 0;
     bool described = p->readable && proto && describe_entry(p->catalog, proto, &info, &entry);
     if (described) {
-        label_slots(p, b, entry);
+        label_slots(p, b, entry, info.name);
         output_values(p, b, entry);
     }
     if (p->readable && proto && !fold_constants(p, b, depth + 4))

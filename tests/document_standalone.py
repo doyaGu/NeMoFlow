@@ -32,6 +32,8 @@ CONFLICTS = {
     'Balls.nmo': ('input', 'physicsCollDetectionBallWoodPiece01', 'physicsCollDetectionBallWoodPiece07', 'speed0_1'),
     'Gameplay.nmo': ('Out', 'setCamRotActive', 'binaryMemoryCamRotActive', 'camRotActive2'),
     'Intro.nmo': ('nop', 'linearProgression', 'interpolator', 'Value'),
+    'MenuLevel.nmo': ('Out', 'parameterSelector', 'ttSky', 'Selected'),
+    'PE_Balloon.nmo': ('True', 'playMusicFinal', 'playMiscUfoAnim', 'sound playback'),
     'Menu.nmo': ('Exit On', 'parameterSelector', 'setActiveRow2', 'Selected'),
     # Off cannot feed EnterRange back into either fork. The array targets
     # remain dynamic, and both hinge paths still use the physics manager.
@@ -44,15 +46,11 @@ CONFLICTS = {
     'Sound.nmo': ('Found', 'getKeyRowBallSound', 'getHitDome', 'HitDome'),
     'base.cmo': ('output', 'getIntroEnd', 'executeScript', 'res'),
 }
-# TT Sky and TT SpeedOMeter already exceeded the M0 standalone catalog.
-FIXED = {'MenuLevel.nmo': '1.Side-Mat', 'PE_Balloon.nmo': 'Minimum Speed'}
 
 
 def expected_rejection(name):
     if name in CONFLICTS:
         return "Pulse conflict on '{}': '{}' and '{}' access '{}' without ordering".format(*CONFLICTS[name])
-    if name in FIXED:
-        return f"The block has a fixed number of these slots; with adds no '{FIXED[name]}'"
 
 
 PARAMETER = re.compile(r'^object ("[^"]*"|[^ :]+): (ParameterIn|ParameterOut|ParameterLocal|ParameterOperation)\b')
@@ -200,7 +198,7 @@ def main():
     args.add_argument('--compare', action='store_true',
                       help='also compare behavior graphs with the original')
     args.add_argument('--retail', action='store_true',
-                      help='require the exact unbound conflict and fixed-slot diagnostics in the retail corpus')
+                      help='require the exact unbound conflict diagnostics in the retail corpus')
     args.add_argument('--dispatch', type=Path, help='compare script execution after structural checks')
     opts = args.parse_args()
     dispatch = [opts.dispatch.resolve(), opts.data_dir.resolve()] if opts.dispatch else None
@@ -215,8 +213,8 @@ def main():
         results = list(pool.map(lambda p: check(cli, p, opts.compare, dispatch), paths))
     failures, passed, without, same = [], 0, 0, 0
     totals, documents = collections.Counter(), collections.Counter()
-    expected = set(CONFLICTS) | set(FIXED) if opts.retail else set()
-    rejected = collections.Counter()
+    expected = set(CONFLICTS) if opts.retail else set()
+    rejected = 0
     for path, (stage, why) in zip(paths, results):
         known = expected_rejection(path.name) if path.name in expected else None
         if stage not in ('lift', 'bound compile', 'bound bytes'):
@@ -237,13 +235,13 @@ def main():
         elif (known and stage == 'static rejection'
               and re.sub(r'^Error: E_FLOW_STATIC \d+:\d+: ', '', why) == known):
             expected.remove(path.name)
-            rejected['conflict' if path.name in CONFLICTS else 'fixed'] += 1
+            rejected += 1
         else:
             failures.append(f'{path.relative_to(root)}: {stage}: {why}')
     if expected:
         failures.append(f'missing retail rejections: {sorted(expected)}')
-    print(f'{passed} portable, {rejected["conflict"]} unordered pulse conflicts, '
-          f'{rejected["fixed"]} fixed-slot limitations, {without} without scripts')
+    print(f'{passed} portable, {rejected} unordered pulse conflicts, '
+          f'{without} without scripts')
     if opts.compare:
         print(f'{same} of {passed} match the original graph and link order')
         for kind, count in totals.most_common():

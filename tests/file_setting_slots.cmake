@@ -99,6 +99,14 @@ if(differs)
     message(FATAL_ERROR "The lifted script did not rebuild the same file")
 endif()
 
+foreach(slot IN ITEMS "pin \"Minimum Speed\"" "pin \"Maximum Speed\"" "pout \"Relative Speed\"")
+    string(FIND "${lifted}" "add ${slot}" added)
+    string(FIND "${lifted}" "    ${slot}" declared)
+    if(NOT added LESS 0 OR declared LESS 0)
+        message(FATAL_ERROR "A setting-provided slot must be an override: ${slot}")
+    endif()
+endforeach()
+
 # A bound switch must validate labels even before its saved choice routes are checked.
 string(REPLACE "(count, [0, 1])" "(count, [0, 0])" duplicate "${lifted}")
 file(WRITE "${stem}.duplicate.nmf" "${duplicate}")
