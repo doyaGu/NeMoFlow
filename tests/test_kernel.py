@@ -290,7 +290,7 @@ def main():
             candidates(directory, args.runtime.resolve(), args.data.resolve())
             check("Candidates")
             count = kernel_values.candidates(directory, args.runtime.resolve(), args.data.resolve(),
-                                             HEADER, observe, term)
+                                             HEADER, observe, term, failure_sites)
             output = check("Specialized")
             audit(output, r"'(conforms\d+)'", {f"conforms{i}" for i in range(1, count+1)})
             print(f"{count} specialized graphs proved for all inputs and checked against live traces")

@@ -268,7 +268,7 @@ example : ¬ Implements src{i} bad{i} := by
 """
 
 
-def candidates(directory, runtime, data, header, observe, term):
+def candidates(directory, runtime, data, header, observe, term, failure_sites):
     cases, files = {}, []
     for i, f in enumerate(fixtures(), 1):
         name = f"value{i}"
@@ -296,8 +296,18 @@ def candidates(directory, runtime, data, header, observe, term):
             ("engine", f"resumeV m{i} (fun s => execute (layout sendDone) s {{}}) "
                        f"headV (foldedRun m{i} code{i} (fun _ => 0))"),
         ):
-            events, fault = observe(public_frames(rows[side], f), f.initial)
+            public = public_frames(rows[side], f)
+            events, fault = observe(public, f.initial)
             goals.append(f"example : observe ({model}) = {term(events, fault)} := by decide")
+            sites = []
+            for raw in rows[side + "_fault"]:
+                at, op, a, b = map(int, raw)
+                require(0 <= at < len(rows[side][1]) and rows[side][1][at].startswith("20:"),
+                        "fault provenance location")
+                hidden = sum(int(t.split(":")[0]) in (5, 6) for t in rows[side][1][:at])
+                sites.append(list(map(str, (at - hidden, op, a, b))))
+            actual = failure_sites(public, sites)
+            goals.append(f"example : failureSites ({model}) = {actual} := by decide")
         if "x=Pick(" in f.action and not flag:
             goals.append(wrong_arm(i, rows, f))
         if ".add" in f.expression:
