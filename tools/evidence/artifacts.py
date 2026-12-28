@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 
 from .codec import digest, encode, key, require
 from .proof import Policy, Rule
+from .host import obligations
 
 
 def file_hash(path):
@@ -68,23 +69,29 @@ class Target:
             cmd.extend(["--target", "nmo-ext", "--profile", self.profile])
         return run([*cmd, *args])
 
-    def inspect(self, source):
+    def inspect(self, source, graph=None):
         args = [self.probe, self.library, self.data, source]
-        header, sep, facts = run(args + ([self.profile] if self.profile else [])).partition(b"\n")
-        dependencies, records = {}, []
+        if graph is not None:
+            args.extend([self.profile or "-", "--observe", graph])
+        elif self.profile:
+            args.append(self.profile)
+        header, sep, facts = run(args).partition(b"\n")
+        dependencies, records, observations = {}, [], []
         for line in facts.splitlines(keepends=True):
             if line.startswith(b"dependency "):
                 _, fingerprint, path = line.decode().split()
                 path = Path(bytes.fromhex(path).decode()).relative_to(source.resolve().parent).as_posix()
                 require(path not in dependencies, "duplicate dependency")
                 dependencies[path] = sha(fingerprint)
+            elif line.startswith(b"observation "):
+                observations.append(line.decode().split()[1:])
             else:
                 records.append(line)
         facts = b"".join(records)
         source_hash, rules, structure, host, effects, failures = header.decode().split()
         require(sep and facts, "missing expanded identities")
         return dict(source=sha(source_hash), rules=sha(rules), structure=sha(structure), host=sha(host),
-                    facts=digest(facts), dependencies=dependencies, effects=int(effects), failures=int(failures))
+                    facts=digest(facts), dependencies=dependencies, observations=observations, effects=int(effects), failures=int(failures))
 
     def compile(self, directory, source, base):
         graph = directory / "graph.nms"
@@ -156,7 +163,17 @@ class Target:
             "Reload": (Rule("exact-rebuild", (("input", "Expansion"),), loaded),),
             "Effects": (Rule("conservative", (("slots", "Reload"),), semantics),),
         }
+        observed = self.inspect(source, graph)
+        require(observed["host"] == host and observed["source"] == authored["source"]
+                and observed["facts"] == authored["facts"] and file_hash(graph) == artifacts["graph"],
+                "host observation binding")
+        host_rules = obligations(observed["observations"], host, file_hash(self.probe))
+        rules.update(host_rules)
         roots = ["Effects"]
+        if host_rules:
+            domain["hostContracts"] = "finite-use-sites"
+            semantics["hostUses"] = observed["observations"]
+            roots.append("HostContracts")
         if use == "managed":
             rules["Replay"] = (Rule("portable-patch", (("graph", "Reload"),), artifacts),)
             roots.append("Replay")

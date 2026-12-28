@@ -643,9 +643,16 @@ if(TARGET nmf_cli)
                 COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_specialization.py"
                     "$<TARGET_FILE:nmf_cli>" "${NMF_LIBRARY_DIR}" "${libnmo_DATA_DIR}"
                     "$<TARGET_FILE:test_nmf_scenarios>" ${specialization_runtime})
+            set(evidence_fixture)
+            if(TARGET nmf::libnmo_engine AND TARGET nmo::bb_virtools)
+                add_executable(make_nmf_evidence_entity evidence_entity_fixture.c)
+                target_link_libraries(make_nmf_evidence_entity PRIVATE nmo::edit)
+                target_compile_features(make_nmf_evidence_entity PRIVATE c_std_17)
+                set(evidence_fixture "$<TARGET_FILE:make_nmf_evidence_entity>")
+            endif()
             add_test(NAME nmf_file_evidence
                 COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_evidence_files.py"
-                    "$<TARGET_FILE:nmf_cli>" "${NMF_LIBRARY_DIR}" "${libnmo_DATA_DIR}")
+                    "$<TARGET_FILE:nmf_cli>" "${NMF_LIBRARY_DIR}" "${libnmo_DATA_DIR}" ${evidence_fixture})
             add_test(NAME nmf_file_document_routes
                 COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_document_routes.py"
                     "$<TARGET_FILE:nmf_cli>" "$<TARGET_FILE:test_nmf_document_dispatch>"
