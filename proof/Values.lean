@@ -45,7 +45,8 @@ theorem RefinementIntro {lo hi : Int32} (valid : lo ≤ hi) (x : Int32) :
   · exact ⟨Int32.le_refl _, valid⟩
   split
   · exact ⟨valid, Int32.le_refl _⟩
-  · exact ⟨Int32.not_lt.mp (by assumption), Int32.not_lt.mp (by assumption)⟩
+  · simp only [GT.gt, Int32.lt_iff_toInt_lt, Int32.le_iff_toInt_le, Int.not_lt] at *
+    exact ⟨by assumption, by assumption⟩
 
 def evalV (s : Mem) : Expr → List Value → Eval Value
   | .unit, _ => .ok .unit

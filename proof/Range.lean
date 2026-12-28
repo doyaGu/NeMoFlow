@@ -37,8 +37,7 @@ theorem Narrowing {v env k i} (h : Models v env) (edge : Inside i (v k)) :
   | some f =>
     have prev := h k
     have hit : Inside (intersect (f k) i) (v k) := by
-      simp only [Inside, intersect] at *
-      omega
+      exact ⟨Int.max_le.mpr ⟨prev.1, edge.1⟩, Int.le_min.mpr ⟨prev.2, edge.2⟩⟩
     have nonempty := Int.le_trans hit.1 hit.2
     simp only [narrowV, Option.bind_eq_bind, Option.bind, nonempty, if_true, Models]
     intro j
@@ -50,7 +49,9 @@ theorem JoinSound {v l r} (h : Models v l ∨ Models v r) : Models v (joinV l r)
   cases l <;> cases r <;> simp only [joinV, Models, false_or, or_false] at *
   all_goals try exact h
   intro k
-  rcases h with h | h <;> specialize h k <;> simp only [Inside, hullV] at * <;> omega
+  rcases h with h | h <;> specialize h k
+  · exact ⟨Int.le_trans (Int.min_le_left _ _) h.1, Int.le_trans h.2 (Int.le_max_left _ _)⟩
+  · exact ⟨Int.le_trans (Int.min_le_right _ _) h.1, Int.le_trans h.2 (Int.le_max_right _ _)⟩
 
 def NormalWithin (i : Normal) (r : Eval Value) : Prop :=
   ∀ x t, r = .ok (.word x) t → ∃ j, i = some j ∧ Inside j x.toInt
