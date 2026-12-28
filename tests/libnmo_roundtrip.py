@@ -41,37 +41,67 @@ def verify(cli, original, mode):
             raise ValueError("byte mismatch")
 
 
+def inventory(build, rows, registered):
+    """Enumerate produced files by contract, never by globbing old output."""
+    root = build / "tests"
+    controls = root / "corpus-hosts/controls"
+    required = set((controls / "required").read_text().splitlines())
+    for row in rows:
+        lane = graph(row)
+        if lane is None:
+            continue
+        name = row["source"]
+        if lane == "corpus-hosts/controls/first":
+            required.remove(name)
+        yield ("corrected" if row["stage"] == "lower" else row["category"]), root / lane / (name + ".nms")
+    for name in sorted(required):
+        yield "additional-control", controls / "first" / (name + ".nms")
+    for name in ("qualified-nop", "qualified-relay", "operations"):
+        yield "structural-control", root / "structural-corpus" / (name + ".nms")
+    if registered:
+        for group in ("runs", "variants"):
+            inputs = (root / "corpus-hosts" / (group + ".list")).read_text().splitlines()
+            for source in inputs:
+                for backend in ("inl", "reg"):
+                    name = f"{Path(source).stem}.corpus.{backend}.nms"
+                    yield f"{group}-{backend}", root / "engine-registered" / name
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, required=True)
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--library", type=Path, default=HERE.parent / "library")
     parser.add_argument("--jobs", type=int, default=3)
+    parser.add_argument("--registered", action="store_true",
+                        help="also verify both graphs produced by nmf_file_registered")
     args = parser.parse_args()
     build = args.build.resolve()
     cli = [build / "cli/nemoflow", "--data-dir", args.data_dir.resolve(),
            "--library", args.library.resolve(), "--target", "nmo-ext",
-           "--profile", "libnmo-wire-v1"]
+           "--profile"]
     with (HERE / "libnmo-corpus.tsv").open(encoding="utf-8") as manifest:
         rows = list(csv.DictReader(manifest, delimiter="\t"))
 
-    def check(row):
-        lane = graph(row)
-        if lane is None:
-            return None
-        path = build / "tests" / lane / (row["source"] + ".nms")
+    def check(entry):
+        category, path = entry
+        # The dual runtime installs the arrival-ordered message inbox,
+        # including for variant scenarios with concurrent deliveries.
+        profile = "libnmo-message-v1" if path.parent.name == "engine-registered" else "libnmo-wire-v1"
         if not path.is_file():
             raise FileNotFoundError(path)
         for mode in ("plain", "lift"):
             try:
-                verify(cli, path, mode)
+                verify([*cli, profile], path, mode)
             except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
                 raise RuntimeError(f"{path} ({mode}): {exc}") from exc
-        return "corrected" if row["stage"] == "lower" else row["category"]
+        return category
 
+    entries = list(inventory(build, rows, args.registered))
+    if len({path for _, path in entries}) != len(entries):
+        raise ValueError("duplicate corpus graph")
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        counts = Counter(pool.map(check, rows))
-    counts.pop(None, None)
+        counts = Counter(pool.map(check, entries))
     total = sum(counts.values())
     if not total:
         raise ValueError("Empty corpus")
