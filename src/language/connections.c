@@ -44,6 +44,9 @@ struct binding {
     binding_t *source; /* Pout publication only. */
     dependency_t *reads, *cursor;
     binding_t *parent;
+    dependency_t *publishes, *fires;
+    size_t epoch;
+    binding_t *work;
     bool complete;
     binding_t *ports;
     const nmf_ast_expr_t *selector;
@@ -511,7 +514,7 @@ static void connection(graph_t *g, const nmf_ast_item_t *v)
         dst->producer_scope = g;
         /* Locals store snapshots. Only shared pins and published outputs
          * form chains. A publication is not a dependency of an input read. */
-        if (b.kind == PIN)
+        if (b.kind == PIN || b.kind == TARGET)
             depends(g->st, dst, a.slot, v);
         if (b.kind == POUT && a.kind == POUT)
             dst->source = a.slot;
@@ -792,6 +795,8 @@ static void check_wires(graph_t *g)
     }
 }
 
+#include "pulse_effects.inc"
+
 static void check_graph(nmf_static_t *st, nmf_ast_items_t items, bool overlay, bool saved,
                         bool partial)
 {
@@ -803,6 +808,8 @@ static void check_graph(nmf_static_t *st, nmf_ast_items_t items, bool overlay, b
         check_wires(g);
     if (!st->failed && !saved)
         check_cycles(g);
+    if (!st->failed && !partial && !saved && !overlay)
+        check_pulse_effects(g);
     st->source = original;
 }
 

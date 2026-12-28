@@ -42,3 +42,20 @@ reject(listener "flow Go -> a -> Done; on a.out[0] as seen {emit Other;}" "exclu
 reject(thenStart "flow Go -> a; on Alt as run {emit a.in[0] then out[0] {emit Done;}}" "exactly one start")
 reject(thenReader "flow a -> Done; on Alt as run {emit a.in[0] then out[0] {emit Other;}}" "no other reader")
 reject(thenCapture "on Go as run {let x = true; emit a.in[0] then out[0] {if x {emit Done;}}}" "cannot read")
+
+set(pre "in Go; in Alt; local x: int = 7; local y: int;
+         node copy: Identity(2) as saved writes x; node peek: Identity(x) writes y;")
+equivalent(causal "flow Go -> copy -> peek;" "link Go -> copy.in[0]; link copy.out[0] -> peek.in[0];")
+reject(parallel "flow Go -> [copy, peek];" "Pulse conflict.*access 'x'")
+reject(overlap "flow [Go, Alt] -> copy; flow Alt -> peek;" "Pulse conflict on 'Alt'")
+reject(explicit "flow Go -> copy; link Go -> peek.in[0];" "Pulse conflict")
+reject(relayed "pulse p; link Go -> p; link p -> copy.in[0]; flow Go -> peek;" "Pulse conflict")
+reject(descendant "node a: Nop; flow Go -> [copy, a]; flow a -> peek;" "Pulse conflict")
+reject(alias "node read: Identity(saved) writes y; flow Go -> [copy,read];" "access 'pOut 0'")
+reject(lazy "wire w: int = x + 1; node read: Identity(w) writes y; flow Go -> [copy,read];" "access 'x'")
+reject(writers "node reset: Identity(0) writes x; flow Go -> [copy,reset];" "access 'x'")
+set(wait "link wait = Go -> copy.in[0] {current_delay: 1, initial_delay: 1};")
+equivalent(delayed "${wait} flow Go -> peek;" "${wait} link Go -> peek.in[0];")
+reject(immediate "link wait = Go -> copy.in[0] {current_delay: 1, initial_delay: 0}; flow Go -> peek;" "Pulse conflict")
+equivalent(disjoint "node t: Test; flow Go -> t; flow t.out[0] -> copy; flow t.out[1] -> peek;"
+    "node t: Test; link Go -> t.in[0]; link t.out[0] -> copy.in[0]; link t.out[1] -> peek.in[0];")
