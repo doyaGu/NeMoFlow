@@ -329,8 +329,13 @@ def check_regions(folder):
     helpers = """operation Keep<T> { (x:T) -> T=x; }
 operation Copy<T> { (x:T) -> T=Keep(x); }
 """
-    for order, body in enumerate(("seen=Lib.Copy(!seen); n=Lib.Copy(n);",
-                                  "n=Lib.Copy(n); seen=Lib.Copy(!seen);")):
+    nominal = "refine Small=int[0..=9]; variant Maybe<U> { Empty(); Some(U); }"
+    for order, body in enumerate((
+        "seen=Lib.Copy(!seen); n=Lib.Copy(n);",
+        "n=Lib.Copy(n); seen=Lib.Copy(!seen);",
+        "let p:Small=3; let v=make Maybe<T>::Some(n); "
+        "n=Lib.Copy(match(v)=>{ Empty()=>n; Some(item)=>item; }); seen=Lib.Copy(p>2);",
+    )):
         library.write_text(helpers)
         source.write_text("""import "helpers.nmf" as Lib;
 block Worker<T>(initial:T) {
@@ -351,12 +356,18 @@ overlay Edit for script("Main") {
     link src.out[0] -> bridge.in[0]; link bridge.out[0] -> dst.in[0];
 }
 """.replace("BODY", body))
+        if order == 2:
+            original = source.read_text().replace("block Worker", nominal + " block Worker")
+            source.write_text(original.replace("p:Small=3", "p:Small=10"))
+            cli("compile", source, base, "-o", folder / "invalid.nms", "--managed", reject="Cannot prove")
+            source.write_text(original)
         graph = folder / f"managed{order}.nms"
         patch = folder / f"change{order}.patch.json"
         cli("compile", source, base, "-o", graph, "--managed", "--emit-patch", patch)
         ledger = Path(str(graph)+".flow-map.json").read_bytes()
         closure = json.loads(ledger)["regions"][0]["region_source"]
         assert closure.count("operation NmfRegionOp") == 4 and "Lib." not in closure, closure
+        assert all(token not in closure for token in ("Maybe", "Small", "make ", "match("))
         worker = source.read_text().split("block Worker", 1)[1].split("overlay Edit", 1)[0]
         library.unlink()
         source.unlink()
@@ -374,7 +385,8 @@ overlay Edit for script("Main") {
         assert Path(str(graph)+".flow-map.json").read_bytes() == ledger
         # Replace the lifted graph with an independently supplied generic block.
         # Its imported definition has to re-close to the same four private operations.
-        library.write_text(helpers + "block Worker" + worker.replace("Lib.Copy", "Copy"))
+        library.write_text(helpers + (nominal if order == 2 else "") +
+                           "block Worker" + worker.replace("Lib.Copy", "Copy"))
         compact, count = re.subn(r"graph task \{.*?\n        \}",
                                  "node task:Lib.Worker<int>(initial:42);", text, flags=re.S)
         assert count == 1
