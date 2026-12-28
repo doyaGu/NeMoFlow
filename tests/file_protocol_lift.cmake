@@ -474,7 +474,39 @@ script Guard {
     reg val: int = 2; reg good: bool = true;
     on Next as work { if good || val != 10 / 0 { emit Fire; } good = false; }
 }
-]=] "good [|][|] val == 1 / 0")
+]=] "good [|][|] val == 10 / 0")
+# Unconditional arithmetic failures preserve the actual operator and literal
+# operands in native guards, including otherwise indistinguishable faults.
+foreach(kind IN ITEMS division remainder add sub multiply negate time-add)
+    if(kind STREQUAL "division")
+        set(expression "23 / 0")
+        set(pattern "23 / 0")
+    elseif(kind STREQUAL "remainder")
+        set(expression "-2147483648 % -1")
+        set(pattern "2147483648 % -1")
+    elseif(kind STREQUAL "add")
+        set(expression "2147483647 + 1")
+        set(pattern "2147483647 [+] 1")
+    elseif(kind STREQUAL "sub")
+        set(expression "-2147483648 - 1")
+        set(pattern "2147483648 - 1")
+    elseif(kind STREQUAL "multiply")
+        set(expression "2147483647 * 2")
+        set(pattern "2147483647 [*] 2")
+    elseif(kind STREQUAL "time-add")
+        set(expression "3e38ms + 3e38ms")
+        set(pattern "ms [+] .*ms")
+    else()
+        set(expression "-(-2147483648)")
+        set(pattern "2147483648")
+    endif()
+    check_program("literal-fault-${kind}" "script ConstantFault {
+        in Begin; in End; in Next; out Fire;
+        lifecycle(start:Begin,stop:End);
+        on Next as run { let _ = ${expression}; }
+    }" "${pattern}")
+endforeach()
+
 check_program("lazy-choice" [=[
 script Choice {
     in Begin; in End; in Next; out Fire;

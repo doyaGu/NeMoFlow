@@ -270,19 +270,51 @@ static bool timer_action(const events_t *e, nmf_arena_t *a, nmo_object_id_t port
     return true;
 }
 
-/* Native constant folding keeps only the fault path. Use a typed
- * representative of that unconditional checked arithmetic failure. */
-static nmf_ast_expr_t *failed_value(nmf_arena_t *a, bool boolean)
+/* A literal checked operation remains in its guarded native shape even
+ * when no normal result exists. Recover the true fault and both operands. */
+static nmf_ast_expr_t *constant_failure(const events_t *e, nmf_arena_t *a, nmo_object_id_t entry,
+                                       bool boolean, nmo_object_id_t *after)
 {
-    nmf_ast_expr_t *zero = scalar_value(a, (event_scalar_t){ NMF_TYPE_INT, 0 });
-    nmf_ast_expr_t *fault = combine(a, "/", scalar_value(a, (event_scalar_t){ NMF_TYPE_INT, 1 }), zero);
-    return boolean ? combine(a, "==", fault, zero) : fault;
+    update_sample_t sample = {0};
+    size_t count = 0;
+    nmo_object_id_t end;
+    if (!integer_sample(e, a, entry, NULL, &count, &sample, &end) &&
+        !protocol_value(e, a, entry, &sample, &end, 0))
+        return NULL;
+    nmf_ast_expr_t *x = sample.value;
+    nmf_step_t check = {.op = NMF_STEP_CAPTURE};
+    check.as.capture.a.type = NMF_TYPE_INT;
+    int32_t left, right = 0, result;
+    if (x->kind == NMF_EXPR_UNARY && x->as.unary.op == '-') {
+        if (nmf_scalar_literal(x->as.unary.operand, &left) != NMF_TYPE_INT)
+            return NULL;
+        check.as.capture.compute = NMF_COMPUTE_NEGATE;
+    } else if (x->kind == NMF_EXPR_BINARY) {
+        nmf_type_t type = nmf_scalar_literal(x->as.binary.left, &left);
+        if ((type != NMF_TYPE_INT && type != NMF_TYPE_TIME) ||
+            nmf_scalar_literal(x->as.binary.right, &right) != type)
+            return NULL;
+        check.as.capture.a.type = type;
+        const char *op = x->as.binary.op;
+        check.as.capture.compute = !strcmp(op, "+") ? NMF_COMPUTE_ADD :
+            !strcmp(op, "-") ? NMF_COMPUTE_SUB : !strcmp(op, "*") ? NMF_COMPUTE_MUL :
+            !strcmp(op, "/") ? NMF_COMPUTE_DIV : !strcmp(op, "%") ? NMF_COMPUTE_MOD : NMF_COMPUTE_COPY;
+    } else {
+        return NULL;
+    }
+    if (check.as.capture.compute == NMF_COMPUTE_COPY ||
+        nmf_capture_compute(&check, &left, &right, &right, &result) ||
+        !consume(e, &end, "$flow.error."))
+        return NULL;
+    *after = end;
+    return boolean ? combine(a, "==", x,
+        scalar_value(a, (event_scalar_t){check.as.capture.a.type, 0})) : x;
 }
 
 /* The fault branch may have evaluated some arguments without ever
  * reaching invalidate. A successful arm of the same staging cells gives
  * their parameter identities. */
-static bool interrupted_arm(const events_t *e, nmf_arena_t *a, update_sample_t sample, nmf_ast_stmt_t *stmt)
+static bool interrupted_arm(const events_t *e, nmf_arena_t *a, update_sample_t sample, nmf_ast_expr_t *failure, nmf_ast_stmt_t *stmt)
 {
     protocol_t *p = e->protocol;
     for (size_t i = 0; i < e->graph->sub_behaviors.count; ++i) {
@@ -310,7 +342,8 @@ static bool interrupted_arm(const events_t *e, nmf_arena_t *a, update_sample_t s
             args[1].key = event_path(a, params[k].name.text.data);
             args[1].value = sample.value;
             args[2].key = event_path(a, params[1 - k].name.text.data);
-            args[2].value = failed_value(a, nmf_text_is(params[1 - k].type.text, "bool"));
+            args[2].value = nmf_text_is(params[1 - k].type.text, "bool") ?
+                combine(a, "==", failure, scalar_value(a, (event_scalar_t){NMF_TYPE_INT, 0})) : failure;
             *stmt = (nmf_ast_stmt_t){ .kind = NMF_STMT_AFTER,
                                       .as.after = { .name = v->as.timer.name, .arguments = { args, 3 } } };
             return !a->failed;
@@ -384,10 +417,10 @@ static bool protocol_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t por
     if (timer_action(e, a, port, stmt, next))
         return true;
     const nmo_object_t *n = node_at(e, port);
-    if (role_name(n, "$flow.error.")) {
-        *stmt = (nmf_ast_stmt_t){ .kind = NMF_STMT_LET,
-                                  .as.let = { .name = event_name(a, "_"), .value = failed_value(a, false) } };
-        *next = route(e, n, 0);
+    nmf_ast_expr_t *failure = constant_failure(e, a, port, false, next);
+    if (failure) {
+        *stmt = (nmf_ast_stmt_t){.kind = NMF_STMT_LET,
+            .as.let = {.name = event_name(a, "_"), .value = failure}};
         return !a->failed;
     }
     if (role_name(n, "$flow.time_test.")) {
@@ -425,8 +458,10 @@ static bool protocol_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t por
     }
     if (lazy_time_test(e, a, after, &first, stmt, next))
         return true;
-    if (role_name(node_at(e, after), "$flow.error.") && interrupted_arm(e, a, first, stmt)) {
-        *next = route(e, node_at(e, after), 0);
+    nmo_object_id_t failure_end;
+    failure = constant_failure(e, a, after, false, &failure_end);
+    if (failure && interrupted_arm(e, a, first, failure, stmt)) {
+        *next = failure_end;
         return true;
     }
     update_sample_t sample = first;
@@ -758,18 +793,23 @@ static nmf_ast_expr_t *edge_trigger(const events_t *e, nmf_arena_t *a, const nmo
             update_sample_t v = { 0 };
             nmo_object_id_t next;
             const nmo_object_t *entry = node_at(e, first);
-            if (role_name(entry, "$flow.error."))
-                value = failed_value(a, scalar_type(pin->type_guid) == NMF_TYPE_BOOL);
+            if ((value = constant_failure(e, a, first, scalar_type(pin->type_guid) == NMF_TYPE_BOOL, &next))) {
+                /* The bound cell is never written on this always-failing path. */
+            }
             else if (protocol_value(e, a, first, &v, &next, 0) && node_at(e, next) == n &&
                      v.cell == nmo_parameterin_source_id(pin))
                 value = v.value;
             else if (role_name(entry, "$flow.test.")) {
-                bool fail = role_name(node_at(e, route(e, entry, 0)), "$flow.error.");
-                if (!role_name(node_at(e, route(e, entry, !fail)), "$flow.error.") ||
-                    !protocol_value(e, a, route(e, entry, fail), &v, &next, 0) || node_at(e, next) != n)
+                nmo_object_id_t failed_end;
+                nmf_ast_expr_t *error = constant_failure(e, a, route(e, entry, 0),
+                    scalar_type(pin->type_guid) == NMF_TYPE_BOOL, &failed_end);
+                bool fail = error != NULL;
+                if (!error)
+                    error = constant_failure(e, a, route(e, entry, 1),
+                        scalar_type(pin->type_guid) == NMF_TYPE_BOOL, &failed_end);
+                if (!error || !protocol_value(e, a, route(e, entry, fail), &v, &next, 0) || node_at(e, next) != n)
                     return NULL;
                 nmf_ast_expr_t *condition = read_operand(e, a, protocol_pin(e, entry, 0));
-                nmf_ast_expr_t *error = failed_value(a, scalar_type(pin->type_guid) == NMF_TYPE_BOOL);
                 value = nmf_arena_alloc(a, sizeof(*value));
                 if (!value || !condition)
                     return NULL;

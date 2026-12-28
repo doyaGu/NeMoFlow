@@ -374,8 +374,17 @@ static nmf_pin_t capture(routine_t *r, const nmf_step_t *s)
     nmf_compute_t compute = s->as.capture.compute;
     nmf_capture_pattern_t pattern = nmf_native_capture(s);
     unsigned dst = s->as.capture.dst;
-    if (pattern == NMF_CAPTURE_FAILS)
-        return at(r, s->fail);
+    bool failed_literal = pattern == NMF_CAPTURE_FAILS;
+    if (failed_literal && s->as.capture.a.type == NMF_TYPE_TIME)
+        pattern = NMF_CAPTURE_TIME_MATH;
+    else if (failed_literal) {
+        nmf_pin_t a = nmf_named(nmf_native_operand(n, &s->as.capture.a)), b = {0};
+        if (compute != NMF_COMPUTE_NEGATE)
+            b = nmf_named(nmf_native_operand(n, &s->as.capture.b));
+        nmf_pin_t failed = at(r, s->fail);
+        return nmf_native_int_math(g, compute, a, b, nmf_named(nmf_native_cell(n, dst)),
+                                   failed, failed);
+    }
 
     bool decided = decides(n, s);
     if (pattern == NMF_CAPTURE_INT_COMPARE) {
@@ -408,7 +417,7 @@ static nmf_pin_t capture(routine_t *r, const nmf_step_t *s)
         yes = at(r, test->next);
         no = at(r, test->otherwise);
     } else {
-        next = at(r, s->next);
+        next = failed_literal ? at(r, s->fail) : at(r, s->next);
         if (pattern != NMF_CAPTURE_COPY && nmf_capture_type(s) == NMF_TYPE_BOOL) {
             nmf_pin_t cell = nmf_named(nmf_native_cell(n, dst));
             yes = nmf_block_copy(g, NMF_TYPE_BOOL, nmf_named(g->yes), cell, "value", saved_slot(n, dst), next,

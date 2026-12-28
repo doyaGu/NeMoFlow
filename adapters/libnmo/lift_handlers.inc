@@ -70,11 +70,13 @@ static nmf_ast_expr_t *failed_comparison(const events_t *e, nmf_arena_t *a, nmo_
     update_sample_t sample = {0};
     size_t count = 0;
     if (!role_name(node_at(e, at), "$flow.capture.") ||
-        !integer_sample(e, a, at, NULL, &count, &sample, &at) ||
-        !consume(e, &at, "$flow.error."))
+        !integer_sample(e, a, at, NULL, &count, &sample, &at))
+        return NULL;
+    nmf_ast_expr_t *failure = constant_failure(e, a, at, false, &at);
+    if (!failure)
         return NULL;
     *after = at;
-    return combine(a, "==", sample.value, failed_value(a, false));
+    return combine(a, "==", sample.value, failure);
 }
 
 #include "lift_inline.inc"

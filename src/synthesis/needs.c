@@ -30,6 +30,13 @@ static void step_needs(const nmf_behavior_t *b, const nmf_step_t *s, nmf_native_
         case NMF_CAPTURE_INT_COMPARE:
             out->integer_comparison = true;
             break;
+        case NMF_CAPTURE_FAILS:
+            if (s->as.capture.a.type == NMF_TYPE_TIME) {
+                out->time_arithmetic = out->time_comparison = true;
+                break;
+            }
+            /* Keep the true operation and operands even when its guard
+             * can only take the failure edge. */
         case NMF_CAPTURE_INT_MATH:
             out->integer_arithmetic = true;
             break;
