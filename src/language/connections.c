@@ -24,6 +24,7 @@ typedef struct dependency {
     binding_t *slot;
     const nmf_ast_item_t *site;
     struct dependency *next;
+    bool skipped; /* Type-checked dependency unreachable at execution. */
 } dependency_t;
 typedef struct {
     endpoint_kind_t kind;
@@ -168,7 +169,7 @@ static void depends(nmf_static_t *st, binding_t *reader, binding_t *source,
         return;
     dependency_t *edge = nmf_static_alloc(st, sizeof(*edge));
     if (edge) {
-        *edge = (dependency_t){source, site, reader->reads};
+        *edge = (dependency_t){source, site, reader->reads, false};
         reader->reads = edge;
     }
 }
@@ -293,6 +294,18 @@ static scalar_t wire(graph_t *g, binding_t *b, unsigned depth)
     return b->result;
 }
 
+/* Retain structural dependencies (including cycle checks) in dead arms,
+ * but do not charge their reads to a pulse that cannot demand them. */
+static scalar_t guarded(graph_t *g, const nmf_ast_expr_t *e, unsigned depth, bool skipped)
+{
+    dependency_t *before = g->active_wire ? g->active_wire->reads : NULL;
+    scalar_t result = evaluate(g, e, depth);
+    if (skipped && g->active_wire)
+        for (dependency_t *d = g->active_wire->reads; d != before; d = d->next)
+            d->skipped = true;
+    return result;
+}
+
 /* Inspect both branches, even for constant conditions. Never substitute
  * a mutable parameter's initial value for a compile-time constant. */
 static scalar_t evaluate(graph_t *g, const nmf_ast_expr_t *e, unsigned depth)
@@ -344,8 +357,8 @@ static scalar_t evaluate(graph_t *g, const nmf_ast_expr_t *e, unsigned depth)
         scalar_t test = evaluate(g, e->as.conditional.condition, depth + 1);
         if (mismatch(test.type, NMF_TYPE_BOOL))
             return error(g, e->span, "wire conditional selection requires a bool condition");
-        scalar_t yes = evaluate(g, e->as.conditional.then, depth + 1);
-        scalar_t no = evaluate(g, e->as.conditional.otherwise, depth + 1);
+        scalar_t yes = guarded(g, e->as.conditional.then, depth + 1, test.value.constant && !test.value.low);
+        scalar_t no = guarded(g, e->as.conditional.otherwise, depth + 1, test.value.constant && test.value.low);
         if (mismatch(yes.type, no.type))
             return error(g, e->span, "wire conditional alternatives must have the same scalar type");
         scalar_t out = {.type = yes.type == NMF_TYPE_INVALID ? no.type : yes.type};
@@ -359,7 +372,8 @@ static scalar_t evaluate(graph_t *g, const nmf_ast_expr_t *e, unsigned depth)
     nmf_operator_t op = unary ? nmf_unary_operator(e->as.unary.op)
                               : nmf_binary_operator(e->as.binary.op);
     scalar_t a = evaluate(g, unary ? e->as.unary.operand : e->as.binary.left, depth + 1);
-    scalar_t b = unary ? a : evaluate(g, e->as.binary.right, depth + 1);
+    bool skip = a.value.constant && ((op == NMF_OP_AND && !a.value.low) || (op == NMF_OP_OR && a.value.low));
+    scalar_t b = unary ? a : guarded(g, e->as.binary.right, depth + 1, skip);
     if (mismatch(a.type, b.type))
         return error(g, e->span, "wire operands must have the same scalar type");
     bool logic = op == NMF_OP_NOT || op == NMF_OP_AND || op == NMF_OP_OR;

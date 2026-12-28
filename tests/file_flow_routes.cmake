@@ -53,6 +53,17 @@ reject(relayed "pulse p; link Go -> p; link p -> copy.in[0]; flow Go -> peek;" "
 reject(descendant "node a: Nop; flow Go -> [copy, a]; flow a -> peek;" "Pulse conflict")
 reject(alias "node read: Identity(saved) writes y; flow Go -> [copy,read];" "access 'pOut 0'")
 reject(lazy "wire w: int = x + 1; node read: Identity(w) writes y; flow Go -> [copy,read];" "access 'x'")
+equivalent(deadArm "wire w: int = false ? x : 1; node r: Identity(w) writes y; flow Go -> [copy,r];")
+equivalent(deadRHS [=[wire w: bool = true || (x > 1);
+    node r: "Binary Switch" with {pin Condition: bool = w;} flow Go -> [copy,r];]=])
+reject(qualifiedWrite "graph g {in Start; local dst: int; node a: Identity(dst) writes y; flow Start -> a;}
+    node b: Identity(1) writes g.dst; flow Go -> [g,b];" "access 'dst'")
+reject(qualifiedRead "graph g {in Start; local dst: int; node a: Identity(3) writes dst; flow Start -> a;}
+    node b: Identity(g.dst) writes y; flow Go -> [g,b];" "access 'dst'")
+reject(transitive "graph g {in Start; pout res: int; node a: Identity(3) writes res; flow Start -> a;}
+    link g.pout[0] -> x; flow Go -> [g,peek];" "access 'x'")
+reject(exposed "graph g {in Start; node a: Identity(3) with {pin[0]: int;}
+    expose a.pout[0] as pout res; flow Start -> a;} link g.pout[0] -> x; flow Go -> [g,peek];" "access 'x'")
 reject(writers "node reset: Identity(0) writes x; flow Go -> [copy,reset];" "access 'x'")
 set(wait "link wait = Go -> copy.in[0] {current_delay: 1, initial_delay: 1};")
 equivalent(delayed "${wait} flow Go -> peek;" "${wait} link Go -> peek.in[0];")

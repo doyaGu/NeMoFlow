@@ -19,7 +19,7 @@ static void arc(dependency_t **list, binding_t *b, const nmf_ast_item_t *site)
         return;
     dependency_t *d = nmf_static_alloc(b->scope->st, sizeof(*d));
     if (d) {
-        *d = (dependency_t){b, site, *list};
+        *d = (dependency_t){b, site, *list, false};
         *list = d;
     }
 }
@@ -48,7 +48,8 @@ static void accesses(propagation_t *p, access_t **out, binding_t *action, bool w
         *a = (access_t){action, slot, write, *out};
         *out = a;
         for (dependency_t *d = write ? slot->publishes : slot->reads; d; d = d->next)
-            enqueue(&work, d->slot, p->epoch);
+            if (!d->skipped)
+                enqueue(&work, d->slot, p->epoch);
     }
 }
 
@@ -122,6 +123,22 @@ static void subscribe(propagation_t *p, graph_t *g, const nmf_ast_expr_t *e, bin
     arc(&src->fires, to, site);
 }
 
+/* Dotted data paths can select a sibling graph or one inside a graph
+ * around us. Stop at the document boundary, which the builder resolves. */
+static binding_t *qualified_data(graph_t *g, const nmf_ast_expr_t *e)
+{
+    binding_t *slot = NULL;
+    for (; g && !slot; g = g->around)
+        slot = named(g, e->as.path.name.text);
+    for (size_t i = 0; slot && i < e->as.path.count; ++i) {
+        const nmf_ast_postfix_t *step = &e->as.path.postfix[i];
+        if (step->kind != NMF_POSTFIX_MEMBER || !slot->child)
+            return NULL;
+        slot = named(slot->child, step->as.member.text);
+    }
+    return slot && slot->item->kind == NMF_ITEM_EXPOSE ? slot->alias.slot : slot;
+}
+
 static void propagation(propagation_t *p, graph_t *g)
 {
     for (size_t i = 0; i < g->count && !g->st->failed; i++) {
@@ -147,7 +164,11 @@ static void propagation(propagation_t *p, graph_t *g)
             continue;
         const nmf_ast_expr_t *from = v->as.connect.from, *to = v->as.connect.to;
         endpoint_t a = resolve(g, from), z = resolve(g, to);
-        if (a.kind == SEND || a.kind == RELAY) {
+        if (v->as.connect.remote_from)
+            depends(g->st, z.slot, qualified_data(g, from), v);
+        else if (v->as.connect.remote_to && a.slot)
+            arc(&a.slot->publishes, qualified_data(g, to), v);
+        else if (a.kind == SEND || a.kind == RELAY) {
             const nmf_ast_value_t *r = v->as.connect.delays;
             if (r && delayed(nmf_ast_record_field(r, "current_delay")) &&
                 delayed(nmf_ast_record_field(r, "initial_delay")))
