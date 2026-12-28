@@ -20,6 +20,11 @@ string(REPLACE ";" "," nmf_bundled_libraries "${nmf_bundled_libraries}")
 target_compile_definitions(nmf_cli PRIVATE NMF_DEFAULT_DATA_DIR="${libnmo_DATA_DIR}"
     NMF_DEFAULT_LIBRARY_DIR="${NMF_DEFAULT_LIBRARY_DIR}" NMF_SOURCE_LIBRARY_DIR="${NMF_LIBRARY_DIR}"
     NMF_BUNDLED_LIBRARIES="${nmf_bundled_libraries}")
+add_executable(nmf_evidence_probe ../tools/evidence_probe.c)
+target_link_libraries(nmf_evidence_probe PRIVATE nmf::libnmo ${CMAKE_DL_LIBS})
+target_include_directories(nmf_evidence_probe PRIVATE "${NMF_SOURCE_ROOT}" "${NMF_YYJSON_DIR}/src")
+target_compile_features(nmf_evidence_probe PRIVATE c_std_17)
+
 if(NMF_INSTALL)
     install(TARGETS nmf_cli RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 endif()

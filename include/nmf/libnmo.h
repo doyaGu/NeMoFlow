@@ -287,6 +287,11 @@ nmo_status_t nmf_libnmo_register_wall_timers(nmo_context_t *ctx);
  * engine block with nmf_libnmo_engine_register_message_inbox. */
 nmo_status_t nmf_libnmo_register_message_inbox(nmo_context_t *ctx);
 
+/** A NULL profile selects the standard native context. Extension names
+ * select the same cumulative registrations as the compiler. */
+bool nmf_libnmo_profile_supported(const char *name);
+nmo_context_t *nmf_libnmo_create_profile_context(const char *data_dir, const char *name);
+
 /** Create a libnmo context with the lazy wire selection operations enabled. */
 nmo_context_t *nmf_libnmo_create_wire_context(const char *data_dir);
 

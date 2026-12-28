@@ -242,6 +242,47 @@ nmo_context_t *nmf_libnmo_create_wire_context(const char *data_dir)
 #endif
 }
 
+/* The compiler and the independent reload probe must install exactly the
+ * same extension set, including the settings and wire callbacks. */
+typedef enum profile {
+    PROFILE_BASE, PROFILE_SYNC, PROFILE_WALL, PROFILE_ENTITY, PROFILE_WIRE, PROFILE_MESSAGE, PROFILE_INVALID
+} profile_t;
+
+static profile_t profile_id(const char *name)
+{
+    if (!name) return PROFILE_BASE;
+    if (!strcmp(name, "libnmo-sync-v3")) return PROFILE_SYNC;
+    if (!strcmp(name, "libnmo-wall-v1")) return PROFILE_WALL;
+    if (!strcmp(name, "libnmo-entity-v1")) return PROFILE_ENTITY;
+    if (!strcmp(name, "libnmo-wire-v1")) return PROFILE_WIRE;
+    if (!strcmp(name, "libnmo-message-v1")) return PROFILE_MESSAGE;
+    return PROFILE_INVALID;
+}
+
+bool nmf_libnmo_profile_supported(const char *name)
+{
+    return profile_id(name) != PROFILE_INVALID;
+}
+
+nmo_context_t *nmf_libnmo_create_profile_context(const char *dir, const char *name)
+{
+    profile_t id = profile_id(name);
+    if (id == PROFILE_INVALID)
+        return NULL;
+    nmo_context_t *ctx = id >= PROFILE_WIRE ? nmf_libnmo_create_wire_context(dir)
+                                            : nmo_context_create(&(nmo_context_desc_t){.data_dir = dir});
+    if (ctx && id >= PROFILE_SYNC &&
+        ((id >= PROFILE_MESSAGE && nmf_libnmo_register_message_inbox(ctx) != NMO_OK) ||
+         nmf_libnmo_register_array_cells(ctx) != NMO_OK ||
+         nmf_libnmo_register_sync_calls(ctx) != NMO_OK ||
+         (id >= PROFILE_WALL && nmf_libnmo_register_wall_timers(ctx) != NMO_OK) ||
+         (id >= PROFILE_ENTITY && nmf_libnmo_register_entities(ctx) != NMO_OK))) {
+        nmo_context_release(ctx);
+        return NULL;
+    }
+    return ctx;
+}
+
 typedef struct operation_signature {
     size_t index, count;
     nmf_operation_function_t *out;

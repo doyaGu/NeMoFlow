@@ -198,12 +198,7 @@ int main(int argc, char **argv)
     if (format && strcmp(format, "text") && strcmp(format, "json") && strcmp(format, "json-pretty"))
         goto invalid;
     bool extension = target && profile && !strcmp(target, "nmo-ext");
-    bool inbox = extension && !strcmp(profile, "libnmo-message-v1");
-    bool lazy_wires = inbox || (extension && !strcmp(profile, "libnmo-wire-v1"));
-    bool entities = lazy_wires || (extension && !strcmp(profile, "libnmo-entity-v1"));
-    bool wall = entities || (extension && !strcmp(profile, "libnmo-wall-v1"));
-    bool sync_v3 = wall || (extension && !strcmp(profile, "libnmo-sync-v3"));
-    if ((target || profile) && !sync_v3)
+    if ((target || profile) && (!extension || !nmf_libnmo_profile_supported(profile)))
         goto invalid;
     request.action = (nmf_cli_action_t)command;
     request.json = format && strcmp(format, "text");
@@ -271,8 +266,7 @@ int main(int argc, char **argv)
             request.bundled_imports = true;
         }
     }
-    nmo_context_t *ctx = lazy_wires ? nmf_libnmo_create_wire_context(data_dir)
-                                   : nmo_context_create(&(nmo_context_desc_t){.data_dir = data_dir});
+    nmo_context_t *ctx = nmf_libnmo_create_profile_context(data_dir, profile);
     if (!ctx) {
         fprintf(stderr, "Error: could not initialize %s\n", extension ? profile : "libnmo");
         nmf_library_path_destroy(path);
@@ -281,16 +275,7 @@ int main(int argc, char **argv)
         free(imports);
         return NMF_CLI_INTERNAL;
     }
-    int result;
-    if (sync_v3 && ((inbox && nmf_libnmo_register_message_inbox(ctx) != NMO_OK) ||
-                    nmf_libnmo_register_array_cells(ctx) != NMO_OK ||
-                    nmf_libnmo_register_sync_calls(ctx) != NMO_OK ||
-                    (wall && nmf_libnmo_register_wall_timers(ctx) != NMO_OK) ||
-                    (entities && nmf_libnmo_register_entities(ctx) != NMO_OK))) {
-        fprintf(stderr, "Error: could not register the %s host capabilities\n", profile);
-        result = NMF_CLI_INTERNAL;
-    } else
-        result = nmf_cli_execute(ctx, &request);
+    int result = nmf_cli_execute(ctx, &request);
     nmo_context_release(ctx);
     nmf_library_path_destroy(path);
     free(bundled);
