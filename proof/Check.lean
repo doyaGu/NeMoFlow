@@ -88,3 +88,55 @@ example : Tag.fault ∈ F (.act (.calc .div) .done) := by
 #print axioms Flow.Introduce
 #print axioms Flow.NoNormal
 #print axioms Flow.RegisteredSimulation
+
+-- S5. The declaration symbol and the ordered type arguments are nominal.
+private def percent : Ty := .bounded 11 0 100
+private def health : Ty := .bounded 12 0 100
+private def splitSet : List Candidate :=
+  [⟨1, percent, .boolean⟩, ⟨2, .int, .int⟩]
+
+example : compatible percent health = false := by decide
+example : supports percent .addable = false := by decide
+example : supports (.variant 1 .unit .int) .slot = false := by decide
+example : collectV (.variant 1 .unit (.param 0)) (.variant 2 .unit .int) = none := by decide
+example : ¬ Solves (fun _ => .int)
+    (collectV (.pair (.param 0) (.param 0)) (.pair .int .boolean)) := by
+  rw [EvidenceCorrect]; decide
+
+-- Even a failed proof on one candidate cannot rescue an ambiguous call.
+example : discharge splitSet .int none (fun c => c.key == 2) = none := by decide
+example : discharge splitSet .int none (fun _ => true) = none := by decide
+example : discharge splitSet .int (some .boolean) (fun c => c.key == 2) = none := by decide
+example : discharge splitSet .int (some .boolean) (fun _ => true) =
+    some ⟨1, percent, .boolean⟩ := by decide
+example : permits 0 100 (some ⟨0, 101⟩) = false := by decide
+example : permits 0 100 (some ⟨0, 100⟩) = true := by decide
+example : narrowV (some (fun _ => ⟨0, 100⟩)) 0 ⟨-2147483648, -1⟩ = none := by rfl
+example : joinV none (some (fun _ => ⟨50, 50⟩)) = some (fun _ => ⟨50, 50⟩) := by rfl
+
+private def demo : Mem := ⟨9, 0, true, none, none⟩
+private def boom : Expr := .arith .div .readX .readY
+private def someV (x : Expr) : Expr := .make 7 true .unit (.param 0) x
+private def ignorePayload (x : Expr) : Expr :=
+  .arms .unit (.param 0) (someV x) boom (.word 7)
+
+-- Unused strict arguments and discarded payloads both retain a failure.
+example : evalV demo (.bind .readX (.bind boom (.localAt 1))) [] =
+    .failed .div [.value .rx 9, .value .rx 9, .value .ry 0, .arithFault .div 9 0] := by decide
+example : execV demo (lowerV ((ignorePayload boom).specialize (fun _ => .int))) [] =
+    .failed .div [.value .rx 9, .value .ry 0, .arithFault .div 9 0] := by decide
+example : execV demo (lowerV ((ignorePayload .readX).specialize (fun _ => .int))) [] =
+    .ok [7] [.value .rx 9] := by decide
+example : execV demo (.splitAt 0 (.const [2]) (.const [1]) (.const [2])) [] = .invalid := by decide
+
+-- Distinct packet widths: selecting the second arm must skip the entire
+-- inactive first arm, including both of its fields.
+private def packet : Expr :=
+  .arms (.pair .int .boolean) .int
+    (.make 5 true (.pair .int .boolean) .int .readX) boom (.localAt 0)
+example : execV demo (lowerV packet) [] = .ok [9] [.value .rx 9] := by decide
+example : validateV (fun _ => .int) packet
+    (.splitAt 1 (lowerV (.make 5 true (.pair .int .boolean) .int .readX))
+      (lowerV boom) (.load 0)) = false := by decide
+example : validateV (fun _ => .int) (ignorePayload .readX)
+    (lowerV ((ignorePayload .readY).specialize (fun _ => .int))) = false := by decide

@@ -235,6 +235,29 @@ def mutate(rows, f):
     reject(rows["bounds"][0], 1, "0", "failure mask", lambda: check_bounds(rows, f))
 
 
+def wrong_arm(i, rows, f):
+    # Keep valid def-use and all observations for the tested false input.
+    # Changing only the other branch must still refute universal simulation.
+    branch, = (s for s in rows["step"] if s[1] == "2")
+    left = rows["step"][int(branch[2])]
+    right = rows["step"][int(branch[3])]
+    old = left[8]
+    left[8] = right[8]
+    try:
+        mutant = folded(rows, f.initial, f.marks())
+    finally:
+        left[8] = old
+    return f"""
+def bad{i} : Folded := {mutant}
+example : foldedRun m{i} bad{i} (fun _ => 0) = foldedRun m{i} code{i} (fun _ => 0) := by decide
+example : ¬ Implements src{i} bad{i} := by
+  intro h
+  have wrong := h {{m{i} with flag := true}} (fun _ => 0)
+  exact (by decide : foldedRun {{m{i} with flag := true}} bad{i} (fun _ => 0) ≠
+    execV {{m{i} with flag := true}} (lowerV src{i}) []) wrong
+"""
+
+
 def candidates(directory, runtime, data, header, observe, term):
     cases, files = {}, []
     for i, f in enumerate(fixtures(), 1):
@@ -265,6 +288,8 @@ def candidates(directory, runtime, data, header, observe, term):
         ):
             events, fault = observe(public_frames(rows[side], f), f.initial)
             goals.append(f"example : observe ({model}) = {term(events, fault)} := by decide")
+        if "x=Pick(" in f.action and not flag:
+            goals.append(wrong_arm(i, rows, f))
         if ".add" in f.expression:
             mutate(rows, f)
     require(not cases, "missing S5 graph")
