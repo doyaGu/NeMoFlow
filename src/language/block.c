@@ -455,7 +455,7 @@ static bool number_of(const nmf_ast_expr_t *e, double *real, int64_t *integer, b
     else if (v->kind == NMF_VALUE_SIGNED)
         *integer = v->as.signed_integer;
     else if (v->kind == NMF_VALUE_REAL)
-        *real = v->as.real;
+        return nmf_static_number(e, real);
     else
         return false;
     if (*exact)
@@ -610,7 +610,9 @@ static bool default_value(declaring_t *d, const nmf_block_t *block, nmf_static_s
     body_types_t where = {d, block->declaration->body};
     const nmf_static_types_t types = {body_type, &where}, *outer = d->st->types;
     d->st->types = &types;
-    const nmf_ast_expr_t *value = nmf_static_eval(d->st, body, v->as.port.value, 0);
+    const nmf_ast_expr_t *value = nmf_static_argument(d->st, body, v->as.port.value, 0,
+        slot->declared ? nmf_guid_equal(slot->declared->guid, NMF_GUID_FLOAT) :
+                         nmf_text_is(v->as.port.type.name.text, "float"));
     d->st->types = outer;
     if (d->st->failed ||
         !nmf_extern_types_hold(d->st, v->as.port.type.name.text.data, slot->declared, value,

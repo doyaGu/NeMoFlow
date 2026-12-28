@@ -311,8 +311,7 @@ static bool binding_name(parser_t *p, nmf_ast_name_t *out)
     return identifier(p, out);
 }
 
-/* An unsigned 32-bit field value. */
-static bool integer(parser_t *p, uint64_t *out)
+static bool magnitude(parser_t *p, uint64_t *out, bool wide)
 {
     if (p->lex.kind != NMF_TOKEN_INTEGER) {
         fail_found(p, "Expected an integer but found %s");
@@ -330,16 +329,24 @@ static bool integer(parser_t *p, uint64_t *out)
         return false;
     }
     uint64_t n = 0;
-    for (; i < size && n <= UINT32_MAX; i++)
-        n = n * base + (nmf_ascii_digit(s[i]) ? (unsigned)(s[i] - '0')
-                                              : (unsigned)(nmf_ascii_lower(s[i]) - 'a') + 10);
-    if (n > UINT32_MAX) {
-        fail(p, "Integer does not fit a 32-bit field");
-        return false;
+    const uint64_t limit = wide ? UINT64_MAX : UINT32_MAX;
+    for (; i < size; i++) {
+        unsigned digit = nmf_ascii_digit(s[i]) ? (unsigned)(s[i] - '0')
+                                                : (unsigned)(nmf_ascii_lower(s[i]) - 'a') + 10;
+        if (n > (limit - digit) / base) {
+            fail(p, wide ? "Integer magnitude exceeds uint64" : "Integer does not fit a 32-bit field");
+            return false;
+        }
+        n = n * base + digit;
     }
     *out = n;
     advance(p);
     return true;
+}
+
+static bool integer(parser_t *p, uint64_t *out)
+{
+    return magnitude(p, out, false);
 }
 
 static nmf_ast_value_t *new_value(parser_t *p, nmf_value_kind_t kind, size_t begin)
@@ -351,12 +358,20 @@ static nmf_ast_value_t *new_value(parser_t *p, nmf_value_kind_t kind, size_t beg
     }
     return v;
 }
-static nmf_ast_value_t *integer_value(parser_t *p, bool negative, size_t begin)
+static nmf_ast_value_t *integer_value(parser_t *p, bool negative, size_t begin, bool wide)
 {
     nmf_span_t digits = p->lex.span;
     uint64_t n;
-    if (!integer(p, &n))
+    if (!magnitude(p, &n, wide))
         return NULL;
+    if (wide && n > (negative ? 2147483648ULL : UINT32_MAX)) {
+        nmf_ast_value_t *v = new_value(p, NMF_VALUE_WIDE, begin);
+        if (v) {
+            v->as.unsigned_integer = n;
+            v->negative_magnitude = negative;
+        }
+        return v;
+    }
     if (negative && n > 2147483648ULL) {
         fail_at(p, digits, "Integer does not fit a 32-bit field");
         return NULL;
@@ -425,7 +440,7 @@ static nmf_ast_value_t *signed_number(parser_t *p)
         return v;
     }
     if (p->lex.kind != NMF_TOKEN_REAL)
-        return integer_value(p, negative, begin);
+        return integer_value(p, negative, begin, false);
     const char *text = number_text(p);
     if (!text)
         return NULL;
@@ -438,8 +453,15 @@ static nmf_ast_value_t *signed_number(parser_t *p)
     }
     advance(p);
     nmf_ast_value_t *v = new_value(p, NMF_VALUE_REAL, begin);
-    if (v)
+    if (v) {
         v->as.real = negative ? -x : x;
+        const float nearest = (float)x;
+        if (isfinite(nearest) && x != nearest) {
+            float adjacent = nextafterf(nearest, x > nearest ? INFINITY : -INFINITY);
+            if (x == ((double)nearest + adjacent) * 0.5)
+                v->decimal = text;
+        }
+    }
     return v;
 }
 
@@ -623,7 +645,7 @@ static nmf_ast_value_t *value(parser_t *p, unsigned depth)
     if (kind == NMF_TOKEN_TIME || kind == NMF_TOKEN_ANGLE || kind == NMF_TOKEN_REAL || kind == '-')
         return signed_number(p);
     if (kind == NMF_TOKEN_INTEGER)
-        return integer_value(p, false, begin);
+        return integer_value(p, false, begin, false);
     if (kind == NMF_TOKEN_STRING) {
         nmf_ast_name_t text;
         if (!string(p, &text))
@@ -718,6 +740,9 @@ static nmf_ast_arguments_t arguments(parser_t *p, unsigned depth)
                 fail_at(p, key->span, "An argument's key is a name or a quoted name");
             argument.key = argument.value;
             argument.value = selector(p, depth);
+            if (nmf_selector_file_id_key(key) && argument.value &&
+                argument.value->kind == NMF_EXPR_VALUE && argument.value->as.value->kind == NMF_VALUE_WIDE)
+                fail_at(p, argument.value->span, "Integer does not fit a 32-bit field");
         }
         PUSH(p, list, argument);
         if (!take(p, ','))
@@ -835,7 +860,11 @@ static nmf_ast_expr_t *primary(parser_t *p, unsigned depth)
              * is not significant; parentheses distinguish unary minus. */
             nmf_lexer_t ahead = p->lex;
             nmf_lexer_next(&ahead);
-            if (ahead.kind == NMF_TOKEN_INTEGER || ahead.kind == NMF_TOKEN_REAL ||
+            if (ahead.kind == NMF_TOKEN_INTEGER) {
+                advance(p);
+                return value_expr(p, integer_value(p, true, begin, !p->field_depth));
+            }
+            if (ahead.kind == NMF_TOKEN_REAL ||
                 ahead.kind == NMF_TOKEN_TIME || ahead.kind == NMF_TOKEN_ANGLE)
                 return value_expr(p, value(p, 0));
         }
@@ -880,7 +909,9 @@ static nmf_ast_expr_t *primary(parser_t *p, unsigned depth)
         }
         return e;
     }
-    if (kind == NMF_TOKEN_INTEGER || kind == NMF_TOKEN_REAL || kind == NMF_TOKEN_TIME ||
+    if (kind == NMF_TOKEN_INTEGER)
+        return value_expr(p, integer_value(p, false, begin, !p->field_depth));
+    if (kind == NMF_TOKEN_REAL || kind == NMF_TOKEN_TIME ||
         kind == NMF_TOKEN_ANGLE || kind == '{' || at_word(p, "true") || at_word(p, "false") || at_word(p, "none") || tagged_prefix(p))
         return value_expr(p, value(p, 0));
     if (kind != NMF_TOKEN_IDENTIFIER && kind != NMF_TOKEN_STRING) {

@@ -942,3 +942,54 @@ script Nested (in Start; out Done)
         message(FATAL_ERROR "The meet view lacks\n${expected}\n${cli_output}")
     endif()
 endforeach()
+
+# D2. The first integer and decimal would both round up via double.
+set(rounding [=[
+const large: float = 9223373686122217471;
+script R {
+    in A; out B;
+    local stored: float = large;
+    local decimal: float = 9223373686122217471.0;
+    local tie: float = 9223373686122217472;
+    local limit: float = -18446744073709551615;
+    local positive: float = -0;
+    local negative: float = -0.0;
+    local components: vec3 = vec3(9223373686112255999, 16777217, +3000000000);
+    link A -> B;
+}
+]=])
+set(root "${SCRATCH}/rounding")
+file(WRITE "${root}.nmf" "${rounding}")
+run_cli(compile --new "${root}.nmf" -o "${root}.nms")
+run_cli(decompile "${root}.nms" -o "${root}.saved.nmf")
+file(READ "${root}.saved.nmf" saved)
+foreach(value IN ITEMS "stored: float = 9223373136366404000.0" "decimal: float = 9223373136366404000.0"
+        "tie: float = 9223374235878031000.0" "limit: float = -18446744073709552000.0"
+        "positive: float = 0.0" "negative: float = -0.0"
+        "vec3(9223373136366404000.0, 16777216.0, 3000000000.0)")
+    string(FIND "${saved}" "${value}" found)
+    if(found LESS 0)
+        message(FATAL_ERROR "Missing rounded value ${value} in ${saved}")
+    endif()
+endforeach()
+# Only a Local with a physical anchor is editable. Make the two inputs
+# visible in the native projection, then compare equal and adjacent values.
+string(REPLACE "link A -> B;" "node test: Test; link A->test.in[0]; link test.out[0]->B;
+    link stored->test.pin[1]; link tie->test.pin[2];" native "${rounding}")
+file(WRITE "${root}.native.nmf" "${native}")
+run_cli(compile --new "${root}.native.nmf" -o "${root}.native.nms")
+run_cli(decompile --inline-raw "${root}.native.nms" -o "${root}.native.saved.nmf")
+file(READ "${root}.native.saved.nmf" saved)
+string(REPLACE "9223373000000000000.0" "9223373686122217471" same "${saved}")
+file(WRITE "${root}.same.nmf" "${same}")
+run_cli(compile "${root}.same.nmf" "${root}.native.nms" -o "${root}.same.nms")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${root}.native.nms" "${root}.same.nms"
+                COMMAND_ERROR_IS_FATAL ANY)
+string(REPLACE "tie: float = 9223374000000000000.0" "tie: float = 9223373686122217471.0" edit "${saved}")
+file(WRITE "${root}.edit.nmf" "${edit}")
+run_cli(compile "${root}.edit.nmf" "${root}.native.nms" -o "${root}.edit.nms")
+run_cli(decompile --inline-raw "${root}.edit.nms" -o "${root}.changed.nmf")
+file(READ "${root}.changed.nmf" changed)
+if(NOT changed MATCHES "tie: float = 9223373000000000000.0")
+    message(FATAL_ERROR "A one-ULP local edit was lost")
+endif()

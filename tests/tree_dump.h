@@ -78,6 +78,11 @@ static json_t *value(tree_t *t, const nmf_ast_value_t *v)
         return checked(t, yyjson_mut_uint(t->doc, v->as.unsigned_integer));
     case NMF_VALUE_SIGNED:
         return checked(t, yyjson_mut_sint(t->doc, v->as.signed_integer));
+    case NMF_VALUE_WIDE:
+        o = object(t);
+        put(t, o, v->negative_magnitude ? "$negative" : "$positive",
+            checked(t, yyjson_mut_uint(t->doc, v->as.unsigned_integer)));
+        return o;
     case NMF_VALUE_REAL:
         return checked(t, yyjson_mut_real(t->doc, v->as.real));
     case NMF_VALUE_REF:

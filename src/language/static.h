@@ -81,6 +81,9 @@ const nmf_ast_expr_t *nmf_static_value(nmf_static_t *, nmf_static_scope_t *owner
 const nmf_ast_expr_t *nmf_static_eval(nmf_static_t *, nmf_static_scope_t *,
                                         const nmf_ast_expr_t *, unsigned depth);
 
+const nmf_ast_expr_t *nmf_static_argument(nmf_static_t *, nmf_static_scope_t *,
+                                           const nmf_ast_expr_t *, unsigned depth, bool floating);
+
 /* One graph after expansion, including all generated scopes. */
 void nmf_static_connections(nmf_static_t *, nmf_ast_items_t, bool overlay);
 void nmf_static_assertions(nmf_static_t *, nmf_ast_items_t, bool partial);

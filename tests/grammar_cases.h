@@ -150,6 +150,8 @@ static int grammar_cases(const char *suite)
          "on message(\"Ready\",target:self) as receive {case n {1,2:{emit Done;} default:{return;}}}\n"
          "fsm Mode(initial:A){state A {enter {} on frame as next{goto B;} exit {}} state B {}}\n"
          "order Mode.A.next < begin; }"},
+        {"standalone", BODY "local x:float=18446744073709551615; local y:float=-18446744073709551615;"
+                            "local midpoint:float=9223373686122217471.0; }"},
         {"standalone", BODY "in \"in\"; in B; lifecycle(start:\"in\",stop:B); reg \"bank[0].r\":int;"
          "timer \"bank[0].t\":frames {\"bank[0].r\"=1;} on lifecycle.start as \"bank[0].h\"{"
          "after \"bank[0].t\"(1); cancel \"bank[0].t\";} fsm \"bank[0].F\"(initial:\"idle 0\"){"
@@ -238,6 +240,8 @@ static int grammar_cases(const char *suite)
         {"script S for \vnone {}", "reserved"},
         {SAVED "script S for object(file_id:\v0) {}", "nonzero"},
         {SAVED "script S for object(file_id:\v4294967296) {}", "32-bit"},
+        {BODY "local x:float=\v18446744073709551616;}", "uint64"},
+        {BODY "local x:float=-\v0x10000000000000000;}", "uint64"},
         {BODY "on h\v(Go) {}}", "pulse or event"},
         {BODY "on Go \v{}}", "as"},
         {BODY "in \vas;}", "reserved"},

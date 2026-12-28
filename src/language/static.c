@@ -1,4 +1,5 @@
 #include "static.h"
+#include "../model/number.h"
 #include "selector.h"
 #include "type.h"
 #include "../model/angle.h"
@@ -129,7 +130,8 @@ static const nmf_ast_expr_t *static_value_at(nmf_static_t *c, nmf_static_scope_t
     if (owner->types)
         c->types = owner->types;
     b->resolving = true;
-    const nmf_ast_expr_t *value = nmf_static_eval(c, owner, b->definition, depth + 1);
+    const nmf_ast_expr_t *value = nmf_static_argument(c, owner, b->definition, depth + 1,
+                                                     nmf_text_is(b->type.text, "float"));
     c->types = outer_types;
     b = &owner->bindings[index];
     b->resolving = false;
@@ -246,11 +248,20 @@ bool nmf_static_number(const nmf_ast_expr_t *e, double *out)
     const nmf_ast_value_t *v = e && e->kind == NMF_EXPR_VALUE ? e->as.value : NULL;
     if (!v)
         return false;
-    if (v->kind == NMF_VALUE_UNSIGNED)
+    if (v->kind == NMF_VALUE_WIDE) {
+        float f = (float)v->as.unsigned_integer;
+        *out = v->negative_magnitude ? -f : f;
+    } else if (v->kind == NMF_VALUE_UNSIGNED)
         *out = (double)v->as.unsigned_integer;
     else if (v->kind == NMF_VALUE_SIGNED)
         *out = (double)v->as.signed_integer;
-    else if (v->kind == NMF_VALUE_REAL)
+    else if (v->kind == NMF_VALUE_REAL && v->decimal) {
+        char *end;
+        float f = nmf_strtof_c(v->decimal, &end);
+        if (*end)
+            return false;
+        *out = signbit(v->as.real) ? -f : f;
+    } else if (v->kind == NMF_VALUE_REAL)
         *out = v->as.real;
     else
         return false;
@@ -338,6 +349,28 @@ const nmf_ast_expr_t *nmf_static_typed(nmf_static_t *c, nmf_ast_name_t type,
     return NULL;
 }
 
+/* Only a direct literal can use the larger magnitude domain. Do not widen
+ * the operands of an integer computation just because its result is stored. */
+const nmf_ast_expr_t *nmf_static_argument(nmf_static_t *c, nmf_static_scope_t *scope,
+                                           const nmf_ast_expr_t *e, unsigned depth, bool floating)
+{
+    if (floating && e && !c->failed && depth <= NMF_STATIC_DEPTH) {
+        const nmf_ast_expr_t *x = e->kind == NMF_EXPR_UNARY && e->as.unary.op == '+'
+                                      ? e->as.unary.operand : e;
+        double n;
+        if (nmf_static_number(x, &n) && (x != e || x->as.value->kind == NMF_VALUE_WIDE ||
+            (x->as.value->kind == NMF_VALUE_UNSIGNED && x->as.value->as.unsigned_integer > INT32_MAX))) {
+            if (!nmf_static_charge(c, e->span))
+                return NULL;
+            nmf_ast_expr_t *real = make(c, NMF_VALUE_REAL, e->span);
+            if (real)
+                real->as.value->as.real = (float)n;
+            return real;
+        }
+    }
+    return nmf_static_eval(c, scope, e, depth);
+}
+
 /* ---- Evaluation -------------------------------------------------------- */
 
 static const nmf_ast_expr_t *literal(nmf_static_t *c, const nmf_ast_expr_t *e)
@@ -345,6 +378,7 @@ static const nmf_ast_expr_t *literal(nmf_static_t *c, const nmf_ast_expr_t *e)
     const nmf_ast_value_t *v = e->as.value;
     int64_t n;
     switch (v->kind) {
+    case NMF_VALUE_WIDE:
     case NMF_VALUE_UNSIGNED:
     case NMF_VALUE_SIGNED:
         if (!nmf_static_int(e, &n)) {
@@ -689,7 +723,8 @@ static const nmf_ast_expr_t *composite(nmf_static_t *c, nmf_static_scope_t *scop
         return NULL;
     for (size_t i = 0; i < args.count; i++) {
         double number;
-        const nmf_ast_expr_t *x = args.items[i].key ? NULL : nmf_static_eval(c, scope, args.items[i].value, depth + 1);
+        const nmf_ast_expr_t *x = args.items[i].key ? NULL :
+            nmf_static_argument(c, scope, args.items[i].value, depth + 1, !angles);
         if (c->failed)
             return NULL;
         if (!x || (members ? (x->kind != NMF_EXPR_VALUE && x->kind != NMF_EXPR_PATH)
@@ -811,7 +846,8 @@ static const nmf_ast_expr_t *construct(nmf_static_t *c, nmf_static_scope_t *scop
     if (!items)
         return NULL;
     for (size_t i = 0; i < args.count; i++) {
-        const nmf_ast_expr_t *x = nmf_static_eval(c, scope, args.items[i].value, depth + 1);
+        bool floating = structure ? nmf_guid_equal(type->parts[i]->guid, NMF_GUID_FLOAT) : !angles;
+        const nmf_ast_expr_t *x = nmf_static_argument(c, scope, args.items[i].value, depth + 1, floating);
         double n;
         if (!x)
             return NULL;

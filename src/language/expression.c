@@ -1,4 +1,5 @@
 #include "expression.h"
+#include "static.h"
 
 #include "../model/common.h"
 #include "../model/parameter_types.h"
@@ -165,11 +166,9 @@ bool nmf_vector_literal(const nmf_ast_expr_t *e, int32_t out[3])
         }
         if (component->kind != NMF_EXPR_VALUE)
             return false;
-        const nmf_ast_value_t *v = component->as.value;
-        double number = v->kind == NMF_VALUE_UNSIGNED ? (double)v->as.unsigned_integer
-                        : v->kind == NMF_VALUE_SIGNED ? (double)v->as.signed_integer
-                        : v->kind == NMF_VALUE_REAL   ? v->as.real
-                                                       : NAN;
+        double number;
+        if (!nmf_static_number(component, &number))
+            return false;
         number *= sign;
         if (!isfinite(number) || fabs(number) > FLT_MAX)
             return false;

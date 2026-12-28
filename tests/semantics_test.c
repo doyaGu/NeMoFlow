@@ -93,6 +93,10 @@ static const sample_t standalone[] = {
     BAD(SCRIPT "local v:int=\vobject(file_id:1);}", "object reference type"),
     BAD(SCRIPT "pout v:bool=\v1;}", "true/false"),
     BAD(SCRIPT "local v:str=\vfalse;}", "string literal"),
+    OK("const huge:float=18446744073709551615;" SCRIPT "local n:float=huge; local z:float=-0.0;}"),
+    OK("script S {local n:float=-18446744073709551615; local t:float=+3000000000;}"),
+    BAD(SCRIPT "local v:int=\v2147483648;}", "32-bit integer"),
+    BAD(SCRIPT "local v:float=\v3000000000+1;}", "32-bit integer"),
     BAD(SCRIPT "local v:float=\v1ms;}", "number"),
     BAD(SCRIPT "local v:int=\vbytes\"00\";}", "exact type width"),
     BAD(SCRIPT "graph A {pin p:int;} local v:int; link v->A.pin[0];\n"

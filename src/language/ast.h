@@ -63,6 +63,7 @@ typedef enum nmf_value_kind {
     NMF_VALUE_BOOL,
     NMF_VALUE_UNSIGNED, /* Written without a sign. */
     NMF_VALUE_SIGNED,   /* Written with a minus sign, including -0. */
+    NMF_VALUE_WIDE,     /* Expression magnitude outside the raw 32-bit field domain. */
     NMF_VALUE_REAL,
     NMF_VALUE_TIME,     /* Milliseconds. */
     NMF_VALUE_ANGLE,    /* Degrees. */
@@ -97,6 +98,9 @@ struct nmf_ast_value {
     /* A REAL or TIME holding a 32-bit float, written as the shortest
      * decimal that names that float; equality still compares the double. */
     bool single;
+    bool negative_magnitude;
+    /* At an exact binary32 midpoint, binary64 alone loses the rounding direction. */
+    const char *decimal;
     nmf_span_t span;
     /* REF: as.text is a length-delimited sequence of names separated by
      * NUL. A dot inside a name is ordinary data. The optional pulse follows. */

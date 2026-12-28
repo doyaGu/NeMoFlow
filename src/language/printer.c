@@ -116,6 +116,10 @@ static void value(out_t *b, const nmf_ast_value_t *v, unsigned depth)
     case NMF_VALUE_BOOL:
         text(b, v->as.boolean ? "true" : "false");
         break;
+    case NMF_VALUE_WIDE:
+        nmf_printf(b->text, "%s%llu", v->negative_magnitude ? "-" : "",
+                   (unsigned long long)v->as.unsigned_integer);
+        break;
     case NMF_VALUE_UNSIGNED:
         if (!v->as.unsigned_integer && b->source && b->source->text[v->span.begin] == '-')
             nmf_trivia_omit(b->layout, v->span.begin); /* Signed integer zero prints as 0. */
@@ -125,7 +129,11 @@ static void value(out_t *b, const nmf_ast_value_t *v, unsigned depth)
         nmf_printf(b->text, "%lld", (long long)v->as.signed_integer);
         break;
     case NMF_VALUE_REAL:
-        if (v->single) {
+        if (v->decimal) {
+            if (signbit(v->as.real))
+                text(b, "-");
+            text(b, v->decimal);
+        } else if (v->single) {
             const size_t at = b->text->size;
             nmf_literal_write_float(b->text, (float)v->as.real);
             bool real = false; /* A whole number still reads as a float. */
@@ -234,7 +242,8 @@ static bool starts_with_number(const nmf_ast_expr_t *e)
     if (e->kind != NMF_EXPR_VALUE)
         return false;
     const nmf_ast_value_t *v = e->as.value;
-    return v->kind == NMF_VALUE_UNSIGNED || (v->kind == NMF_VALUE_SIGNED && !v->as.signed_integer) ||
+    return (v->kind == NMF_VALUE_WIDE && !v->negative_magnitude) ||
+           v->kind == NMF_VALUE_UNSIGNED || (v->kind == NMF_VALUE_SIGNED && !v->as.signed_integer) ||
            ((v->kind == NMF_VALUE_REAL || v->kind == NMF_VALUE_TIME || v->kind == NMF_VALUE_ANGLE) &&
             !signbit(v->as.real));
 }
@@ -797,6 +806,7 @@ static bool object_edit_value(const nmf_ast_value_t *v)
         const nmf_ast_argument_t *arg = nmf_selector_argument(e, "object");
         return nmf_selector_name(arg) || nmf_selector_stored_id(arg);
     }
+    case NMF_VALUE_WIDE:
     case NMF_VALUE_REF:
         return false;
     case NMF_VALUE_TYPE:

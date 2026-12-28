@@ -1369,7 +1369,8 @@ static nmf_ast_expr_t *port_value(elaboration_t *e, nmf_static_scope_t *env,
                                   const nmf_ast_item_t *port, const nmf_extern_type_t *declared,
                                   const nmf_ast_expr_t *written)
 {
-    const nmf_ast_expr_t *value = nmf_static_eval(&e->st, env, written, 0);
+    const nmf_ast_expr_t *value = nmf_static_argument(&e->st, env, written, 0,
+        declared ? nmf_guid_equal(declared->guid, NMF_GUID_FLOAT) : nmf_text_is(port->as.port.type.name.text, "float"));
     if (value && !nmf_extern_types_hold(&e->st, port->as.port.type.name.text.data, declared,
                                         value, written->span))
         return NULL;
@@ -2125,7 +2126,8 @@ static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
             *slots = items;
             continue;
         }
-        const nmf_ast_expr_t *value = nmf_static_eval(&e->st, env, want->as.port.value, 0);
+        const nmf_ast_expr_t *value = nmf_static_argument(&e->st, env, want->as.port.value, 0,
+            nmf_guid_equal(host, NMF_GUID_FLOAT) || nmf_text_is(copy->as.port.type.name.text, "float"));
         const nmf_extern_type_t *made = value && value->kind == NMF_EXPR_PATH
                                               ? value->as.path.constructs : NULL;
         if (native && made && !type && nmf_guid_equal(made->guid, host))

@@ -26,6 +26,7 @@ static locale_t c_locale(void)
 }
 #define freelocale _free_locale
 #define strtod_l _strtod_l
+#define strtof_l _strtof_l
 #else
 static locale_t c_locale(void)
 {
@@ -48,6 +49,18 @@ double nmf_strtod_c(const char *text, char **end)
     freelocale(c);
     errno = error;
     return value;
+}
+
+float nmf_strtof_c(const char *text, char **end)
+{
+    locale_t c = c_locale();
+    if (!c) {
+        *end = (char *)text;
+        return 0;
+    }
+    float result = strtof_l(text, end, c);
+    freelocale(c);
+    return result;
 }
 
 int nmf_snprintf_c(char *text, size_t size, const char *format, ...)

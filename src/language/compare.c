@@ -15,8 +15,8 @@ static bool same_text(nmf_text_t a, nmf_text_t b)
 
 static bool integer(const nmf_ast_value_t *v, bool *negative, uint64_t *magnitude)
 {
-    if (v->kind == NMF_VALUE_UNSIGNED) {
-        *negative = false;
+    if (v->kind == NMF_VALUE_UNSIGNED || v->kind == NMF_VALUE_WIDE) {
+        *negative = v->negative_magnitude;
         *magnitude = v->as.unsigned_integer;
         return true;
     }
@@ -56,6 +56,11 @@ bool nmf_ast_value_equal(const nmf_ast_value_t *a, const nmf_ast_value_t *b)
     case NMF_VALUE_BOOL:
         return a->as.boolean == b->as.boolean;
     case NMF_VALUE_REAL:
+        if (a->decimal && b->decimal && strcmp(a->decimal, b->decimal))
+            return false;
+        if (!!a->decimal != !!b->decimal)
+            return false;
+        /* fall through */
     case NMF_VALUE_TIME:
     case NMF_VALUE_ANGLE:
         /* The same number, so that a value survives being written and read. */

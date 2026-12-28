@@ -2723,12 +2723,10 @@ static nmo_status_t value_edit(const nmo_document_t *doc, const nmo_object_repos
             memcpy(&bits, &radians, sizeof(bits));
         } else if (v && (kind == LOCAL_FLOAT || kind == LOCAL_TIME)) {
             double number = NAN;
-            if (kind == LOCAL_TIME ? v->kind == NMF_VALUE_TIME : v->kind == NMF_VALUE_REAL)
+            if (kind == LOCAL_TIME && v->kind == NMF_VALUE_TIME)
                 number = v->as.real;
-            else if (kind == LOCAL_FLOAT && v->kind == NMF_VALUE_UNSIGNED)
-                number = (double)v->as.unsigned_integer;
-            else if (kind == LOCAL_FLOAT && v->kind == NMF_VALUE_SIGNED)
-                number = (double)v->as.signed_integer;
+            else if (kind == LOCAL_FLOAT)
+                nmf_static_number(edited, &number);
             const float rounded = (float)number;
             /* Refuse what no float names: overflow, and a nonzero that would
              * round to zero. */
@@ -2866,13 +2864,12 @@ static bool same_stored(const nmf_ast_expr_t *base, const nmf_ast_expr_t *source
     if (!base || !source || base->kind != source->kind)
         return false;
     if (base->kind == NMF_EXPR_VALUE) {
-        const nmf_ast_value_t *a = base->as.value, *b = source->as.value;
+        const nmf_ast_value_t *a = base->as.value;
         if (a->kind != NMF_VALUE_REAL || !a->single)
             return false;
-        double x = b->kind == NMF_VALUE_REAL       ? b->as.real
-                   : b->kind == NMF_VALUE_UNSIGNED ? (double)b->as.unsigned_integer
-                   : b->kind == NMF_VALUE_SIGNED   ? (double)b->as.signed_integer
-                                                   : NAN;
+        double x;
+        if (!nmf_static_number(source, &x))
+            return false;
         const float was = (float)a->as.real, now = (float)x;
         return isfinite(x) && fabs(x) <= FLT_MAX && !memcmp(&was, &now, sizeof(was));
     }
