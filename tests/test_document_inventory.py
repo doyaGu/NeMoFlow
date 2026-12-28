@@ -231,6 +231,26 @@ object link: BehaviorLink { id: 87; from: &pin; }
         with self.assertRaisesRegex(ValueError, 'invalid graph observation'):
             read_probes(boundary, [905], 'base.cmo')
 
+    @patch.dict(CASES, {'demo.nmo': {21: ('absent', 851)}})
+    @patch('document_handlers.dispatch_routes')
+    def test_grouped_arm_retains_cold_probe_after_entry_coverage(self, dispatch):
+        root = Path('assets')
+        path = root / 'demo.nmo'
+        h = Handler('main', 1, 'edge20', 'start', 'graph')
+        info = dict(sources=[h], handlers=[{20, 21}], owners={20: 'main', 21: 'child'}, project={20})
+        dispatch.side_effect = [({21: ('producer', 0, 1, 1, 1)}, {21: [(851, 40968)]}),
+                                ({}, {902: [(851, 0)]})]
+        with TemporaryDirectory() as tmp:
+            ledger = Path(tmp) / 'coverage.tsv'
+            args = (root, {path: info}, {path: {20}}, {}, ledger, [], {})
+            probe_report(*args)
+            self.assertEqual(dispatch.call_args_list[0].args[4], {21: ''})
+            self.assertEqual(len((Path(tmp) / 'coverage-probes.tsv').read_text().splitlines()), 1)
+            self.assertIn('edge20\t21\t1\t851', (Path(tmp) / 'coverage-returns.tsv').read_text())
+            info['handlers'] = [{20}]
+            with self.assertRaisesRegex(ValueError, 'missing isolated'):
+                probe_report(*args)
+
     @patch('document_handlers.subprocess.run')
     def test_probe_report_separates_replays_and_calls_only_pending_graphs(self, run):
         root = Path('assets')

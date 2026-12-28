@@ -337,7 +337,17 @@ def probe_report(root, scripts, previous, evidence, ledger, dispatch, rebuilt):
     for path, info in sorted(scripts.items()):
         cases = []
         planned = []
+        name = path.relative_to(root).as_posix()
+        # A single dispatch can now cover several saved links, including
+        # nested arms. Exercise each cold-start site even if its dispatch
+        # already fired, without counting those probes as extra handlers.
+        sites = CASES.get(name, {})
+        owners = {}
         for h, group in zip(info['sources'], info['handlers'], strict=True):
+            for edge in group & sites.keys():
+                if edge in owners:
+                    raise ValueError(f'{path}: duplicate saved link {edge}')
+                owners[edge] = h
             if group & previous[path]:
                 continue
             observed = sorted(group & info['project'])
@@ -346,9 +356,14 @@ def probe_report(root, scripts, previous, evidence, ledger, dispatch, rebuilt):
                 planned.append(edge)
             cases.append((h, group, edge, observed))
         audit = {}
-        if not planned and path.relative_to(root).as_posix() in CASES:
-            raise ValueError(f'{path}: missing isolated return probes')
-        results = check_routes(root, path, rebuilt, dispatch, planned, audit) if planned else {}
+        planned.extend(sorted(owners.keys() - set(planned)))
+        results = check_routes(root, path, rebuilt, dispatch, planned, audit) if planned or sites else {}
+        for edge, entries in audit.items():
+            h = owners[edge]
+            counts['rechecked'] += 1
+            failures.extend((name, h.path, h.name, edge, *entry) for entry in entries)
+        for _, _, links, executions, errors in results.values():
+            counts.update(links=links, executions=executions, errors=errors)
         for h, group, edge, observed in sorted(cases, key=lambda case: case[0].line):
             if observed:
                 title = '；'.join(sorted(set().union(*(evidence[path, e] for e in observed))))
@@ -360,11 +375,6 @@ def probe_report(root, scripts, previous, evidence, ledger, dispatch, rebuilt):
                 mode, key, links, executions, errors = results[edge]
                 kind = '独立图'
                 detail = (METHODS[mode], edge, key or '', links, executions, errors)
-                counts.update(links=links, executions=executions, errors=errors)
-            name = path.relative_to(root).as_posix()
-            if edge in audit:
-                counts['rechecked'] += 1
-                failures.extend((name, h.path, h.name, edge, *entry) for entry in audit[edge])
             rows.append((name, h.path, h.line, h.name, h.trigger, h.producers,
                          ','.join(map(str, sorted(group))), kind, *detail))
             counts[kind] += 1
