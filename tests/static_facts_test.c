@@ -127,5 +127,19 @@ int main(void)
     a = find(p, NMF_FACT_HANDLER, "go");
     REQUIRE(a && a->owner == b->id);
     nmf_program_destroy(program);
+    program = analyze("import Logics as L; script S {in A; out B; local x:int=1; local y:int;"
+                      "node n:L.Identity(x) as v writes [y,x]; flow A -> n -> B;}", NULL);
+    p = nmf_program_facts(program);
+    a = find(p, NMF_FACT_FORWARD, NULL);
+    REQUIRE(a && a->from && a->to);
+    b = find(a->next, NMF_FACT_FORWARD, NULL);
+    REQUIRE(b && b->from && b->to && b->from != a->to);
+    a = find(p, NMF_FACT_PUBLISH, NULL);
+    x = find(p, NMF_FACT_LOCAL, "x");
+    y = find(p, NMF_FACT_LOCAL, "y");
+    REQUIRE(a && x && y && a->from && a->to == y->id);
+    b = find(a->next, NMF_FACT_PUBLISH, NULL);
+    REQUIRE(b && a->from == b->from && b->to == x->id);
+    nmf_program_destroy(program);
     return 0;
 }
