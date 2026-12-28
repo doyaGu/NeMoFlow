@@ -75,7 +75,7 @@ static char *structure(const char *source)
 }
 
 #define SHA "6d1e3b63a298631daa82226453139dc389de9b8274c2fdc5732f9427879c9b49"
-#define SCRIPT(body) "import Logics as L;\n@[file_id: 1, base_sha256: \"" SHA "\"]\nscript Meet on none {\n" body "}\n"
+#define SCRIPT(body) "import Logics as L;\n@[file_id: 1, base_sha256: \"" SHA "\"]\nscript Meet {\n" body "}\n"
 
 int main(void)
 {
@@ -155,7 +155,7 @@ int main(void)
     /* A name no scope declares stands for the one declaration of it in the
      * file, so a link may name a node of another script and follow it when
      * it is renamed, but not when only the declaration is. */
-#define OTHER(body) "@[file_id: 9, base_sha256: \"" SHA "\"]\nscript Other on none {\n" body "}\n"
+#define OTHER(body) "@[file_id: 9, base_sha256: \"" SHA "\"]\nscript Other {\n" body "}\n"
     const char *across = SCRIPT("    @[file_id: 4] node shared: L.Identity;\n")
         OTHER("    in Start;\n    link Start -> shared.in[0];\n");
     const char *both_renamed = SCRIPT("    @[file_id: 4] node meet: L.Identity;\n")
@@ -240,7 +240,7 @@ int main(void)
 
     /* A second root the base does not have. */
     nmf_buffer_t twice = {0};
-    nmf_printf(&twice, "%s@[file_id: 9, base_sha256: \"" SHA "\"]\nscript Other on none {\n}\n", base);
+    nmf_printf(&twice, "%s@[file_id: 9, base_sha256: \"" SHA "\"]\nscript Other {\n}\n", base);
     nmf_append(&twice, "", 1);
     CHECK(!twice.failed && !asserts(base, twice.data, &path, &where));
     free(twice.data);
@@ -273,9 +273,9 @@ int main(void)
     }
     /* @[behavior_state] differences on scripts must be detected by asserts. */
     const char *state_a = "import Logics as L;\n@[file_id: 1, base_sha256: \"" SHA "\", behavior_state: {flags: 1}]\n"
-                          "script Meet on none {\n}\n";
+                          "script Meet {\n}\n";
     const char *state_b = "import Logics as L;\n@[file_id: 1, base_sha256: \"" SHA "\", behavior_state: {flags: 2}]\n"
-                          "script Meet on none {\n}\n";
+                          "script Meet {\n}\n";
     CHECK(asserts(state_a, state_a, &path, &where));
     free(path), free(where);
     CHECK(!asserts(state_a, state_b, &path, &where));
@@ -289,13 +289,13 @@ int main(void)
     CHECK(!asserts(idx0, idx1, &path, &where));
     free(path), free(where);
 
-    /* Renaming a local referenced by a graph pout destination updates `-> dest`. */
+    /* Renaming a local referenced by a graph pout destination updates ` writes dest`. */
     const char *pout_base = SCRIPT("    @[file_id: 2] local dest_val: int = 0;\n"
-                                   "    @[file_id: 4] graph sub { pout Result: int -> dest_val; }\n");
+                                   "    @[file_id: 4] graph sub { pout Result: int writes dest_val; }\n");
     const char *pout_edit = SCRIPT("    @[file_id: 2] local renamed: int = 0;\n"
-                                   "    @[file_id: 4] graph sub { pout Result: int -> renamed; }\n");
+                                   "    @[file_id: 4] graph sub { pout Result: int writes renamed; }\n");
     text = rename_as(pout_base, pout_edit, &problems);
-    CHECK(text && strstr(text, "pout Result: int -> renamed;"));
+    CHECK(text && strstr(text, "pout Result: int writes renamed;"));
     free(text), free(problems);
 
     puts("compare: ok");

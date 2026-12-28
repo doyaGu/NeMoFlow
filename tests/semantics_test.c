@@ -9,8 +9,8 @@
 
 #define HASH "\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\""
 #define SAVED "@[file_id: 1, base_sha256: " HASH "] "
-#define SCRIPT "script S on none {\n"
-#define EDIT "overlay E on script(\"Main\") {\n"
+#define SCRIPT "script S {\n"
+#define EDIT "overlay E for script(\"Main\") {\n"
 #define BASE "@[base_sha256: " HASH "] "
 #define EVENTS SAVED "@[control_lift:\"events.v15\"] " SCRIPT
 #define REGION SAVED SCRIPT "@[file_id:2,region_lift:\"events.v15\"] graph G {\n"
@@ -27,29 +27,29 @@ typedef struct {
 
 static const sample_t standalone[] = {
     OK("operation GetPosition {(x:int)->int=x;} "
-       SCRIPT "in A; pout v:int; on go(A){v=GetPosition(3);}}"),
-    RTL(SCRIPT "in A; on go(A){let p=\vGetPosition(3);}}", "Unknown operation 'GetPosition'"),
+       SCRIPT "in A; pout v:int; on A as go{v=GetPosition(3);}}"),
+    RTL(SCRIPT "in A; on A as go{let p=\vGetPosition(3);}}", "Unknown operation 'GetPosition'"),
     OK(SCRIPT "in Start; in Stop; lifecycle(start:Start, stop:Stop);"
               "generate bank for i in 0..2 {in I; out O; reg r:int=i; timer t:frames{emit O;}"
-              "on h(I){r += i; if r>0 {after t(1);} else {cancel t;}} order h < t;} }"),
+              "on I as h{r += i; if r>0 {after t(1);} else {cancel t;}} order h < t;} }"),
     OK(SCRIPT "in A; out B; generate bank for i in 0..2 {pulse P;}"
-              "on h(A){emit bank[1].P;} on g(bank[1].P){emit B;} }"),
+              "on A as h{emit bank[1].P;} on bank[1].P as g{emit B;} }"),
     OK(SCRIPT "in Start; in Stop; lifecycle(start:Start, stop:Stop);"
               "generate bank for i in 0..2 {in I; out O; timer t:frames{emit O;}"
-              "fsm F(initial:X){state X{timer t:frames{emit O;} on fire(I){after t(1); cancel t;}}}}}"),
-    OK(SCRIPT "generate bank for i in 0..2 {in I; out O; on fire(I){case i {i:{emit O;}}}}}"),
+              "fsm F(initial:X){state X{timer t:frames{emit O;} on I as fire{after t(1); cancel t;}}}}}"),
+    OK(SCRIPT "generate bank for i in 0..2 {in I; out O; on I as fire{case i {i:{emit O;}}}}}"),
     OK(SCRIPT "generate bank for i in 0..2 {generate row for j in 0..2 {pulse \"in\";}}"
-              "in A; out B; on h(A){emit bank[1].row[0].\"in\";} on g(bank[1].row[0].\"in\"){emit B;} }"),
-    BAD(SCRIPT "generate bank for i in 0..2 {in I; on fire(I){let \vi=7; let x=i;}}}", "already declared"),
-    BAD(SCRIPT "generate bank for i in 0..2 {in I; on fire(I){for \vi in 0..2 {}}}}", "already declared"),
-    BAD(SCRIPT "generate bank for i in 0..2 {in I; on fire(I){let \vI=7;}}}", "already declared"),
+              "in A; out B; on A as h{emit bank[1].row[0].\"in\";} on bank[1].row[0].\"in\" as g{emit B;} }"),
+    BAD(SCRIPT "generate bank for i in 0..2 {in I; on I as fire{let \vi=7; let x=i;}}}", "already declared"),
+    BAD(SCRIPT "generate bank for i in 0..2 {in I; on I as fire{for \vi in 0..2 {}}}}", "already declared"),
+    BAD(SCRIPT "generate bank for i in 0..2 {in I; on I as fire{let \vI=7;}}}", "already declared"),
     OK(SCRIPT "in \"in\"; in B; lifecycle(start:\"in\",stop:B); reg \"self\":int=1;"
-              "pin \"source pin\":int; pout \"out\":int; on h(lifecycle.start){"
+              "pin \"source pin\":int; pout \"out\":int; on lifecycle.start as h{"
               "\"self\" += \"source pin\"; \"out\" = \"self\";}}"),
-    RTL(SCRIPT "in A; pin \"self\":int; on h(A){let z=\vself;}}", "reserved"),
-    BAD(SCRIPT "generate bank for i in 0..1 {in I; pin \"self\":int; on readIt(I){let z=\vself;}}}",
+    RTL(SCRIPT "in A; pin \"self\":int; on A as h{let z=\vself;}}", "reserved"),
+    BAD(SCRIPT "generate bank for i in 0..1 {in I; pin \"self\":int; on I as readIt{let z=\vself;}}}",
         "reserved"),
-    OK(SCRIPT "generate bank for i in 0..1 {in I; pin \"self\":int; on readIt(I){let z=\"self\";}}}"),
+    OK(SCRIPT "generate bank for i in 0..1 {in I; pin \"self\":int; on I as readIt{let z=\"self\";}}}"),
     OK(SCRIPT "const x:float=1; const y:float=true ? x : 1.0; pin i:float=y;}"),
     BAD(SCRIPT "const x:float=1; const \vy:int=x;}", "another type"),
     OK(SCRIPT "const x:float=1.0; pin p:float=x; const v:vec3=vec3(1,2,3); pin q:vec3=v; }"),
@@ -58,24 +58,24 @@ static const sample_t standalone[] = {
     BAD(SCRIPT "const x:bool=true || \v3; }", "bool operands"),
     BAD(SCRIPT "const x:bool=false && \vMissing; }", "not a constant"),
     BAD(SCRIPT "const x:int=true ? 1 : \vfalse; }", "same type"),
-    OK(SCRIPT "generate bank for i in 0..2 {in I; out O; on h(I){emit O;} } }"),
+    OK(SCRIPT "generate bank for i in 0..2 {in I; out O; on I as h{emit O;} } }"),
     OK(SCRIPT "in Go; out Done; generate bank for i in 0..1 {in I; out O; link I->O;"
-              "on h(Go){emit Done;} } }"),
+              "on Go as h{emit Done;} } }"),
     OK(SCRIPT "generate bank for i in 0..2 {generate row for j in 0..2 {"
-              "in I; out O; on h(I){emit O;} }} }"),
+              "in I; out O; on I as h{emit O;} }} }"),
     OK("block T {in A; out B; generate bank for i in 0..2 {pulse P;}"
-       "on h(A){emit bank[1].P;} on g(bank[1].P){emit B;} } script S on none=T;"),
-    BAD("block T(k:int=1){in \vk; out B; on h(k){emit B;}} script S on none=T;", "parameter"),
-    BAD(SCRIPT "in Go; const \vGo=\"str\"; on h(Go){} }", "declared twice"),
+       "on A as h{emit bank[1].P;} on bank[1].P as g{emit B;} } script S=T;"),
+    BAD("block T(k:int=1){in \vk; out B; on k as h{emit B;}} script S=T;", "parameter"),
+    BAD(SCRIPT "in Go; const \vGo=\"str\"; on Go as h{} }", "declared twice"),
     BAD(SCRIPT "in A; graph \"self\" {in I;} link A->\vself.in[0];}", "reserved"),
     OK(SCRIPT "in A; graph \"self\" {in I;} link A->\"self\".in[0];}"),
-    OK(SCRIPT "in \"self\"; out \"_\"; on h(\"self\"){emit \"_\";} }"),
+    OK(SCRIPT "in \"self\"; out \"_\"; on \"self\" as h{emit \"_\";} }"),
     OK(SCRIPT "in A; in B; lifecycle(start:A, stop:B); timer t(v:int):frames {} "
-              "on h(message(\"Hi\", \"target\":self)){after t(1,\"v\":2);} }"),
-    RTL(SCRIPT "in A; graph G {in I;} on h(A){emit G.in[\v7];} }", "pulse index"),
-    RTL(SCRIPT "graph G {out O;} on h(G.out[\v1]){} }", "pulse index"),
-    BAD("block T {in A; on h(\vframe.out[0]){} } script S on none{}", "Unknown pulse"),
-    BAD("block T {local l:int; on h(\vl){} } script S on none{}", "Unknown pulse"),
+              "on message(\"Hi\", \"target\":self) as h{after t(1,\"v\":2);} }"),
+    RTL(SCRIPT "in A; graph G {in I;} on A as h{emit G.in[\v7];} }", "pulse index"),
+    RTL(SCRIPT "graph G {out O;} on G.out[\v1] as h{} }", "pulse index"),
+    BAD("block T {in A; on \vframe.out[0] as h{} } script S{}", "Unknown pulse"),
+    BAD("block T {local l:int; on \vl as h{} } script S{}", "Unknown pulse"),
     OK(SCRIPT "pin x:int=1; local v:int=2; link v->x;}"),
     OK(SCRIPT "graph A {pin p:int;} graph B {pin p:int;} local v:int; "
               "link v->A.pin[0]; link v->B.pin[\"p\"]; }"),
@@ -120,21 +120,22 @@ static const sample_t standalone[] = {
 };
 
 static const sample_t managed[] = {
-    RTL(EDIT "graph G {in A; on go(A){let p=\vGetPosition(3);}}}", "Unknown operation 'GetPosition'"),
+    RTL(EDIT "graph G {in A; on A as go{let p=\vGetPosition(3);}}}", "Unknown operation 'GetPosition'"),
     OK(BASE EDIT "ref p:parameter<int>=parameter(\"file_id\":2); graph G {local v:int=p;}}"),
-    OK(EDIT REFS "ref old:link=edge(a.out[0],b.in[0],current_delay:-32768,delay:32767);"
+    OK(EDIT REFS "ref old:link=edge(a.out[0],b.in[0],current_delay:-32768,initial_delay:32767);"
                  "delete old; graph G {in A; out B; link A->B;} link a.out[0]->G.in[0];"
                  "link G.out[0]->b.in[0];}"),
     OK(BASE EDIT "ref p:parameter<int>=parameter(file_id:2); graph G {local v:int=p;}}"),
     BAD(EDIT "\vref p:parameter<int>=parameter(file_id:2);}", "origin base_sha256"),
     BAD(BASE EDIT "ref p:parameter<int>=parameter(file_id:2); graph G {local v:bool=\vp;}}",
         "exact type GUID"),
-    BAD(EDIT REFS "ref e:link=\vedge(a.out[0],b.in[0]);}", "signed 16-bit"),
-    BAD(EDIT REFS "ref e:link=\vedge(a.out[0],b.in[0],delay:0,delay:0);}", "signed 16-bit"),
-    BAD(EDIT REFS "ref e:link=\vedge(a.out[0],b.in[0],delay:32768,current_delay:0);}", "signed 16-bit"),
-    BAD(EDIT REFS "ref e:link=edge(\va.in[0],b.in[0],delay:1,current_delay:2);}", "saved child output"),
+    {EDIT REFS "ref e:link=edge(a.out[0],b.in[0]\v);}", "E_FLOW_SYNTAX", "Missing initial_delay"},
+    {EDIT REFS "ref e:link=edge(a.out[0],b.in[0],initial_delay:0,\vinitial_delay:0);}",
+     "E_FLOW_SYNTAX", "exactly once"},
+    BAD(EDIT REFS "ref e:link=\vedge(a.out[0],b.in[0],initial_delay:32768,current_delay:0);}", "signed 16-bit"),
+    BAD(EDIT REFS "ref e:link=edge(\va.in[0],b.in[0],initial_delay:1,current_delay:2);}", "saved child output"),
     BAD(EDIT "ref a:graph=path([\"G\",\"A\"]); ref b:graph=path([\"H\",\"B\"]);"
-             "ref e:link=\vedge(a.out[0],b.in[0],delay:0,current_delay:0);}", "same parent"),
+             "ref e:link=\vedge(a.out[0],b.in[0],initial_delay:0,current_delay:0);}", "same parent"),
     BAD(EDIT REFS "delete a; \vdelete a;}", "deleted twice"),
     BAD(EDIT "graph G {} \vdelete G;}", "saved reference"),
     OK(EDIT REFS "graph G {in A; in B; out C; out D;} link a.out[0]->G.in[\"B\"];"
@@ -147,29 +148,29 @@ static const sample_t managed[] = {
 };
 
 static const sample_t anchored[] = {
-    RTL(EVENTS "in A; on go(A){let p=\vGetPosition(3);}}", "Unknown operation 'GetPosition'"),
+    RTL(EVENTS "in A; on A as go{let p=\vGetPosition(3);}}", "Unknown operation 'GetPosition'"),
     OK(SAVED SCRIPT "in A; out B; @[file_id:2] link L=A->B {current_delay:-2, initial_delay:5};}"),
     OK(SAVED SCRIPT "pin a:int; pin b:int; link a->b; link b->a;}"),
     OK(SAVED SCRIPT "raw self={}; raw behavior n={};}"),
-    OK(EVENTS "in A; out Done; on go(A){emit Done;}}"),
-    OK(EVENTS "in A; pout v:int; on go(A){v=Twice(3);}} operation Twice {(n:int)->int=n+n;}"),
-    RTL(EVENTS "in A; pout v:int; on go(A){v=\vTwice(true);}} operation Twice {(n:int)->int=n+n;}",
+    OK(EVENTS "in A; out Done; on A as go{emit Done;}}"),
+    OK(EVENTS "in A; pout v:int; on A as go{v=Twice(3);}} operation Twice {(n:int)->int=n+n;}"),
+    RTL(EVENTS "in A; pout v:int; on A as go{v=\vTwice(true);}} operation Twice {(n:int)->int=n+n;}",
         "No overload of 'Twice'"),
-    OK(REGION "in A; out Done; on go(A){emit Done;}}}"),
+    OK(REGION "in A; out Done; on A as go{emit Done;}}}"),
     BAD(SAVED SCRIPT "@[file_id:2] graph G { @[file_id:2] in \vA; }}", "file_id 2"),
     BAD(SAVED SCRIPT "in A; out B; \v@[file_id:1] link L=A->B {current_delay:0, initial_delay:5};}",
         "file_id 1"),
     BAD(SAVED SCRIPT "} @[file_id:2,base_sha256:"
         "\v\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"] "
-        "script T on none {}", "base_sha256"),
+        "script T {}", "base_sha256"),
     BAD(SAVED SCRIPT "graph G {pin p:bool;} local x:int; \vlink x->G.pin[0];}", "of a type derived from it"),
     BAD(SAVED SCRIPT "raw behavior n={}; pin p:int; local x:bool; \vlink x->p;}", "of a type derived from it"),
     BAD(SAVED SCRIPT "in A; out B; \vlink B->A;}", "wrong pulse direction"),
     BAD(SAVED SCRIPT "graph G {pin p:int;} expose \vG.pin[1] as pin x;}", "missing or ambiguous"),
     BAD(REGION "local x:int=\vfalse;}}", "int32"),
     BAD(REGION "\vdelete x;}}", "graph body"),
-    RTL(EVENTS "in A; out Done; on go(A){\vx=1;}}", "not a register"),
-    RTL(REGION "in A; out Done; on go(A){\vx=1;}}}", "not a register"),
+    RTL(EVENTS "in A; out Done; on A as go{\vx=1;}}", "not a register"),
+    RTL(REGION "in A; out Done; on A as go{\vx=1;}}}", "not a register"),
 };
 
 /* The marker precedes the first offending token. A syntax failure must
@@ -195,7 +196,9 @@ static int check(sample_t test)
     nmf_diagnostic_t d = {0};
     nmf_ast_t *tree = NULL;
     nmf_program_t *program = NULL;
-    int ok = nmf_ast_parse(text, source.size, &tree, &d) == NMF_OK;
+    bool syntax = test.code && !strcmp(test.code, "E_FLOW_SYNTAX");
+    int ok = nmf_ast_parse(text, source.size, &tree, &d) == (syntax ? NMF_INVALID_SOURCE : NMF_OK);
+    nmf_diagnostic_release(&d);
     nmf_ast_destroy(tree);
     nmf_status_t expected = test.code ? NMF_INVALID_SOURCE : NMF_OK;
     ok = ok && nmf_program_analyze(&source, 1, test_libraries(), &program, &d) == expected;

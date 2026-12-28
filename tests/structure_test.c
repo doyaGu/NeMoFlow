@@ -114,7 +114,7 @@ static size_t calls(const fake_host_t *host, const char *prefix)
 }
 
 static const char counting[] =
-    "script Demo on none {\n"
+    "script Demo {\n"
     " in Start; out Done;\n"
     " pin limit: int = 3;\n"
     " local label: str = \"hi\";\n"
@@ -216,7 +216,7 @@ static void test_roles(void)
      * those that are gone are not present. */
     int counter_at = nmf_structure_find(&m.s, "graph/node:7:counter/998f000f-f000f899");
     m.s.roles[counter_at].file_id = 77;
-    CHECK(declare(&m, "script Demo on none {\n"
+    CHECK(declare(&m, "script Demo {\n"
                       " in Start; out Done;\n"
                       " node counter: Counter {\n"
                       "  in In; in \"Loop In\"; out Out;\n"
@@ -237,7 +237,7 @@ static void test_roles(void)
     /* Values that are not plain bytes of their type are handed over in the
      * form they are kept in; a reference to nothing is not handed over. */
     made_open(&m);
-    CHECK(declare(&m, "script Forms on none {\n"
+    CHECK(declare(&m, "script Forms {\n"
                       " local payload: Buffer = bytes\"010203\";\n"
                       " local chunk: Vector = subchunk(bytes\"0a0b\");\n"
                       " local go: Message = message(\"Go\");\n"
@@ -276,7 +276,7 @@ static void test_roles(void)
     /* A name belongs to the graph it is declared in: the same one may be
      * used again inside another. */
     made_open(&m);
-    CHECK(declare(&m, "script Nested on none {\n"
+    CHECK(declare(&m, "script Nested {\n"
                       " in Go; out Done;\n"
                       " graph inner {\n"
                       "  in Go; out Done;\n"
@@ -293,7 +293,7 @@ static void test_roles(void)
     /* An input or a target that is written with a value reads it from a
      * local made for it. */
     made_open(&m);
-    CHECK(declare(&m, "script Waiting on none {\n"
+    CHECK(declare(&m, "script Waiting {\n"
                       " node wait: \"Wait Message\" {\n"
                       "  in In; in Stop; out Out;\n"
                       "  pin Message: Message = message(\"Go\");\n"
@@ -328,58 +328,58 @@ static void test_roles(void)
 
 static void test_refusals(void)
 {
-    CHECK(refused("script S on none { node a: Absent { } }",
+    CHECK(refused("script S { node a: Absent { } }",
                   "unknown or ambiguous native prototype"));
-    CHECK(refused("script S on none { node a: Twin { } }",
+    CHECK(refused("script S { node a: Twin { } }",
                   "unknown or ambiguous native prototype"));
-    CHECK(refused("script S on none { node a: Nop { in In; } }",
+    CHECK(refused("script S { node a: Nop { in In; } }",
                   "omits catalog ports"));
-    CHECK(refused("script S on none { node a: Nop { out Out; } }",
+    CHECK(refused("script S { node a: Nop { out Out; } }",
                   "omits catalog ports"));
-    CHECK(refused_unchecked("script S on none { in a; out a; }",
+    CHECK(refused_unchecked("script S { in a; out a; }",
                             "duplicate name in instantiated graph"));
-    CHECK(refused_unchecked("script S on none { local a: int = 0; graph a { } }",
+    CHECK(refused_unchecked("script S { local a: int = 0; graph a { } }",
                             "duplicate name in instantiated graph"));
-    CHECK(refused("script S on none { node a: Nop {"
+    CHECK(refused("script S { node a: Nop {"
                   " in In; out Out; pin x: int; } }",
                   "differs from catalog parameter signature"));
-    CHECK(refused("script S on none { node a: Counter {"
+    CHECK(refused("script S { node a: Counter {"
                   " in In; in \"Loop In\"; out Out; out \"Loop Out\";"
                   " pin Count: int; pin \"Start Index\": int; pin Step: bool; pout Value: int; } }",
                   "parameter type differs from catalog"));
-    CHECK(refused("script S on none { node a: \"Keep Active\" {"
+    CHECK(refused("script S { node a: \"Keep Active\" {"
                   " in Reset; in \"In 1\"; out \"Out Reset\";"
                   " out \"Out 1\"; local \"\": int = 0;"
                   " setting \"One at a time ?\": bool = false; } }",
                   "declaration order differs from catalog"));
-    CHECK(refused("script S on none { node a: Nop {"
+    CHECK(refused("script S { node a: Nop {"
                   " in In; out Out; target T: \"Behavioral Object\"; } }",
                   "targetable catalog signature"));
-    CHECK(refused("script S on none { local a: Unknown = 0; }",
+    CHECK(refused("script S { local a: Unknown = 0; }",
                   "unknown exact parameter type name"));
-    CHECK(refused_unchecked("script S on none { local a: int = true; }", "int32"));
-    CHECK(refused_unchecked("script S on none { target t: int; }", "requires an object reference type"));
-    CHECK(refused_unchecked("script S on none { target t: \"Behavioral Object\";"
+    CHECK(refused_unchecked("script S { local a: int = true; }", "int32"));
+    CHECK(refused_unchecked("script S { target t: int; }", "requires an object reference type"));
+    CHECK(refused_unchecked("script S { target t: \"Behavioral Object\";"
                   " target u: \"Behavioral Object\"; }", "only one target"));
-    CHECK(refused_unchecked("script S on none { in a; out b; link b -> a; }",
+    CHECK(refused_unchecked("script S { in a; out b; link b -> a; }",
                   "unbound/ambiguous data endpoint"));
-    CHECK(refused_unchecked("script S on none { local a: int = 0; pin c: bool; link a -> c; }",
+    CHECK(refused_unchecked("script S { local a: int = 0; pin c: bool; link a -> c; }",
                   "of a type derived from it"));
-    CHECK(refused_unchecked("script S on none { local a: int = 0; pin b: int = 1;"
+    CHECK(refused_unchecked("script S { local a: int = 0; pin b: int = 1;"
                   " link a -> b; link a -> b; }",
                   "multiple producers"));
-    CHECK(refused_unchecked("script S on none { pin a: int; pin b: int;"
+    CHECK(refused_unchecked("script S { pin a: int; pin b: int;"
                   " link a -> b; link b -> a; }",
                   "cyclic parameter reference"));
-    CHECK(refused_unchecked("script S on none { local a: int = 0; local b: int = 0;"
+    CHECK(refused_unchecked("script S { local a: int = 0; local b: int = 0;"
                   " link a -> b; }",
                   "unsupported data source/destination direction"));
-    CHECK(refused_unchecked("script S on none {"
+    CHECK(refused_unchecked("script S {"
                   " node a: Nop { in In; out Out; }"
                   " node b: Nop { in In; out Out; }"
                   " link a.out[0] -> b.in[0]; link a.out[0] -> b.in[0]; }",
                   "duplicate role path"));
-    CHECK(refused_unchecked("script S on none {"
+    CHECK(refused_unchecked("script S {"
                   " node a: Nop { in In; out Out; }"
                   " node b: Nop { in In; out Out; }"
                   " link a.out[1] -> b.in[0]; }",
@@ -437,17 +437,17 @@ static void test_behaviors(void)
     /* A behavior is lowered to blocks of the catalog before it is declared,
      * at the level the structure allows. */
     static const char clock[] =
-        "script Clock on none {\n"
+        "script Clock {\n"
         " in Start; in Stop; in Run; in Abort;\n"
         " out Tick; out Done; lifecycle(start: Start, stop: Stop);\n"
         " reg suppress:bool = true;\n"
-        " on arm(Run) {\n"
+        " on Run as arm {\n"
         "   let prevent = suppress; suppress = false;\n"
         "   after first(2ms, prevent: prevent); after second(2ms);\n"
         " }\n"
         " timer first(prevent: bool): time { emit Tick; if (prevent) { cancel second; } }\n"
         " timer second: time { emit Done; }\n"
-        " on abort(Abort) { cancel first; cancel second; }\n"
+        " on Abort as abort { cancel first; cancel second; }\n"
         "}\n";
     made_t m;
     nmf_emitted_t out;
@@ -489,11 +489,11 @@ static void test_behaviors(void)
 
     /* Scalar registers are locals kept as one word as they are: a host whose
      * Boolean is anything else cannot hold them. */
-    static const char scalar[] = "script Flag on none {\n"
+    static const char scalar[] = "script Flag {\n"
                                  " in Start; in Stop; in Flip; out Done;\n"
                                  " lifecycle(start: Start, stop: Stop);\n"
                                  " reg on_: bool = false;\n"
-                                 " on flip(Flip) { on_ = !on_; if on_ { emit Done; } }\n"
+                                 " on Flip as flip { on_ = !on_; if on_ { emit Done; } }\n"
                                  "}\n";
     made_open(&m);
     bool plain = declare(&m, scalar);
@@ -526,11 +526,11 @@ static void test_behaviors(void)
     CHECK(plain);
     made_close(&m);
     /* The types its ports are written with are the library's too. */
-    static const char timed[] = "script Wait on none {\n"
+    static const char timed[] = "script Wait {\n"
                                 " in Start; in Stop; in Go; out Done;\n"
                                 " lifecycle(start: Start, stop: Stop);\n"
                                 " reg delay: time = 0ms;\n"
-                                " on go(Go) { delay = 2ms; emit Done; }\n"
+                                " on Go as go { delay = 2ms; emit Done; }\n"
                                 "}\n";
     made_open(&m);
     plain = declare(&m, timed);
@@ -550,9 +550,9 @@ static void test_regions(void)
 {
     /* A region: one graph in the place of a link, with a pulse in and out. */
     static const char unit[] =
-        "overlay Probe on script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "
+        "overlay Probe for script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "
         "dst:graph=path(\"Target\");ref old:link="
-        "edge(src.out[0],dst.in[0],delay:0,current_delay:0);delete old;graph bridge {in "
+        "edge(src.out[0],dst.in[0],initial_delay:0,current_delay:0);delete old;graph bridge {in "
         "Activate;out Done;node relay:Nop {in Activate;out "
         "Done;}link Activate -> relay.in[0];link relay.out[0] -> Done;}link "
         "src.out[0] -> bridge.in[0];link bridge.out[0] -> dst.in[0];}";
@@ -581,9 +581,9 @@ static void test_regions(void)
         nmf_ast_destroy(region);
     }
     static const char cyclic[] =
-        "overlay Probe on script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "
+        "overlay Probe for script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "
         "dst:graph=path(\"Target\");ref old:link="
-        "edge(src.out[0],dst.in[0],delay:0,current_delay:0);delete old;graph bridge {in "
+        "edge(src.out[0],dst.in[0],initial_delay:0,current_delay:0);delete old;graph bridge {in "
         "Activate;out Done;pin First: int;pin Second: int;link First -> Second; "
         "link Second -> First;link Activate -> Done;}link src.out[0] -> bridge.in[0];link "
         "bridge.out[0] -> dst.in[0];}";
@@ -594,12 +594,12 @@ static void test_regions(void)
     nmf_ast_destroy(region);
     /* A message is addressed to the one saved object of the name written. */
     static const char listening[] =
-        "overlay Probe on script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "
+        "overlay Probe for script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "
         "dst:graph=path(\"Target\");ref old:link="
-        "edge(src.out[0],dst.in[0],delay:0,current_delay:0);delete old;graph bridge {in "
+        "edge(src.out[0],dst.in[0],initial_delay:0,current_delay:0);delete old;graph bridge {in "
         "Activate;out Done;graph listener {in Start;in Stop;out "
-        "Done;lifecycle(start: Start, stop: Stop);on heard(message(\"Custom Ping\", target: "
-        "object(\"Door\"))) {emit Done;}}link Activate -> listener.in[\"Start\"];link "
+        "Done;lifecycle(start: Start, stop: Stop);on message(\"Custom Ping\", target: "
+        "object(\"Door\")) as heard {emit Done;}}link Activate -> listener.in[\"Start\"];link "
         "listener.out[\"Done\"] -> Done;}link src.out[0] -> bridge.in[0];link "
         "bridge.out[0] -> dst.in[0];}";
     nmf_ast_parse(listening, strlen(listening), &region, &m.d);
@@ -618,7 +618,7 @@ static void test_regions(void)
         nmf_ast_destroy(region);
     }
     /* Anything else is not a region. */
-    static const char loose[] = "overlay Probe on script(\"Script\") {graph bridge {in "
+    static const char loose[] = "overlay Probe for script(\"Script\") {graph bridge {in "
                                 "Activate;out Done;}}";
     nmf_ast_parse(loose, strlen(loose), &region, &m.d);
     CHECK(region && nmf_structure_declare_region(&m.s, &objects, region, &m.d) ==
@@ -633,7 +633,7 @@ static void test_scale(void)
     /* Many roles: finding one does not depend on how many there are. */
     enum { CHAIN = 20000 };
     nmf_buffer_t source = {0};
-    nmf_printf(&source, "script Chain on none {\n in Start; out Done;\n");
+    nmf_printf(&source, "script Chain {\n in Start; out Done;\n");
     for (int i = 0; i < CHAIN; i++)
         nmf_printf(&source, " node n%d: Nop { in In; out Out; }\n", i);
     nmf_printf(&source, " link Start -> n0.in[0];\n");
@@ -667,7 +667,7 @@ static void test_scale(void)
      * however many others share a place in the table with it. */
     enum { GRAPHS = 3000 };
     source = (nmf_buffer_t){0};
-    nmf_printf(&source, "script Many on none {\n in Go; out Done;\n");
+    nmf_printf(&source, "script Many {\n in Go; out Done;\n");
     for (int i = 0; i < GRAPHS; i++)
         nmf_printf(&source,
                    " graph g%d { in Go; out Done;"
@@ -696,10 +696,10 @@ static void test_scale(void)
 /* ---- The public entry --------------------------------------------------- */
 
 static const char receiving[] =
-    "script Receive on none {\n"
+    "script Receive {\n"
     " in Start; in Stop; out Heard;\n"
     " lifecycle(start: Start, stop: Stop);\n"
-    " on heard(message(\"Ping\")) { emit Heard; }\n"
+    " on message(\"Ping\") as heard { emit Heard; }\n"
     "}\n";
 
 /* Build a script from sources through the public entry; the host's log
@@ -738,10 +738,10 @@ static void test_native_overrides(void)
     const nmf_objects_t objects = fake_objects(&host);
     const nmf_host_t whole = {sizeof(whole), &catalog, &objects, &builder};
     const char *const good[] = {
-        "script S on none { node e: \"Bool Event\" { in In; in Reset; out \"Change Detected\"; "
+        "script S { node e: \"Bool Event\" { in In; in Reset; out \"Change Detected\"; "
         "out \"No Change\"; pin Value: bool = true; local \"\": bool = false; } }",
-        "script S on none { node e: \"Bool Event\" with { pin Value: Boolean = true; } }",
-        "import Logics as L; script S on none { node e: L.\"Bool Event\" with { pin[0] = true; } }",
+        "script S { node e: \"Bool Event\" with { pin Value: Boolean = true; } }",
+        "import Logics as L; script S { node e: L.\"Bool Event\" with { pin[0] = true; } }",
     };
     char *log = NULL;
     nmf_script_t out;
@@ -758,7 +758,7 @@ static void test_native_overrides(void)
         fake_host_release(&host);
     }
     free(log);
-    const char indexed[] = "script S on none { node e: Counter with { pin[2] = 42; } }";
+    const char indexed[] = "script S { node e: Counter with { pin[2] = 42; } }";
     const nmf_source_t ordinal = {"native-values.nmf", indexed, sizeof(indexed) - 1};
     CHECK(nmf_build_script(&ordinal, 1, test_libraries(), &whole, NULL, &out, &d) == NMF_OK);
     fake_host_release(&host);
@@ -768,7 +768,7 @@ static void test_native_overrides(void)
         "@[guid: guid\"4587ffee-4587ffdd\", version: 65536, messages: [\"receive\"]]\n"
         "extern block \"Wait Message\" { in In; in Stop; out Out; pin Message: T.Message = \"OnClick\"; "
         "target Receiver: T.\"Behavioral Object\"; }\n"
-        "script S on none { node n: \"Wait Message\" with { pin Message = message(0); "
+        "script S { node n: \"Wait Message\" with { pin Message = message(0); "
         "target Receiver: T.\"Behavioral Object\" = none; } }";
     const nmf_source_t target = {"native-values.nmf", with_target, sizeof(with_target) - 1};
     CHECK(nmf_build_script(&target, 1, test_libraries(), &whole, NULL, &out, &d) == NMF_OK);
@@ -776,17 +776,17 @@ static void test_native_overrides(void)
     fake_host_release(&host);
 
     static const struct { const char *text, *error; } rejected[] = {
-        {"script S on none { node e: Counter with { pin Count = 42; } }",
+        {"script S { node e: Counter with { pin Count = 42; } }",
          "Slot name 'Count' is ambiguous in this lane"},
-        {"script S on none { node e: \"Bool Event\" with { local[0] = true; } }",
+        {"script S { node e: \"Bool Event\" with { local[0] = true; } }",
          "unrecognized catalog bool default"},
-        {"import Logics as L; script S on none { node e: L.\"Bool Event\" with { local[0] = true; } }",
+        {"import Logics as L; script S { node e: L.\"Bool Event\" with { local[0] = true; } }",
          "the default of pin slot 'Value'"},
-        {"script S on none { node e: \"Bool Event\" with { pin Value = true; pin[0] = false; } }",
+        {"script S { node e: \"Bool Event\" with { pin Value = true; pin[0] = false; } }",
          "Slot 'Value' is overridden twice"},
-        {"script S on none { node e: \"Bool Event\" with { pin[0]: Integer = 1; } }",
+        {"script S { node e: \"Bool Event\" with { pin[0]: Integer = 1; } }",
          "The override type differs from slot 'Value'"},
-        {"script S on none { local Feed: bool = false; node e: \"Bool Event\" with { pin[0] = true; }"
+        {"script S { local Feed: bool = false; node e: \"Bool Event\" with { pin[0] = true; }"
          " link Feed -> e.pin[0]; }", "cannot have an explicit data source"},
     };
     for (size_t i = 0; i < sizeof(rejected) / sizeof(*rejected); i++) {
@@ -809,7 +809,7 @@ static int read_test_budget(void *user, int32_t *out)
 static void test_script_budget(void)
 {
     static const char source[] =
-        "script Budget on none {\n"
+        "script Budget {\n"
         " in Start; node First: Nop; node Second: Nop;\n"
         " link Start -> First.in[0]; link First.out[0] -> Second.in[0];\n"
         "}\n";
@@ -856,7 +856,7 @@ static void test_script(void)
           !out.timed && !out.host_status);
     fake_host_release(&host);
 
-    const char layout[] = "script S on none { @[layout: {x: 2}] graph Inner {} }";
+    const char layout[] = "script S { @[layout: {x: 2}] graph Inner {} }";
     const nmf_source_t positioned = {"main.nmf", layout, sizeof(layout) - 1};
     CHECK(script(&host, &positioned, 1, NULL, NULL, &out, &d) == NMF_UNSUPPORTED &&
           strstr(detail(&d), "writable editor interface") && !host.log.size && !out.graph);
@@ -872,9 +872,9 @@ static void test_script(void)
 
     /* Binding uses the same origin as emission, before any builder call. */
     static const char targeted[] =
-        "script Listener on none { in Start; in Stop; out Heard;\n"
+        "script Listener { in Start; in Stop; out Heard;\n"
         " lifecycle(start: Start, stop: Stop);\n"
-        " on ping(message(\"Ping\", target: object(\"Door\"))) { emit Heard; }\n"
+        " on message(\"Ping\", target: object(\"Door\")) as ping { emit Heard; }\n"
         "}\n";
     const nmf_source_t addressed = {"targeted.nmf", targeted, sizeof(targeted) - 1};
     CHECK(script(&host, &addressed, 1, NULL, NULL, &out, &d) == NMF_UNSUPPORTED &&
@@ -896,10 +896,10 @@ static void test_script(void)
 
     /* One that keeps time. */
     static const char clock[] =
-        "script Clock on none {\n"
+        "script Clock {\n"
         " in Start; in Stop; in Run; out Done;\n"
         " lifecycle(start: Start, stop: Stop);\n"
-        " on arm(Run) { after task(2); }\n"
+        " on Run as arm { after task(2); }\n"
         " timer task: frames { emit Done; }\n"
         "}\n";
     const nmf_source_t timed[] = {{"main.nmf", clock, sizeof(clock) - 1}};
@@ -915,12 +915,12 @@ static void test_script(void)
     fake_host_release(&host);
 
     static const char delayed[] =
-        "script S on none { in Start; out Done;"
+        "script S { in Start; out Done;"
         " link queued = Start -> Done { current_delay: 0, initial_delay: 2 }; }";
     static const char delayed_with_message[] =
-        "script S on none { in Start; in Stop; in Kick; out Done; out Heard;"
+        "script S { in Start; in Stop; in Kick; out Done; out Heard;"
         " lifecycle(start: Start, stop: Stop);"
-        " on heard(message(\"Ping\")) { emit Heard; }"
+        " on message(\"Ping\") as heard { emit Heard; }"
         " link queued = Kick -> Done { current_delay: 0, initial_delay: 2 }; }";
     const nmf_source_t delay[] = {{"main.nmf", delayed, sizeof(delayed) - 1},
                                   {"main.nmf", delayed_with_message,
@@ -934,7 +934,7 @@ static void test_script(void)
     }
 
     static const char exposed[] =
-        "script S on none { graph Child { pin Value: int; } expose Child.pin[0] as pin Input; }";
+        "script S { graph Child { pin Value: int; } expose Child.pin[0] as pin Input; }";
     const nmf_source_t exposure = {"main.nmf", exposed, sizeof(exposed) - 1};
     limited = fake_builder(&host);
     limited.expose_parameter = NULL;
@@ -944,7 +944,7 @@ static void test_script(void)
 
     /* Imports are found among the sources. */
     static const char entry[] = "import \"parts/relay.nmf\" as parts;\n"
-                                "script Main on none = parts.Relay;\n";
+                                "script Main = parts.Relay;\n";
     static const char relay[] = "block Relay {\n"
                                 " in In; out Out;\n"
                                 " node relay: Nop;\n"
@@ -962,7 +962,7 @@ static void test_script(void)
     host.fail_at = 1;
     CHECK(script(&host, imported, 2, NULL, NULL, &out, &d) == NMF_HOST_FAILED &&
           out.host_status == 77 && d.path && !strcmp(d.path, "main.nmf") &&
-          d.line == 2 && d.column == 1 && d.end_line == 2 && d.end_column == 35);
+          d.line == 2 && d.column == 1 && d.end_line == 2 && d.end_column == 27);
     fake_host_release(&host);
     host.fail_with = 77;
     host.fail_at = 7;
@@ -972,7 +972,7 @@ static void test_script(void)
     fake_host_release(&host);
 
     static const char generated[] =
-        "script S on none {\n"
+        "script S {\n"
         " generate g for i in 0..1 {\n"
         "  node n: Nop;\n"
         " }\n"
@@ -989,18 +989,18 @@ static void test_script(void)
         "block Relay {\n"
         " in Start; in Stop;\n"
         " lifecycle(start: Start, stop: Stop);\n"
-        " on go(Start) {}\n"
+        " on Start as go {}\n"
         "}\n";
     const nmf_source_t reserved[] = {imported[0], {imported[1].path, handled, sizeof(handled) - 1}};
     CHECK(script(&host, reserved, 2, NULL, NULL, &out, &d) == NMF_INVALID_SOURCE &&
           strstr(detail(&d), "'Start' is reserved by lifecycle") &&
           strstr(detail(&d), "use 'lifecycle.start'") && d.path && !strcmp(d.path, reserved[1].path) &&
-          d.line == 4 && d.column == 8 && d.end_line == 4 && d.end_column == 13);
+          d.line == 4 && d.column == 5 && d.end_line == 4 && d.end_column == 10);
     CHECK(script(&host, reserved, 2, NULL, NULL, &out, NULL) == NMF_INVALID_SOURCE && !host.log.size);
 
     /* A synthesized pulse still points at its declaration, not the call site. */
     static const char triggered[] = "block Relay {\n in Go; out Done;\n"
-                                    " on go(Go) { emit Done; }\n}\n";
+                                    " on Go as go { emit Done; }\n}\n";
     const nmf_source_t lowered[] = {imported[0], {imported[1].path, triggered, sizeof(triggered) - 1}};
     host.fail_with = 42;
     host.fail_at = 2;
@@ -1010,10 +1010,10 @@ static void test_script(void)
     fake_host_release(&host);
 
     static const char time_pin[] =
-        "script S on none {\n"
+        "script S {\n"
         " in Go;\n"
         " pin delay: time = 0ms;\n"
-        " on go(Go) { let tick: time = delay; }\n"
+        " on Go as go { let tick: time = delay; }\n"
         "}\n";
     const nmf_source_t timing[] = {{"main.nmf", time_pin, sizeof(time_pin) - 1}};
     CHECK(script(&host, timing, 1, NULL, NULL, &out, &d) == NMF_INVALID_SOURCE &&
@@ -1029,7 +1029,7 @@ static void test_script(void)
     " pin Open: bool = true; setting Limit: int = 2;\n"                                          \
     " lifecycle(start: Start, stop: Stop);\n"                                                    \
     " reg mode: int = 0;\n"                                                                      \
-    " on go(Go) { if (Open && (mode == Limit)) /* then */ { mode = 0; emit Done; }\n"             \
+    " on Go as go { if (Open && (mode == Limit)) /* then */ { mode = 0; emit Done; }\n"             \
     "             else { mode = 2; emit Skipped; } }\n"
 #define GATE_WIRING                                                                              \
     " link Start -> g.in[0]; link Stop -> g.in[1]; link Go -> g.in[2];\n"               \
@@ -1037,14 +1037,14 @@ static void test_script(void)
 #define GATE_IDENTITY " local \"$flow.block\": str = \"4E4D4601-00000002 1\";\n"
     static const char gate[] = "@[guid: guid\"4E4D4601-00000002\", version: 1]\n"
                                "block Gate {\n" GATE_BODY "}\n";
-    static const char instance[] = "script Demo on none {\n"
+    static const char instance[] = "script Demo {\n"
                                    " in Start; in Stop; in Go; out Finished; out Missed;\n"
                                    " node g: Gate;\n" GATE_WIRING "}\n";
-    static const char by_hand[] = "script Demo on none {\n"
+    static const char by_hand[] = "script Demo {\n"
                                   " in Start; in Stop; in Go; out Finished; out Missed;\n"
                                   " graph g {\n" GATE_BODY GATE_IDENTITY " }\n" GATE_WIRING "}\n";
-    static const char root[] = "script Demo on none = Gate;\n";
-    static const char root_by_hand[] = "script Demo on none {\n" GATE_BODY GATE_IDENTITY "}\n";
+    static const char root[] = "script Demo = Gate;\n";
+    static const char root_by_hand[] = "script Demo {\n" GATE_BODY GATE_IDENTITY "}\n";
 #undef GATE_BODY
 #undef GATE_WIRING
 #undef GATE_IDENTITY
@@ -1084,23 +1084,23 @@ static void test_script(void)
      * the one written with no default at all. A value written for the
      * instance stays, and a link to it as well is refused. */
     static const char *const linked[][2] = {
-        {"import Logics as L;\nscript S on none { in In; local lit: bool = false;\n"
+        {"import Logics as L;\nscript S { in In; local lit: bool = false;\n"
          " node gate: L.\"Binary Switch\"; link In -> gate.in[0];\n"
          " link lit -> gate.pin[0]; }\n",
-         "import Logics as L;\nscript S on none { in In; local lit: bool = false;\n"
+         "import Logics as L;\nscript S { in In; local lit: bool = false;\n"
          " node gate: L.\"Binary Switch\" { in In; out True; out False; pin Condition: bool; }\n"
          " link In -> gate.in[0]; link lit -> gate.pin[0]; }\n"},
-        {"import Logics as L;\nscript S on none { in In; local lit: bool = false;\n"
+        {"import Logics as L;\nscript S { in In; local lit: bool = false;\n"
          " node gate: L.\"Binary Switch\"; link In -> gate.in[0];\n"
          " link lit -> gate.pin[\"Condition\"]; }\n",
-         "import Logics as L;\nscript S on none { in In; local lit: bool = false;\n"
+         "import Logics as L;\nscript S { in In; local lit: bool = false;\n"
          " node gate: L.\"Binary Switch\"; link In -> gate.in[0];\n"
          " link lit -> gate.pin[0]; }\n"},
         {"block M { in In; pin P: int = 4; node n: Nop; link In -> n.in[0]; }\n"
-         "script S on none { in In; local v: int = 1; node m: M; link In -> m.in[0];\n"
+         "script S { in In; local v: int = 1; node m: M; link In -> m.in[0];\n"
          " link v -> m.pin[0]; }\n",
          "block M { in In; pin P: int; node n: Nop; link In -> n.in[0]; }\n"
-         "script S on none { in In; local v: int = 1; node m: M; link In -> m.in[0];\n"
+         "script S { in In; local v: int = 1; node m: M; link In -> m.in[0];\n"
          " link v -> m.pin[0]; }\n"},
     };
     for (size_t i = 0; i < sizeof(linked) / sizeof(*linked); i++) {
@@ -1120,10 +1120,10 @@ static void test_script(void)
     static const char renamed[] =
         "@[guid: guid\"302561c4-0d282980\", version: 65536, variable: [\"in\", \"out\"],\n"
         "  name: \"Nop\"] extern block Relay { in \"In 0\"; out \"Out 0\"; }\n"
-        "script S on none { in In; out Out; node r: Relay;\n"
+        "script S { in In; out Out; node r: Relay;\n"
         " link In -> r.in[0]; link r.out[0] -> Out; }\n";
     static const char direct[] =
-        "import Logics as L;\nscript S on none { in In; out Out; node r: L.Nop;\n"
+        "import Logics as L;\nscript S { in In; out Out; node r: L.Nop;\n"
         " link In -> r.in[0]; link r.out[0] -> Out; }\n";
     {
         const nmf_source_t a_source[] = {{"main.nmf", renamed, sizeof(renamed) - 1}};
@@ -1138,7 +1138,7 @@ static void test_script(void)
         fake_host_release(&other);
     }
     static const char given[] =
-        "import Logics as L;\nscript S on none { in In; local lit: bool = false;\n"
+        "import Logics as L;\nscript S { in In; local lit: bool = false;\n"
         " node gate: L.\"Binary Switch\" { in In; out True; out False;\n"
         " pin Condition: bool = true; }\n"
         " link In -> gate.in[0]; link lit -> gate.pin[0]; }\n";
@@ -1167,8 +1167,8 @@ static void test_script(void)
           !d.path && !d.line && !d.column && !d.end_line && !d.end_column);
 
     /* Only one script on no owner. */
-    static const char two[] = "script A on none { }\nscript B on none { }\n";
-    static const char owned[] = "script A on object(file_id: 5) { }\n";
+    static const char two[] = "script A { }\nscript B { }\n";
+    static const char owned[] = "script A for host { }\n";
     static const char none[] = "block M { in In; }\n";
     const nmf_source_t twice[] = {{"main.nmf", two, sizeof(two) - 1}};
     const nmf_source_t bound[] = {{"main.nmf", owned, sizeof(owned) - 1}};
@@ -1178,12 +1178,12 @@ static void test_script(void)
     CHECK(script(&host, empty_set, 1, NULL, NULL, &out, &d) == NMF_UNSUPPORTED &&
           strstr(detail(&d), "exactly one script"));
     CHECK(script(&host, bound, 1, NULL, NULL, &out, &d) == NMF_UNSUPPORTED &&
-          strstr(detail(&d), "on none"));
+          strstr(detail(&d), "without a host"));
     /* An anchored script is written with its saved records, a kind of its own. */
     static const char anchored[] =
         "@[file_id: 7, base_sha256: "
         "\"abababababababababababababababababababababababababababababababab\"]\n"
-        "script S on none {\n}\n";
+        "script S {\n}\n";
     const nmf_source_t exact[] = {{"main.nmf", anchored, sizeof(anchored) - 1}};
     CHECK(script(&host, exact, 1, NULL, NULL, &out, &d) == NMF_UNSUPPORTED &&
           strstr(detail(&d), "without base bindings"));
@@ -1335,7 +1335,7 @@ static void test_catalog(void)
     {
         static const char declaring[] =
             "@[guid: guid\"79B90856-75D070FF\"] extern type Test = enum { Equal: 1, Unequal: 2 };\n"
-            "script S on none { graph g {\n"
+            "script S { graph g {\n"
             "    @[guid: guid\"4E4D4602-00000002\"] extern type Pair = struct { A: Test, B: int };\n"
             "} }\n";
         const nmf_source_t source = {"game/types.nmf", declaring, sizeof(declaring) - 1};
@@ -1415,7 +1415,7 @@ static void test_catalog(void)
           !strcmp(level.value, "0.25") && nmf_guid_equal(level.type, NMF_GUID_PERCENTAGE));
     /* A node made from it stores the default the literal writes: a quarter,
      * where a host's own text "0.25" would be a quarter of a percent. */
-    static const char user_source[] = "script S on none { in In; node e: E; link In -> e.in[0]; }\n";
+    static const char user_source[] = "script S { in In; node e: E; link In -> e.in[0]; }\n";
     const nmf_source_t using = {"main.nmf", user_source, sizeof(user_source) - 1};
     const nmf_objects_t objects = fake_objects(&host);
     const nmf_builder_t builder = fake_builder(&host);
@@ -1454,7 +1454,7 @@ static void test_catalog(void)
     /* A node of an extern block is the host's prototype of its guid. */
     static const char missing[] =
         "@[guid: guid\"4E4D4601-00000009\", version: 1] extern block Missing { in In; }\n"
-        "script S on none { in In; node m: Missing; link In -> m.in[0]; }\n";
+        "script S { in In; node m: Missing; link In -> m.in[0]; }\n";
     const nmf_source_t absent = {"main.nmf", missing, sizeof(missing) - 1};
     nmf_script_t built;
     CHECK(script(&host, &absent, 1, NULL, NULL, &built, &d) == NMF_INVALID_SOURCE &&
@@ -1465,7 +1465,7 @@ static void test_catalog(void)
     static const char present[] =
         "@[guid: guid\"302561C4-0D282980\", version: 0x00010000, variable: [\"in\", \"out\"]]\n"
         "extern block Nop { in \"In 0\"; out \"Out 0\"; }\n"
-        "script S on none { in In; node m: Nop; link In -> m.in[0]; }\n";
+        "script S { in In; node m: Nop; link In -> m.in[0]; }\n";
     const nmf_source_t there = {"main.nmf", present, sizeof(present) - 1};
     CHECK(script(&host, &there, 1, NULL, NULL, &built, &d) == NMF_OK && built.graph);
     fake_host_release(&host);
@@ -1483,7 +1483,7 @@ static void test_catalog(void)
         "    local Band: Buffer;\n"
         "    target Target: \"Wave Sound\";\n"
         "}\n"
-        "script S on none { in In; node s: \"Get Sound Spectrum\"; link In -> s.in[0]; }\n";
+        "script S { in In; node s: \"Get Sound Spectrum\"; link In -> s.in[0]; }\n";
     static const struct {
         const char *from, *to, *reported;
     } changes[] = {
@@ -1557,7 +1557,7 @@ static void test_catalog(void)
         "extern type Noise;\n"
         "@[guid: guid\"4BF74E5E-45F409EF\", size: 4, class: 25, derives: Noise] extern type Sound;\n"
         "@[guid: guid\"11262CF5-30B0233A\", size: 8] extern type Unused;\n"
-        "script S on none {\n"
+        "script S {\n"
         "    local t: Test = 2; local s: Share = 0.5; local h: Heard = \"Hit\";\n"
         "    local d: Data = bytes\"01\"; local w: Sound = none;\n"
         "    local b: bool = true; local f: float = 1; local x: str = \"x\"; local n: int = 1;\n"
@@ -1629,7 +1629,7 @@ static void test_catalog(void)
         "@[guid: guid\"55BC3115-1DFE1E40\", version: 0x00010000]\n"
         "extern block \"Mini Calculator\" { in In; out Out; pin Operator: Op = 1;\n"
         "    pin a: float; pin b: float; pout x: float; }\n"
-        "script S on none { in In; node c: \"Mini Calculator\"; link In -> c.in[0]; }\n";
+        "script S { in In; node c: \"Mini Calculator\"; link In -> c.in[0]; }\n";
     const nmf_source_t calculator = {"main.nmf", calculating, sizeof(calculating) - 1};
     nmf_status_t calculated = script(&host, &calculator, 1, NULL, NULL, &built, &d);
     if (calculated != NMF_OK)
@@ -1657,7 +1657,7 @@ static void test_catalog(void)
         "    pin Count: Integer = 10; pin \"Start Index\": Integer = 1; pin Step: Integer = 1;\n"
         "    pout Value: Integer = 0;\n"
         "}\n"
-        "script S on none { in In; node n: Nop; node c: Counter;\n"
+        "script S { in In; node n: Nop; node c: Counter;\n"
         "  link In -> n.in[0]; link n.out[0] -> c.in[0]; }\n";
     const nmf_source_t both = {"main.nmf", counted, sizeof(counted) - 1};
     const bool asked = fake_declared;
@@ -1673,7 +1673,7 @@ static void test_catalog(void)
 
     /* A block with a body whose name a host prototype also has is ambiguous. */
     static const char twin_name[] =
-        "block Nop { in In; out Out; }\nscript S on none { in In; node m: Nop; }\n";
+        "block Nop { in In; out Out; }\nscript S { in In; node m: Nop; }\n";
     const nmf_source_t ambiguous = {"main.nmf", twin_name, sizeof(twin_name) - 1};
     CHECK(script(&host, &ambiguous, 1, NULL, NULL, &built, &d) == NMF_INVALID_SOURCE &&
           strstr(detail(&d), "'Nop' is both a block and a native prototype"));

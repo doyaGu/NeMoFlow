@@ -38,14 +38,14 @@ static const nmf_ast_expr_t *selector(const nmf_ast_t *tree, size_t i)
 
 static void compares_expressions(void)
 {
-    nmf_ast_t *tree = parsed("overlay O on script(\"S\") {\n"
-                              " ref a: link = edge(x.out[0], y.in[\"Go\"], delay: 0);\n"
-                              " ref b: link = edge( \"x\".out[0],y.in[\"Go\"],delay:0 );\n"
-                              " ref c: link = edge(x.out[1], y.in[\"Go\"], delay: 0);\n"
-                              " ref d: link = edge(x.in[0], y.in[\"Go\"], delay: 0);\n"
-                              " ref e: link = edge(x.out[0], y.in[\"Go\"], hold: 0);\n"
-                              " ref f: link = edge(x.out[0], y.in[\"Go\"]);\n"
-                              " ref g: link = edge(x.out[-0], y.in[\"Go\"], delay: 0);\n"
+    nmf_ast_t *tree = parsed("overlay O for script(\"S\") {\n"
+                              " ref a: link = edge(x.out[0], y.in[\"Go\"], initial_delay: 0, current_delay: 0);\n"
+                              " ref b: link = edge( \"x\".out[0],y.in[\"Go\"],initial_delay:0,current_delay:0 );\n"
+                              " ref c: link = edge(x.out[1], y.in[\"Go\"], initial_delay: 0, current_delay: 0);\n"
+                              " ref d: link = edge(x.in[0], y.in[\"Go\"], initial_delay: 0, current_delay: 0);\n"
+                              " ref e: link = edge(x.out[0], y.in[\"Go\"], initial_delay: 0, current_delay: 1);\n"
+                              " ref f: link = edge(x.out[0], y.in[\"Go\"], initial_delay: 1, current_delay: 0);\n"
+                              " ref g: link = edge(x.out[-0], y.in[\"Go\"], initial_delay: 0, current_delay: 0);\n"
                               " ref h: node = path(\"a\" + \"b\");\n"
                               " ref i: node = path(\"a\" + \"b\");\n"
                               " ref j: node = path(\"a\" + \"c\");\n"
@@ -76,7 +76,7 @@ static void compares_values(void)
     nmf_ast_t *tree = parsed(
         "@[file_id: 1, base_sha256: "
         "\"0000000000000000000000000000000000000000000000000000000000000000\"]\n"
-        "script s on none {\n"
+        "script s {\n"
         " raw self = {\"a\": 1, \"b\": [-0, 2.5, bytes\"00ff\", guid\"00000001-00000002\", none, "
         "true, \"t\", -3],};\n"
         " raw io o_2 = {\"b\": [0, 2.5, bytes\"00ff\", guid\"00000001-00000002\", none, true, "
@@ -112,10 +112,10 @@ static void compares_values(void)
 
 /* One edge replaced by a graph holding a relay: the plain structural form. */
 #define BRIDGE(before, graph, after)                                                              \
-    before "overlay Probe on script(\"Script\") {\n"                                              \
+    before "overlay Probe for script(\"Script\") {\n"                                              \
            " ref src: node<Nop> = path(\"Source\");\n"                                            \
            " ref dst: graph = path(\"Target\");\n"                                                \
-           " ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);\n"          \
+           " ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);\n"          \
            " delete old;\n"                                                                       \
            " graph bridge {\n" graph " }\n"                                                       \
            " link src.out[0] -> bridge.in[0];\n"                                               \
@@ -138,7 +138,7 @@ static void uses(const char *text, bool imports, bool behavior)
 static void finds_features(void)
 {
     uses(BRIDGE("", RELAY, ""), false, false);
-    uses("overlay Empty on script(\"Script\") {\n}\n", false, false);
+    uses("overlay Empty for script(\"Script\") {\n}\n", false, false);
     /* Top-level declarations other than overlays and scripts. */
     uses(BRIDGE("import \"lib.nmf\" as lib;\n", RELAY, ""), true, false);
     uses(BRIDGE("const N = 2;\n", RELAY, ""), false, false);
@@ -158,7 +158,7 @@ static void finds_features(void)
     /* A behavior, at any depth. */
     uses(BRIDGE("", "  in Start;\n  reg n: int = 0;\n", ""), false, true);
     uses(BRIDGE("", RELAY "  graph inner {\n   in Go;\n   out Done;\n"
-                          "   on go(Go) { emit Done; }\n  }\n",
+                          "   on Go as go { emit Done; }\n  }\n",
                 ""),
          false, true);
 }
@@ -177,17 +177,17 @@ static bool emits(const nmf_ast_stmt_t *v, void *user)
 static void searches(void)
 {
     nmf_ast_t *tree = parsed(
-        "script S on none {\n"
+        "script S {\n"
         " in Go;\n out Done;\n reg n: int = 0;\n"
         " graph inner {\n"
         "  in Go;\n  out Done;\n  reg m: int = 0;\n"
-        "  on go(Go) {\n"
+        "  on Go as go {\n"
         "   case (m) {\n    1: { if (m == 2) { after late(250ms); } }\n"
         "    default: { m = 3; }\n   }\n"
         "  }\n"
         "  timer late: time { emit Done; }\n"
         " }\n"
-        " on go(Go) { n = n + 1; }\n"
+        " on Go as go { n = n + 1; }\n"
         "}\n");
     nmf_ast_items_t items;
     size_t seen = 0;
@@ -214,7 +214,7 @@ static void keeps_long_diagnostics(void)
     memset(name, 'x', sizeof(name) - 1);
     name[sizeof(name) - 1] = '\0';
     nmf_buffer_t text = {0};
-    nmf_printf(&text, "@[%s: 1] script s on none {}", name);
+    nmf_printf(&text, "@[%s: 1] script s {}", name);
     REQUIRE(!text.failed);
     nmf_diagnostics_t diagnostics = {0};
     nmf_source_t source = {.text = text.data, .size = text.size};
@@ -252,7 +252,7 @@ static void keeps_long_diagnostics(void)
     REQUIRE(!text.failed);
     REQUIRE(nmf_ast_parse(text.data, text.size, &tree, &public) == NMF_INVALID_SOURCE && !tree);
     REQUIRE(nmf_ast_parse(text.data, text.size, &tree, NULL) == NMF_INVALID_SOURCE && !tree);
-    REQUIRE(public.detail && strstr(public.detail, "Expected 'on' but found '") &&
+    REQUIRE(public.detail && strstr(public.detail, "Expected '{' but found '") &&
             strstr(public.detail, name));
     REQUIRE(public.column == 10 && public.end_column == 10 + strlen(name));
     nmf_diagnostic_release(&public);
@@ -277,7 +277,7 @@ static void keeps_long_diagnostics(void)
 static void item_attributes(void)
 {
     const char priority[] =
-        "script S on none {\n @[priority: - /* bound */ 2147483648,] node n: Nop;\n}\n";
+        "script S {\n @[priority: - /* bound */ 2147483648,] node n: Nop;\n}\n";
     nmf_ast_t *tree = parsed(priority);
     REQUIRE(tree->roots[0]->as.script.items.data[0]->as.node.priority.value == INT32_MIN);
     char *printed = NULL;
@@ -290,7 +290,7 @@ static void item_attributes(void)
     nmf_free(printed);
     nmf_ast_destroy(tree);
 
-    const char text[] = "script S on none {\n @[priority: 2] in Start;\n}\n";
+    const char text[] = "script S {\n @[priority: 2] in Start;\n}\n";
     nmf_source_t source = {"attrs.nmf", text, sizeof(text) - 1};
     tree = NULL;
     nmf_diagnostic_t d = {0};
@@ -303,9 +303,9 @@ static void item_attributes(void)
     const char *bad[] = {
         "@[guid: guid\"4E4D4601-00000001\", version: 1, version: 2] extern block X {}",
         "@[guid: guid\"4E4D4601-00000001\"] @[version: 1] @[version: 2] extern block X {}",
-        "script S on none { @[guid: guid\"4E4D4601-00000001\"] @[size: 4]\n"
+        "script S { @[guid: guid\"4E4D4601-00000001\"] @[size: 4]\n"
         " @[size: 8] extern type X; }",
-        "script S on none { @[priority: 2] @[priority: 3] node n: Nop; }",
+        "script S { @[priority: 2] @[priority: 3] node n: Nop; }",
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
         const char *key = i < 2 ? "version" : i == 2 ? "size" : "priority";
@@ -317,7 +317,7 @@ static void item_attributes(void)
             REQUIRE(d.line == 2 && d.column == 4 && d.end_line == 2 && d.end_column == 8);
         nmf_diagnostic_release(&d);
     }
-    const char *unsupported = "script S on none { @[guid: guid\"4E4D4601-00000001\"]\n"
+    const char *unsupported = "script S { @[guid: guid\"4E4D4601-00000001\"]\n"
                               " @[priority: 2] node n: Nop; }";
     source.text = unsupported;
     source.size = strlen(unsupported);
@@ -326,9 +326,9 @@ static void item_attributes(void)
     nmf_diagnostic_release(&d);
 
     const char *invalid[] = {
-        "script S on none { @[priority: 2147483648] node n: Nop; }",
-        "script S on none { @[priority: -2147483649] node n: Nop; }",
-        "script S on none { @[priority: true] node n: Nop; }",
+        "script S { @[priority: 2147483648] node n: Nop; }",
+        "script S { @[priority: -2147483649] node n: Nop; }",
+        "script S { @[priority: true] node n: Nop; }",
     };
     for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++) {
         source.text = invalid[i];
@@ -342,7 +342,7 @@ static void item_attributes(void)
 
 static void layout_attributes(void)
 {
-    const char text[] = "script S on none {\n"
+    const char text[] = "script S {\n"
                         " @[layout: {x: -1.25, expanded_width: 100},] /* keep */\n"
                         " @[priority: 8] node n: Nop;\n}\n";
     char *formatted = NULL, *again = NULL;
@@ -362,7 +362,7 @@ static void layout_attributes(void)
 
     const char exact[] =
         "@[file_id: 1, base_sha256: \"0000000000000000000000000000000000000000000000000000000000000000\"]\n"
-        "script S on none {\n"
+        "script S {\n"
         "    @[file_id: 2, priority: 8] /* saved */ @[layout: {x: -1.25, y: -0.0}] node n: Nop;\n"
         "}\n";
     REQUIRE(nmf_ast_format(exact, sizeof(exact) - 1, &formatted, &size, NULL) == NMF_OK);
@@ -387,7 +387,7 @@ static void layout_attributes(void)
     };
     for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i) {
         char script[160];
-        int n = snprintf(script, sizeof(script), "script S on none { @[layout: %s] graph G {} }",
+        int n = snprintf(script, sizeof(script), "script S { @[layout: %s] graph G {} }",
                          invalid[i].literal);
         REQUIRE(n > 0 && (size_t)n < sizeof(script));
         nmf_diagnostic_t d = {0};
@@ -401,7 +401,7 @@ static void layout_attributes(void)
 static void locale_independent(void)
 {
     const char source[] = "const real = 1.25e-1;\nconst duration = 1.25ms;\n"
-                          "script S on none { local \"caf\xc3\xa9\": float = 0.5; }\n";
+                          "script S { local \"caf\xc3\xa9\": float = 0.5; }\n";
     const char non_ascii[] = "const \xe9 = 1;\n";
     static const char *const locales[] = {"fr_FR.ISO8859-1", "de_DE.UTF-8", "fr_FR.utf8",
                                           "de_DE", "French_France.1252"};
@@ -479,10 +479,10 @@ static void formats_expressions(void)
 
     /* Port record values containing general expressions keep grouping parens so
      * re-parsing uses selector() rather than record_literal(), while pure
-     * object-edit records remain unparenthesized. `if`/`case` `via` heads also
+     * object-edit records remain unparenthesized. `if`/`case` heads also
      * group leading records so `{` cannot open the body. */
     static const char *const roundtrip_sources[] = {
-        "script S on none {\n"
+        "script S {\n"
         "    local a: T = ({ /* keep */ x: 1 + 2 });\n"
         "    local b: T = ({ x: host });\n"
         "    local c: T = ({ x: vec3(1, 2, 3) });\n"
@@ -492,7 +492,7 @@ static void formats_expressions(void)
         "    local g: Collection = { objects: [host] };\n"
         "    local h: T = { a: 1, b: object(\"host\"), c: vec3(1, 2, 3) };\n"
         "    in Go;\n"
-        "    flow (Go) { if x via ({ a: 1 }) {} case x via ({ a: 1 }) { 0: {} } }\n"
+        "    on Go as run { if ({ a: 1 }) {} case ({ a: 1 }) { 0: {} } }\n"
         "}\n",
     };
     for (size_t i = 0; i < sizeof(roundtrip_sources) / sizeof(*roundtrip_sources); i++) {
@@ -504,8 +504,8 @@ static void formats_expressions(void)
         REQUIRE(strstr(once, "/* keep */"));
         REQUIRE(strstr(once, "local g: Collection = {\n"));
         REQUIRE(strstr(once, "local h: T = {\n"));
-        REQUIRE(strstr(once, "if x via ({\n"));
-        REQUIRE(strstr(once, "case x via ({\n"));
+        REQUIRE(strstr(once, "if ({\n"));
+        REQUIRE(strstr(once, "case ({\n"));
         nmf_ast_t *after = parsed(once);
         REQUIRE(nmf_ast_format(once, once_size, &twice, &twice_size, NULL) == NMF_OK);
         REQUIRE(once_size == twice_size && !memcmp(once, twice, once_size));
@@ -535,9 +535,9 @@ static void formats_comments(void)
         " const z = - /* sign */ 1 + n * (/* group */ n - 2); // trailing\n"
         " const s = \"// text, not a comment /* string */\";\n"
         "}\n"
-        "script S on none {\n in Go; in Stop;\n"
+        "script S {\n in Go; in Stop;\n"
         " lifecycle(/* stop first */ stop: Stop, /* start second */ start: Go);\n"
-        " on finish(\"lifecycle\". /* event */ stop) { /* empty handler */ }\n"
+        " on \"lifecycle\". /* event */ stop as finish { /* empty handler */ }\n"
         "}\n"
         "/* EOF block */\n// EOF line";
     char input[sizeof(original)];
@@ -587,9 +587,9 @@ static void comments_on_rewritten_syntax(void)
 {
     static const char source[] =
         "const empty = f(/* empty arguments */);\n"
-        "overlay A on script(\"S\") { ref n:node<Nop /* fused type end */ >=path(\"n\",); }\n"
-        "script S on none {\n"
-        " in Go; on go(Go) { if true { return; } else /* nested */ if (let) { return; }\n"
+        "overlay A for script(\"S\") { ref n:node<Nop /* fused type end */ >=path(\"n\",); }\n"
+        "script S {\n"
+        " in Go; on Go as go { if true { return; } else /* nested */ if (let) { return; }\n"
         " if (let()) { return; }\n"
         " let n = - /* zero */ 0;\n"
         " let a = { name: 2 /* new trailing comma */ };\n"
@@ -615,7 +615,7 @@ static void comments_on_rewritten_syntax(void)
 
 static void formats_slot_overrides(void)
 {
-    const char source[] = "script S on none { node x: Rule(count: 3) /* mode */ with {\n"
+    const char source[] = "script S { node x: Rule(count: 3) /* mode */ with {\n"
                           "    pin[/* ordinal */(1 + 1)]: int = 7;\n"
                           "    local \"Saved Value\" /* label */ = 8;\n"
                           "    @[disabled: true] @[raw_name: \"Saved Pin\"] add pin pIn2: int = 9;\n"
@@ -625,7 +625,7 @@ static void formats_slot_overrides(void)
                           "    @[saved_active: true, raw_name: \"Saved Pulse\"] add in \"In 2\";\n"
                           "    without target;\n"
                           "}\n"
-                          "flow (x.out[0]) { emit x.in[0]; }\n"
+                          "flow x.out[0] -> x.in[0];\n"
                           "}";
     char *out = NULL, *again = NULL;
     size_t size = 0, second = 0;
@@ -638,7 +638,7 @@ static void formats_slot_overrides(void)
     REQUIRE(strstr(out, "@[saved_active: /* state */ true, raw_name: /* label */ \"P\"] in P;"));
     REQUIRE(strstr(out, "@[disabled: true, raw_name: \"Y\"] pin B: int; // tail"));
     REQUIRE(strstr(out, "@[saved_active: true, raw_name: \"Saved Pulse\"] add in \"In 2\";"));
-    REQUIRE(strstr(out, "flow (x.out[0]) {"));
+    REQUIRE(strstr(out, "flow x.out[0] ->"));
     REQUIRE(nmf_ast_format(out, size, &again, &second, NULL) == NMF_OK);
     REQUIRE(size == second && !memcmp(out, again, size));
     nmf_free(out);
@@ -648,8 +648,8 @@ static void formats_slot_overrides(void)
 static void formats_prototype_guids(void)
 {
     const char source[] =
-        "script S on none { node relay: prototype< /* native */ guid\"302561C4-0D282980\">; }\n"
-        "overlay Edit on script(\"S\") { ref n: node<prototype<guid\"302561C4-0D282980\">>=path(\"relay\"); }\n";
+        "script S { node relay: prototype< /* native */ guid\"302561C4-0D282980\">; }\n"
+        "overlay Edit for script(\"S\") { ref n: node<prototype<guid\"302561C4-0D282980\">>=path(\"relay\"); }\n";
     char *out = NULL, *again = NULL;
     size_t size = 0;
     REQUIRE(nmf_ast_format(source, sizeof(source) - 1, &out, &size, NULL) == NMF_OK);
@@ -664,7 +664,7 @@ static void formats_prototype_guids(void)
 static void formats_saved_items(void)
 {
 #define SAVED "@[file_id: 1, base_sha256: \"" \
-              "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"] script S on none { "
+              "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"] script S { "
     const char annotated[] = SAVED
         "@[priority:/* prio */3,file_id:/* id */2, layout:{x:5}] node N:Nop; }";
     char *ordered = NULL;
@@ -717,13 +717,13 @@ static void formats_attribute_groups(void)
         "// between groups\r\n"
         "@ /* before open */ [/* before key */ version: 3 /* before comma */,\n"
         " /* after comma */] @[editor: [\"A\", \"B\"],] extern block X {}\n"
-        "script S on none {\n"
+        "script S {\n"
         "    @[guid: guid\"4E4D4601-00000002\"] /* nested */ @[size: 4] extern type T;\n"
         "    @[guid: guid\"4E4D4601-00000003\",] extern operation Op { (int) -> int; }\n"
         "}\n";
     const char merged[] =
         "@[guid: guid\"4E4D4601-00000001\", version: 3, editor: [\"A\", \"B\"]] extern block X {}\n"
-        "script S on none {\n"
+        "script S {\n"
         "    @[guid: guid\"4E4D4601-00000002\", size: 4] extern type T;\n"
         "    @[guid: guid\"4E4D4601-00000003\"] extern operation Op { (int) -> int; }\n"
         "}\n";
@@ -762,14 +762,14 @@ static void contextual_names(void)
         "const step: int = 2;\n"
         "block module { in \"this\"; out \"step\"; }\n"
         "block flow { in add; out Done; pin add: int = 1; }\n"
-        "script this on none {\n"
+        "script this {\n"
         "    generate bank for i in step - 2..=step /* stride */ step step { node n: module; }\n"
         "    node exact: file.module;\n"
         "    node complete: templates.Worker;\n"
         "    node add: flow with { pin add: int = 2; add pin add2: int = 3; }\n"
         "    in Run; in flow; out Done;\n"
-        "    flow (flow) { emit add.in[0] then Done; }\n"
-        "    on run(Run) { for this in step..step { emit Done; } }\n"
+        "    flow flow -> add -> Done;\n"
+        "    on Run as run { for this in step..step { emit Done; } }\n"
         "}\n";
     char *once = NULL, *twice = NULL;
     size_t size = 0, second = 0;
@@ -779,7 +779,7 @@ static void contextual_names(void)
     REQUIRE(strstr(once, "node add: flow with {"));
     REQUIRE(strstr(once, "pin add: int = 2;"));
     REQUIRE(strstr(once, "add pin add2: int = 3;"));
-    REQUIRE(strstr(once, "flow (flow) {"));
+    REQUIRE(strstr(once, "flow flow ->"));
     REQUIRE(strstr(once, "in step - 2 ..= step /* stride */ step step"));
     REQUIRE(strstr(once, "node exact: file.module;"));
     REQUIRE(strstr(once, "node complete: templates.Worker;"));
@@ -801,10 +801,10 @@ static void contextual_names(void)
 
 static void link_spelling(void)
 {
-    const char ordinary[] = "script S on none { in connect; out Done; link /* pulse */ connect -> Done; }";
+    const char ordinary[] = "script S { in connect; out Done; link /* pulse */ connect -> Done; }";
 #define ANCHORED "@[file_id: 1, base_sha256: " \
                  "\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"] "
-    const char exact[] = ANCHORED "script S on none { link o_5 -> o_7.pin[0]; }";
+    const char exact[] = ANCHORED "script S { link o_5 -> o_7.pin[0]; }";
     char *out = NULL;
     REQUIRE(nmf_ast_format(ordinary, sizeof(ordinary) - 1, &out, NULL, NULL) == NMF_OK);
     REQUIRE(strstr(out, "in connect;") && strstr(out, "link /* pulse */ connect -> Done;"));
@@ -814,7 +814,7 @@ static void link_spelling(void)
     nmf_free(out);
 
     const char named[] =
-        "script S on none { in Start; out Done; "
+        "script S { in Start; out Done; "
         "link \"edge one\"= Start -> Done { current_delay: -1, initial_delay: 7 }; }";
     char *again = NULL;
     size_t size = 0;
@@ -826,22 +826,22 @@ static void link_spelling(void)
     nmf_free(out);
 
     const char exposure[] =
-        "script S on none { graph g { pin Internal: int; } "
+        "script S { graph g { pin Internal: int; } "
         "expose g.pin[0] as pin \"Public Input\"; }";
     REQUIRE(nmf_ast_format(exposure, sizeof(exposure) - 1, &out, &size, NULL) == NMF_OK);
     REQUIRE(strstr(out, "expose g.pin[0] as pin \"Public Input\";"));
     nmf_free(out);
 
-    const char relay[] = "script S on none { in Go; pulse \"Local Pulse\"; "
+    const char relay[] = "script S { in Go; pulse \"Local Pulse\"; "
                          "link Go -> \"Local Pulse\"; }";
     REQUIRE(nmf_ast_format(relay, sizeof(relay) - 1, &out, NULL, NULL) == NMF_OK);
     REQUIRE(strstr(out, "pulse \"Local Pulse\";") && strstr(out, "link Go -> \"Local Pulse\";"));
     nmf_free(out);
 
     const char *const rejected[] = {
-        "script S on none { in Go; out Done; connect Go -> Done; }",
-        ANCHORED "script S on none { connect o_5 -> o_7.pin[0]; }",
-        "script S on none { link retry = a.out[0] -> b.in[0] { initial_delay: 1 }; }",
+        "script S { in Go; out Done; connect Go -> Done; }",
+        ANCHORED "script S { connect o_5 -> o_7.pin[0]; }",
+        "script S { link retry = a.out[0] -> b.in[0] { initial_delay: 1 }; }",
     };
 #undef ANCHORED
     for (size_t i = 0; i < sizeof(rejected) / sizeof(*rejected); i++) {
@@ -858,7 +858,7 @@ static void parameter_refs(void)
 #define ANCHORED "@[file_id: 1, base_sha256: " \
                  "\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"] "
     const char source[] = ANCHORED
-        "script S on none { ref Ball: parameter = parameter(file_id: 91); "
+        "script S { ref Ball: parameter = parameter(file_id: 91); "
         "graph g { link Ball -> o_7.pin[0]; } link o_8.pout[0] -> \"Target (Array)\"; "
         "ref \"Target (Array)\": parameter<Array> = parameter(file_id: 153); "
         "ref Box: parameter<\"3D Entity\">= parameter(file_id: 160); }";
@@ -885,14 +885,14 @@ static void parameter_refs(void)
     nmf_free(text);
 
     const char *const rejected[] = {
-        ANCHORED "script S on none { ref A: parameter = parameter(file_id: 1); "
+        ANCHORED "script S { ref A: parameter = parameter(file_id: 1); "
                  "ref A: parameter = parameter(file_id: 2); }",
-        ANCHORED "script S on none { ref A: parameter = parameter(file_id: 1); graph g { node A: X; } }",
-        ANCHORED "script S on none { graph g { ref A: parameter = parameter(file_id: 1); } }",
-        ANCHORED "script S on none { ref A: parameter = parameter(file_id: 0); }",
-        ANCHORED "script S on none { ref A: node = parameter(file_id: 1); }",
-        ANCHORED "script S on none { ref A: parameter<> = parameter(file_id: 1); }",
-        ANCHORED "script S on none { ref A: parameter<int = parameter(file_id: 1); }",
+        ANCHORED "script S { ref A: parameter = parameter(file_id: 1); graph g { node A: X; } }",
+        ANCHORED "script S { graph g { ref A: parameter = parameter(file_id: 1); } }",
+        ANCHORED "script S { ref A: parameter = parameter(file_id: 0); }",
+        ANCHORED "script S { ref A: node = parameter(file_id: 1); }",
+        ANCHORED "script S { ref A: parameter<> = parameter(file_id: 1); }",
+        ANCHORED "script S { ref A: parameter<int = parameter(file_id: 1); }",
     };
 #undef ANCHORED
     for (size_t i = 0; i < sizeof(rejected) / sizeof(*rejected); i++) {
@@ -906,7 +906,7 @@ static void pin_values(void)
 #define ANCHORED "@[file_id: 1, base_sha256: " \
                  "\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"] "
     const char source[] = ANCHORED
-        "script S on none { @[file_id: 4] node Hide: V.Hide with { @[file_id: 5] pin Hierarchy = true; } "
+        "script S { @[file_id: 4] node Hide: V.Hide with { @[file_id: 5] pin Hierarchy = true; } "
         "graph g { @[file_id: 6] node \"Set Cell\": L.\"Set Cell\" with { @[file_id: 7] pin \"Row Index\" = -2; "
         "@[file_id: 8] pin [3] = \"x\"; } } }";
     nmf_ast_t *tree = parsed(source);
@@ -933,17 +933,17 @@ static void pin_values(void)
 
     const char *const rejected[] = {
         /* Each value names its local; nothing else goes in the anchor. */
-        ANCHORED "script S on none { @[file_id: 4] node H: V.H with { pin A = true; } }",
-        ANCHORED "script S on none { @[file_id: 4] node H: V.H with { @[file_id: 5, raw_name: \"A\"] pin A = 1; } }",
-        ANCHORED "script S on none { @[file_id: 4] node H: V.H with { @[file_id: 0] pin A = 1; } }",
-        ANCHORED "script S on none { @[file_id: 4] node H: V.H with { @[file_id: 5] pin A = 1; "
+        ANCHORED "script S { @[file_id: 4] node H: V.H with { pin A = true; } }",
+        ANCHORED "script S { @[file_id: 4] node H: V.H with { @[file_id: 5, raw_name: \"A\"] pin A = 1; } }",
+        ANCHORED "script S { @[file_id: 4] node H: V.H with { @[file_id: 0] pin A = 1; } }",
+        ANCHORED "script S { @[file_id: 4] node H: V.H with { @[file_id: 5] pin A = 1; "
                  "@[file_id: 5] pin B = 1; } }",
-        ANCHORED "script S on none { @[file_id: 4] node H: V.H with { @[file_id: 5] pin A = 1; "
+        ANCHORED "script S { @[file_id: 4] node H: V.H with { @[file_id: 5] pin A = 1; "
                  "@[file_id: 6] pin A = 1; } }",
-        ANCHORED "script S on none { @[file_id: 4] node H: V.H with { @[file_id: 5] pout A = 1; } }",
-        ANCHORED "script S on none { @[file_id: 4] node H: V.H with { } }",
+        ANCHORED "script S { @[file_id: 4] node H: V.H with { @[file_id: 5] pout A = 1; } }",
+        ANCHORED "script S { @[file_id: 4] node H: V.H with { } }",
         /* A node with values is one the file holds. */
-        ANCHORED "script S on none { node H: V.H with { @[file_id: 5] pin A = 1; } }",
+        ANCHORED "script S { node H: V.H with { @[file_id: 5] pin A = 1; } }",
     };
 #undef ANCHORED
     for (size_t i = 0; i < sizeof(rejected) / sizeof(*rejected); i++) {
@@ -956,7 +956,7 @@ static void script_owners(void)
 {
 #define ANCHOR "@[file_id: 9, base_sha256: \"" \
                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"]\n"
-    const char canonical[] = ANCHOR "script S on object(/* owner */ file_id: 0xffffffff) {}";
+    const char canonical[] = ANCHOR "script S for object(/* owner */ file_id: 0xffffffff) {}";
     nmf_ast_t *tree = parsed(canonical);
     REQUIRE(tree->roots[0]->kind == NMF_ROOT_EXACT_SCRIPT);
     REQUIRE(tree->roots[0]->as.script.owner->as.unsigned_integer == UINT32_MAX);
@@ -970,15 +970,15 @@ static void script_owners(void)
     nmf_ast_destroy(tree);
 
     const char *const rejected[] = {
-        "script S on object(file_id(9)) {}",
-        "script S on file_id(9) {}",
-        "script S on object(9) {}",
-        "script S on object(\"name\") {}",
-        "script S on script(file_id: 9) {}",
-        "script S on object(file_id: 9 + 1) {}",
-        "script S on none = B(3);",
-        "script S on none { node n: B(x: 1, 2); }",
-        ANCHOR "script S on object(file_id: 0) {}",
+        "script S for object(file_id(9)) {}",
+        "script S for file_id(9) {}",
+        "script S for object(9) {}",
+        "script S for object(\"name\") {}",
+        "script S for script(file_id: 9) {}",
+        "script S for object(file_id: 9 + 1) {}",
+        "script S = B(3);",
+        "script S { node n: B(x: 1, 2); }",
+        ANCHOR "script S for object(file_id: 0) {}",
     };
 #undef ANCHOR
     for (size_t i = 0; i < sizeof(rejected) / sizeof(*rejected); i++) {
@@ -994,7 +994,7 @@ static void object_syntax(void)
         "extern class View: Camera { fov: float; }\n"
         "object lens: View {fov: 60deg; local_position: vec3(-2, 0.5, 4,);}\n"
         "document {objects: [&lens]; tags: [vec3, guid, bytes, object];}\n"
-        "overlay Edit on object(\"lens\") {\n"
+        "overlay Edit for object(\"lens\") {\n"
         " set fov = 75deg; set flags = default;\n"
         " set items = [{object: object(\"lens\"), other: object(file_id: 7),\n"
         "               \"initial position\": vec3(-1, 2.5, 3,)}];\n"
@@ -1028,7 +1028,7 @@ static void object_syntax(void)
     nmf_ast_destroy(tree);
 
     /* An angle keeps its unit, its sign and its digits when printed. */
-    tree = parsed("script S on none { local a: angle = 90deg; local b: angle = -22.5deg; }");
+    tree = parsed("script S { local a: angle = 90deg; local b: angle = -22.5deg; }");
     text = NULL;
     REQUIRE(nmf_ast_print(tree, &text, NULL) == NMF_OK);
     REQUIRE(strstr(text, "a: angle = 90deg;") && strstr(text, "b: angle = -22.5deg;"));
@@ -1051,15 +1051,15 @@ static void object_syntax(void)
 
     /* An Op names its operation as a call does; an output names what it
      * writes after ->; a quoted name before ( is a name, not a string. */
-    tree = parsed("script S on none {\n"
+    tree = parsed("script S {\n"
                   "    local p: int = 0; local q: T.\"Vector 2D\" = \"Vector 2D\"(1, 2);\n"
                   "    node a: Op<Addition>; node b: Op<\"Get Object By Name\">;\n"
-                  "    graph g { pout r: int = 3 -> p; pout s: int -> [p, p]; }\n"
+                  "    graph g { pout r: int = 3 writes p; pout s: int writes [p, p]; }\n"
                   "}");
     text = NULL;
     REQUIRE(nmf_ast_print(tree, &text, NULL) == NMF_OK);
     REQUIRE(strstr(text, "node a: Op<Addition>;") && strstr(text, "node b: Op<\"Get Object By Name\">;"));
-    REQUIRE(strstr(text, "pout r: int = 3 -> p;") && strstr(text, "pout s: int -> [p, p];"));
+    REQUIRE(strstr(text, "pout r: int = 3 writes p;") && strstr(text, "pout s: int writes [p, p];"));
     REQUIRE(strstr(text, "= \"Vector 2D\"(1, 2);"));
     {
         const nmf_ast_item_t *q = tree->roots[0]->as.script.items.data[1];
@@ -1076,10 +1076,10 @@ static void object_syntax(void)
     nmf_free(text);
     nmf_ast_destroy(tree);
 
-    tree = parsed("overlay A on document() {set plugins = [];}\n"
-                  "overlay B on manager(guid\"01234567-89abcdef\") {set chunk=bytes\"a0\";}\n"
-                  "overlay C on object(file_id: 0x12) {delete;}\n"
-                  "overlay D on object(\"S\") {set member(file_id: 2).startup = default;}");
+    tree = parsed("overlay A for document() {set plugins = [];}\n"
+                  "overlay B for manager(guid\"01234567-89abcdef\") {set chunk=bytes\"a0\";}\n"
+                  "overlay C for object(file_id: 0x12) {delete;}\n"
+                  "overlay D for object(\"S\") {set member(file_id: 2).startup = default;}");
     REQUIRE(tree->root_count == 4 && tree->roots[2]->as.object_overlay.remove);
     nmf_ast_destroy(tree);
 
@@ -1118,10 +1118,10 @@ static void object_syntax(void)
         nmf_ast_destroy(tree);
     }
 
-    /* 1A + 3B: `flow (event) { ... }` formats cleanly, `@[raw_name: "..."]`
+    /* 1A + 3B: `flow Go -> sel -> Done;` formats cleanly, `@[raw_name: "..."]`
      * replaces whitespace-juxtaposed saved names, and `add` marks dynamic slots. */
     const char syntax_1a_3b[] =
-        "script S on none {\n"
+        "script S {\n"
         "    in Go; out Done; local copied: bool = false;\n"
         "    node sel: \"Parameter Selector\" with {\n"
         "        @[raw_name: \"Saved\"] pin \"pIn 0\": int = 1;\n"
@@ -1129,10 +1129,10 @@ static void object_syntax(void)
         "        add in \"In 2\";\n"
         "        add pin \"pIn 2\": int = 2;\n"
         "        @[raw_name: \"pIn 2\"] add pin pIn2_2: int = 3;\n"
-        "        @[raw_name: \"Result\"] pout Selected: bool -> copied as out_val;\n"
+        "        @[raw_name: \"Result\"] pout Selected: bool as out_val writes copied;\n"
         "        @[raw_name: \"Go\"] in \"In 0\";\n"
         "    }\n"
-        "    flow (Go) { emit sel.in[0] then Done; }\n"
+        "    flow Go -> sel -> Done;\n"
         "}\n";
     tree = parsed(syntax_1a_3b);
     {
@@ -1144,9 +1144,9 @@ static void object_syntax(void)
         REQUIRE(strstr(once, "add in \"In 2\";"));
         REQUIRE(strstr(once, "add pin \"pIn 2\": int = 2;"));
         REQUIRE(strstr(once, "@[raw_name: \"pIn 2\"] add pin pIn2_2: int = 3;"));
-        REQUIRE(strstr(once, "@[raw_name: \"Result\"] pout Selected: bool -> copied as out_val;"));
+        REQUIRE(strstr(once, "@[raw_name: \"Result\"] pout Selected: bool as out_val writes copied;"));
         REQUIRE(strstr(once, "@[raw_name: \"Go\"] in \"In 0\";"));
-        REQUIRE(strstr(once, "flow (Go) {"));
+        REQUIRE(strstr(once, "flow Go ->"));
         REQUIRE(nmf_ast_format(once, size, &twice, &again_size, NULL) == NMF_OK);
         REQUIRE(size == again_size && !memcmp(once, twice, size));
         nmf_free(once);
@@ -1154,9 +1154,8 @@ static void object_syntax(void)
     }
     nmf_ast_destroy(tree);
 
-    /* A chained qualified assignment requires via, matching top-level statements. */
-    tree = parsed("script S on none { in Go; node a: Nop; node b: Identity;\n"
-                  "    flow (Go) { emit a.in[0] then g.x = 1 via b; } }\n");
+    tree = parsed("script S { in Go; node a: Nop; node b: Identity(1) writes g.x;\n"
+                  "    flow Go -> a -> b; }\n");
     nmf_ast_destroy(tree);
 
     const char *const rejected[] = {
@@ -1167,37 +1166,37 @@ static void object_syntax(void)
         "object r: Parameter {reference: &\"a.b\"..c;}",
         "object r: Parameter {reference: &\"a.b\".in[In];}",
         "object r: Parameter {reference: &a.\"b\\u0000c\";}",
-        "script S on none { in Go; node a: Nop; flow (Go) { emit a.in[0] then g.x = 1; } }",
-        "script S on none { in Go; out Done; on (Go) { emit Done; } }",
-        "script S on none { node a: Identity with { pin \"pIn 0\" \"Saved\": int = 1; } }",
-        "script S on none { node a: Identity with { pout \"pOut 0\" \"Result\"; } }",
-        "script S on none { @[raw_name: \"Saved\"] pin X: int; }",
-        "script S on none { node a: \"Parameter Selector\" with { in \"In 2\"; } }",
-        "script S on none { node a: \"Parameter Selector\" with { add target T: Entity3D; } }",
-        "script S on none { node a: \"Parameter Selector\" with { add pin[0]: int = 1; } }",
-        "script S on none { node a: Identity with { @[raw_name: \"Saved\"] without pin \"pIn 0\"; } }",
-        "overlay A on object(2) {set name = \"n\";}",
-        "overlay A on object(file_id: 0) {delete;}",
-        "overlay A on object(\"x\") {delete;}",
-        "overlay A on document(1) {set files = [];}",
-        "overlay A on manager(\"m\") {set chunk = bytes\"\";}",
-        "overlay A on manager(guid\"01234567-89abcdef\") {set chunk = 1;}",
-        "overlay A on manager(guid\"01234567-89abcdef\") {set chunk=bytes\"\";set chunk=bytes\"\";}",
-        "overlay A on object(\"x\") {set member(1).active = true;}",
-        "overlay A on object(\"x\") {set member(\"x\") = true;}",
-        "overlay A on object(\"x\") {set rows[-1] = 1;}",
-        "overlay A on object(\"x\") {set rows[1+2] = 1;}",
+        "script S { in Go; node a: Nop; on Go as go { emit a.in[0] then g.x = 1; } }",
+        "script S { in Go; out Done; on (Go) { emit Done; } }",
+        "script S { node a: Identity with { pin \"pIn 0\" \"Saved\": int = 1; } }",
+        "script S { node a: Identity with { pout \"pOut 0\" \"Result\"; } }",
+        "script S { @[raw_name: \"Saved\"] pin X: int; }",
+        "script S { node a: \"Parameter Selector\" with { in \"In 2\"; } }",
+        "script S { node a: \"Parameter Selector\" with { add target T: Entity3D; } }",
+        "script S { node a: \"Parameter Selector\" with { add pin[0]: int = 1; } }",
+        "script S { node a: Identity with { @[raw_name: \"Saved\"] without pin \"pIn 0\"; } }",
+        "overlay A for object(2) {set name = \"n\";}",
+        "overlay A for object(file_id: 0) {delete;}",
+        "overlay A for object(\"x\") {delete;}",
+        "overlay A for document(1) {set files = [];}",
+        "overlay A for manager(\"m\") {set chunk = bytes\"\";}",
+        "overlay A for manager(guid\"01234567-89abcdef\") {set chunk = 1;}",
+        "overlay A for manager(guid\"01234567-89abcdef\") {set chunk=bytes\"\";set chunk=bytes\"\";}",
+        "overlay A for object(\"x\") {set member(1).active = true;}",
+        "overlay A for object(\"x\") {set member(\"x\") = true;}",
+        "overlay A for object(\"x\") {set rows[-1] = 1;}",
+        "overlay A for object(\"x\") {set rows[1+2] = 1;}",
         "object x: Camera {fov: false deg;}",
         "document {objects: [{value: vec3(1, 2ms, 3)}];}",
-        "overlay E on object(\"x\") {set fov = auto deg;}",
-        "overlay E on object(\"x\") {set range = 1 + 2;}",
-        "overlay E on object(\"x\") {set shape = kind.foo;}",
-        "overlay E on object(\"x\") {set members = [object(7)];}",
-        "overlay E on object(\"x\") {set mesh = object(file_id: 1 + 2);}",
-        "overlay E on object(\"x\") {set mesh = object(\"A\").mesh;}",
-        "overlay E on object(\"x\") {set members = [{object: &x}];}",
-        "overlay E on object(\"x\") {set members = [{p: vec3(1, &x, 2)}];}",
-        "overlay E on object(\"x\") {set position = vec3(1, none, 2);}",
+        "overlay E for object(\"x\") {set fov = auto deg;}",
+        "overlay E for object(\"x\") {set range = 1 + 2;}",
+        "overlay E for object(\"x\") {set shape = kind.foo;}",
+        "overlay E for object(\"x\") {set members = [object(7)];}",
+        "overlay E for object(\"x\") {set mesh = object(file_id: 1 + 2);}",
+        "overlay E for object(\"x\") {set mesh = object(\"A\").mesh;}",
+        "overlay E for object(\"x\") {set members = [{object: &x}];}",
+        "overlay E for object(\"x\") {set members = [{p: vec3(1, &x, 2)}];}",
+        "overlay E for object(\"x\") {set position = vec3(1, none, 2);}",
     };
     for (size_t i = 0; i < sizeof(rejected) / sizeof(*rejected); ++i) {
         tree = NULL;
