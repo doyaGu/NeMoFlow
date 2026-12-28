@@ -40,6 +40,31 @@ static const sample_t standalone[] = {
     RTL(OVERLOADS SCRIPT "in A; on A as go{let r=\vF();}}", "ambiguous"),
     OK(OVERLOADS SCRIPT "in A; on A as go{let r=Pick(F(),1);}}"),
     BAD(OVERLOADS SCRIPT "in A; on A as go{let r=\vPick(F(),F());}}", "Ambiguous operation"),
+    OK("operation L{()->int=1;()->bool=true;}operation R{()->int=2;()->time=2ms;}"
+       "operation Pick{(a:int,b:int)->int=a;(a:bool,b:bool)->bool=a;}" SCRIPT
+       "generate e for i in 0..0{in A;on A as h{let r=Pick(L(),R());}}}"),
+    BAD(SCRIPT "generate e for i in 0..0{in A;on A as h{if let Ok(a)=\vread(1){}}}}", "takes a cell"),
+    OK("extern array A=object(\"Data\"){column X:int;}" SCRIPT
+       "generate e for i in 0..0{in Go;on Go as h{let r=read(A[i].X);if let Ok(n)=r{let q:int=n;}"
+       "if let Err(e)=r{if e==NotFound{return;}}}}}"),
+    BAD("extern array A=object(\"Data\"){column X:int;}" SCRIPT
+       "generate e for i in 0..0{in Go;on Go as h{if let Ok(\vn)=write(A[i].X,2){}}}}", "no value"),
+    OK(SCRIPT "generate e for i in 0..0{in A;on A as h{case i{1:{}2:{}}}}}"),
+    BAD(SCRIPT "generate e for i in 0..0{in A;on A as h{let n=1;let \vn=2;}}}", "already declared"),
+    BAD(SCRIPT "generate e for i in 0..0{in A;on A as h{case i{i:{}\vi:{}}}}}", "appears twice"),
+    BAD(OVERLOADS SCRIPT "generate e for i in 0..0 {in A;on A as h{let r=\vF();}}}", "Ambiguous operation"),
+    OK(OVERLOADS SCRIPT "generate e for i in 0..0 {in A;on A as h{let r:int=F();let b:bool=F();}}}"),
+    OK(OVERLOADS SCRIPT "generate e for i in 0..0 {in A;on A as h{let r=Pick(F(),1);let q=Pick(1,F());}}}"),
+    BAD(SCRIPT "generate e for i in 0..0 {in A;on A as h{case 1{\vtrue:{}}}}}", "another type"),
+    BAD(SCRIPT "generate e for i in 0..0 {in A;on A as h{case 1{1:{}\v1:{}}}}}", "appears twice"),
+    BAD(SCRIPT "generate e for i in 0..0 {in A;on A as h{update{\vlet r=1;}}}}", "assignments and if"),
+    BAD(SCRIPT "generate e for i in 0..0 {in A;on A as h{update{\vreturn;}}}}", "assignments and if"),
+    BAD(SCRIPT "generate e for i in 0..0 {in A;on A as h{if let Ok(a)=\v1{}}}}", "if let matches"),
+    OK(SCRIPT "generate e for i in 0..0 {in A;on A as h{case 1{1:{}2:{}}return;}}}"),
+    RTL(SCRIPT "generate e for i in 0..1 {in A;on A as h{case 1{\vtrue:{}}}}}", "selector's type"),
+    RTL(SCRIPT "generate e for i in 0..1 {in A;on A as h{case 1{1:{}\v1:{}}}}}", "appears twice"),
+    RTL(SCRIPT "generate e for i in 0..1 {in A;on A as h{update{\vlet r=1;}}}}", "assignments and if"),
+    RTL(SCRIPT "generate e for i in 0..1 {in A;on A as h{if let Ok(a)=\v1{}}}}", "if let matches"),
     OK(SCRIPT "generate empty for i in 0..0 {const t=i; local v:int=[1][i+2]; local x:int=1/t;}}"),
     BAD(SCRIPT "generate empty for i in 0..0 {local x:int=\vmissing;}}", "not a constant"),
     BAD("block B(n:int){pin x:int=n;} " SCRIPT

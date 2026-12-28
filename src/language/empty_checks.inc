@@ -4,7 +4,8 @@
 typedef struct capture_scope {
     elaboration_t *e;
     size_t scope;
-    bool runtime;
+    bool runtime, probing;
+    nmf_static_scope_t *env;
     nmf_text_t pending_name;
     nmf_guid_t pending_type;
     struct empty_local *locals;
@@ -24,6 +25,17 @@ typedef struct empty_frame {
 static void empty_local(const nmf_ast_name_t *n, void *user)
 {
     capture_scope_t *c = user;
+    if (nmf_text_is(n->text, "_")) return;
+    for (empty_local_t *l = c->locals; l; l = l->next)
+        if (nmf_text_equal(l->name, n->text)) {
+            fail(c->e, n->span, "Local name is already declared in empty generator");
+            return;
+        }
+    const nmf_ast_item_t *declared = nmf_scopes_declaration(&c->e->blocks.scopes, c->scope, n->text);
+    if (declared && declared->kind != NMF_ITEM_GENERATE) {
+        fail(c->e, n->span, "Local name is already declared in empty generator");
+        return;
+    }
     empty_local_t *v = nmf_static_alloc(&c->e->st, sizeof(*v));
     if (v) {
         *v = (empty_local_t){n->text,
@@ -67,8 +79,27 @@ static nmf_guid_t empty_name_type(capture_scope_t *c, nmf_ast_name_t name)
         if (nmf_text_equal(l->name, name.text))
             return l->type;
     const nmf_ast_item_t *d = nmf_scopes_declaration(&c->e->blocks.scopes, c->scope, name.text);
-    if (!d)
-        return (nmf_guid_t){0};
+    if (!d) {
+        const nmf_scopes_t *scopes = &c->e->blocks.scopes;
+        size_t declared = nmf_scopes_find_value(scopes, c->scope, name.text);
+        if (declared != NMF_NO_SCOPE) {
+            const nmf_scope_t *scope = scopes->items + declared;
+            if (scope->parent != NMF_NO_SCOPE) {
+                nmf_ast_items_t items = scopes->items[scope->parent].items;
+                for (size_t i = 0; i < items.count; i++)
+                    if (items.data[i]->kind == NMF_ITEM_GENERATE &&
+                        nmf_text_equal(items.data[i]->as.generate.variable.text, name.text))
+                        return NMF_GUID_INT;
+            }
+            if (scope->block != NMF_NO_BLOCK) {
+                const nmf_ast_root_t *block = scopes->blocks[scope->block].root;
+                for (size_t i = 0; i < block->as.block.parameter_count; i++)
+                    if (nmf_text_equal(block->as.block.parameters[i].name.text, name.text))
+                        return empty_type(c, (nmf_ast_type_ref_t){.name = block->as.block.parameters[i].type});
+            }
+        }
+        return nmf_text_is(name.text, "NotFound") ? (nmf_guid_t){0x4e4d46ff, 3} : (nmf_guid_t){0};
+    }
     if (d->kind == NMF_ITEM_PORT)
         return empty_type(c, d->as.port.type);
     if (d->kind == NMF_ITEM_REG || d->kind == NMF_ITEM_CONST)
@@ -78,6 +109,8 @@ static nmf_guid_t empty_name_type(capture_scope_t *c, nmf_ast_name_t name)
     return (nmf_guid_t){0};
 }
 static bool empty_known(nmf_guid_t t) { return t.d1 || t.d2; }
+static nmf_guid_t empty_result(unsigned);
+static nmf_guid_t empty_result_type(capture_scope_t *, const nmf_ast_expr_t *);
 static nmf_guid_t empty_runtime_type(capture_scope_t *c, const nmf_ast_expr_t *x,
                                       nmf_guid_t expected, unsigned depth)
 {
@@ -95,6 +128,11 @@ static nmf_guid_t empty_runtime_type(capture_scope_t *c, const nmf_ast_expr_t *x
         }
         break;
     case NMF_EXPR_PATH: {
+        nmf_text_t called = nmf_ast_callee(x);
+        if (nmf_text_is(called, "read") || nmf_text_is(called, "write")) {
+            result = empty_result_type(c, x);
+            break;
+        }
         nmf_ast_type_ref_t ref;
         nmf_ast_arguments_t args;
         if (!x->as.path.count && !x->as.path.base)
@@ -104,27 +142,33 @@ static nmf_guid_t empty_runtime_type(capture_scope_t *c, const nmf_ast_expr_t *x
             if (!d || d->root->kind != NMF_ROOT_OPERATION_DEFINITION)
                 break;
             const nmf_source_operation_t *op = &c->e->operations->definitions.items[d->index];
-            size_t matches = 0;
-            for (size_t i = 0; i < op->count; i++) {
-                const nmf_source_overload_t *f = op->overloads + i;
-                if (!nmf_operation_candidate(f, args.count, expected))
-                    continue;
-                bool valid = true;
-                for (size_t j = 0; j < args.count; j++) {
-                    nmf_guid_t actual = empty_runtime_type(c, args.items[j].value, (nmf_guid_t){0}, depth + 1);
-                    if (empty_known(actual) && !nmf_guid_equal(actual, f->inputs[j]->guid))
-                        valid = false;
+            const nmf_source_overload_t **set = nmf_static_alloc(&c->e->st, op->count * sizeof(*set));
+            if (!set) break;
+            size_t count = 0;
+            for (size_t i = 0; i < op->count; i++)
+                if (nmf_operation_candidate(op->overloads + i, args.count, expected))
+                    set[count++] = op->overloads + i;
+            bool probing = c->probing;
+            c->probing = true;
+            for (size_t pass = 0; pass <= op->count && count; pass++) {
+                size_t before = count;
+                for (size_t j = 0; j < args.count && count; j++) {
+                    const nmf_extern_type_t *input = nmf_operation_common_input(set, count, j);
+                    nmf_guid_t actual = empty_runtime_type(c, args.items[j].value,
+                                               input ? input->guid : (nmf_guid_t){0}, depth + 1);
+                    if (empty_known(actual))
+                        count = nmf_operation_narrow(set, count, j, actual);
                 }
-                if (valid) {
-                    if (!matches)
-                        result = f->result->guid;
-                    else if (!nmf_guid_equal(result, f->result->guid))
-                        result = (nmf_guid_t){0};
-                    ++matches;
-                }
+                if (count == before) break;
             }
-            if (!matches)
-                fail(c->e, x->span, "No matching operation type in empty generator");
+            c->probing = probing;
+            if (count == 1) {
+                result = set[0]->result->guid;
+                for (size_t j = 0; j < args.count; j++)
+                    empty_runtime_type(c, args.items[j].value, set[0]->inputs[j]->guid, depth + 1);
+            } else if (!probing)
+                fail(c->e, x->span, count ? "Ambiguous operation type in empty generator"
+                                        : "No matching operation type in empty generator");
         }
         break;
     }
@@ -141,7 +185,9 @@ static nmf_guid_t empty_runtime_type(capture_scope_t *c, const nmf_ast_expr_t *x
         nmf_guid_t a = empty_runtime_type(c, x->as.binary.left, logic ? NMF_GUID_BOOL : (nmf_guid_t){0}, depth + 1);
         nmf_guid_t b = empty_runtime_type(c, x->as.binary.right, a, depth + 1);
         if (empty_known(a) && empty_known(b)) {
-            nmf_type_t signature = nmf_binary_result(nmf_binary_operator(op), nmf_expression_type(a),
+            bool errors = a.d1 == 0x4e4d46ff && a.d2 == 3 && nmf_guid_equal(a, b) &&
+                          (!strcmp(op, "==") || !strcmp(op, "!="));
+            nmf_type_t signature = errors ? NMF_TYPE_BOOL : nmf_binary_result(nmf_binary_operator(op), nmf_expression_type(a),
                                                       nmf_expression_type(b));
             if (signature == NMF_TYPE_INVALID)
                 fail(c->e, x->span, "Binary operator has no signature for these types in empty generator");
@@ -163,14 +209,96 @@ static nmf_guid_t empty_runtime_type(capture_scope_t *c, const nmf_ast_expr_t *x
         fail(c->e, x->span, "Expression has another type in empty generator");
     return result;
 }
+static bool empty_independent(nmf_static_scope_t *, const nmf_ast_expr_t *);
+/* These identities belong only to the type-only Result analysis. */
+static nmf_guid_t empty_result(unsigned kind) { return (nmf_guid_t){0x4e4d46ff, kind}; }
+static nmf_guid_t empty_result_type(capture_scope_t *c, const nmf_ast_expr_t *x)
+{
+    nmf_text_t name = nmf_ast_callee(x);
+    bool write = nmf_text_is(name, "write");
+    if (write || nmf_text_is(name, "read")) {
+        nmf_ast_type_ref_t ref;
+        nmf_ast_arguments_t args = {0};
+        nmf_operation_call_name(x, &ref, &args);
+        const nmf_ast_expr_t *address = args.count && !args.items[0].key ? args.items[0].value : NULL;
+        bool valid = args.count == (write ? 2u : 1u) && address && address->kind == NMF_EXPR_PATH &&
+                     address->as.path.count == 2 && address->as.path.postfix[0].kind == NMF_POSTFIX_INDEX &&
+                     address->as.path.postfix[1].kind == NMF_POSTFIX_MEMBER && !(write && args.items[1].key);
+        const nmf_ast_item_t *array = valid ? nmf_scopes_find_extern(&c->e->blocks.scopes, c->scope,
+                                                                 address->as.path.name.text) : NULL;
+        bool column = false;
+        if (array && array->kind == NMF_ITEM_EXTERN_ARRAY)
+            for (size_t i = 0; i < array->as.extern_array.column_count; i++)
+                column |= nmf_text_equal(array->as.extern_array.columns[i].name.text,
+                                        address->as.path.postfix[1].as.member.text);
+        if (!column) {
+            fail(c->e, x->span, "%s takes a cell of a declared extern array, written Array[row].Column",
+                 write ? "write" : "read");
+        } else {
+            empty_runtime_type(c, address->as.path.postfix[0].as.index, NMF_GUID_INT, 0);
+            if (write) empty_runtime_type(c, args.items[1].value, NMF_GUID_INT, 0);
+        }
+        return empty_result(write ? 2 : 1);
+    }
+    return x->kind == NMF_EXPR_PATH && !x->as.path.count && !x->as.path.base
+        ? empty_name_type(c, x->as.path.name) : (nmf_guid_t){0};
+}
+static bool empty_update(const nmf_ast_stmt_t *s, void *user)
+{
+    capture_scope_t *c = user;
+    if (s->kind != NMF_STMT_ASSIGN && s->kind != NMF_STMT_IF)
+        fail(c->e, s->span, "An update block holds assignments and if statements only");
+    return c->e->st.failed;
+}
+static void empty_case(capture_scope_t *c, const nmf_ast_stmt_t *s)
+{
+    nmf_guid_t type = empty_runtime_type(c, s->as.select.value, (nmf_guid_t){0}, 0);
+    if (empty_known(type) && !nmf_guid_equal(type, NMF_GUID_INT) && !nmf_guid_equal(type, NMF_GUID_BOOL))
+        fail(c->e, s->span, "A case selects on an int or a bool");
+    if (!s->as.select.arm_count)
+        fail(c->e, s->span, "A case needs at least one labeled arm");
+    size_t count = 0, used = 0;
+    for (size_t i = 0; i < s->as.select.arm_count; i++) count += s->as.select.arms[i].label_count;
+    int64_t *values = nmf_static_alloc(&c->e->st, (count + 1) * sizeof(*values));
+    if (!values) return;
+    for (size_t i = 0; i < s->as.select.arm_count && !c->e->st.failed; i++) {
+        const nmf_ast_case_arm_t *a = s->as.select.arms + i;
+        for (size_t j = 0; j < a->label_count && !c->e->st.failed; j++) {
+            const nmf_ast_expr_t *x = a->labels[j];
+            empty_runtime_type(c, x, type, 0);
+            for (size_t k = 0; k <= i; k++)
+                for (size_t m = 0; m < (k == i ? j : s->as.select.arms[k].label_count); m++)
+                    if (nmf_ast_expr_equal(x, s->as.select.arms[k].labels[m]))
+                        fail(c->e, x->span, "This case label appears twice");
+            if (!empty_independent(c->env, x)) continue;
+            bool only = c->e->st.type_only;
+            c->e->st.type_only = false;
+            x = nmf_static_eval(&c->e->st, c->env, x, 0);
+            c->e->st.type_only = only;
+            int64_t value;
+            bool flag;
+            bool valid = nmf_guid_equal(type, NMF_GUID_BOOL) ? nmf_static_bool(x, &flag) : nmf_static_int(x, &value);
+            if (!valid) {
+                fail(c->e, a->labels[j]->span, "A case label is a constant of the selector's type");
+                break;
+            }
+            if (nmf_guid_equal(type, NMF_GUID_BOOL)) value = flag;
+            for (size_t k = 0; k < used; k++)
+                if (values[k] == value) fail(c->e, a->labels[j]->span, "This case label appears twice");
+            values[used++] = value;
+        }
+    }
+}
+
 static bool empty_statement(const nmf_ast_stmt_t *s, void *user)
 {
     capture_scope_t *c = user;
-    nmf_guid_t any = {0};
     if (s->kind == NMF_STMT_LET) {
         c->pending_name = s->as.let.name.text;
         c->pending_type = empty_runtime_type(c, s->as.let.value,
                                              empty_type(c, s->as.let.annotation), 0);
+        nmf_guid_t result = empty_result_type(c, s->as.let.value);
+        if (result.d1 == empty_result(1).d1) c->pending_type = result;
     } else if (s->kind == NMF_STMT_ASSIGN) {
         const nmf_ast_item_t *d = nmf_scopes_declaration(&c->e->blocks.scopes, c->scope, s->as.assign.name.text);
         if (!d || (d->kind != NMF_ITEM_REG && !(d->kind == NMF_ITEM_PORT && d->as.port.lane == NMF_PORT_OUT)))
@@ -184,8 +312,19 @@ static bool empty_statement(const nmf_ast_stmt_t *s, void *user)
         empty_runtime_type(c, s->as.loop.range.start, NMF_GUID_INT, 0);
         empty_runtime_type(c, s->as.loop.range.end, NMF_GUID_INT, 0);
         empty_runtime_type(c, s->as.loop.range.step, NMF_GUID_INT, 0);
+    } else if (s->kind == NMF_STMT_UPDATE) {
+        const nmf_ast_search_t update = {.statement = empty_update, .user = c};
+        nmf_ast_search_block(&update, s->as.update);
+    } else if (s->kind == NMF_STMT_IF_LET) {
+        nmf_guid_t type = empty_result_type(c, s->as.if_let.value);
+        if (!nmf_guid_equal(type, empty_result(1)) && !nmf_guid_equal(type, empty_result(2)))
+            fail(c->e, s->as.if_let.value->span, "if let matches read(...), write(...) or a local holding a Result");
+        if (nmf_guid_equal(type, empty_result(2)) && !s->as.if_let.err && !nmf_text_is(s->as.if_let.name.text, "_"))
+            fail(c->e, s->as.if_let.name.span, "A write has no value; match it with Ok(_)");
+        c->pending_name = s->as.if_let.name.text;
+        c->pending_type = s->as.if_let.err ? empty_result(3) : NMF_GUID_INT;
     } else if (s->kind == NMF_STMT_CASE)
-        empty_runtime_type(c, s->as.select.value, any, 0);
+        empty_case(c, s);
     return c->e->st.failed;
 }
 
@@ -358,6 +497,7 @@ static void empty_captures(elaboration_t *e, nmf_static_scope_t *parent, nmf_ast
     nmf_ast_search_t search = {.expression = invalid_capture, .scope = empty_frame,
                                .local = empty_local, .statement = empty_statement, .user = &c, .values_only = true};
     nmf_static_scope_t env = {.parent = parent};
+    c.env = &env;
     for (size_t i = 0; i < items.count; i++) {
         const nmf_ast_item_t *v = items.data[i];
         if (v->kind == NMF_ITEM_CONST)
