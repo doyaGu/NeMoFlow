@@ -45,6 +45,16 @@ script Main {
     gate("verify", moved, bundle, error="rebuild bytes")
     base = bundle / "graph.nms"
     before = file_hash(base)
+    anchored = folder / "anchored.nmf"
+    target.command("decompile", base, "-o", anchored)
+    bound = folder / "bound"
+    bound_options = ("--base", base, "--bound")
+    bound_key = gate("publish", anchored, bound, *bound_options)
+    assert bound_key != address and file_hash(bound / "graph.nms") == before
+    assert gate("verify", anchored, bound, *bound_options) == bound_key
+    companion = folder / "anchored.raw.nmf"
+    companion.write_bytes(companion.read_bytes() + b" ")
+    gate("verify", anchored, bound, *bound_options, error="")
     gate("publish", moved, bundle, error="already exists")
     assert file_hash(base) == before
     overlay = folder / "edit.nmf"

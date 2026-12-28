@@ -56,6 +56,7 @@ class Target:
     library: Path
     data: Path
     profile: str = ""
+    bound: bool = False
 
     @property
     def probe(self):
@@ -77,7 +78,10 @@ class Target:
 
     def compile(self, directory, source, base):
         graph = directory / "graph.nms"
-        if base is None:
+        if self.bound:
+            require(base is not None, "bound rebuild needs a base")
+            self.command("compile", source, base, "-o", graph)
+        elif base is None:
             self.command("compile", "--new", source, "-o", graph)
         else:
             self.command("compile", source, base, "--managed", "--emit-patch",
@@ -118,7 +122,7 @@ class Target:
             loaded = self.inspect(saved)
             require(loaded["host"] == host, "reload host")
             artifacts["reload"] = file_hash(saved)
-            if base is not None:
+            if base is not None and not self.bound:
                 artifacts.update(self.managed(graph, check, base, authored, inputs))
             else:
                 require(not adjacent(graph, ".flow-commit.json").exists(), "unexpected managed generation")
@@ -126,7 +130,7 @@ class Target:
         require(current_inputs == inputs and all(env[k] == v for k, v in current.items())
                 and self.inspect(source) == authored and file_hash(graph) == artifacts["graph"],
                 "inputs changed during replay")
-        use = "managed" if base else "standalone"
+        use = "bound" if self.bound else "managed" if base else "standalone"
         subject = dict(use=use, source=authored["source"], expansion=authored["facts"],
                        slots=loaded["facts"], phase="post-reload")
         domain = dict(scope="exact-file", authorization="structural-rebuild",
@@ -141,7 +145,7 @@ class Target:
             "Effects": (Rule("conservative", (("slots", "Reload"),), semantics),),
         }
         roots = ["Effects"]
-        if base is not None:
+        if use == "managed":
             rules["Replay"] = (Rule("portable-patch", (("graph", "Reload"),), artifacts),)
             roots.append("Replay")
         return Policy(subject, env, domain, semantics, artifacts, rules, tuple(roots))
