@@ -39,7 +39,7 @@ set(base "${SCRATCH}/edges.nms")
 set(exported "${SCRATCH}/edges.back.nmf")
 set(rebuilt "${SCRATCH}/edges.again.nms")
 file(WRITE "${source}" [=[
-script Edges on none {
+script Edges {
     in Start;
     in Tick;
     out Done;
@@ -75,7 +75,7 @@ run_cli(0 "" decompile "${base}" -o "${exported}")
 file(READ "${exported}" actual)
 file(SHA256 "${base}" base_sha)
 set(expected "@[file_id: 1, base_sha256: \"${base_sha}\"]\n")
-string(APPEND expected "script Edges on none {\n"
+string(APPEND expected "script Edges {\n"
     "    in Start;\n    in Tick;\n    out Done;\n    out Spent;\n    out Spare;\n"
     "${first}\n${second}\n${initial_only}\n${current_only}\n    link Start -> Spare;\n}\n\n")
 if(NOT actual STREQUAL expected)
@@ -124,7 +124,7 @@ set(base "${SCRATCH}/new-edges.nms")
 set(exported "${SCRATCH}/new-edges.back.nmf")
 set(rebuilt "${SCRATCH}/new-edges.again.nms")
 set(authoring [=[
-script NewEdges on none {
+script NewEdges {
     in Start;
     out Done;
     local Value: int = 1;
@@ -176,7 +176,7 @@ foreach(change IN ITEMS duplicate data)
 endforeach()
 
 file(WRITE "${source}" [=[
-overlay EditEdges on script("NewEdges") {
+overlay EditEdges for script("NewEdges") {
     link queued = Start -> Done { current_delay: 1, initial_delay: 7 };
 }
 ]=])
@@ -188,7 +188,7 @@ set(exported "${SCRATCH}/relays.back.nmf")
 set(rebuilt "${SCRATCH}/relays.again.nms")
 set(manual "${SCRATCH}/relays.manual.nms")
 set(relays [=[
-script Relays on none {
+script Relays {
     in Start;
     out Done;
     out Side;
@@ -243,7 +243,7 @@ file(WRITE "${source}" "${bad}")
 run_cli(2 "control endpoint" compile --new "${source}" -o "${rebuilt}")
 
 file(WRITE "${source}" [=[
-overlay EditRelays on script("Relays") {
+overlay EditRelays for script("Relays") {
     pulse Relay;
 }
 ]=])
@@ -255,15 +255,15 @@ set(exported "${SCRATCH}/handler-relay.back.nmf")
 set(rebuilt "${SCRATCH}/handler-relay.again.nms")
 set(manual "${SCRATCH}/handler-relay.manual.nms")
 set(handlers [=[
-script Signals on none {
+script Signals {
     in Start;
     in Stop;
     in Go;
     out Done;
     lifecycle(start: Start, stop: Stop);
     pulse "Next Step";
-    on forward(Go) { emit "Next Step"; }
-    on arrived("Next Step") { emit Done; }
+    on Go as forward { emit "Next Step"; }
+    on "Next Step" as arrived { emit Done; }
 }
 ]=])
 file(WRITE "${source}" "${handlers}")
@@ -271,7 +271,7 @@ run_cli(0 "" compile --new "${source}" -o "${base}")
 
 string(REPLACE "pulse \"Next Step\";" "node \"Next Step\": Nop;" expanded "${handlers}")
 string(REPLACE "emit \"Next Step\";" "emit \"Next Step\".in[0];" expanded "${expanded}")
-string(REPLACE "arrived(\"Next Step\")" "arrived(\"Next Step\".out[0])" expanded "${expanded}")
+string(REPLACE "\"Next Step\" as arrived" "\"Next Step\".out[0] as arrived" expanded "${expanded}")
 file(WRITE "${source}" "${expanded}")
 run_cli(0 "" compile --new "${source}" -o "${manual}")
 execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${base}" "${manual}"
@@ -290,13 +290,13 @@ endif()
 
 set(stem "${SCRATCH}/handler-cycle")
 set(handler_feedback [=[
-script HandlerFeedback on none {
+script HandlerFeedback {
     in Start;
     pulse First;
     pulse Second;
     link Start -> First;
-    on forward(First) { emit Second; }
-    on backward(Second) { @return@ }
+    on First as forward { emit Second; }
+    on Second as backward { @return@ }
 }
 ]=])
 string(REPLACE "@return@" "if false { emit First; }" finite "${handler_feedback}")
@@ -321,7 +321,7 @@ set(rebuilt "${SCRATCH}/feedback.again.nms")
 set(legacy "${SCRATCH}/feedback.legacy.nms")
 set(exported "${SCRATCH}/feedback.back.nmf")
 set(feedback [=[
-script Feedback on none {
+script Feedback {
     in Start;
     node Relay: Nop;
     link Start -> Relay.in[0];
@@ -344,7 +344,7 @@ file(WRITE "${source}" "${initial_zero}")
 run_cli(2 "E_FLOW_ZERO_DELAY" compile --new "${source}" -o "${base}")
 
 set(nested [=[
-script NestedFeedback on none {
+script NestedFeedback {
     in Start;
     graph Child {
         in Begin;
@@ -389,7 +389,7 @@ set(legacy "${SCRATCH}/nested-feedback.legacy.nms")
 set(exported "${SCRATCH}/nested-feedback.back.nmf")
 set(rebuilt "${SCRATCH}/nested-feedback.again.nms")
 file(WRITE "${source}" [=[
-script NestedFeedback on none {
+script NestedFeedback {
     in Start;
     node Relay: Nop;
     graph Child {
@@ -421,9 +421,9 @@ endif()
 
 set(edit "${SCRATCH}/nested-feedback.overlay.nmf")
 file(WRITE "${edit}" [=[
-overlay Bridge on script("NestedFeedback") {
+overlay Bridge for script("NestedFeedback") {
     ref src: node<Nop> = path("Relay"); ref dst: graph = path("Child");
-    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;
+    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;
     graph bridge {
         in Activate; out Done;
         node relay: Nop { in In; out Out; }
@@ -469,7 +469,7 @@ if(EXISTS "${rejected}" OR EXISTS "${rejected}.flow-map.json")
 endif()
 
 set(reentered [=[
-script RecalledDelay on none {
+script RecalledDelay {
     in Start;
     graph Child {
         in Begin; in Tick; out Wake; out Done;
@@ -533,7 +533,7 @@ endforeach()
 
 set(stem "${SCRATCH}/recalled-legacy")
 file(WRITE "${stem}.nmf" [=[
-script RecalledDelay on none {
+script RecalledDelay {
     in Start;
     node Driver: Nop;
     graph Child {
@@ -561,9 +561,9 @@ if(NOT difference EQUAL 0)
     message(FATAL_ERROR "The saved recall loop changed on a Level 0 roundtrip")
 endif()
 file(WRITE "${stem}.overlay.nmf" [=[
-overlay Bridge on script("RecalledDelay") {
+overlay Bridge for script("RecalledDelay") {
     ref src: node<Nop> = path("Driver"); ref dst: graph = path("Child");
-    ref old: link = edge(src.out[0], dst.in[1], delay: 0, current_delay: 0); delete old;
+    ref old: link = edge(src.out[0], dst.in[1], initial_delay: 0, current_delay: 0); delete old;
     graph bridge {
         in In; out Out; node Hop: Nop;
         link In -> Hop.in[0]; link Hop.out[0] -> Out;
@@ -583,7 +583,7 @@ set(legacy "${SCRATCH}/delayer.legacy.nms")
 set(exported "${SCRATCH}/delayer.back.nmf")
 set(rebuilt "${SCRATCH}/delayer.again.nms")
 set(delayer [=[
-script DelayFeedback on none {
+script DelayFeedback {
     in Start;
     node DelayStep: Delayer with { pin "Time to Wait" = @wait@; }
     link Start -> DelayStep.in[0];
@@ -609,7 +609,7 @@ write_delayer(-1ms "${deferred}")
 run_cli(2 "E_FLOW_DELAY.*DelayStep.*finite, nonnegative" compile --new "${source}" -o "${base}")
 
 set(shared [=[
-script SharedWait on none {
+script SharedWait {
     in Start;
     out Done;
     pin Wait: time = @wait@;
@@ -655,7 +655,7 @@ endif()
 
 set(stem "${SCRATCH}/timed-budget")
 set(timed_source [=[
-script TimedBudget on none {
+script TimedBudget {
     in Start; out Done;
     node Wait: Delayer with { pin "Time to Wait" = 2ms; }
     node Relay: Nop; node Tally: Counter with { pin Count = @count@; }
@@ -698,7 +698,7 @@ endif()
 
 set(stem "${SCRATCH}/shared-frame-feedback")
 set(shared_frame [=[
-script SharedFrameFeedback on none {
+script SharedFrameFeedback {
     in Start; out Done;
     node Wait: Delayer with { pin "Time to Wait" = 2ms; }
     node Gate: Timer with { pin Duration = 2ms; }
@@ -746,7 +746,7 @@ endif()
 
 set(stem "${SCRATCH}/shared-frame-boundary")
 file(WRITE "${stem}.nmf" [=[
-script SharedFrameBoundary on none {
+script SharedFrameBoundary {
     in Start;
     node Wait: Delayer with { pin "Time to Wait" = 2ms; }
     node Relay: Nop;
@@ -763,9 +763,9 @@ if(NOT result EQUAL 0)
     message(FATAL_ERROR "Could not save the original same-frame cycle")
 endif()
 set(shared_overlay [=[
-overlay Edit on script("SharedFrameBoundary") {
+overlay Edit for script("SharedFrameBoundary") {
     ref src: node<Nop> = path("Relay"); ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;
+    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;
     graph bridge {
         in Activate; out Done;
         node Gate: Timer with { pin Duration = 2ms; }
@@ -786,7 +786,7 @@ if(EXISTS "${stem}.rejected.nms" OR EXISTS "${stem}.rejected.nms.flow-map.json")
 endif()
 
 set(switch [=[
-script SwitchFeedback on none {
+script SwitchFeedback {
     in Start;
     node Gate: "Binary Switch" @body@
     link Start -> Gate.in[0];
@@ -865,7 +865,7 @@ if(NOT difference EQUAL 0)
 endif()
 
 file(WRITE "${SCRATCH}/switch-mutable.nmf" [=[
-script MutableSwitch on none {
+script MutableSwitch {
     in Start; local Condition: bool = false;
     graph Writer { pout Value: bool = true; }
     node Gate: "Binary Switch" { in In; out True; out False; pin Condition: bool; }
@@ -877,7 +877,7 @@ run_cli(2 "E_FLOW_ZERO_DELAY.*Gate" compile --new "${SCRATCH}/switch-mutable.nmf
 
 set(stem "${SCRATCH}/identity-feedback")
 set(identity [=[
-script IdentityFeedback on none {
+script IdentityFeedback {
     in Start;
     node Copy: Identity with { pin "pIn 0" = 7.25; }
     link Start -> Copy.in[0];
@@ -921,11 +921,11 @@ endforeach()
 
 set(stem "${SCRATCH}/identity-handler-feedback")
 file(WRITE "${stem}.nmf" [=[
-script IdentityHandlerFeedback on none {
+script IdentityHandlerFeedback {
     in Start;
     graph Gate {
         in Begin; out Done;
-        on forward(Begin) { emit Done; }
+        on Begin as forward { emit Done; }
     }
     node Copy: Identity with { pin "pIn 0" = 7.25; }
     link Start -> Gate.in[0];
@@ -937,7 +937,7 @@ run_cli(2 "E_FLOW_ZERO_DELAY.*Gate.*Copy.*identity-handler-feedback[.]nmf:[0-9]+
     compile --new "${stem}.nmf" -o "${stem}.nms")
 
 set(keep_active [=[
-script KeepActiveFeedback on none {
+script KeepActiveFeedback {
     in Start;
     node Hold: "Keep Active";
     link Start -> Hold.in[@input@];
@@ -1004,7 +1004,7 @@ feedback_roundtrip("${SCRATCH}/keep-active-extra" "${SCRATCH}/keep-active-1.nms"
 
 set(stem "${SCRATCH}/held-budget")
 set(held_source [=[
-script HeldBudget on none {
+script HeldBudget {
     in Start; out Done;
     node Hold: "Keep Active";
     node Relay: Nop; node Tally: Counter with { pin Count = @count@; }
@@ -1046,7 +1046,7 @@ if(NOT after STREQUAL digest)
 endif()
 
 set(timer [=[
-script TimerFeedback on none {
+script TimerFeedback {
     in Start;
     node Clock: Timer with { pin Duration = 2ms; }
     link Start -> Clock.in[0];
@@ -1084,7 +1084,7 @@ endforeach()
 include("${CMAKE_CURRENT_LIST_DIR}/control_budget_source.cmake")
 set(stem "${SCRATCH}/message-relay-budget")
 set(message_relay [=[
-script MessageRelayBudget on none {
+script MessageRelayBudget {
     in Start; out Done;
     node Listener: "Wait Message" {
         in In; in Stop; out Out;
@@ -1129,7 +1129,7 @@ endif()
 
 set(stem "${SCRATCH}/shared-message-delivery")
 file(WRITE "${stem}.nmf" [=[
-script SharedMessageDelivery on none {
+script SharedMessageDelivery {
     in Start; out Done;
     node Resume: "Wait Message" { in In; in Stop; out Out; pin Message: Message = message("Shared delivery"); }
     node Restart: "Wait Message" { in In; in Stop; out Out; pin Message: Message = message("Shared delivery"); }
@@ -1155,7 +1155,7 @@ endif()
 
 set(stem "${SCRATCH}/timer-budget")
 set(timer_budget [=[
-script TimedRelayBudget on none {
+script TimedRelayBudget {
     in Start; out Done;
     node First: Timer with { pin Duration = 1ms; }
     node Second: Timer with { pin Duration = 2ms; }
@@ -1189,7 +1189,7 @@ endif()
 set(source "${SCRATCH}/relay-budget.nmf")
 set(base "${SCRATCH}/relay-budget.nms")
 relay_budget_body(body 10 Enter Return)
-file(WRITE "${source}" "script WithinBudget on none {\n"
+file(WRITE "${source}" "script WithinBudget {\n"
     "    in Start; in Spare; out Done;\n    graph Worker {\n    in Enter; out Return;\n${body}    }\n"
     "    link Start -> Worker.in[0]; link Worker.out[0] -> Done; link Spare -> Done;\n}\n")
 execute_process(COMMAND "${CLI}" --format json compile --new "${source}" -o "${base}"
@@ -1215,7 +1215,7 @@ if(NOT difference EQUAL 0)
 endif()
 file(SHA256 "${base}" digest)
 relay_budget_body(body 11 Start Done)
-file(WRITE "${source}" "script OverBudget on none {\n    in Start; out Done;\n${body}}\n")
+file(WRITE "${source}" "script OverBudget {\n    in Start; out Done;\n${body}}\n")
 run_cli(2 "E_FLOW_BUDGET.*OverBudget.*8002 dequeues.*budget 8000 permits 8001.*relay-budget[.]nmf:1:1"
     compile --new "${source}" -o "${base}")
 file(SHA256 "${base}" after)
@@ -1237,7 +1237,7 @@ endif()
 set(source "${SCRATCH}/counter-budget.nmf")
 set(base "${SCRATCH}/counter-budget.nms")
 set(counter [=[
-script CounterCost on none {
+script CounterCost {
     in Start; out Done;
     node Tally: Counter with { pin Count = @count@; pin Step = 0; }
     link Start -> Tally.in[0];
@@ -1291,7 +1291,7 @@ file(WRITE "${source}" "${exits}")
 run_cli(0 "" compile --new "${source}" -o "${SCRATCH}/counter-direct-exit.nms")
 
 file(WRITE "${source}" [=[
-script DynamicCount on none {
+script DynamicCount {
     in Start; pin Limit: int = 2;
     node Tally: Counter;
     link Limit -> Tally.pin[0];
@@ -1316,7 +1316,7 @@ run_cli(2 "E_FLOW_BUDGET.*Counter feedback has no proven same-frame bound.*Tally
 
 set(stem "${SCRATCH}/counter-boundary")
 set(boundary_counter [=[
-script CounterBoundary on none {
+script CounterBoundary {
     in Start;
     node Tally: Counter with { pin Count = 1; }
     node Relay: Nop;
@@ -1327,9 +1327,9 @@ script CounterBoundary on none {
 }
 ]=])
 file(WRITE "${stem}.overlay.nmf" [=[
-overlay Edit on script("CounterBoundary") {
+overlay Edit for script("CounterBoundary") {
     ref src: node<Nop> = path("Relay"); ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;
+    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;
     graph bridge {
         in Activate; out Done; node Hop: Nop;
         link Activate -> Hop.in[0]; link Hop.out[0] -> Done;
@@ -1515,11 +1515,11 @@ run_cli(2 "E_FLOW_ZERO_DELAY.*Iteration budget proof is unavailable.*state_or_da
 
 set(stem "${SCRATCH}/ordered-event-lift")
 file(WRITE "${stem}.nmf" [=[
-script OrderedSignals on none {
+script OrderedSignals {
     in Begin; in End; out Tick; out Heard;
     lifecycle(start: Begin, stop: End);
-    on messageHandler(message("Ordered delivery")) { emit Heard; }
-    on frameHandler(frame) { emit Tick; }
+    on message("Ordered delivery") as messageHandler { emit Heard; }
+    on frame as frameHandler { emit Tick; }
     order frameHandler < messageHandler;
 }
 ]=])
@@ -1545,11 +1545,11 @@ endif()
 
 set(stem "${SCRATCH}/event-storage-lift")
 file(WRITE "${stem}.nmf" [=[
-script StoreSignal on none {
+script StoreSignal {
     in Start; in Stop; out Heard;
     pin Number: int; pout Sample: int;
     lifecycle(start: Start, stop: Stop);
-    on listen(message("Store delivery")) { Sample = Number; emit Heard; }
+    on message("Store delivery") as listen { Sample = Number; emit Heard; }
 }
 ]=])
 run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nms")
@@ -1568,11 +1568,11 @@ endif()
 
 set(stem "${SCRATCH}/event-branch-lift")
 file(WRITE "${stem}.nmf" [=[
-script CompareSignal on none {
+script CompareSignal {
     in Start; in Stop; out Match; out Miss;
     pin Candidate: int = 16777216;
     lifecycle(start: Start, stop: Stop);
-    on listen(message("Compare delivery")) {
+    on message("Compare delivery") as listen {
         if Candidate != 16777217 { emit Miss; } else { emit Match; }
     }
 }
@@ -1592,11 +1592,11 @@ if(NOT replayed STREQUAL original)
 endif()
 
 set(compound_event [=[
-script CompoundSignal on none {
+script CompoundSignal {
     in Start; in Stop; out Match; out Miss;
     pin Left: bool = true; pin Right: bool = false; pin Last: bool = false;
     lifecycle(start: Start, stop: Stop);
-    on listen(message("Compound delivery")) {
+    on message("Compound delivery") as listen {
         if @predicate@ { emit Match; } else { emit Miss; }
     }
 }
@@ -1633,12 +1633,12 @@ endforeach()
 
 set(stem "${SCRATCH}/event-update-lift")
 file(WRITE "${stem}.nmf" [=[
-script AtomicDelivery on none {
+script AtomicDelivery {
     in Start; in Stop; out Done;
     pin Divisor: int = 2; pin Choose: bool = true; pin Skip: bool = false;
     pout Left: int = 7; pout Right: int = 5;
     lifecycle(start: Start, stop: Stop);
-    on listen(message("Swap")) {
+    on message("Swap") as listen {
         update {
             Left = Right;
             Right = -(Left % Divisor) + Right;
@@ -1678,13 +1678,13 @@ if(NOT after STREQUAL original)
 endif()
 
 set(folded_update [=[
-script FoldedUpdate on none {
+script FoldedUpdate {
     in Start; in Stop; out Done;
     pin Divisor: int = 2; pin Gate: bool = true;
     pout Left: int = 7; pout Right: int = 5; pout Note: int = 0;
     pout Ready: bool = false;
     lifecycle(start: Start, stop: Stop);
-    on triggered(@trigger@) {
+    on @trigger@ as triggered {
         @body@
         emit Done;
     }
@@ -1742,12 +1742,12 @@ endif()
 
 set(stem "${SCRATCH}/arithmetic-event-lift")
 file(WRITE "${stem}.nmf" [=[
-script ArithmeticEvents on none {
+script ArithmeticEvents {
     in Start; in Stop; out Done;
     pin Gate: bool = true; pin Divisor: int = 2;
     pout Left: int = 7; pout Right: int = 3; pout Ready: bool;
     lifecycle(start: Start, stop: Stop);
-    on listen(frame) {
+    on frame as listen {
         if (Left + 1) / Divisor >= Right % 3 {
             Right = Right + 1;
         }
@@ -1782,24 +1782,20 @@ if(NOT after STREQUAL original)
     message(FATAL_ERROR "The rejected arithmetic condition changed the output")
 endif()
 
-# A then after a statement that starts a node is a handler of the node's
-# output; unnamed handlers that only pass pulses on are links. Written
-# either way, the graph compiles to the same file. Of the nodes one output
-# starts the last linked runs first, so its links are last statement first.
-set(head [=[script S on none {
+# A flow lists destinations in execution order. Fold paths only when every
+# intermediate child has exactly one input and one output.
+set(head [=[script S {
     in Go; in Alt; out Done; out Other;
     node a: Nop; node b: Nop; node t: Test;
 ]=])
-set(chain [=[    flow (any(Go, Alt)) { emit a.in[0] then b.in[0] then Done; }]=])
+set(chain [=[    flow [Go, Alt] -> a -> b -> Done;]=])
 set(chain_links [=[    link Go -> a.in[0]; link Alt -> a.in[0]; link a.out[0] -> b.in[0]; link b.out[0] -> Done;]=])
-set(branch [=[    flow (Go) { emit t.in[0] then out["True"] { emit Done; } then out["False"] { emit Other; } }]=])
+set(branch [=[    flow Go -> t; flow t.out["True"] -> Done; flow t.out["False"] -> Other;]=])
 set(branch_links [=[    link Go -> t.in[0]; link t.out["True"] -> Done; link t.out["False"] -> Other;]=])
-set(block [=[    flow (Go) { emit a.in[0] then { emit b.in[0]; emit Done; } }]=])
+set(block [=[    flow Go -> a -> [b, Done];]=])
 set(block_links [=[    link Go -> a.in[0]; link a.out[0] -> Done; link a.out[0] -> b.in[0];]=])
-# The links of one output trade places alone, however flows name it.
-set(fork [=[    flow (Go) { emit a.in[0]; }
-    flow (a.out[0]) { emit b.in[0] then Done; emit t.in[0]; }
-    flow (a.out["Out 0"]) { emit Other; }]=])
+# Different spellings of a port must not reorder its outgoing links.
+set(fork [=[    flow Go -> a; flow a.out[0] -> [b, t]; flow a.out["Out 0"] -> Other; flow b -> Done;]=])
 set(fork_links [=[    link Go -> a.in[0]; link a.out[0] -> Other; link a.out[0] -> t.in[0]; link a.out[0] -> b.in[0];
     link b.out[0] -> Done;]=])
 foreach(name IN ITEMS chain branch block fork)
@@ -1817,7 +1813,7 @@ endforeach()
 # Op<Name> runs the parameter operation Name, whose guid Op keeps in its two
 # locals; it compiles to the Op whose locals are written out. Op creates its
 # parameters, so with gives them the types of the function it runs.
-set(op_head [=[script S on none {
+set(op_head [=[script S {
     in Go; out Done;
     local a: int = 7; local b: int = 3; local rest: int = 0;
 ]=])
@@ -1825,8 +1821,8 @@ set(op_tail [=[
     link Go -> mod.in[0]; link mod.out[0] -> Done;
 }
 ]=])
-set(op_named [=[    node mod: Op<Modulo> with { pin p1: int = a; pin p2: int = b; pout res: int -> rest; }]=])
-set(op_locals [=[    node mod: Op with { pin p1: int = a; pin p2: int = b; pout res: int -> rest; local[0]: int = 708790966; local[1]: int = 1966754336; }]=])
+set(op_named [=[    node mod: Op<Modulo> with { pin p1: int = a; pin p2: int = b; pout res: int writes rest; }]=])
+set(op_locals [=[    node mod: Op with { pin p1: int = a; pin p2: int = b; pout res: int writes rest; local[0]: int = 708790966; local[1]: int = 1966754336; }]=])
 foreach(name IN ITEMS op_named op_locals)
     file(WRITE "${SCRATCH}/${name}.nmf" "${op_head}${${name}}${op_tail}")
     run_cli(0 "" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
@@ -1854,7 +1850,7 @@ endforeach()
 # names the wire reads the operation's result.
 set(wire_head [=[import operations as O;
 import types as T;
-script S on none {
+script S {
     in Go;
     out Done;
     local o: CK3dEntity = none;
@@ -1890,39 +1886,37 @@ foreach(name IN ITEMS bad_unimported bad_no_function bad_literal)
     run_cli(2 "${${name}_says}" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
 endforeach()
 
-# A statement may name with via the native node that makes it: an Identity,
-# a Parameter Selector or an Op computes an assignment, a Test or a Binary
-# Switch an if, a Switch On Parameter a case. It compiles to that node, its
-# pins holding what the statement shows and the place it writes taking its
-# output, started where the statement is, its outputs running the thens and
-# branches; the same graph written with nodes and links compiles the same.
-# A with may add slots after its block's own in a lane the block lets vary.
-set(via_head [=[import operations as O;
-script S on none {
+# The five native prototypes keep the same slots and physical links as
+# the explicit declarations. Selector cases use their actual input indices.
+set(compact_head [=[import operations as O;
+script S {
     in Go; in Small; out Big; out One; out Two; out Other;
     local x: int = 0; local y: int = 3; local z: int = 0; local w: int = 0;
 ]=])
-set(via_statements [=[    node id: Identity; node add: Op; node sel: "Parameter Selector";
-    node t: Test; node sw: "Switch On Parameter";
-    flow (Go) {
-        x = 5 via id then {
-            z = x + y via add then {
-                if z > 4 via t { emit Big; } else { w = 7 via sel.in[2]; }
-            }
-        }
-    }
-    flow (Small) { w = 1 via sel.in[0]; }
-    flow (sel.out[0]) {
-        case w via sw { 1: { emit One; } 2: { emit Two; } default: { emit Other; } }
-    }
-}
-]=])
-set(via_nodes [=[    node id: Identity with { pin "pIn 0": int = 5; pout "pOut 0": int -> x; }
-    node add: Op<Addition> with { pin p1: int = x; pin p2: int = y; pout res: int -> z; }
+set(compact_statements [=[    node id: Identity(5) writes x;
+    node add: Op(x + y) writes z;
     node sel: "Parameter Selector" with {
         add in "In 2";
         pin "pIn 0": int = 1; pin "pIn 1": int = 0; add pin "pIn 2": int = 7;
-        pout Selected: int -> w;
+        pout Selected: int writes w;
+    }
+    node t: Test(z > 4);
+    node sw: "Switch On Parameter"(w, [1, 2]);
+    flow Go -> id;
+    flow Small -> sel.in[0];
+    flow sel.out[0] -> sw;
+    flow id.out[0] -> add -> t;
+    flow t.out[0] -> Big;
+    flow t.out[1] -> sel.in[2];
+    flow sw { case 1 -> One; case 2 -> Two; default -> Other; }
+}
+]=])
+set(compact_nodes [=[    node id: Identity with { pin "pIn 0": int = 5; pout "pOut 0": int writes x; }
+    node add: Op<Addition> with { pin p1: int = x; pin p2: int = y; pout res: int writes z; }
+    node sel: "Parameter Selector" with {
+        add in "In 2";
+        pin "pIn 0": int = 1; pin "pIn 1": int = 0; add pin "pIn 2": int = 7;
+        pout Selected: int writes w;
     }
     node t: Test with { pin Test = 5; pin A: int = z; pin B: int = 4; }
     node sw: "Switch On Parameter" with {
@@ -1935,25 +1929,25 @@ set(via_nodes [=[    node id: Identity with { pin "pIn 0": int = 5; pout "pOut 0
     link sw.out[1] -> One; link sw.out[2] -> Two; link sw.out[0] -> Other;
 }
 ]=])
-foreach(name IN ITEMS via_statements via_nodes)
-    file(WRITE "${SCRATCH}/${name}.nmf" "${via_head}${${name}}")
+foreach(name IN ITEMS compact_statements compact_nodes)
+    file(WRITE "${SCRATCH}/${name}.nmf" "${compact_head}${${name}}")
     run_cli(0 "" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
 endforeach()
 execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
-                        "${SCRATCH}/via_statements.nms" "${SCRATCH}/via_nodes.nms" RESULT_VARIABLE same)
+                        "${SCRATCH}/compact_statements.nms" "${SCRATCH}/compact_nodes.nms" RESULT_VARIABLE same)
 if(NOT same EQUAL 0)
-    message(FATAL_ERROR "Statements with via do not compile to the nodes they name")
+    message(FATAL_ERROR "Compact nodes changed the native graph")
 endif()
 # A pin takes a parameter of a type derived from its own, or one its type
 # derives from, as CK connects them: a percentage from a float. Unrelated
 # types still fail.
-file(WRITE "${SCRATCH}/derived.nmf" [=[script S on none {
+file(WRITE "${SCRATCH}/derived.nmf" [=[script S {
     local ratio: float = 0.5;
     node mix: Interpolator with { pin Value: percentage = ratio; }
 }
 ]=])
 run_cli(0 "" compile --new "${SCRATCH}/derived.nmf" -o "${SCRATCH}/derived.nms")
-file(WRITE "${SCRATCH}/unrelated.nmf" [=[script S on none {
+file(WRITE "${SCRATCH}/unrelated.nmf" [=[script S {
     local ratio: str = "half";
     node mix: Interpolator with { pin Value: percentage = ratio; }
 }
@@ -1961,15 +1955,15 @@ file(WRITE "${SCRATCH}/unrelated.nmf" [=[script S on none {
 run_cli(2 "of a type derived from it" compile --new "${SCRATCH}/unrelated.nmf"
         -o "${SCRATCH}/unrelated.nms")
 # Several outputs write one Local as their nodes run; a slot a with saves
-# under another name keeps that name when a via statement or a route gives
+# under another name keeps that name when a compact node or a route gives
 # it, and its readers link from it.
-file(WRITE "${SCRATCH}/writers.nmf" [=[script S on none {
+file(WRITE "${SCRATCH}/writers.nmf" [=[script S {
     in Go; in Stop; local active: bool = false;
-    node set: Identity with { @[raw_name: "Input"] pout "pOut 0"; }
-    node off: Identity with { pin "pIn 0": bool = false; @[raw_name: "Input"] pout "pOut 0": bool -> active; }
+    node set: Identity(true) writes active with { @[raw_name: "Input"] pout "pOut 0"; }
+    node off: Identity with { pin "pIn 0": bool = false; @[raw_name: "Input"] pout "pOut 0": bool writes active; }
     node copy: Identity with { pin "pIn 0": bool = true; @[raw_name: "Result"] pout "pOut 0": bool as copied; }
     node keep: Identity with { pin "pIn 0": bool = copied; }
-    flow (Go) { active = true via set; }
+    flow Go -> set;
     link Stop -> off.in[0];
 }
 ]=])
@@ -1982,122 +1976,99 @@ list(LENGTH saved saved_count)
 if(NOT saved_count EQUAL 3)
     message(FATAL_ERROR "Labelled outputs should keep their saved names:\n${writers}")
 endif()
-set(via_bad_head [=[script S on none {
-    in Go; out A; out B; local x: int = 0; local y: int = 0;
-    node id: Identity; node id2: Identity; node t: Test; node sel: "Parameter Selector";
-]=])
-set(via_read_after [=[    flow (Go) { x = 1 via id; y = x via id2; }]=])
-set(via_read_named [=[    on go(Go) { x = 1 via id; y = x via id2; }]=])
-set(via_read_priority [=[    node first: Nop; @[priority: 1] node late: Identity;
-    link Go -> first.in[0]; flow (first.out[0]) { x = 1 via id; y = x via late; }]=])
-set(via_twice [=[    flow (Go) { x = 1 via id; } flow (A) { x = 2 via id; }]=])
-set(via_two_places [=[    flow (Go) { x = 1 via sel.in[0]; } flow (A) { y = 2 via sel.in[1]; }]=])
-set(via_register [=[    reg r: int = 0; flow (Go) { r = 1 via id; }]=])
-set(via_misspelt [=[    flow (Go) { xx = 1 via id; }]=])
-set(via_let_written [=[    flow (Go) { let x = 1 via id; }]=])
-set(via_let_twice [=[    flow (Go) { let n = 1 via id; let n = 2 via id2; }]=])
-set(via_let_rewritten [=[    flow (Go) { let n = 1 via id then { n = 2 via id2; } }]=])
-set(via_let_typed [=[    flow (Go) { let n: int = 1 via id; }]=])
-set(via_unnamed_if [=[    flow (Go) { if x > 1 { emit A; } }]=])
-set(via_wrong_node [=[    flow (Go) { if x > 1 via id { emit A; } }]=])
-set(via_given [=[    node own: Identity with { pin "pIn 0": int = 2; } flow (Go) { x = 1 via own; }]=])
-set(with_fixed [=[    node n: Timer with { add out Later; } link Go -> n.in[0];]=])
-set(with_untyped [=[    node sw: "Switch On Parameter" with { add pin "Pin 2" = 2; } link Go -> sw.in[0];]=])
-set(via_read_after_says "The statement that writes 'x' may run after this")
-set(via_read_named_says "'x' is written when the node of its via statement runs, after this")
-set(via_read_priority_says "The statement that writes 'x' may run after this")
-set(via_twice_says "'id' is started by another via statement")
-set(via_two_places_says "A Parameter Selector's statements write one place")
-set(via_register_says "Only the handlers write register 'r'; a local is written by nodes and handlers")
-set(via_misspelt_says "'xx' is not declared; to name the node's output so, write 'let xx = ...'")
-set(via_let_written_says "'x' is declared in this graph already; to write it, leave out let")
-set(via_let_twice_says "'n' is declared in this graph already")
-set(via_let_rewritten_says "'n' names an output of 'id', which only a let of that node gives")
-set(via_let_typed_says "A let a node makes has the type of the node's output")
-set(via_unnamed_if_says "A flow is links")
-set(via_wrong_node_says "An if's via names a Binary Switch or a Test")
-set(via_given_says "'pIn 0' of 'own' is given by the via statement that starts it")
-set(with_fixed_says "The block has a fixed number of these pulses; with adds no 'Later'")
-set(with_untyped_says "A slot with adds names its type")
-foreach(name IN ITEMS via_read_after via_read_named via_read_priority via_twice via_two_places via_register via_misspelt
-                      via_let_written via_let_twice via_let_rewritten via_let_typed via_unnamed_if
-                      via_wrong_node via_given with_fixed with_untyped)
-    file(WRITE "${SCRATCH}/${name}.nmf" "${via_bad_head}${${name}}\n}\n")
-    run_cli(2 "${${name}_says}" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
+function(reject_native name body reason)
+    file(WRITE "${SCRATCH}/${name}.nmf" "script S {
+    in Go; in Alt; out A; out B; local x: int = 0; local y: int = 0;
+    ${body}
+}")
+    run_cli(2 "${reason}" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
+endfunction()
+reject_native(read_after "node a: Identity(1) writes x; node b: Identity(x) writes y; flow Go -> [a,b];" "conflict")
+reject_native(read_named "node a: Identity(1) writes x; on Go as go { emit a.in[0]; y = x; }" "conflict")
+reject_native(read_priority "node a: Identity(1) writes x; @[priority:1] node b: Identity(x) writes y; flow Go -> [a,b];" "conflict")
+reject_native(twice "node a: Identity(1); node a: Identity(2);" "twice")
+reject_native(two_places "node a: Identity(1) writes x writes y;" "Expected")
+reject_native(register "reg r:int=0; node a: Identity(1) writes r;" "register")
+reject_native(misspelt "node a: Identity(x) writes xx;" "Local or graph output")
+reject_native(alias_written "node a: Identity(y) as x;" "twice")
+reject_native(alias_twice "node a: Identity(x) as n; node b: Identity(y) as n;" "twice")
+reject_native(alias_rewritten "node a: Identity(x) as n; node b: Identity(y) writes n;" "destination|storage|output|parameter")
+reject_native(alias_typed "node a: Identity(1) as n: int;" "Expected")
+reject_native(unnamed_if "flow Go -> if;" "reserved|Expected")
+reject_native(wrong_node "node a: Nop(x);" "prototype")
+reject_native(given "node a: Identity(x) with {pin \"pIn 0\":int=2;}" "Duplicate source")
+reject_native(with_fixed "node n: Timer with {add out Later;}" "variable|fixed|cannot|does not")
+reject_native(with_untyped "node sw: \"Switch On Parameter\" with {add pin \"Pin 2\" = 2;}" "type")
+
+# One Selector output is shared by both activations. A child graph owns its own alias.
+foreach(inputs IN ITEMS Go "[Go, Alt]")
+    file(WRITE "${SCRATCH}/selector.nmf" "script S {
+        in Go; in Alt; local x: int = 0;
+        node sel: \"Parameter Selector\" with {
+            pin \"pIn 0\":int=1; pin \"pIn 1\":int=2; pout Selected:int as picked;
+        }
+        node b: Identity(picked);
+        flow ${inputs} -> sel.in[0];
+        flow sel.out[0] -> b;
+        graph inner { in Go; local seen:int=0;
+            node own: Identity(4) as x with {pin[0]: int;} node copy: Identity(x) writes seen;
+            flow Go -> own -> copy;
+        }
+        flow Go -> inner;
+    }")
+    run_cli(0 "" compile --new "${SCRATCH}/selector.nmf" -o "${SCRATCH}/selector.nms")
 endforeach()
-# Each statement of one Selector names its output with let; a graph inside
-# may use a name of the graph around it for an output of its own.
-set(via_let_selector [=[    node b: Identity with { pin "pIn 0": int = picked; }
-    flow (Go) { let picked = 1 via sel.in[0] then b.in[0]; }
-    graph inner {
-        in Go; local seen: int = 0;
-        node own: Identity; node copy: Identity;
-        flow (Go) { let x = 4 via own then seen = x via copy; }
-    }
-    link Go -> inner.in["Go"];
-]=])
-string(REPLACE "1 via sel.in[0] then b.in[0]; }" "1 via sel.in[0]; let picked = 2 via sel.in[1]; }"
-       via_let_selector_twice "${via_let_selector}")
-foreach(name IN ITEMS via_let_selector via_let_selector_twice)
-    file(WRITE "${SCRATCH}/${name}.nmf" "${via_bad_head}${${name}}\n}\n")
-    run_cli(0 "" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
-endforeach()
-# Statements after an if with via start with it; its branches run when the
-# node answers, as a then's would.
-set(via_then_sibling [=[    flow (Go) { if x > 1 via t { emit A; } emit B; }]=])
-file(WRITE "${SCRATCH}/via_then_sibling.nmf" "${via_bad_head}${via_then_sibling}\n}\n")
-run_cli(0 "" compile --new "${SCRATCH}/via_then_sibling.nmf" -o "${SCRATCH}/via_then_sibling.nms")
 # An Op's statement may call the operation it runs, through an import of
 # operations; it compiles to Op<Name> with the operands in its pins.
-set(via_call [=[import operations as O;
-script S on none {
+set(compact_call [=[import operations as O;
+script S {
     in Go; out Done;
     local a: int = 7; local b: int = 3; local rest: int = 0;
-    node mod: Op;
-    flow (Go) { rest = O.Modulo(a, b) via mod then Done; }
+    node mod: Op(O.Modulo(a, b)) writes rest;
+    flow Go -> mod -> Done;
 }
 ]=])
-set(via_unimported [=[script S on none {
+set(compact_unimported [=[script S {
     in Go; out Done;
     local a: int = 7; local b: int = 3; local rest: int = 0;
-    node mod: Op;
-    flow (Go) { rest = O.Modulo(a, b) via mod then Done; }
+    node mod: Op(O.Modulo(a, b)) writes rest;
+    flow Go -> mod -> Done;
 }
 ]=])
-file(WRITE "${SCRATCH}/via_call.nmf" "${via_call}")
-run_cli(0 "" compile --new "${SCRATCH}/via_call.nmf" -o "${SCRATCH}/via_call.nms")
+file(WRITE "${SCRATCH}/compact_call.nmf" "${compact_call}")
+run_cli(0 "" compile --new "${SCRATCH}/compact_call.nmf" -o "${SCRATCH}/compact_call.nms")
 execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
-                        "${SCRATCH}/via_call.nms" "${SCRATCH}/op_named.nms" RESULT_VARIABLE same)
+                        "${SCRATCH}/compact_call.nms" "${SCRATCH}/op_named.nms" RESULT_VARIABLE same)
 if(NOT same EQUAL 0)
     message(FATAL_ERROR "An Op's statement calling Modulo does not compile to Op<Modulo>")
 endif()
-file(WRITE "${SCRATCH}/via_unimported.nmf" "${via_unimported}")
-run_cli(2 "'Modulo' is not an operation of an import" compile --new "${SCRATCH}/via_unimported.nmf"
-        -o "${SCRATCH}/via_unimported.nms")
+file(WRITE "${SCRATCH}/compact_unimported.nmf" "${compact_unimported}")
+run_cli(2 "imported native operation" compile --new "${SCRATCH}/compact_unimported.nmf"
+        -o "${SCRATCH}/compact_unimported.nms")
 # A node's output its with names is read by that name, through a link from
-# the output; a let with via names its node's output so.
-set(alias_named [=[script S on none {
+# the output; an alias names its node's output so.
+set(alias_named [=[script S {
     in Go;
     node a: Identity with { pin "pIn 0": int = 3; pout "pOut 0": int as three; }
     node b: Identity with { pin "pIn 0": int = three; }
     link Go -> a.in[0]; link a.out[0] -> b.in[0];
 }
 ]=])
-set(alias_via [=[script S on none {
+set(alias_compact [=[script S {
     in Go;
-    node a: Identity;
+    node a: Identity(3) as three with {pin[0]: int;}
     node b: Identity with { pin "pIn 0": int = three; }
-    flow (Go) { let three = 3 via a then b.in[0]; }
+    flow Go -> a -> b;
 }
 ]=])
-foreach(name IN ITEMS alias_named alias_via)
+foreach(name IN ITEMS alias_named alias_compact)
     file(WRITE "${SCRATCH}/${name}.nmf" "${${name}}")
     run_cli(0 "" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
 endforeach()
 execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
-                        "${SCRATCH}/alias_named.nms" "${SCRATCH}/alias_via.nms" RESULT_VARIABLE same)
+                        "${SCRATCH}/alias_named.nms" "${SCRATCH}/alias_compact.nms" RESULT_VARIABLE same)
 if(NOT same EQUAL 0)
-    message(FATAL_ERROR "A let with via naming an output differs from the output's with naming it")
+    message(FATAL_ERROR "An output alias changed the data link")
 endif()
 run_cli(0 "" decompile "${SCRATCH}/alias_named.nms" -o "${SCRATCH}/alias_named.back.nmf")
 file(READ "${SCRATCH}/alias_named.back.nmf" back)
@@ -2110,7 +2081,7 @@ file(WRITE "${SCRATCH}/alias_twice.nmf" "${alias_twice}")
 run_cli(2 "'three' is declared twice in this graph" compile --new "${SCRATCH}/alias_twice.nmf"
         -o "${SCRATCH}/alias_twice.nms")
 # A value of several numbers is written with the name its host gives the type.
-set(composite [=[script S on none {
+set(composite [=[script S {
     in Go;
     local tint: color = color(1, 0.5, 0, 1);
     node a: Identity with { pin "pIn 0": color = tint; }
@@ -2132,10 +2103,10 @@ file(WRITE "${SCRATCH}/composite_inf.nmf" "${composite_inf}")
 run_cli(2 "color takes numbers" compile --new "${SCRATCH}/composite_inf.nmf" -o "${SCRATCH}/composite_inf.nms")
 # A then claims only the output it follows: another output of the node may
 # have readers of its own.
-set(then_other [=[script S on none {
+set(then_other [=[script S {
     in Go; out Done; out Other;
     node test: Test with { pin A: int = 1; pin B: int = 2; }
-    flow (Go) { emit test.in[0] then out[0] { emit Done; } }
+    on Go as run { emit test.in[0] then out[0] { emit Done; } }
     link test.out[1] -> Other;
 }
 ]=])
@@ -2143,18 +2114,18 @@ file(WRITE "${SCRATCH}/then_other.nmf" "${then_other}")
 run_cli(0 "" compile --new "${SCRATCH}/then_other.nmf" -o "${SCRATCH}/then_other.nms")
 string(REPLACE "test.out[1] -> Other" "test.out[0] -> Other" then_same "${then_other}")
 file(WRITE "${SCRATCH}/then_same.nmf" "${then_same}")
-run_cli(2 "An output a then follows has no other reader" compile --new "${SCRATCH}/then_same.nmf"
+run_cli(2 "no other reader" compile --new "${SCRATCH}/then_same.nmf"
         -o "${SCRATCH}/then_same.nms")
 # An emit that closes a same-frame loop on purpose says so: the loop then
 # compiles with a warning. Unmarked, it is refused; a mark on an emit of a
 # behavior, in a named handler, is refused too.
-set(loop [=[script S on none {
+set(loop [=[script S {
     in Start; out Done;
     graph a { in A; out B; link A -> B; }
     graph b { in A; out B; out C; link A -> B; }
     link Start -> a.in[0];
-    flow (a.out[0]) { emit b.in[0]; }
-    flow (b.out[0]) { emit a.in[0] loops; }
+    flow a.out[0] -> b.in[0];
+    flow b.out[0] -> a.in[0] loops;
     link b.out[1] -> Done;
 }
 ]=])
@@ -2167,7 +2138,7 @@ run_cli(2 "E_FLOW_ZERO_DELAY: same-frame control cycle" compile --new "${SCRATCH
 string(REPLACE "in Start; out Done;\n"
        "in Start; in Stop; out Done;\n    lifecycle(start: Start, stop: Stop);\n    reg n: int = 0;\n"
        loop_counting "${loop}")
-string(REPLACE "flow (b.out[0]) { emit" "on count(b.out[0]) { n += 1; emit" loop_counting "${loop_counting}")
+string(REPLACE "flow b.out[0] -> a.in[0] loops;" "on b.out[0] as count { n += 1; emit a.in[0] loops; }" loop_counting "${loop_counting}")
 file(WRITE "${SCRATCH}/loop_counting.nmf" "${loop_counting}")
 run_cli(2 "loops marks an emit a link carries" compile --new "${SCRATCH}/loop_counting.nmf"
         -o "${SCRATCH}/loop_counting.nms")
@@ -2183,34 +2154,30 @@ function(loop_check name expected message from to)
     run_cli(${expected} "${message}" compile --new "${SCRATCH}/loop_${name}.nmf" -o "${SCRATCH}/loop_${name}.nms")
 endfunction()
 set(delayed "{ current_delay: 2, initial_delay: 2, loops: true }")
-set(back "flow (b.out[0]) { emit a.in[0] loops; }")
+set(back "flow b.out[0] -> a.in[0] loops;")
 set(inner "graph b { in A; out B; out C; link A -> B; }")
 set(relay "in A; out B; graph c { in A; out B; link A -> B; } link A -> c.in[0]; link y = c.out[0] -> B ${delayed};")
-loop_check(open_emit 2 "${no_loop}" "emit a.in[0] loops" "emit Done loops")
+loop_check(open_emit 2 "${no_loop}" "-> a.in[0] loops" "-> Done loops")
 loop_check(open_link 2 "${no_loop}" "${back}" "link x = b.out[0] -> Done ${delayed};")
 loop_check(delayed 0 "" "${back}" "link x = b.out[0] -> a.in[0] ${delayed};")
 loop_check(around 0 "" "${inner}" "graph b { ${relay} out C; }")
 loop_check(open_around 2 "${no_loop}" "${inner}" "${inner} graph d { ${relay} }")
-# With via a native node computes the expression, by its own rules. Where it
-# is sure to answer otherwise than the expression without via, a warning says
-# so and the source still compiles: a saved node may compute just that.
-function(via_warns name statement warning)
-    file(WRITE "${SCRATCH}/via_warns.nmf" "import operations as O;
+# Warn about the arithmetic actually performed by the native block.
+function(compact_warns name statement warning)
+    file(WRITE "${SCRATCH}/compact_warns.nmf" "import operations as O;
 const BIG: int = 16777216;
 const ZERO: int = 0;
-script S on none {
+script S {
     in Go; out Yes;
     local n: int = 3; local r: int = 0;
     local f: float = 1.5; local g: float = 0;
-    node test: Test;
-    node op: Op;
-    flow (Go) { ${statement} }
+    ${statement}
 }
 ")
-    execute_process(COMMAND "${CLI}" compile --new "${SCRATCH}/via_warns.nmf" -o "${SCRATCH}/via_warns.nms"
+    execute_process(COMMAND "${CLI}" compile --new "${SCRATCH}/compact_warns.nmf" -o "${SCRATCH}/compact_warns.nms"
         RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
     if(NOT result EQUAL 0)
-        message(FATAL_ERROR "${name}: a via statement a node can run did not compile\n${error}")
+        message(FATAL_ERROR "${name}: compact node did not compile\n${error}")
     endif()
     if(warning STREQUAL "" AND NOT error STREQUAL "")
         message(FATAL_ERROR "${name}: unexpected warning\n${error}")
@@ -2218,56 +2185,56 @@ script S on none {
         message(FATAL_ERROR "${name}: expected ${warning}\n${error}")
     endif()
 endfunction()
-set(blurred "W_FLOW_VIA 10:20: A Test compares ints as floats")
-via_warns(equal_constant "if n == BIG via test { emit Yes; }" "${blurred}")
-via_warns(above "if n > 16777216 via test { emit Yes; }" "${blurred}")
-via_warns(constant_left "if 16777216 < n via test { emit Yes; }" "${blurred}")
-via_warns(negative "if n != -16777217 via test { emit Yes; }" "${blurred}")
-via_warns(two_constants "if 16777216 == 16777217 via test { emit Yes; }" "${blurred}")
-via_warns(below "if n < 16777216 via test { emit Yes; }" "")
-via_warns(told_apart "if n == 16777215 via test { emit Yes; }" "")
-via_warns(real "if f == 16777216 via test { emit Yes; }" "")
-via_warns(zero "r = n / 0 via op;" "W_FLOW_VIA 10:21: The divisor is zero")
-via_warns(zero_constant "r = n / ZERO via op;" "W_FLOW_VIA 10:21: The divisor is zero")
-via_warns(zero_real "g = f / 0.0 via op;" "W_FLOW_VIA 10:21: The divisor is zero")
-via_warns(overflow "r = 2147483647 + 1 via op;" "W_FLOW_VIA 10:21: The result does not fit an int")
-via_warns(product "r = n * 2 via op;" "")
-via_warns(quotient "r = n / 2 via op;" "")
-via_warns(called "r = O.Division(n, 2) via op;" "")
+set(blurred "W_FLOW_NATIVE 8:21: A Test compares ints as floats")
+compact_warns(equal_constant "node test: Test(n == BIG); flow Go -> test; flow test.out[0] -> Yes;" "${blurred}")
+compact_warns(above "node test: Test(n > 16777216); flow Go -> test; flow test.out[0] -> Yes;" "${blurred}")
+compact_warns(constant_left "node test: Test(16777216 < n); flow Go -> test; flow test.out[0] -> Yes;" "${blurred}")
+compact_warns(negative "node test: Test(n != -16777217); flow Go -> test; flow test.out[0] -> Yes;" "${blurred}")
+compact_warns(two_constants "node test: Test(16777216 == 16777217) with {pin A:int; pin B:int;} flow Go -> test; flow test.out[0] -> Yes;" "${blurred}")
+compact_warns(below "node test: Test(n < 16777216); flow Go -> test; flow test.out[0] -> Yes;" "")
+compact_warns(told_apart "node test: Test(n == 16777215); flow Go -> test; flow test.out[0] -> Yes;" "")
+compact_warns(real "node test: Test(f == 16777216); flow Go -> test; flow test.out[0] -> Yes;" "")
+compact_warns(zero "node op: Op(n / 0) writes r; flow Go -> op;" "W_FLOW_NATIVE 8:17: The divisor is zero")
+compact_warns(zero_constant "node op: Op(n / ZERO) writes r; flow Go -> op;" "W_FLOW_NATIVE 8:17: The divisor is zero")
+compact_warns(zero_real "node op: Op(f / 0.0) writes g; flow Go -> op;" "W_FLOW_NATIVE 8:17: The divisor is zero")
+compact_warns(overflow "node op: Op(2147483647 + 1) writes r; flow Go -> op;" "W_FLOW_NATIVE 8:17: The result does not fit an int")
+compact_warns(product "node op: Op(n * 2) writes r; flow Go -> op;" "")
+compact_warns(quotient "node op: Op(n / 2) writes r; flow Go -> op;" "")
+compact_warns(called "node op: Op(O.Division(n, 2)) writes r; flow Go -> op;" "")
 # What a template or a generated graph repeats is warned of once, where it
 # is written, and the JSON report lists the same.
-file(WRITE "${SCRATCH}/via_repeated.nmf" "script S on none {
+file(WRITE "${SCRATCH}/compact_repeated.nmf" "script S {
     in Go;
     generate i for i in 0..3 {
         local n: int = 3;
         node first: Nop;
-        node test: Test;
-        flow (first.out[0]) { if n == 16777216 via test { } }
+        node test: Test(n == 16777216);
+        flow first -> test;
         link Go -> first.in[0];
     }
 }
 ")
-execute_process(COMMAND "${CLI}" --format json compile --new "${SCRATCH}/via_repeated.nmf" --dry-run
+execute_process(COMMAND "${CLI}" --format json compile --new "${SCRATCH}/compact_repeated.nmf" --dry-run
     RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 if(NOT result EQUAL 0)
-    message(FATAL_ERROR "A repeated via statement did not compile\n${error}")
+    message(FATAL_ERROR "A repeated compact node did not compile\n${error}")
 endif()
 string(JSON count LENGTH "${output}" source_warnings)
 string(JSON line GET "${output}" source_warnings 0 line)
 string(JSON path GET "${output}" source_warnings 0 path)
-if(NOT count EQUAL 1 OR NOT line EQUAL 7 OR NOT path MATCHES "via_repeated[.]nmf$")
+if(NOT count EQUAL 1 OR NOT line EQUAL 6 OR NOT path MATCHES "compact_repeated[.]nmf$")
     message(FATAL_ERROR "The JSON report does not list the warning once\n${output}")
 endif()
 
 # Nodes read a behavior's register by name wherever they read a local, and
 # only the handlers write it.
 function(beside_behavior name statement)
-    file(WRITE "${SCRATCH}/beside_${name}.nmf" "script S on none {
+    file(WRITE "${SCRATCH}/beside_${name}.nmf" "script S {
     in Start; in Stop; in Go; in Up;
     reg count: int = 0;
     local shared: int = 0;
     lifecycle(start: Start, stop: Stop);
-    on go(Go) { count += 1; shared += count; }
+    on Go as go { count += 1; shared += count; }
     ${statement}
 }
 ")
@@ -2287,8 +2254,8 @@ file(SHA256 "${SCRATCH}/beside_linked.nms" linked)
 if(NOT named STREQUAL linked)
     message(FATAL_ERROR "A pin given a register by name is not the same as a link from it")
 endif()
-beside_behavior(via_read "node a: Identity; flow (Up) { shared = count via a; }")
-beside_behavior(via_test "node t: Test; node a: Identity; flow (Up) { if count == 3 via t { shared = 0 via a; } }")
+beside_behavior(compact_read "node a: Identity(count) writes shared; flow Up -> a;")
+beside_behavior(compact_test "node t: Test(count == 3); node a: Identity(0) writes shared; flow Up -> t; flow t.out[0] -> a;")
 set(refused "Only the handlers write register 'count'; a local is written by nodes and handlers")
-beside_behavior(via_written "node a: Identity; flow (Up) { count = 3 via a; }" "${refused}")
-beside_behavior(output_written "node a: Identity with { pout \"pOut 0\": int -> count; } link Up -> a.in[0];" "${refused}")
+beside_behavior(compact_written "node a: Identity(3) writes count; flow Up -> a;" "${refused}")
+beside_behavior(output_written "node a: Identity with { pout \"pOut 0\": int writes count; } link Up -> a.in[0];" "${refused}")

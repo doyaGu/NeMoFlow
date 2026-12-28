@@ -21,7 +21,7 @@ import TT_Gravity_RT as TT_Gravity_RT;
 document { format: 9; engine: 318906370; mode: 0; max_id: 1; product: 0; build: 0;
            compression: [0,0,0,0]; managers: []; plugins: []; files: []; }
 object host: Group { id: 1; name: "Host"; members: []; }
-script S on host {
+script S for host {
     in Start;
     in Stop;
     out Done;
@@ -31,10 +31,8 @@ script S on host {
         in input;
         out output;
         local total: int = 3;
-        node setCount: Identity;
-        flow (input) {
-            count = 2 via setCount then { emit output; }
-        }
+        node setCount: Identity(2) writes count;
+        flow input -> setCount -> output;
     }
     graph g {
         in input;
@@ -50,25 +48,19 @@ script S on host {
             pout "Relative Speed": float as relative;
         }
         node font: TT_CreateFontEx with { pin "Font Name": string = label; }
-        node pick: "Parameter Selector";
+        node pick: "Parameter Selector" with { pin "pIn 1": float = 0.5; pout Selected: float writes picked; }
         graph inner {
             in input;
             out output;
-            node sw: "Switch On Parameter" with { pin Test: int; }
-            flow (input) {
-                case count via sw {
-                    0: { emit output; }
-                    1: { emit output; }
-                    default: { emit output; }
-                }
+            node sw: "Switch On Parameter"(count, [0, 1]);
+            flow input -> sw;
+            flow sw {
+                case 0 -> output;
+                case 1 -> output;
+                default -> output;
             }
         }
-        flow (input) {
-            picked = 0.5 via pick.in[1];
-        }
-        flow (again) {
-            picked = 0.5 via pick.in[1];
-        }
+        flow [input, again] -> pick.in[1];
         link pick.out[0] -> speed.in[0];
         link speed.out[0] -> font.in[0];
         link font.out[0] -> inner.in[0];
@@ -91,8 +83,8 @@ foreach(fragment IN ITEMS
         "pin \"Maximum Speed\": float = 100;"
         "local blank: string = bytes\"00000000\";"
         "wire fontNameOutput: str = O.Convert(other.total);"
-        "case count via sw {"
-        "flow (any(input, again)) {")
+        "flow sw.out[1] -> output;" "flow sw.out[2] -> output;"
+        "flow input -> pick.in[1];" "flow again -> pick.in[1];")
     string(FIND "${lifted}" "${fragment}" at)
     if(at LESS 0)
         message(FATAL_ERROR "Missing '${fragment}' in ${stem}.lift.nmf")
@@ -114,8 +106,8 @@ function(refused name from to message)
 endfunction()
 refused(setting_off "\"Calculate relative speed?\": bool = true;" "\"Calculate relative speed?\": bool = false;"
         "No data slot in this lane matches the override")
-refused(selector_differs "        flow (again) {\n            picked = 0.5" "        flow (again) {\n            picked = 0.25"
-        "Two via statements give 'pIn 1' of 'pick'")
+refused(selector_differs "pin \"pIn 1\": float = 0.5;"
+        "pin \"pIn 1\": float = 0.5; pin \"pIn 1\": float = 0.25;" "twice|duplicate|already")
 
 # A child's pin the graph lists as its own, CK's exported parameter, lifts
 # as `expose`; other children read it by that name, with or without the
@@ -124,7 +116,7 @@ set(exposed [=[
 document { format: 9; engine: 318906370; mode: 0; max_id: 1; product: 0; build: 0;
            compression: [0,0,0,0]; managers: []; plugins: []; files: []; }
 object host: Group { id: 1; name: "Host"; members: []; }
-script S on host {
+script S for host {
     in Start;
     in Stop;
     out Done;
@@ -178,7 +170,7 @@ document { format: 9; engine: 318906370; mode: 0; max_id: 1; product: 0; build: 
            compression: [0,0,0,0]; managers: []; plugins: []; files: []; }
 object host: Group { id: 1; name: "Host"; members: []; }
 import operations as O;
-script S on host {
+script S for host {
     in Start;
     in Stop;
     out Done;
@@ -206,8 +198,8 @@ script S on host {
         out output;
         pin flag: bool = true;
         pout chosen: float = 0;
-        node first: Calculator with { pin expression: string = "a"; pin a: float = 1; pout x: float -> chosen; }
-        node second: Calculator with { pin expression: string = "a"; pin a: float = 2; pout x: float -> chosen; }
+        node first: Calculator with { pin expression: string = "a"; pin a: float = 1; pout x: float writes chosen; }
+        node second: Calculator with { pin expression: string = "a"; pin a: float = 2; pout x: float writes chosen; }
         link input -> first.in[0];
         link first.out[0] -> second.in[0];
         link second.out[0] -> output;

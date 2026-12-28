@@ -46,7 +46,7 @@ static void print_warnings(const nmf_report_t *r)
 {
     for (size_t i = 0; i < r->source_warning_count; i++) {
         const nmf_source_warning_t *w = &r->source_warnings[i];
-        fprintf(stderr, "W_FLOW_VIA %zu:%zu: %s", w->line, w->column, w->text);
+        fprintf(stderr, "W_FLOW_NATIVE %zu:%zu: %s", w->line, w->column, w->text);
         if (w->path)
             fprintf(stderr, " (in %s:%zu:%zu)", w->path, w->line, w->column);
         fputc('\n', stderr);
@@ -191,7 +191,7 @@ static int nmf_result(nmo_status_t status, nmf_report_t *r, bool json, bool dry_
         printf("],\"source_warnings\":[");
         for (size_t i = 0; i < r->source_warning_count; i++) {
             const nmf_source_warning_t *w = &r->source_warnings[i];
-            printf("%s{\"code\":\"W_FLOW_VIA\",\"line\":%zu,\"column\":%zu,\"text\":", i ? "," : "",
+            printf("%s{\"code\":\"W_FLOW_NATIVE\",\"line\":%zu,\"column\":%zu,\"text\":", i ? "," : "",
                    w->line, w->column);
             print_json_text(w->text);
             if (w->path) {
