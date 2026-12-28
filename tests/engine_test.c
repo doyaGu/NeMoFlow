@@ -5037,9 +5037,16 @@ done:
     return ok;
 }
 
+/* These are routes to independent tests, not successes inferred from
+ * the absence of a model in the behavior driver. */
+typedef struct corpus_routes {
+    size_t conflicts, refusals, structure, passive, plugins, controls, bases, declarations, fragments;
+} corpus_routes_t;
+
 /* Every corpus entry has a required result. Match the diagnostic family
  * as well as the stage so a lost driver cannot masquerade as a rejection. */
-static bool expected_result(const char *row, const char *stem, outcome_t outcome, const char *summary)
+static bool expected_result(const char *row, const char *stem, outcome_t outcome, const char *summary,
+                            corpus_routes_t *routes)
 {
     char name[128], stage[16], code[48], baseline[16], category[32];
     int reason = 0;
@@ -5061,7 +5068,32 @@ static bool expected_result(const char *row, const char *stem, outcome_t outcome
     if ((outcome == NOT_LOWERED || !strcmp(category, "reject")) &&
         strcmp(code, "no-model") && !strstr(why, row + reason))
         return false;
-    return !strncmp(why, code, strlen(code)) && strchr(" :\n", why[strlen(code)]);
+    size_t length = strlen(code);
+    if (strncmp(why, code, length) || !strchr(" :\n", why[length]))
+        return false;
+    if (outcome == NOT_LOWERED) {
+        if (strcmp(category, "reject") || strcmp(code, "E_FLOW_RTL_CONFLICT"))
+            return false;
+        routes->conflicts++;
+    } else if (!strcmp(category, "reject") || !strcmp(category, "import-reject"))
+        routes->refusals++;
+    else if (!strcmp(category, "structure"))
+        routes->structure++;
+    else if (!strcmp(category, "passive"))
+        routes->passive++;
+    else if (!strcmp(category, "plugin"))
+        routes->plugins++;
+    else if (!strcmp(category, "completed") || !strcmp(category, "structural-fragment"))
+        routes->controls++;
+    else if (!strcmp(category, "host-base"))
+        routes->bases++;
+    else if (!strcmp(category, "declaration"))
+        routes->declarations++;
+    else if (!strcmp(category, "fragment"))
+        routes->fragments++;
+    else
+        return false;
+    return true;
 }
 
 int main(int argc, char **argv)
@@ -5159,6 +5191,7 @@ int main(int argc, char **argv)
         nmo_context_release(ctx);
         return EXIT_FAILURE;
     }
+    corpus_routes_t routes = {0};
     char *rows = manifest;
     if (rows)
         nmf_test_next_line(&rows); /* Header. */
@@ -5175,7 +5208,7 @@ int main(int argc, char **argv)
             run_scenario(ctx, argv[2], line, stem, argc >= 6 && !dispatch ? argv[5] : "", &summary);
         if (manifest) {
             char *row = nmf_test_next_line(&rows);
-            if (!expected_result(row, stem, outcome, summary.data)) {
+            if (!expected_result(row, stem, outcome, summary.data, &routes)) {
                 fprintf(stderr, "%s: unexpected corpus result, expected %s\n", stem, row ? row : "<missing>");
                 missing++;
             }
@@ -5190,6 +5223,13 @@ int main(int argc, char **argv)
     if (manifest && nmf_test_next_line(&rows)) {
         fprintf(stderr, "unvisited entries in corpus manifest\n");
         missing++;
+    }
+    if (manifest) {
+        printf("Corpus routes: %zu behavior, %zu conflicts, %zu expected refusals, "
+               "%zu structural, %zu passive, %zu plugin, %zu completions, "
+               "%zu missing base, %zu declaration-only, %zu incomplete\n",
+               counts[AGREED], routes.conflicts, routes.refusals, routes.structure, routes.passive,
+               routes.plugins, routes.controls, routes.bases, routes.declarations, routes.fragments);
     }
     free(manifest);
     nmf_append(&agreed, "", 1);

@@ -300,7 +300,9 @@ static bool check_refusals(nmo_context_t *ctx)
     char *list;
     if (!nmf_test_read_file("refusals.list", &list, &size))
         return false;
-    bool ok = true;
+    nmf_report_t base = {0};
+    bool ok = compile(ctx, "Script", NULL, "unrelated.nms", &base);
+    nmf_report_release(&base);
     char *cursor = list;
     for (char *line = nmf_test_next_line(&cursor); line; line = nmf_test_next_line(&cursor)) {
         char *parts[NMF_TEST_WORDS];
@@ -316,6 +318,19 @@ static bool check_refusals(nmo_context_t *ctx)
             printf("%s: correctly refused: %s\n", parts[0], report.detail);
             count++;
         }
+        if (fields == 3 && !strcmp(parts[2], "bindings")) {
+            /* A new-file refusal alone does not test anchored assertions. */
+            char source[160];
+            snprintf(source, sizeof(source), "%s.nmf", parts[0]);
+            nmf_report_t mismatch = {0};
+            if (nmf_libnmo_compile(ctx, source, "unrelated.nms", "unexpected.nms", true,
+                                   test_libraries(), &mismatch) == NMO_OK ||
+                !mismatch.detail || !strstr(mismatch.detail, "E_FLOW_PRECONDITION")) {
+                fprintf(stderr, "%s: unrelated base: %s\n", parts[0], mismatch.detail ? mismatch.detail : "accepted");
+                ok = false;
+            }
+            nmf_report_release(&mismatch);
+        }
         nmf_report_release(&report);
     }
     free(list);
@@ -323,8 +338,6 @@ static bool check_refusals(nmo_context_t *ctx)
     return ok && count;
 }
 
-/* A document can be valid without exposing an event path. Verify its
- * storage independently, but never count a successful load as a visit. */
 /* Start each saved script, including the roots with no pulse paths.
  * Call the two disconnected A instances individually, without adding a
  * broadcast edge that would impose a new conflict on the original. */
