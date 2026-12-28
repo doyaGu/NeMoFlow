@@ -834,6 +834,12 @@ nmf_status_t nmf_runtime_instance_create(const nmf_runtime_block_t *block,
     return NMF_OK;
 }
 
+void nmf_runtime_observe(nmf_runtime_instance_t *instance, const nmf_observer_t *observer)
+{
+    if (instance)
+        nmf_interpreter_observe(instance->in, observer);
+}
+
 void nmf_runtime_instance_reset(nmf_runtime_instance_t *instance)
 {
     if (instance && instance->in) {

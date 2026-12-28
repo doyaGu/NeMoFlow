@@ -3,6 +3,7 @@
 
 #include "../../include/nmf/steps.h"
 #include "model.h"
+#include "nmf/effects.h"
 
 /* For hosts that synthesize acyclic bodies, expand the proven for ranges. */
 nmf_status_t nmf_steps_build_native(const nmf_behavior_t *, nmf_steps_t **);
@@ -77,6 +78,14 @@ enum {
 
 typedef struct nmf_step {
     nmf_step_op_t op;
+    /* Value boundary completed on a particular success edge. Neither
+     * temporary calculations nor unselected arms represent a capture. */
+    struct {
+        nmf_effect_kind_t kind;
+        unsigned index, cell;
+        nmf_type_t type;
+        bool next, otherwise;
+    } snapshot;
     nmf_span_t span;
     int next;      /* After success. */
     int otherwise; /* TEST: when false. */

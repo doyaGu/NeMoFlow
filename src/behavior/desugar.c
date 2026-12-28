@@ -138,6 +138,29 @@ static int compare(builder_t *d, nmf_span_t span, nmf_compute_t compute, nmf_ope
 
 static int into(builder_t *d, const nmf_value_t *v, unsigned dst, int next);
 
+/* A short circuit can finish on a test edge, a conditional on either
+ * arm. Identify the exits of this expression only, not writes to its
+ * scratch cell. Native graph synthesis has its own capture protocol. */
+static int snapshot(builder_t *d, const nmf_value_t *v, unsigned dst, int next,
+                    nmf_effect_kind_t kind, unsigned index)
+{
+    size_t first = d->count;
+    int entry = into(d, v, dst, next);
+    for (size_t i = first; !d->native && i < d->count; ++i) {
+        nmf_step_t *s = &d->steps[i];
+        bool other = s->op == NMF_STEP_TEST && s->otherwise == next;
+        if (s->next == next || other) {
+            s->snapshot.kind = kind;
+            s->snapshot.index = index;
+            s->snapshot.cell = dst;
+            s->snapshot.type = v->type;
+            s->snapshot.next = s->next == next;
+            s->snapshot.otherwise = other;
+        }
+    }
+    return entry;
+}
+
 /* Evaluate a value to the operand `place` gave for it. */
 static int evaluate(builder_t *d, const nmf_value_t *v, nmf_operand_t where, int next)
 {
@@ -200,7 +223,7 @@ static int into(builder_t *d, const nmf_value_t *v, unsigned dst, int next)
         for (size_t i = call->count; i-- > 0;) {
             const nmf_inline_argument_t *arg = &call->arguments[i];
             d->required_cell = arg->slot + 1;
-            entry = into(d, arg->value, arg->slot, entry);
+            entry = snapshot(d, arg->value, arg->slot, entry, NMF_FX_ARGUMENT, arg->slot);
         }
         d->required_cell = saved;
         return entry;
@@ -237,6 +260,13 @@ static int into(builder_t *d, const nmf_value_t *v, unsigned dst, int next)
         return integer_into(d, v, dst, next);
     a = place(d, v->a);
     b = place(d, v->b);
+    /* A live left operand cannot be deferred past a fallible right
+     * expression. In particular, bool equality can have two lazy pulls. */
+    if (!atom(v->b) && (a.kind == NMF_OPERAND_PARAMETER || a.kind == NMF_OPERAND_REGISTER)) {
+        a = cell(new_cells(d, v->a->type), v->a->type);
+        int last = capture(d, v->span, computation(v->op), dst, a, b, next);
+        return into(d, v->a, a.index, evaluate(d, v->b, b, last));
+    }
     int step = capture(d, v->span, computation(v->op), dst, a, b, next);
     return evaluate(d, v->a, a, evaluate(d, v->b, b, step));
 }
@@ -266,6 +296,13 @@ static size_t assignments(nmf_actions_t actions, const nmf_action_t **out, size_
  * old values. The stores follow in the order of each destination's last
  * assignment that ran. Without an if that order is known here; otherwise
  * each capture also records the position of its assignment. */
+static int stage(builder_t *d, const nmf_action_t *a, unsigned dst, int next)
+{
+    return snapshot(d, a->as.assign.value, dst, next,
+                    a->as.assign.parameter ? NMF_FX_PENDING_PARAMETER : NMF_FX_PENDING_REGISTER,
+                    a->as.assign.index);
+}
+
 static int update(builder_t *d, const nmf_action_t *a, int next)
 {
     size_t count = assignments(a->as.update, NULL, 0), slots = nmf_update_slot_count(d->b);
@@ -309,8 +346,7 @@ static int update(builder_t *d, const nmf_action_t *a, int next)
     }
     if (straight) {
         for (size_t k = count; k; k--)
-            entry = into(d, list[k - 1]->as.assign.value,
-                         pending[nmf_update_slot(d->b, list[k - 1])], entry);
+            entry = stage(d, list[k - 1], pending[nmf_update_slot(d->b, list[k - 1])], entry);
         return entry;
     }
     builder_t inner = *d;
@@ -340,7 +376,7 @@ static int assign(builder_t *d, const nmf_action_t *a, int next)
         for (size_t i = 0; i < d->assignment_count; i++)
             if (d->assignments[i] == a)
                 position = (int32_t)i + 1;
-        return into(d, a->as.assign.value, d->pending[slot],
+        return stage(d, a, d->pending[slot],
                     capture(d, a->span, NMF_COMPUTE_COPY, d->order[slot], number(position),
                             (nmf_operand_t){0}, next));
     }
@@ -496,7 +532,7 @@ static int action(builder_t *d, const nmf_action_t *a, int next)
     nmf_operand_t value;
     switch (a->kind) {
     case NMF_ACTION_LET:
-        return into(d, a->as.let.value, a->as.let.slot, next);
+        return snapshot(d, a->as.let.value, a->as.let.slot, next, NMF_FX_LET, a->as.let.slot);
     case NMF_ACTION_ASSIGN:
         return assign(d, a, next);
     case NMF_ACTION_IF: {
@@ -556,7 +592,8 @@ static int action(builder_t *d, const nmf_action_t *a, int next)
         int arm = add(d, s);
         for (size_t i = timer->parameter_count; i-- > 0;) {
             const nmf_timer_argument_t *arg = &a->as.arm.arguments[i];
-            arm = into(d, arg->value, timer->staging + arg->offset, arm);
+            arm = snapshot(d, arg->value, timer->staging + arg->offset, arm,
+                           NMF_FX_TIMER_ARGUMENT, timer->staging + arg->offset);
         }
         if (!duration)
             return arm;

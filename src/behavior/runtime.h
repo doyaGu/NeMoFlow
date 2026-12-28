@@ -88,6 +88,8 @@ struct nmf_interpreter {
     const nmf_runtime_hooks_t *hooks;
     void *hook_user;
     bool quiet_trace;
+    nmf_observer_t observer;
+    nmf_failure_t failure;
     int32_t (*registers)[3];
     int32_t *data; /* Data outputs, and locals no host holds, by parameter. */
     int32_t *cells; /* The model's local slots, then the step form's temporaries. */
@@ -135,7 +137,10 @@ __attribute__((format(printf, 2, 3)))
 void nmf_runtime_note(nmf_interpreter_t *, const char *format, ...);
 
 void nmf_runtime_store(nmf_interpreter_t *, unsigned reg, const int32_t *words);
-int32_t nmf_runtime_parameter(const nmf_interpreter_t *, unsigned index);
+bool nmf_runtime_parameter(nmf_interpreter_t *, unsigned index, int32_t *word);
+void nmf_effect(nmf_interpreter_t *, nmf_effect_kind_t, unsigned, int32_t, nmf_type_t,
+                const int32_t *, nmf_failure_t);
+bool nmf_snapshot(nmf_interpreter_t *, nmf_effect_kind_t, unsigned, nmf_type_t, const int32_t *);
 void nmf_runtime_publish(nmf_interpreter_t *, unsigned output, int32_t word);
 void nmf_runtime_emit(nmf_interpreter_t *, unsigned output);
 /* False when the entity is gone. */

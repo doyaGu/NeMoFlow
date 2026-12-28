@@ -16,20 +16,21 @@ static bool evaluate(nmf_interpreter_t *in, const nmf_value_t *v, int32_t out[3]
         memcpy(out, v->words, nmf_type_width(v->type) * sizeof(*out));
         return true;
     case NMF_FORM_REGISTER:
+        nmf_effect(in, NMF_FX_REGISTER, v->index, 0, v->type, in->registers[v->index], NMF_FAILURE_NONE);
         memcpy(out, in->registers[v->index], nmf_type_width(v->type) * sizeof(*out));
         return true;
     case NMF_FORM_LOCAL:
         memcpy(out, in->cells + v->index, nmf_type_width(v->type) * sizeof(*out));
         return true;
     case NMF_FORM_PARAMETER:
-        out[0] = nmf_runtime_parameter(in, v->index);
-        return v->type != NMF_TYPE_TIME || isfinite(nmf_word_float(out[0]));
+        return nmf_runtime_parameter(in, v->index, out);
     case NMF_FORM_POSITION:
         return nmf_runtime_position(in, v->index, out);
     case NMF_FORM_INLINE:
         for (size_t i = 0; i < v->inlined->count; i++) {
             const nmf_inline_argument_t *arg = &v->inlined->arguments[i];
-            if (!evaluate(in, arg->value, a))
+            if (!evaluate(in, arg->value, a) ||
+                !nmf_snapshot(in, NMF_FX_ARGUMENT, arg->slot, arg->value->type, a))
                 return false;
             memcpy(in->cells + arg->slot, a, nmf_type_width(arg->value->type) * sizeof(*a));
         }
@@ -131,7 +132,8 @@ static bool arm(nmf_interpreter_t *in, const nmf_action_t *a)
     for (size_t i = 0; i < timer->parameter_count; i++) {
         const nmf_timer_argument_t *arg = &a->as.arm.arguments[i];
         int32_t words[3];
-        if (!evaluate(in, arg->value, words))
+        if (!evaluate(in, arg->value, words) ||
+            !nmf_snapshot(in, NMF_FX_TIMER_ARGUMENT, timer->staging + arg->offset, arg->value->type, words))
             return false;
         memcpy(in->cells + timer->staging + arg->offset, words,
                nmf_type_width(arg->value->type) * sizeof(*words));
@@ -185,7 +187,8 @@ static bool run(nmf_interpreter_t *in, nmf_actions_t actions, bool update)
         int32_t words[3];
         switch (a->kind) {
         case NMF_ACTION_LET:
-            if (!evaluate(in, a->as.let.value, words))
+            if (!evaluate(in, a->as.let.value, words) ||
+                !nmf_snapshot(in, NMF_FX_LET, a->as.let.slot, a->as.let.value->type, words))
                 return false;
             memcpy(in->cells + a->as.let.slot, words,
                    nmf_type_width(a->as.let.value->type) * sizeof(*words));
@@ -194,6 +197,9 @@ static bool run(nmf_interpreter_t *in, nmf_actions_t actions, bool update)
             if (!evaluate(in, a->as.assign.value, words))
                 return false;
             if (update) {
+                if (!nmf_snapshot(in, a->as.assign.parameter ? NMF_FX_PENDING_PARAMETER :
+                                  NMF_FX_PENDING_REGISTER, a->as.assign.index, a->as.assign.value->type, words))
+                    return false;
                 size_t order = 0;
                 size_t slots = nmf_update_slot_count(in->b);
                 for (size_t slot = 0; slot < slots; slot++)

@@ -166,7 +166,7 @@ static bool literal_or_none(const nmf_operand_t *o)
 /* A capture that cannot fail and has no effect but its cell. */
 static bool pure(const nmf_step_t *s)
 {
-    if (s->as.capture.required)
+    if (s->as.capture.required || s->snapshot.next)
         return false;
     /* A live input can pull a host operation even if a later step faults
      * before the captured value is used. */
@@ -218,7 +218,7 @@ static void fold_round(fold_t *f)
         nmf_step_t *s = &steps->items[i];
         if (!f->reachable[i])
             continue;
-        if (s->op == NMF_STEP_TEST && literal(&s->as.test)) {
+        if (s->op == NMF_STEP_TEST && !s->snapshot.next && !s->snapshot.otherwise && literal(&s->as.test)) {
             f->forward[i] = s->as.test.words[0] ? s->next : s->otherwise;
             f->changed = true;
         }
@@ -240,7 +240,8 @@ static void fold_round(fold_t *f)
         /* A literal that is tested right away decides the test here. */
         const nmf_step_t *after = s->next >= 0 ? &steps->items[s->next] : NULL;
         if (s->as.capture.compute == NMF_COMPUTE_COPY && literal(&s->as.capture.a) && after &&
-            after->op == NMF_STEP_TEST && after->as.test.kind == NMF_OPERAND_CELL &&
+            after->op == NMF_STEP_TEST && !after->snapshot.next && !after->snapshot.otherwise &&
+            after->as.test.kind == NMF_OPERAND_CELL &&
             after->as.test.index == s->as.capture.dst) {
             s->next = s->as.capture.a.words[0] ? after->next : after->otherwise;
             f->changed = true;

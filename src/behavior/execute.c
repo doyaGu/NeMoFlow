@@ -4,7 +4,7 @@
 #include <math.h>
 
 /* The words of an operand. False for a time parameter that is not finite. */
-static bool read(const nmf_interpreter_t *in, const nmf_operand_t *o, int32_t out[3])
+static bool read(nmf_interpreter_t *in, const nmf_operand_t *o, int32_t out[3])
 {
     size_t size = nmf_type_width(o->type) * sizeof(*out);
     switch (o->kind) {
@@ -18,11 +18,11 @@ static bool read(const nmf_interpreter_t *in, const nmf_operand_t *o, int32_t ou
         memcpy(out, in->cells + o->index, size);
         return true;
     case NMF_OPERAND_REGISTER:
+        nmf_effect(in, NMF_FX_REGISTER, o->index, 0, o->type, in->registers[o->index], NMF_FAILURE_NONE);
         memcpy(out, in->registers[o->index], size);
         return true;
     case NMF_OPERAND_PARAMETER:
-        out[0] = nmf_runtime_parameter(in, o->index);
-        return o->type != NMF_TYPE_TIME || isfinite(nmf_word_float(out[0]));
+        return nmf_runtime_parameter(in, o->index, out);
     }
     return false;
 }
@@ -59,7 +59,7 @@ static bool run(nmf_interpreter_t *in, int step)
     while (step >= 0) {
         const nmf_step_t *s = &in->steps->items[step];
         int32_t words[3];
-        bool ok = true;
+        bool ok = true, take_next = true;
         switch (s->op) {
         case NMF_STEP_CAPTURE:
             ok = capture(in, s);
@@ -73,10 +73,7 @@ static bool run(nmf_interpreter_t *in, int step)
             break;
         case NMF_STEP_TEST:
             ok = read(in, &s->as.test, words);
-            if (ok) {
-                step = words[0] ? s->next : s->otherwise;
-                continue;
-            }
+            take_next = ok && words[0];
             break;
         case NMF_STEP_INVOKE:
             ok = invoke(in, s);
@@ -112,7 +109,10 @@ static bool run(nmf_interpreter_t *in, int step)
             in->destination = s->as.state + 1;
             return true;
         }
-        step = ok ? s->next : s->fail;
+        if (ok && (take_next ? s->snapshot.next : s->snapshot.otherwise))
+            ok = nmf_snapshot(in, s->snapshot.kind, s->snapshot.index, s->snapshot.type,
+                              in->cells + s->snapshot.cell);
+        step = !ok ? s->fail : take_next ? s->next : s->otherwise;
     }
     return step == NMF_STEP_END;
 }

@@ -12,6 +12,7 @@
 #include "block.h"
 #include "steps.h"
 #include "interpreter.h"
+#include "effects.h"
 #include "native.h"
 #include "library.h"
 #include "export.h"

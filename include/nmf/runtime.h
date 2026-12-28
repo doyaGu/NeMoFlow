@@ -3,6 +3,7 @@
 
 #include "block.h"
 #include "steps.h"
+#include "effects.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -142,6 +143,7 @@ const nmf_steps_t *nmf_runtime_block_steps(const nmf_runtime_block_t *block);
  * every instance created from its blocks. */
 nmf_status_t nmf_runtime_instance_create(const nmf_runtime_block_t *block,
                                          nmf_runtime_instance_t **out);
+void nmf_runtime_observe(nmf_runtime_instance_t *, const nmf_observer_t *);
 void nmf_runtime_instance_reset(nmf_runtime_instance_t *instance);
 void nmf_runtime_instance_destroy(nmf_runtime_instance_t *instance);
 

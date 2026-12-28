@@ -57,6 +57,9 @@ static const char *shown(nmf_type_t type, const int32_t *words, char buffer[96])
 static void fault(nmf_interpreter_t *in)
 {
     in->fault = true;
+    nmf_effect(in, NMF_FX_FAULT, 0, 0, NMF_TYPE_INVALID, NULL,
+               in->failure ? in->failure : NMF_FAILURE_ARITHMETIC);
+    in->failure = NMF_FAILURE_NONE;
     note(in, "fault");
 }
 /* Text for a state is "Machine.State". */
@@ -73,10 +76,11 @@ void nmf_runtime_store(nmf_interpreter_t *in, unsigned reg, const int32_t *words
     const nmf_register_t *r = &in->b->registers[reg];
     char text[96];
     memcpy(in->registers[reg], words, nmf_type_width(r->type) * sizeof(*words));
+    nmf_effect(in, NMF_FX_STORE, reg, 0, r->type, words, NMF_FAILURE_NONE);
     note(in, "write %s = %s", r->name.data, shown(r->type, words, text));
 }
 
-int32_t nmf_runtime_parameter(const nmf_interpreter_t *in, unsigned index)
+static int32_t parameter_word(const nmf_interpreter_t *in, unsigned index)
 {
     const nmf_parameter_t *p = &in->b->parameters[index];
     if (p->lane == NMF_PORT_OUT)
@@ -90,7 +94,19 @@ int32_t nmf_runtime_parameter(const nmf_interpreter_t *in, unsigned index)
     return in->data ? in->data[index] : p->initial;
 }
 
-static void publish_one(nmf_interpreter_t *in, unsigned output, int32_t word)
+bool nmf_runtime_parameter(nmf_interpreter_t *in, unsigned index, int32_t *word)
+{
+    const nmf_parameter_t *p = &in->b->parameters[index];
+    *word = parameter_word(in, index);
+    if (p->type == NMF_TYPE_TIME && !isfinite(nmf_word_float(*word))) {
+        in->failure = NMF_FAILURE_READ;
+        nmf_effect(in, NMF_FX_PARAMETER, index, 0, p->type, word, in->failure);
+        return false;
+    }
+    return nmf_snapshot(in, NMF_FX_PARAMETER, index, p->type, word);
+}
+
+static void publish_one(nmf_interpreter_t *in, unsigned output, int32_t word, int source)
 {
     const nmf_parameter_t *p = &in->b->parameters[output];
     char text[96];
@@ -99,6 +115,8 @@ static void publish_one(nmf_interpreter_t *in, unsigned output, int32_t word)
         nmf_world_set_parameter_word(in->world, output, word);
     if (in->hooks && in->hooks->publish_parameter)
         in->hooks->publish_parameter(in->hook_user, output, word);
+    nmf_effect(in, source < 0 ? NMF_FX_WRITE : NMF_FX_PUBLISH, output, source, p->type,
+               &word, NMF_FAILURE_NONE);
     note(in, "publish %s = %s", p->name.data, shown(p->type, &word, text));
 }
 
@@ -107,17 +125,18 @@ void nmf_runtime_publish(nmf_interpreter_t *in, unsigned output, int32_t word)
     /* Only the direct destinations are coalesced by update. A publication
      * happens after each surviving store, even if a later store replaces it.
      * Connections to child nodes and external ports remain host-owned. */
-    publish_one(in, output, word);
+    publish_one(in, output, word, -1);
     if (in->b->parameters[output].lane == NMF_PORT_OUT)
         for (size_t i = 0; i < in->b->publication_count; ++i) {
             const nmf_publication_t *edge = &in->b->publications[i];
             if (edge->output == output)
-                publish_one(in, (unsigned)edge->local, word);
+                publish_one(in, (unsigned)edge->local, word, (int)output);
         }
 }
 
 void nmf_runtime_emit(nmf_interpreter_t *in, unsigned output)
 {
+    nmf_effect(in, NMF_FX_EMIT, output, 0, NMF_TYPE_INVALID, NULL, NMF_FAILURE_NONE);
     in->pulses++;
     if (in->hooks && in->hooks->emit_output)
         in->hooks->emit_output(in->hook_user, output);
@@ -147,11 +166,14 @@ bool nmf_runtime_position(nmf_interpreter_t *in, unsigned entity, int32_t words[
         ? in->hooks->position(in->hook_user, entity, position)
         : in->world && nmf_world_position(in->world, entity, position);
     if (!found) {
+        in->failure = NMF_FAILURE_RESOURCE;
+        nmf_effect(in, NMF_FX_POSITION, entity, 0, NMF_TYPE_VEC3, NULL, in->failure);
         note(in, "lost %s", object);
         return false;
     }
     for (unsigned i = 0; i < 3; i++)
         words[i] = nmf_float_word(position[i]);
+    nmf_effect(in, NMF_FX_POSITION, entity, 0, NMF_TYPE_VEC3, words, NMF_FAILURE_NONE);
     note(in, "position %s -> %s", object, shown(NMF_TYPE_VEC3, words, text));
     return true;
 }
@@ -169,7 +191,11 @@ bool nmf_runtime_cell(nmf_interpreter_t *in, unsigned column, int32_t row, const
     } else if (in->world)
         result = value ? nmf_world_write(in->world, column, row, *value)
                        : nmf_world_read(in->world, column, row, &read);
+    nmf_effect(in, value ? NMF_FX_CELL_WRITE : NMF_FX_CELL_READ, column, row, NMF_TYPE_INT,
+               value ? value : &read, result == NMF_CELL_LOST ? NMF_FAILURE_RESOURCE :
+               result == NMF_CELL_OK ? NMF_FAILURE_NONE : NMF_FAILURE_NOT_FOUND);
     if (result == NMF_CELL_LOST) {
+        in->failure = NMF_FAILURE_RESOURCE;
         note(in, "lost %s", name->array.data);
         return false;
     }
@@ -186,7 +212,7 @@ bool nmf_runtime_cell(nmf_interpreter_t *in, unsigned column, int32_t row, const
     return true;
 }
 
-bool nmf_runtime_call(nmf_interpreter_t *in, unsigned index, unsigned entity,
+static bool invoke_host(nmf_interpreter_t *in, unsigned index, unsigned entity,
                        const int32_t *a, const int32_t *b)
 {
     if (in->hooks && in->hooks->call)
@@ -217,7 +243,21 @@ bool nmf_runtime_call(nmf_interpreter_t *in, unsigned index, unsigned entity,
     return true;
 }
 
-bool nmf_runtime_schedule(nmf_interpreter_t *in, unsigned index, int32_t word)
+bool nmf_runtime_call(nmf_interpreter_t *in, unsigned index, unsigned entity,
+                       const int32_t *a, const int32_t *b)
+{
+    bool ok = invoke_host(in, index, entity, a, b);
+    nmf_instance_kind_t k = in->b->instances[index].kind;
+    nmf_type_t type = k == NMF_INSTANCE_NOP ? NMF_TYPE_INVALID :
+                      k == NMF_INSTANCE_CHECK_INT ? NMF_TYPE_INT : NMF_TYPE_VEC3;
+    if (!ok)
+        in->failure = NMF_FAILURE_CALL;
+    nmf_effect(in, NMF_FX_CALL, index, type == NMF_TYPE_INT ? b[0] : (int32_t)entity, type,
+               type == NMF_TYPE_INVALID ? NULL : a, ok ? NMF_FAILURE_NONE : NMF_FAILURE_CALL);
+    return ok;
+}
+
+static bool schedule(nmf_interpreter_t *in, unsigned index, int32_t word)
 {
     const nmf_timer_slot_t *timer = &in->b->timers[index];
     nmf_timer_state_t next = in->timers[index];
@@ -248,10 +288,23 @@ bool nmf_runtime_schedule(nmf_interpreter_t *in, unsigned index, int32_t word)
     return true;
 }
 
+bool nmf_runtime_schedule(nmf_interpreter_t *in, unsigned index, int32_t word)
+{
+    if (!schedule(in, index, word)) {
+        in->failure = NMF_FAILURE_CLOCK;
+        return false;
+    }
+    nmf_effect(in, NMF_FX_ARM, index, 0, in->b->timers[index].clock == NMF_CLOCK_FRAMES ?
+               NMF_TYPE_INT : NMF_TYPE_TIME, &word, NMF_FAILURE_NONE);
+    return true;
+}
+
 void nmf_runtime_cancel(nmf_interpreter_t *in, unsigned timer)
 {
-    if (in->timers[timer].generation)
+    if (in->timers[timer].generation) {
+        nmf_effect(in, NMF_FX_CANCEL, timer, 0, NMF_TYPE_INVALID, NULL, NMF_FAILURE_NONE);
         note(in, "cancel %s", in->b->timers[timer].name.data);
+    }
     in->timers[timer].generation = 0;
 }
 
@@ -316,6 +369,8 @@ static bool admitted(const nmf_interpreter_t *in, unsigned owner)
 static void react(nmf_interpreter_t *in, unsigned owner, bool timer, size_t index)
 {
     in->destination = 0;
+    nmf_effect(in, timer ? NMF_FX_CALLBACK : NMF_FX_HANDLER, (unsigned)index, 0,
+               NMF_TYPE_INVALID, NULL, NMF_FAILURE_NONE);
     if (!(timer ? in->engine->callback(in, (unsigned)index)
                 : in->engine->reaction(in, (unsigned)index)))
         fault(in);
@@ -529,8 +584,10 @@ static void callbacks(nmf_interpreter_t *in)
             if (!read_wall) {
                 read_wall = true;
                 have_wall = sample_wall(in, &now);
-                if (!have_wall)
+                if (!have_wall) {
+                    in->failure = NMF_FAILURE_CLOCK;
                     fault(in);
+                }
             }
             due = have_wall && t->reachable && now >= t->deadline;
         } else
@@ -570,6 +627,8 @@ nmf_status_t nmf_interpreter_visit(nmf_interpreter_t *in, uint32_t pulses, uint6
     in->fault = false;
     in->pulses = 0;
     in->visit_frame = frame;
+    in->failure = NMF_FAILURE_NONE;
+    nmf_effect(in, NMF_FX_VISIT, 0, (int32_t)pulses, NMF_TYPE_INVALID, NULL, NMF_FAILURE_NONE);
     in->delta = 0;
     /* A behavior that keeps time takes the duration of each frame it sees. */
     if (fresh && !stop && (in->active || start))
@@ -577,8 +636,10 @@ nmf_status_t nmf_interpreter_visit(nmf_interpreter_t *in, uint32_t pulses, uint6
             if (b->timers[i].clock == NMF_CLOCK_ACTIVITY) {
                 if (isfinite(delta) && delta >= 0)
                     in->delta = delta;
-                else
+                else {
+                    in->failure = NMF_FAILURE_CLOCK;
                     fault(in);
+                }
                 break;
             }
     /* Stop wins over start, and either one over everything else in the access. */
@@ -607,6 +668,7 @@ nmf_status_t nmf_interpreter_visit(nmf_interpreter_t *in, uint32_t pulses, uint6
     }
     if (result)
         *result = (nmf_visit_result_t){in->fault, in->pulses};
+    nmf_effect(in, NMF_FX_END, in->pulses, in->fault, NMF_TYPE_INVALID, NULL, NMF_FAILURE_NONE);
     return in->memory_failed || in->trace.failed ? NMF_OUT_OF_MEMORY : NMF_OK;
 }
 

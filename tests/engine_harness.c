@@ -998,7 +998,7 @@ bool nmf_test_data_output_matches(const nmf_behavior_t *b, const nmf_interpreter
         const nmf_parameter_t *p = &b->parameters[i];
         if (p->lane != NMF_PORT_OUT || index--)
             continue;
-        *expected = nmf_runtime_parameter(in, (unsigned)i);
+        *expected = in->data ? in->data[i] : p->initial;
         return p->type == NMF_TYPE_BOOL ? (actual != 0) == (*expected != 0) : actual == *expected;
     }
     return false;
