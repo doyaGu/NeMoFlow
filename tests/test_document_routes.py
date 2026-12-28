@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 import behavior_graphs
-from document_standalone import unbound
+from document_standalone import execution, unbound
 
 
 def fixture():
@@ -65,7 +65,11 @@ def check(cli, dispatch, data, work):
         source = text.replace('\n'.join([first, later, now]), '\n'.join(permutation))
         assert compile_new(source).read_bytes() == original.read_bytes()
         free = compile_new(unbound(source))
-        missing, extra = behavior_graphs.compare(baseline, export(free))
+        view = export(free)
+        missing, extra = behavior_graphs.compare(baseline, view)
+        trace_before = execution([dispatch, data], original, baseline)
+        trace_after = execution([dispatch, data], free, view)
+        assert (trace_before == trace_after) == (permutation == [first, later, now])
         if permutation == [first, later, now]:
             assert not missing and not extra, (missing, extra)
             rebuilt = compile_new(export(free, '--lift'), 'relift')

@@ -3,15 +3,10 @@ Virtools corpus, drop what only its bindings use, and compile the rest as a
 new document.
 
 The lift keeps `document.script_bindings`, `object_order` and `layout` so a
-bound rebuild is byte-identical. Without them a script must still be a legal
-source: this removes them, and the parameter records that only bound scripts
-own, then runs `compile --new` and lifts the result again. Documents listed in
-KNOWN must still fail with the reason given there, so a gap that closes or
-changes is noticed.
-
-With --compare it also checks the physical link sequence and data graph.
-This is a structural check only. Both documents are compared in the form
-behavior_graphs.py describes, which leaves out names, IDs and editor data.
+bound rebuild is byte-identical. Dropping the bindings subjects each graph to
+ordinary pulse conflict and prototype checks. Verify the exact retail refusals
+separately from portable scripts. With --compare verify physical order, and
+with --dispatch also compare the four-frame execution of each script.
 """
 
 import argparse
@@ -26,8 +21,32 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import behavior_graphs  # noqa: E402
 
-# Documents whose objects refer to records their scripts create.
-KNOWN = {}
+# Removing native scheduling evidence must not authorize unordered writers.
+# Each tuple pins the actual source, both consumers and their shared place.
+CONFLICTS = {
+    'Balls.nmo': ('input', 'physicsCollDetectionBallWoodPiece01', 'physicsCollDetectionBallWoodPiece07', 'speed0_1'),
+    'Gameplay.nmo': ('Out', 'setCamRotActive', 'binaryMemoryCamRotActive', 'camRotActive2'),
+    'Intro.nmo': ('nop', 'linearProgression', 'interpolator', 'Value'),
+    'Menu.nmo': ('Exit On', 'parameterSelector', 'setActiveRow2', 'Selected'),
+    'P_Extra_Point.nmo': ('Activated', 'parameterSelector2', 'multiplication', 'Selected'),
+    'P_Modul_08.nmo': ('Out', 'ifActive2', 'setActive2', 'active'),
+    'P_Modul_18.nmo': ('Out', 'ifTurnOnPermission', 'setTurnOffPermission', 'turnOnPermission'),
+    'P_Modul_26.nmo': ('Out', 'ifActive', 'setActive2', 'active'),
+    'P_Modul_29.nmo': ('EnterRange', 'getCurrentLevelArray2', 'testBallStone', 'Cell Value'),
+    'Sound.nmo': ('Found', 'getKeyRowBallSound', 'getHitDome', 'HitDome'),
+    'base.cmo': ('output', 'getIntroEnd', 'executeScript', 'res'),
+}
+# TT Sky and TT SpeedOMeter already exceeded the M0 standalone catalog.
+FIXED = {'MenuLevel.nmo': '1.Side-Mat', 'PE_Balloon.nmo': 'Minimum Speed'}
+
+
+def expected_rejection(name):
+    if name in CONFLICTS:
+        return "Pulse conflict on '{}': '{}' and '{}' access '{}' without ordering".format(*CONFLICTS[name])
+    if name in FIXED:
+        return f"The block has a fixed number of these slots; with adds no '{FIXED[name]}'"
+
+
 PARAMETER = re.compile(r'^object ("[^"]*"|[^ :]+): (ParameterIn|ParameterOut|ParameterLocal|ParameterOperation)\b')
 WORD = re.compile(r'("(?:[^"\\]|\\.)*"|[A-Za-z_][A-Za-z0-9_.]*)(?!\s*:)(?![A-Za-z0-9_."])')
 BOUND = re.compile(r'^    (script_bindings|object_order|layout):')
@@ -90,7 +109,29 @@ def first_error(result):
     return re.sub(r'\s*\(in [^)]*\)', '', line).strip()
 
 
-def check(cli, path, compare=False):
+def execution(dispatch, path, text):
+    """Join file IDs to owner/script position, child path and physical link index."""
+    graph = behavior_graphs.Graphs(text)
+    positions = {}
+    for node, where in graph.path.items():
+        positions[behavior_graphs.number(graph.fields(node)['id'])] = where
+        for i, link in enumerate(graph.body(node).get('links') or []):
+            positions[behavior_graphs.number(graph.fields(link.name)['id'])] = f'{where}.links[{i}]'
+    trace = subprocess.check_output([*dispatch, path, 'trace'], text=True, timeout=300)
+    events = collections.defaultdict(list)
+    for line in trace.splitlines():
+        if line.startswith('step '):
+            _, root, frame, kind, target, result, depth = line.split()
+            events[positions[int(root)]].append((frame, kind, positions[int(target)], result, depth))
+    stats = dict(re.findall(r'(\w+)=(\d+)', trace))
+    if (not events or len(events) != len(graph.scripts) or int(stats['active']) != len(events)
+            or int(stats['frames']) != 4 * len(events) or int(stats['unknown'])
+            or sum(map(len, events.values())) != int(stats['links']) + int(stats['executions'])):
+        raise ValueError(f'{path}: incomplete execution {stats}')
+    return dict(events)
+
+
+def check(cli, path, compare=False, dispatch=None):
     with tempfile.TemporaryDirectory(prefix='nmf-standalone-') as tmp:
         work = Path(tmp)
         lifted, source, built = work / 'lifted.nmf', work / 'standalone.nmf', work / 'standalone.nmo'
@@ -120,7 +161,9 @@ def check(cli, path, compare=False):
         result = run('compile', '--new', source, '-o', built)
         if result.returncode:
             detail = first_error(result)
-            return ('static rejection' if 'E_FLOW_STATIC' in detail else 'compile'), detail
+            if result.returncode == 2 and 'E_FLOW_STATIC' in detail and not built.exists():
+                return 'static rejection', detail
+            return 'compile', detail
         result = run('decompile', '--objects', '--lift', built, '-o', work / 'again.nmf')
         if result.returncode:
             return 'relift', first_error(result)
@@ -132,7 +175,11 @@ def check(cli, path, compare=False):
             if result.returncode:
                 return 'decompile', first_error(result)
             views.append(view.read_text(encoding='utf-8'))
-        return 'ok', behavior_graphs.kinds(*behavior_graphs.compare(*views))
+        differences = behavior_graphs.kinds(*behavior_graphs.compare(*views))
+        if dispatch and not differences:
+            if execution(dispatch, path, views[0]) != execution(dispatch, built, views[1]):
+                return 'execution', 'script event traces differ'
+        return 'ok', differences
 
 
 def main():
@@ -144,21 +191,31 @@ def main():
     args.add_argument('--jobs', type=int, default=2)
     args.add_argument('--compare', action='store_true',
                       help='also compare behavior graphs with the original')
+    args.add_argument('--retail', action='store_true',
+                      help='require the exact unbound conflict and fixed-slot diagnostics in the retail corpus')
+    args.add_argument('--dispatch', type=Path, help='compare script execution after structural checks')
     opts = args.parse_args()
+    dispatch = [opts.dispatch.resolve(), opts.data_dir.resolve()] if opts.dispatch else None
+    if dispatch:
+        opts.compare = True
     root = opts.root.resolve()
     paths = sorted(p for p in root.rglob('*') if p.is_file() and p.suffix.lower() in ('.cmo', '.nmo'))
     if not paths:
         args.error('no documents found')
     cli = [opts.cli.resolve(), '--data-dir', opts.data_dir.resolve(), '--library', opts.library.resolve()]
     with ThreadPoolExecutor(max_workers=opts.jobs) as pool:
-        results = list(pool.map(lambda p: check(cli, p, opts.compare), paths))
+        results = list(pool.map(lambda p: check(cli, p, opts.compare, dispatch), paths))
     failures, passed, without, same = [], 0, 0, 0
     totals, documents = collections.Counter(), collections.Counter()
+    expected = set(CONFLICTS) | set(FIXED) if opts.retail else set()
+    rejected = collections.Counter()
     for path, (stage, why) in zip(paths, results):
-        known = KNOWN.get(path.name)
+        known = expected_rejection(path.name) if path.name in expected else None
         if stage not in ('lift', 'bound compile', 'bound bytes'):
-            print(f'{path.relative_to(root)}: bound bytes identical, unbound {stage}, execution not run')
-        if stage == 'no scripts':
+            ran = dispatch and stage == 'ok' and not why
+            print(f'{path.relative_to(root)}: bound bytes identical, unbound {stage}, '
+                  f'execution {"matched" if ran else "not run"}')
+        if stage == 'no scripts' and not known:
             without += 1
         elif stage == 'ok' and not known:
             passed += 1
@@ -169,12 +226,16 @@ def main():
                                 f'{sum(why.values())} differences')
                 totals.update(why)
                 documents.update(why.keys())
-        elif stage == 'ok':
-            failures.append(f'{path.relative_to(root)}: now compiles; remove it from KNOWN')
-        elif not known or known not in why:
+        elif (known and stage == 'static rejection'
+              and re.sub(r'^Error: E_FLOW_STATIC \d+:\d+: ', '', why) == known):
+            expected.remove(path.name)
+            rejected['conflict' if path.name in CONFLICTS else 'fixed'] += 1
+        else:
             failures.append(f'{path.relative_to(root)}: {stage}: {why}')
-    print(f'{passed} documents with scripts compile standalone, {len(KNOWN)} known gaps, '
-          f'{without} without scripts')
+    if expected:
+        failures.append(f'missing retail rejections: {sorted(expected)}')
+    print(f'{passed} portable, {rejected["conflict"]} unordered pulse conflicts, '
+          f'{rejected["fixed"]} fixed-slot limitations, {without} without scripts')
     if opts.compare:
         print(f'{same} of {passed} match the original graph and link order')
         for kind, count in totals.most_common():
