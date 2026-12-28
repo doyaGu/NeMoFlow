@@ -160,6 +160,23 @@ operation R { ()->int=2; ()->time=2ms; }
         check(joint + script(f"let r = Choose(true,{args}); output=r;"))
         check(joint.replace("time=2ms", "bool=true") + script(f"let r = Choose(true,{args});"), "Ambiguous")
     check(joint + script("let r=Choose(true,x,true);"), "Incompatible")
+    concrete = """operation L { ()->int=1; ()->bool=true; }
+operation Pick { (x:int,y:int)->int=x; (x:bool,y:bool)->bool=y; }
+"""
+    revision("core", concrete + script("let n=Pick(L(),1);"), "ambiguous")
+    for args in ("1,L()", "L(),1"):
+        revision("generics", concrete + script(f"let n=Pick({args});"))
+    # Pairwise support does not imply a simultaneous assignment on an odd cycle.
+    odd = """variant Edge<A,B> { Pair(A,B); }
+operation Diff { ()->Edge<int,bool>=make Edge<int,bool>::Pair(1,true);
+                 ()->Edge<bool,int>=make Edge<bool,int>::Pair(false,0); }
+operation Triangle<A,B,C> { (a:Edge<A,B>,b:Edge<B,C>,c:Edge<C,A>)->int=1; }
+"""
+    check(odd + script("output=Triangle(Diff(),Diff(),Diff());"), "Conflicting")
+    params = [f"T{i}" for i in range(16)]
+    formals = ",".join(f"x{i}:{t}" for i,t in enumerate(params))
+    budget = concrete + f"operation Many<{','.join(params)}> {{ ({formals},y:bool)->bool=y; }}"
+    check(budget + script("let n=Many(" + "L(),"*16 + "0);"), "65537 > 65536")
     check("operation F<T> { (x:int)->int=x; }" + script("let y=F(x);"), "Unused")
     check("operation F<T> { (x:int)->int=x; (x:T,y:T)->T=x; }" + script("let y=F(x);"), "Undetermined")
     block = "block B<T>(x:T=0) { pin value:T=x; } script Main = "

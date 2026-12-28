@@ -620,13 +620,58 @@ static root_t *transform(env_t *e, const root_t *root)
     return r;
 }
 
+/* A concrete overload set can require joint solving too. Keep the ordinary
+ * path for independent legacy calls so their declaration identities stay
+ * intact in existing ledgers. */
+static bool coupled_call(const expr_t *x, void *user)
+{
+    ref_t name;
+    args_t args;
+    if (!nmf_operation_call_name(x, &name, &args) || !overloaded_call(x, user))
+        return false;
+    const nmf_ast_search_t search = {.user = user, .expression = overloaded_call};
+    for (size_t i = 0; i < args.count; i++)
+        if (nmf_ast_search_expr(&search, args.items[i].value))
+            return true;
+    return false;
+}
+
+static bool coupled_overloads(context_t *c)
+{
+    for (size_t i = 0; i < c->src->count; i++) {
+        const nmf_ast_t *tree = c->src->units[i].tree;
+        const nmf_ast_search_t search = {.user = &c->units[i], .expression = coupled_call};
+        for (size_t j = 0; j < tree->root_count; j++) {
+            const root_t *r = tree->roots[j];
+            if (r->kind == NMF_ROOT_OPERATION_DEFINITION) {
+                for (size_t k = 0; k < r->as.operation_definition.count; k++)
+                    if (nmf_ast_search_expr(&search, r->as.operation_definition.overloads[k].body))
+                        return true;
+            } else if ((r->kind == NMF_ROOT_SCRIPT && nmf_ast_search_items(&search, r->as.script.items)) ||
+                       (r->kind == NMF_ROOT_BLOCK && nmf_ast_search_items(&search, r->as.block.items)) ||
+                       (r->kind == NMF_ROOT_OVERLAY && nmf_ast_search_items(&search, r->as.overlay.items)))
+                return true;
+        }
+    }
+    return false;
+}
+
 const nmf_sources_t *nmf_specialize(const nmf_sources_t *sources, nmf_arena_t *arena,
                                     nmf_diagnostics_t *diagnostics)
 {
     size_t n = sources->count, i = 0;
-    while (i < n && !sources->units[i].tree->extensions)
-        i++;
-    if (i == n)
+    bool extensions = false, overloaded = false;
+    for (i = 0; i < n; ++i) {
+        const nmf_ast_t *tree = sources->units[i].tree;
+        extensions |= tree->extensions;
+        if (tree->revision == NMF_LANGUAGE_CORE)
+            continue;
+        for (size_t j = 0; j < tree->root_count; j++) {
+            const root_t *r = tree->roots[j];
+            overloaded |= r->kind == NMF_ROOT_OPERATION_DEFINITION && r->as.operation_definition.count > 1;
+        }
+    }
+    if (!extensions && !overloaded)
         return sources;
     context_t ctx = {
         .src = sources,
@@ -658,6 +703,8 @@ const nmf_sources_t *nmf_specialize(const nmf_sources_t *sources, nmf_arena_t *a
         for (size_t j = 0; j < tree->root_count; j++)
             declare(e, tree->roots[j]);
     }
+    if (!extensions && !coupled_overloads(c))
+        return sources;
     for (i = 0; i < n; i++) {
         env_t *e = &c->units[i];
         nmf_ast_t *tree = c->out->units[i].tree;
