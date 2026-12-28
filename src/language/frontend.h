@@ -69,7 +69,6 @@ typedef struct nmf_frontend_catalog {
     nmf_status_t (*slots)(void *, const void *, nmf_arena_t *, nmf_ast_items_t *, nmf_diagnostic_t *);
     bool (*type_guid)(void *, const char *, nmf_guid_t *);
     bool (*declared_type)(void *, const nmf_extern_type_t *, const char **why);
-    bool (*operation_resolves)(const struct nmf_catalog *, nmf_guid_t, const struct nmf_operation_function *);
     bool (*declared_operation)(void *, const struct nmf_extern_operation *, const char **why);
     /* Whether a defined identity block should be realized as a registered host
      * prototype (USEFUNCTION) instead of expanded inline as a graph (§3.10.6). */

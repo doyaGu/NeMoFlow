@@ -321,45 +321,62 @@ size_t nmf_operation_narrow(const nmf_source_overload_t **set, size_t count, siz
 
 /* ---- Finding a native function ------------------------------------------ */
 
-/* A type and the ones it derives from, nearest first; NULL stands for None,
- * which derives from nothing. Declarations do not derive from themselves
- * (type.c), so a chain ends. */
+/* Close the three queried parent chains before lookup. A failed query
+ * cannot turn a missing exact match into permission to swap inputs. */
 typedef struct chain {
-    const nmf_extern_type_t **types;
+    nmf_guid_t *types;
     size_t count;
 } chain_t;
 
-static bool chain(const nmf_extern_type_t *t, chain_t *out)
+static bool chain(chain_t *out, const nmf_catalog_t *host, nmf_guid_t id,
+                  const nmf_extern_type_t *source)
 {
-    size_t n = 1;
-    for (const nmf_extern_type_t *at = t; at && at->base; at = at->base)
-        n++;
-    out->count = n;
-    if (!(out->types = malloc(n * sizeof(*out->types))))
-        return false;
-    for (size_t i = 0; i < n; i++, t = t ? t->base : NULL)
-        out->types[i] = t;
-    return true;
+    size_t capacity = 0;
+    for (;;) {
+        for (size_t i = 0; i < out->count; i++)
+            if (nmf_guid_equal(out->types[i], id))
+                return false;
+        if (out->count == capacity) {
+            capacity = capacity ? 2 * capacity : 4;
+            void *p = realloc(out->types, capacity * sizeof(id));
+            if (!p)
+                return false;
+            out->types = p;
+        }
+        out->types[out->count++] = id;
+        if (nmf_guid_equal(id, NMF_GUID_NONE))
+            return true;
+        if (host) {
+            nmf_type_info_t info = {0};
+            if (!host->type_info || !host->type_info(host->user, id, &info))
+                return false;
+            id = info.derived_from;
+            if (!id.d1 && !id.d2)
+                return true;
+        } else {
+            source = source->base;
+            if (!source)
+                return true;
+            id = source->guid;
+        }
+    }
 }
 
 typedef struct search {
     const nmf_extern_operation_t *operation;
     chain_t result, first, second;
-    unsigned char *tried; /* Per place on the three chains: found nothing there. */
+    unsigned char *tried;
+    nmf_operation_function_t selected;
 } search_t;
 
-static bool registered(const search_t *s, size_t r, size_t a, size_t b)
+static bool registered(search_t *s, size_t r, size_t a, size_t b)
 {
-    const nmf_extern_type_t *types[] = {s->result.types[r], s->first.types[a],
-                                        s->second.types[b]};
-    nmf_operation_function_t f = {NMF_GUID_NONE, NMF_GUID_NONE, NMF_GUID_NONE};
-    nmf_guid_t *guids[] = {&f.result, &f.input1, &f.input2};
-    for (size_t i = 0; i < 3; i++)
-        if (types[i])
-            *guids[i] = types[i]->guid;
+    nmf_operation_function_t f = {s->result.types[r], s->first.types[a], s->second.types[b]};
     for (size_t i = 0; i < s->operation->function_count; i++)
-        if (same_function(&s->operation->functions[i], &f))
+        if (same_function(&s->operation->functions[i], &f)) {
+            s->selected = f;
             return true;
+        }
     return false;
 }
 
@@ -389,15 +406,96 @@ static bool found(search_t *s, size_t r, size_t a, size_t b)
     return rp && found(s, r + 1, a, b);
 }
 
-/* One search, the inputs in the order given. */
-static int search(const nmf_extern_operation_t *o, const nmf_extern_type_t *result,
-                  const nmf_extern_type_t *first, const nmf_extern_type_t *second)
+static int compare_functions(const void *left, const void *right)
+{
+    const nmf_operation_function_t *a = left, *b = right;
+    const nmf_guid_t x[] = {a->result, a->input1, a->input2}, y[] = {b->result, b->input1, b->input2};
+    for (size_t i = 0; i < 3; i++) {
+        if (x[i].d1 != y[i].d1)
+            return x[i].d1 < y[i].d1 ? -1 : 1;
+        if (x[i].d2 != y[i].d2)
+            return x[i].d2 < y[i].d2 ? -1 : 1;
+    }
+    return 0;
+}
+
+static void key_guid(nmf_buffer_t *key, nmf_guid_t g)
+{
+    nmf_printf(key, "%08x%08x", g.d1, g.d2);
+}
+
+/* A change anywhere in the searched catalog invalidates negative facts too.
+ * Sorting a private copy keeps registration order out of the dependency. */
+static bool catalog_key(const search_t *s, char out[65])
+{
+    const nmf_extern_operation_t *o = s->operation;
+    nmf_operation_function_t *all = malloc(o->function_count * sizeof(*all));
+    if (!all)
+        return false;
+    memcpy(all, o->functions, o->function_count * sizeof(*all));
+    qsort(all, o->function_count, sizeof(*all), compare_functions);
+    nmf_buffer_t key = {0};
+    nmf_printf(&key, "CK2-D2-v1/");
+    key_guid(&key, o->guid);
+    key_guid(&key, NMF_GUID_NONE);
+    const chain_t *chains[] = {&s->result, &s->first, &s->second};
+    for (size_t j = 0; j < 3; j++) {
+        nmf_printf(&key, "/");
+        for (size_t i = 0; i < chains[j]->count; i++)
+            key_guid(&key, chains[j]->types[i]);
+    }
+    nmf_printf(&key, "/");
+    for (size_t i = 0; i < o->function_count; i++) {
+        key_guid(&key, all[i].result);
+        key_guid(&key, all[i].input1);
+        key_guid(&key, all[i].input2);
+    }
+    if (!key.failed)
+        nmf_sha256(key.data, key.size, out);
+    free(key.data);
+    free(all);
+    return !key.failed;
+}
+
+static int resolve(search_t *s, nmf_operation_binding_t *out)
+{
+    if (s->result.count > SIZE_MAX / s->first.count / s->second.count)
+        return -1;
+    size_t n = s->result.count * s->first.count * s->second.count;
+    if (!(s->tried = calloc(n, 1)))
+        return -1;
+    bool swapped = false;
+    if (!found(s, 0, 0, 0)) {
+        if (nmf_guid_equal(s->first.types[0], NMF_GUID_NONE) ||
+            nmf_guid_equal(s->second.types[0], NMF_GUID_NONE))
+            return 0;
+        chain_t first = s->first;
+        s->first = s->second;
+        s->second = first;
+        memset(s->tried, 0, n);
+        swapped = found(s, 0, 0, 0);
+        s->second = s->first;
+        s->first = first;
+        if (!swapped)
+            return 0;
+    }
+    if (!catalog_key(s, out->catalog))
+        return -1;
+    out->selected = s->selected;
+    out->swapped = swapped;
+    return 1;
+}
+
+static int bind(const nmf_extern_operation_t *o, const nmf_catalog_t *host,
+                const nmf_operation_function_t *f, const nmf_extern_type_t *const *types,
+                nmf_operation_binding_t *out)
 {
     search_t s = {.operation = o};
     int outcome = -1;
-    if (chain(result, &s.result) && chain(first, &s.first) && chain(second, &s.second) &&
-        (s.tried = calloc(s.result.count * s.first.count * s.second.count, 1)))
-        outcome = found(&s, 0, 0, 0);
+    if (chain(&s.result, host, f->result, types ? types[0] : NULL) &&
+        chain(&s.first, host, f->input1, types ? types[1] : NULL) &&
+        chain(&s.second, host, f->input2, types ? types[2] : NULL))
+        outcome = resolve(&s, out);
     free(s.tried);
     free(s.result.types);
     free(s.first.types);
@@ -405,12 +503,32 @@ static int search(const nmf_extern_operation_t *o, const nmf_extern_type_t *resu
     return outcome;
 }
 
-int nmf_extern_operation_finds(const nmf_extern_operation_t *o, const nmf_extern_type_t *result,
-                               const nmf_extern_type_t *input1, const nmf_extern_type_t *input2)
+int nmf_extern_operation_bind(const nmf_extern_operation_t *o, const nmf_extern_type_t *const types[3],
+                              nmf_operation_binding_t *out)
 {
-    /* CKParameterOperation::Update, which tries the inputs swapped next. */
-    int outcome = search(o, result, input1, input2);
-    return outcome ? outcome : search(o, result, input2, input1);
+    nmf_operation_function_t f = {types[0]->guid, types[1] ? types[1]->guid : NMF_GUID_NONE,
+                                  types[2] ? types[2]->guid : NMF_GUID_NONE};
+    return bind(o, NULL, &f, types, out);
+}
+
+bool nmf_catalog_operation_bind(const nmf_catalog_t *host, nmf_guid_t guid,
+                                const nmf_operation_function_t *f, nmf_operation_binding_t *out)
+{
+    nmf_extern_operation_t o = {.guid = guid};
+    if (!host || host->size < offsetof(nmf_catalog_t, operation_function) + sizeof(host->operation_function) ||
+        !host->operation || !host->operation_function ||
+        !host->operation(host->user, guid, &o.function_count) || !o.function_count ||
+        o.function_count > SIZE_MAX / sizeof(*o.functions))
+        return false;
+    o.functions = malloc(o.function_count * sizeof(*o.functions));
+    if (!o.functions)
+        return false;
+    size_t i = 0;
+    while (i < o.function_count && host->operation_function(host->user, guid, i, &o.functions[i]))
+        i++;
+    bool ok = i == o.function_count && bind(&o, host, f, NULL, out) == 1;
+    free(o.functions);
+    return ok;
 }
 
 /* ---- What the public interface gives ----------------------------------- */

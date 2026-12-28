@@ -417,12 +417,20 @@ typedef struct nmf_ast_choice {
     nmf_ast_route_t path;
 } nmf_ast_choice_t;
 
+/* Physical slots stay in source order even when CK selects a reversed function. */
+typedef struct nmf_operation_binding {
+    nmf_operation_function_t selected;
+    bool swapped;
+    char catalog[65];
+} nmf_operation_binding_t;
+
 struct nmf_ast_item {
     nmf_item_kind_t kind;
     nmf_span_t span;
     /* The source of this span, not of the children. An instantiated graph
      * names the call site; its items name the definition. NULL if synthetic. */
     const nmf_source_t *origin;
+    const nmf_operation_binding_t *native_binding;
     const struct nmf_ast_item_attributes *annotations;
     /* Elaborated handlers/timers/hooks: the lookup environment for calls. */
     const struct nmf_operation_context *operations;

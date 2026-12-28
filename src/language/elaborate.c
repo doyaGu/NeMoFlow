@@ -1510,7 +1510,10 @@ static void expand_operation(elaboration_t *e, const nmf_ast_item_t *v, nmf_text
             return;
         }
     }
-    int finds = nmf_extern_operation_finds(operation, types[0], types[1], types[2]);
+    nmf_operation_binding_t *binding = nmf_static_alloc(&e->st, sizeof(*binding));
+    if (!binding)
+        return;
+    int finds = nmf_extern_operation_bind(operation, types, binding);
     if (finds <= 0) {
         if (finds < 0) {
             nmf_static_out_of_memory(&e->st);
@@ -1538,6 +1541,7 @@ static void expand_operation(elaboration_t *e, const nmf_ast_item_t *v, nmf_text
     if (!o)
         return;
     o->as.operation.name = scoped(e, prefix, v->as.operation.name);
+    o->native_binding = binding;
     o->as.operation.guid = operation->guid;
     nmf_guid_t *guids[] = {&o->as.operation.types.result, &o->as.operation.types.input1,
                            &o->as.operation.types.input2};
@@ -3358,7 +3362,10 @@ static bool wire_call(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms
             return true;
         }
     }
-    int finds = nmf_extern_operation_finds(operation, types[0], types[1], types[2]);
+    nmf_operation_binding_t *binding = nmf_static_alloc(&e->st, sizeof(*binding));
+    if (!binding)
+        return true;
+    int finds = nmf_extern_operation_bind(operation, types, binding);
     if (finds <= 0) {
         if (finds < 0)
             nmf_static_out_of_memory(&e->st);
@@ -3379,6 +3386,7 @@ static bool wire_call(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms
     o->as.operation.function.input_count = arguments.count;
     o->as.operation.function.span = v->as.wire.value->span;
     o->as.operation.function.result.name = (nmf_ast_name_t){.text = literal(types[0]->name)};
+    o->native_binding = binding;
     o->as.operation.guid = operation->guid;
     o->as.operation.types.result = types[0]->guid;
     o->as.operation.types.input1 = o->as.operation.types.input2 = NMF_GUID_NONE;

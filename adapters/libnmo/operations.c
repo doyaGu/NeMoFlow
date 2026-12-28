@@ -224,8 +224,9 @@ static bool describe(const nmo_object_repository_t *repo, const declared_t *d,
     }
     const nmf_extern_type_t *in1 = c->input_count > 0 ? c->types[1]->declaration : NULL,
                             *in2 = c->input_count > 1 ? c->types[2]->declaration : NULL;
-    if (nmf_extern_operation_finds(c->operation->declaration, c->types[0]->declaration, in1,
-                                   in2) != 1 ||
+    const nmf_extern_type_t *types[] = {c->types[0]->declaration, in1, in2};
+    nmf_operation_binding_t binding;
+    if (nmf_extern_operation_bind(c->operation->declaration, types, &binding) != 1 ||
         (output->destination_count && !output->destination_ids))
         return false;
     for (uint32_t k = 0; k < output->destination_count; k++) {

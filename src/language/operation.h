@@ -88,13 +88,11 @@ bool nmf_operation_bodies_check(nmf_static_t *, const nmf_sources_t *, const nmf
                                const nmf_extern_types_t *, nmf_source_operations_t *,
                                nmf_static_scope_t *globals);
 
-/* Whether the original finds a function of the operation for parameters of
- * these types, as CKParameterOperation::Update does: one registered for
- * them, or for the types they derive from, in the order
- * CKParameterManager::GetOperationFunction tries them; failing that, the
- * same with the two inputs swapped. An input the function does not take is
- * NULL, None's. 1 when it does, 0 when not, -1 when memory runs out. */
-int nmf_extern_operation_finds(const nmf_extern_operation_t *, const nmf_extern_type_t *result,
-                               const nmf_extern_type_t *input1, const nmf_extern_type_t *input2);
+/* Result, first and second input, in physical order. NULL input is None.
+ * Return 1 for success, 0 for no match, -1 for an incomplete search. */
+int nmf_extern_operation_bind(const nmf_extern_operation_t *, const nmf_extern_type_t *const [3],
+                              nmf_operation_binding_t *);
+bool nmf_catalog_operation_bind(const nmf_catalog_t *, nmf_guid_t,
+                                const nmf_operation_function_t *, nmf_operation_binding_t *);
 
 #endif

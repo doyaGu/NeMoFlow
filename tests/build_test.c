@@ -8,6 +8,7 @@
 #include "../src/build/contract_operation.h"
 #include "../src/build/values.h"
 #include "../src/language/frontend.h"
+#include "../src/language/operation.h"
 #include "nmf/core.h"
 #include "libraries.h"
 
@@ -775,6 +776,71 @@ static bool operation_function(void *user, nmf_guid_t guid, size_t index,
     return true;
 }
 
+typedef struct {
+    nmf_operation_function_t functions[3];
+    size_t count;
+    bool incomplete, cyclic;
+} lookup_t;
+
+static const char *lookup_name(void *user, nmf_guid_t guid, size_t *n)
+{
+    (void)guid;
+    *n = ((lookup_t *)user)->count;
+    return "Lookup";
+}
+
+static bool lookup_signature(void *user, nmf_guid_t guid, size_t i, nmf_operation_function_t *out)
+{
+    (void)guid;
+    lookup_t *table = user;
+    if (table->incomplete && i == 0)
+        return false;
+    *out = table->functions[i];
+    return true;
+}
+
+static bool lookup_type(void *user, nmf_guid_t type, nmf_type_info_t *out)
+{
+    if (nmf_guid_equal(type, NMF_GUID_NONE))
+        return false;
+    *out = (nmf_type_info_t){0};
+    if (((lookup_t *)user)->cyclic)
+        out->derived_from = type;
+    else if (type.d2)
+        out->derived_from.d1 = type.d1;
+    return true;
+}
+
+static void test_operation_lookup(void)
+{
+    const nmf_guid_t a = {1,1}, b = {2,1}, r = {3,1}, A = {1,0}, B = {2,0}, R = {3,0};
+    lookup_t table = {.functions = {{r,b,a}, {r,A,B}, {R,A,B}}, .count = 3};
+    nmf_catalog_t host = {.size = sizeof(host), .user = &table, .operation = lookup_name,
+                          .operation_function = lookup_signature, .type_info = lookup_type};
+    nmf_operation_function_t f = {r,a,b};
+    nmf_operation_binding_t x, y;
+    CHECK(nmf_catalog_operation_bind(&host, addition, &f, &x));
+    CHECK(!x.swapped && nmf_guid_equal(x.selected.result, R));
+    table.functions[1] = f;
+    CHECK(nmf_catalog_operation_bind(&host, addition, &f, &y));
+    CHECK(!y.swapped && nmf_guid_equal(y.selected.result, r) && strcmp(x.catalog, y.catalog));
+    table.count = 1;
+    CHECK(nmf_catalog_operation_bind(&host, addition, &f, &x) && x.swapped);
+    table.incomplete = true;
+    table.count = 2;
+    CHECK(!nmf_catalog_operation_bind(&host, addition, &f, &x));
+    table.incomplete = false;
+    table.cyclic = true;
+    CHECK(!nmf_catalog_operation_bind(&host, addition, &f, &x));
+    table.cyclic = false;
+    table.count = 1;
+    f.input2 = NMF_GUID_NONE;
+    table.functions[0] = (nmf_operation_function_t){r,NMF_GUID_NONE,a};
+    CHECK(!nmf_catalog_operation_bind(&host, addition, &f, &x));
+    table.functions[0] = f;
+    CHECK(nmf_catalog_operation_bind(&host, addition, &f, &x) && !x.swapped);
+}
+
 /* An extern operation is the host's operation of its guid: its name and its
  * functions, in any order; the first difference is reported. */
 static void test_operation_contract(void)
@@ -830,6 +896,7 @@ int main(int argc, char **argv)
         test_prototypes();
         test_block_guids();
         test_operation_contract();
+        test_operation_lookup();
     }
     else if (argc == 2 && !strcmp(argv[1], "values"))
         test_values();

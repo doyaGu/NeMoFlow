@@ -495,10 +495,15 @@ static bool compact_signature(elaboration_t *e, compact_node_t *c)
     }
     /* With concrete slots use the same lookup as the builder. It knows
      * about the host's parent chains and the binary swapped fallback. */
-    if (known[0] && known[1] && known[2] && e->catalog && e->catalog->operation_resolves) {
+    if (known[0] && known[1] && known[2] && host) {
         nmf_operation_function_t f = {types[2], types[0], types[1]};
-        if (!count || !e->catalog->operation_resolves(host, guid, &f))
+        nmf_operation_binding_t *binding = nmf_static_alloc(&e->st, sizeof(*binding));
+        if (!binding)
+            return false;
+        if (!count || !nmf_catalog_operation_bind(host, guid, &f, binding))
             fail(e, c->expression->span, "No matching native signature for Op '%s'", name.data);
+        else
+            c->node->native_binding = binding;
         return false;
     }
     size_t matches = 0;
@@ -506,8 +511,10 @@ static bool compact_signature(elaboration_t *e, compact_node_t *c)
         nmf_operation_function_t f;
         if (c->operation)
             f = c->operation->functions[i];
-        else if (!host->operation_function(host->user, guid, i, &f))
-            continue;
+        else if (!host->operation_function(host->user, guid, i, &f)) {
+            fail(e, c->expression->span, "Incomplete native signature catalog for Op '%s'", name.data);
+            return false;
+        }
         nmf_guid_t candidate[] = {f.input1, f.input2, f.result};
         bool fits = true;
         for (int j = 0; j < 3; ++j) {
