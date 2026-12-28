@@ -66,6 +66,27 @@ math(EXPR len "${end} - ${start}")
 string(SUBSTRING "${witness}" ${start} ${len} tail)
 control(cli-patch-005 "${prefix}${tail}")
 
+# The original inputs have no lifecycle. Test the body in isolation with
+# explicit start/stop inputs, keeping the original diagnostics and unused
+# nested declaration under their own corpus tests.
+set(lifecycle "in Start; in Stop; lifecycle(start: Start, stop: Stop);")
+foreach(key IN ITEMS accept-block-closed accept-block-identity-declaration-hides-extern accept-block-identity-let)
+    read_sample("${key}" body)
+    set(extra "")
+    if(key STREQUAL "accept-block-closed")
+        # The handler local also collides with the file's extern object.
+        string(REPLACE "let level = n + 1; n = level;" "let next = n + 1; n = next;" body "${body}")
+        set(extra "order go < hit;")
+    elseif(key STREQUAL "accept-block-identity-let")
+        string(FIND "${body}" "block A {" start)
+        string(SUBSTRING "${body}" ${start} -1 body)
+        string(REGEX REPLACE "\\}[ \n]*\\}[ \n]*$" "" body "${body}")
+        set(extra "order t < u;")
+    endif()
+    string(REPLACE "block A {" "block A { ${lifecycle} ${extra}" body "${body}")
+    control("${key}" "${body}")
+endforeach()
+
 get_property(control_names DIRECTORY PROPERTY NMF_CORPUS_CONTROLS)
 list(SORT control_names)
 list(SORT expected_controls)
@@ -81,6 +102,20 @@ endforeach()
 file(WRITE "${controls}/cases.list" "${control_list}")
 file(WRITE "${controls}/required" "${control_required}")
 file(APPEND "${hosts}/variants.list" "${control_list}")
+# The behavior interpreter observes the handoff to back.in[0]. Check the
+# downstream Not and Binary Switch at the physical Done port as well.
+configure_file("${samples}/accept-operation-beside-behavior.nmf" "${hosts}/not-gate.nmf" COPYONLY)
+file(WRITE "${hosts}/not-gate.scn" [=[
+visit 1 0 Start
+expect sinks
+visit 2 0 Go
+expect sinks
+visit 3 0 Go
+expect sinks Done
+visit 4 0 Go
+expect sinks
+]=])
+file(APPEND "${hosts}/variants.list" "${hosts}/not-gate.scn\n")
 foreach(seed IN ITEMS first second)
     file(MAKE_DIRECTORY "${controls}/${seed}")
     add_test(NAME nmf_file_corpus_controls_${seed}
