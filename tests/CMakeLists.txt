@@ -154,6 +154,13 @@ add_test(NAME nmf_core_public COMMAND test_nmf_public)
 
 find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+    find_program(NMF_LEAN lean DOC "Lean 4.19.0 for the synchronous core proofs")
+    if(NMF_LEAN)
+        add_test(NAME nmf_kernel_proofs COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_kernel.py" --lean "${NMF_LEAN}")
+    else()
+        message(STATUS "S4 proof tests disabled. Set NMF_LEAN to Lean 4.19.0 to enable them.")
+    endif()
     add_test(NAME nmf_evidence
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_evidence.py")
 endif()
@@ -389,6 +396,11 @@ if(TARGET nmf_libnmo_engine AND TARGET nmo::bb_virtools)
         target_link_libraries(test_nmf_libnmo_runtime PRIVATE nmf::libnmo_engine nmo::bb_virtools)
         target_include_directories(test_nmf_libnmo_runtime PRIVATE "${NMF_YYJSON_DIR}/src")
         target_compile_features(test_nmf_libnmo_runtime PRIVATE c_std_17)
+        if(Python3_Interpreter_FOUND AND NMF_LEAN)
+            add_test(NAME nmf_file_kernel_conformance COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/test_kernel.py" --lean "${NMF_LEAN}"
+                --runtime "$<TARGET_FILE:test_nmf_libnmo_runtime>" --data "${libnmo_DATA_DIR}")
+        endif()
         file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/engine-registered")
         add_test(NAME nmf_file_registered
             COMMAND test_nmf_libnmo_runtime "${libnmo_DATA_DIR}"
