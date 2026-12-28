@@ -3,10 +3,10 @@ status=0
 tree sha256=f3641b48ce71671629e65a32133ccd77a55904e3a274b249206e384f07b22d04 size=231
 [format]
 status=0
-text sha256=e759a04dd453e66d3042f9c6afc061de28c880393536b4f2500d8ccf48108dc0 size=194
+text sha256=4ceaa292d87aa1a1bd5c17e7eb7a7ed3413af0a6a7735b5ec0ca2db987afffd3 size=186
 stable=1
 faithful=1
 [analyze]
-status=3 line=4 column=69 detail=E_FLOW_STATIC 4:69: A value of type 'Registered Parameter' is a parameter type, written by its name
+status=3 line=4 column=61 detail=E_FLOW_STATIC 4:61: A value of type 'Registered Parameter' is a parameter type, written by its name
 [damage]
-cases=372 diagnostics sha256=2438d011d97b1796512734be8f9b5e24da5b8b5b5e05750a52af2ae35cdf0e02 size=31575
+cases=356 diagnostics sha256=975f2374b4c77e5ec9b0f077860f7447ca71c07fe88f470f1d57ae1fd2222b8e size=30056

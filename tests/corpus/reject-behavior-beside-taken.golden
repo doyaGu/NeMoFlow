@@ -3,10 +3,10 @@ status=0
 tree sha256=58e9ea671b06efe0683f2ebbdabcac66bab03c33d5b499d810e6cbb6dafb1c6e size=588
 [format]
 status=0
-text sha256=610059b7286b333d8aa8746d9ef3311ea6c49fc64b7651d4be73e033b9bfbf56 size=269
+text sha256=2b847bf75ff606e6439339ec89c51f793d843a8165cd6b756330d55e06558bcd size=265
 stable=1
 faithful=1
 [analyze]
-status=3 line=7 column=12 detail=E_FLOW_RTL 7:12: Another handler already takes the event of 'two'
+status=3 line=7 column=8 detail=E_FLOW_RTL 7:8: Another handler already takes the event of 'two'
 [damage]
-cases=466 diagnostics sha256=24b500c828dc5cce02a6c05f53e87d12d7fd28a5ecd00f743887c7d67ae4572a size=43910
+cases=458 diagnostics sha256=cc4f68bba0ffab650886246d76fd3e909c016cb2f11789cf2f785a5637b2c15f size=43367

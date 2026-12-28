@@ -1,8 +1,8 @@
 [parse]
-status=3 line=7 column=8 detail=E_FLOW_SYNTAX 7:8: 'flow@1' is the name of a flow
+status=3 line=5 column=12 detail=E_FLOW_SYNTAX 5:12: Expected '->' but found 'as'
 [format]
-status=3 line=7 column=8 detail=E_FLOW_SYNTAX 7:8: 'flow@1' is the name of a flow
+status=3 line=5 column=12 detail=E_FLOW_SYNTAX 5:12: Expected '->' but found 'as'
 [analyze]
-status=3 line=7 column=8 detail=E_FLOW_SYNTAX 7:8: 'flow@1' is the name of a flow
+status=3 line=5 column=12 detail=E_FLOW_SYNTAX 5:12: Expected '->' but found 'as'
 [damage]
-cases=288 diagnostics sha256=4fa95d730b2a03dc4dd11cffafd6aa97c0aa2ef6218ea1bb9edca680d0a23320 size=25946
+cases=484 diagnostics sha256=f6af130c9b1d29460ba1759b2e48fa03d2eafe488e9a64349c42502e40775b7e size=43960

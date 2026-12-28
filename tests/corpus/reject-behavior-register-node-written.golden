@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=f117d15193c48eda713dd635f8d4e635e6517bad4e581faed3a361797070bcee size=648
+tree sha256=f71aadfbd55db1130b18f278533837798c260148349b5364ee8033362f36758a size=670
 [format]
 status=0
-text sha256=57f182536543f717c81e7fc2e67b711f8205e4bf9f87573d0ef5234e585e24ec size=383
+text sha256=aeedcded702cf9a695481a5ef62033da2950394eb536df138f878765023d4eea size=381
 stable=1
 faithful=1
 [analyze]
-status=3 line=7 column=80 detail=E_FLOW_STATIC 7:80: Only the handlers write register 'n'; a local is written by nodes and handlers
+status=3 line=7 column=84 detail=E_FLOW_STATIC 7:84: Only the handlers write register 'n'; a local is written by nodes and handlers
 [damage]
-cases=324 diagnostics sha256=1f4cf6715622cbe4c3e465f9883ec70dca77a26aea566d8f197a8652fa9f17ca size=29267
+cases=322 diagnostics sha256=16fdedd007708cefa7c7cf65f080106f8b7b5ef9557b06549d8275ffe49cab74 size=29065

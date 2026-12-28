@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: Expected '(' but found '{'
+status=3 line=1 column=34 detail=E_FLOW_SYNTAX 1:34: Expected '(' but found '{'
 [format]
-status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: Expected '(' but found '{'
+status=3 line=1 column=34 detail=E_FLOW_SYNTAX 1:34: Expected '(' but found '{'
 [analyze]
-status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: Expected '(' but found '{'
+status=3 line=1 column=34 detail=E_FLOW_SYNTAX 1:34: Expected '(' but found '{'
 [damage]
-cases=132 diagnostics sha256=55c0d8d143e7fdf163e2f2d52eec5adf4e18a2adb7d1a97fab1001692e96a4ad size=12318
+cases=116 diagnostics sha256=6c8182d07fd7a7a666b21bf4df94d1f745c44999b4828a2f090f229a7facd3a9 size=10775

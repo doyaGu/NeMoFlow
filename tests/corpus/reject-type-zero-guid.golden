@@ -3,10 +3,10 @@ status=0
 tree sha256=e2cfcf3d2ac88936144e1e1fac6a0813603fd1982634f9f30305592765dfb853 size=182
 [format]
 status=0
-text sha256=6a941d6e48ade65b5de9459123aa047af166c821071de2cfd94dc3050fed2250 size=78
+text sha256=2f78abc266653d6eba9710d970daf532ca1db88c8119f2bfb61e4b7bc592ace3 size=70
 stable=1
 faithful=1
 [analyze]
 status=3 line=1 column=9 detail=E_FLOW_STATIC 1:9: The attribute 'guid' cannot be zero
 [damage]
-cases=156 diagnostics sha256=1a61d0521030542d09153755063dbb914b93e79003bf5b71e16faaf2a8ccb666 size=14810
+cases=140 diagnostics sha256=966ba37409480b020a13a85991e441eaaff0570b2789d38e2a7fd0b406cf53f6 size=13315

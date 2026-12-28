@@ -1,8 +1,8 @@
 [parse]
-status=3 line=2 column=40 detail=E_FLOW_SYNTAX 2:40: An instance without arguments is written without parentheses
+status=3 line=2 column=32 detail=E_FLOW_SYNTAX 2:32: An instance without arguments is written without parentheses
 [format]
-status=3 line=2 column=40 detail=E_FLOW_SYNTAX 2:40: An instance without arguments is written without parentheses
+status=3 line=2 column=32 detail=E_FLOW_SYNTAX 2:32: An instance without arguments is written without parentheses
 [analyze]
-status=3 line=2 column=40 detail=E_FLOW_SYNTAX 2:40: An instance without arguments is written without parentheses
+status=3 line=2 column=32 detail=E_FLOW_SYNTAX 2:32: An instance without arguments is written without parentheses
 [damage]
-cases=126 diagnostics sha256=65d0fe57e400e441d3dd8d55f34d40b14be9dfa316e4858f6bd1e2c98e7494f0 size=13027
+cases=110 diagnostics sha256=8a5272525d20ca959befd122d589788963de4fb4582f629f667887383fd7880d size=11348

@@ -5,4 +5,4 @@ status=3 line=3 column=43 detail=E_FLOW_SYNTAX 3:43: A function has at most two 
 [analyze]
 status=3 line=3 column=43 detail=E_FLOW_SYNTAX 3:43: A function has at most two inputs
 [damage]
-cases=208 diagnostics sha256=729bed2e420d806cca5ce1be8bb605808b6aa0f6dcd3e38754defbfef2ce9752 size=21257
+cases=192 diagnostics sha256=4a00339809f928e5c3d2cbb7978b81f7dd1c215f810f4ca94267d3f2aa52f317 size=19673

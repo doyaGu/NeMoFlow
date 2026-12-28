@@ -3,10 +3,10 @@ status=0
 tree sha256=88e8eca0fcc785a8e22c3af68d6ffbfa7ea70f775722a62a60df09b10c45be31 size=187
 [format]
 status=0
-text sha256=6cd04f066c03bd7bef70772432e7fd7f2948178cf4df4ecb64eedd6e1aa39e3f size=74
+text sha256=bef8ddffcd9ef8008e340ab526b746745e5de0f13c6a7b2622df40b47990a612 size=75
 stable=1
 faithful=1
 [analyze]
-status=3 line=1 column=44 detail=E_FLOW_STATIC 1:44: A saved node reference requires an asserted type
+status=3 line=1 column=45 detail=E_FLOW_STATIC 1:45: A saved node reference requires an asserted type
 [damage]
-cases=138 diagnostics sha256=74d24628d97a194daa9f149b89aab127f2ac965f4785689d7d2d59a92b4c6fc4 size=12656
+cases=140 diagnostics sha256=7b1a54e7d0552401f683c99a7daca8ffd14bbf8c70e9b1efe9432fde59b3114a size=12845

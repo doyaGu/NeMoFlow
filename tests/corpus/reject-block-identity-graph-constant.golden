@@ -3,10 +3,10 @@ status=0
 tree sha256=e1a3138a770efe54f3d7ad4588fc2852ee4af51b2c27b9d3ee077da5385d7967 size=445
 [format]
 status=0
-text sha256=b06c564e9b27e4bb07bd8de1dd2ef019dc03a82767ac2e02fe2d6952297ebfd6 size=225
+text sha256=4928d4ef85fcfff4f44f9a5cd51f6d2ca61c5e910fc8a37dde258315f3c79b09 size=217
 stable=1
 faithful=1
 [analyze]
-status=3 line=1 column=141 detail=E_FLOW_STATIC 1:141: A block with identity cannot use 'K', a compile-time value of the place it is defined in
+status=3 line=1 column=133 detail=E_FLOW_STATIC 1:133: A block with identity cannot use 'K', a compile-time value of the place it is defined in
 [damage]
-cases=298 diagnostics sha256=770e853cb42bf95d82a8916b3d83d73e2b2707657f1bf3d57525e647876bf9d5 size=29520
+cases=282 diagnostics sha256=04d086f9cc9d487409797ec6eb6b05164839cb285f6c670d32c93c646f904775 size=27989

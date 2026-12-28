@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=25 detail=E_FLOW_SYNTAX 1:25: Expected ';' but found ':'
+status=3 line=1 column=17 detail=E_FLOW_SYNTAX 1:17: Expected ';' but found ':'
 [format]
-status=3 line=1 column=25 detail=E_FLOW_SYNTAX 1:25: Expected ';' but found ':'
+status=3 line=1 column=17 detail=E_FLOW_SYNTAX 1:17: Expected ';' but found ':'
 [analyze]
-status=3 line=1 column=25 detail=E_FLOW_SYNTAX 1:25: Expected ';' but found ':'
+status=3 line=1 column=17 detail=E_FLOW_SYNTAX 1:17: Expected ';' but found ':'
 [damage]
-cases=66 diagnostics sha256=8005804db030b049a592226f37703e19e73068653f51022d1208b1284b922f47 size=6176
+cases=50 diagnostics sha256=4941c584ef2c8e3f6a449d7a4192337b4ac72cb09fce6bb9055de84ddeb0ede7 size=4633

@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=29 detail=E_FLOW_SYNTAX 1:29: The owner's file ID must be positive; write 'none' for no owner
+status=3 line=2 column=30 detail=E_FLOW_SYNTAX 2:30: Expected a nonzero 32-bit owner file ID
 [format]
-status=3 line=1 column=29 detail=E_FLOW_SYNTAX 1:29: The owner's file ID must be positive; write 'none' for no owner
+status=3 line=2 column=30 detail=E_FLOW_SYNTAX 2:30: Expected a nonzero 32-bit owner file ID
 [analyze]
-status=3 line=1 column=29 detail=E_FLOW_SYNTAX 1:29: The owner's file ID must be positive; write 'none' for no owner
+status=3 line=2 column=30 detail=E_FLOW_SYNTAX 2:30: Expected a nonzero 32-bit owner file ID
 [damage]
-cases=68 diagnostics sha256=7aa937e9d9ee61e3b03b1f528072d7c6b5af8708a66a5c984c3481f59687b918 size=6757
+cases=260 diagnostics sha256=a26e45675da821e32274b3aa6c3bfab8dc677185e995e15fe572cba1a4cdedc3 size=25920

@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: Expected a quoted string but found 'name'
+status=3 line=1 column=43 detail=E_FLOW_SYNTAX 1:43: Expected a quoted string but found 'name'
 [format]
-status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: Expected a quoted string but found 'name'
+status=3 line=1 column=43 detail=E_FLOW_SYNTAX 1:43: Expected a quoted string but found 'name'
 [analyze]
-status=3 line=1 column=42 detail=E_FLOW_SYNTAX 1:42: Expected a quoted string but found 'name'
+status=3 line=1 column=43 detail=E_FLOW_SYNTAX 1:43: Expected a quoted string but found 'name'
 [damage]
-cases=96 diagnostics sha256=91147f0611de5cf3e90f63a736495e73f587f3c6952a3a104b702215406b00d8 size=9430
+cases=98 diagnostics sha256=2db5a2fe4ddc4f6db18439e95344c8bec7d4c1eea9ec7e0d6c7d1de9b45274e3 size=9618

@@ -3,13 +3,13 @@ status=0
 tree sha256=b426a640e349f787feecc2dbcfea5177d0ea692d7ada02aed1e122269747e1d1 size=1224
 [format]
 status=0
-text sha256=fed753a57c5f1cb7f7fef8af88b0c14dbda6dae3ba7acf925a1c1a5e801e6e22 size=537
+text sha256=d621d0e87fa387b8462d3517f4898d3b687b310401b6dea88d6786846c4e5523 size=539
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior EdgeScript inputs=3 outputs=3 registers=1 handlers=5 statements=6
-expanded sha256=bc9f6cae99a3f8eb7c509fdcc16e6d9e6679a7e661d5edf80f2cb6b4a2f53125 size=510
+expanded sha256=1b64bf272cf488b2745e258f7d4cee79f46cd9f20c05ea797581a8d06a98daff size=512
 [run]
 behavior EdgeScript visits=11 faults=0 pulses=6 trace sha256=f0ecf1f7a092c5bf518a040a2b42c4c128b0fac0682712b5aca54d8ac1323d4d size=444
 [lower]
@@ -17,4 +17,4 @@ behavior EdgeScript graph sha256=db0484838eb7e228e96989704d8be9da36c0bbce61351cc
 [build]
 behavior EdgeScript roles=654 wires=158 objects=654 calls sha256=26a6bba418772a4e1b367916dc0fd4994de6cfb18d67b11b94e7e72aa1c3384f size=34118
 [damage]
-cases=450 diagnostics sha256=b1a4624f4ba97e730157fb8c459f48f18c1236622e655c840b152bd89fc1dcaa size=42953
+cases=452 diagnostics sha256=8a885a4b773852b85827075109098d86a480ab162296e896eebe671a8ea3ceed size=43433

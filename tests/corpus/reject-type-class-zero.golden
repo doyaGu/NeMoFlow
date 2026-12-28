@@ -3,10 +3,10 @@ status=0
 tree sha256=d4323b3d7b8c59616aee7a6ed4b933dffb80e9344be83702c81ee9ab06c63cbe size=192
 [format]
 status=0
-text sha256=0957a90057f680dcbbe57cea36db3d23d38dfc3af51a095989849894ade56162 size=88
+text sha256=ee57ba00821d014f704035c667f49143ceb36f6657687e08c23e707ddc8e0f23 size=80
 stable=1
 faithful=1
 [analyze]
 status=3 line=1 column=50 detail=E_FLOW_STATIC 1:50: The attribute 'class' cannot be zero; leave it out for none
 [damage]
-cases=176 diagnostics sha256=bed1484b2f8918bedd59d52ff281852a715d80ea89486d011dfa641dd3ea7ad5 size=16648
+cases=160 diagnostics sha256=f218bbf7285532efe4613e339f4ae0cae64f617ef550aeddd5524e612f2c59ed size=15153

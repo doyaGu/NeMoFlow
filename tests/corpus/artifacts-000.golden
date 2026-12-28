@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=45 detail=E_FLOW_SYNTAX 1:45: A type name cannot contain NUL
+status=3 line=1 column=46 detail=E_FLOW_SYNTAX 1:46: A type name cannot contain NUL
 [format]
-status=3 line=1 column=45 detail=E_FLOW_SYNTAX 1:45: A type name cannot contain NUL
+status=3 line=1 column=46 detail=E_FLOW_SYNTAX 1:46: A type name cannot contain NUL
 [analyze]
-status=3 line=1 column=45 detail=E_FLOW_SYNTAX 1:45: A type name cannot contain NUL
+status=3 line=1 column=46 detail=E_FLOW_SYNTAX 1:46: A type name cannot contain NUL
 [damage]
-cases=132 diagnostics sha256=66116698266a7b7f3013fc51a9900e6e3e25ced2b3091389863941cc8fddd936 size=12161
+cases=134 diagnostics sha256=72a1f8de323a9a54f0323effa538f3c2c4ca9bf599d40a0171f2a92dd22976f0 size=12352

@@ -3,10 +3,10 @@ status=0
 tree sha256=9392a4d889c329aaafcb2e1ae47ab0013f477ab45c5cd9ee642e67f9f0620b32 size=144
 [format]
 status=0
-text sha256=b66c9aeb49ea4b6b6697526fbb56267e2a34de060bcdf4a44dac947c54a01e75 size=54
+text sha256=c014c2d6d82553a361ac6458604e431ca8ce72abdc391d6752a61c259807c0b8 size=46
 stable=1
 faithful=1
 [analyze]
-status=3 line=1 column=31 detail=E_FLOW_STATIC 1:31: There is no type 'Percentage' in 'Q'
+status=3 line=1 column=23 detail=E_FLOW_STATIC 1:23: There is no type 'Percentage' in 'Q'
 [damage]
-cases=100 diagnostics sha256=d4851faf5efa4aa7c56b784d304b84ee7b59a0d60a24abdc8d7356ff0f023487 size=9380
+cases=84 diagnostics sha256=bdd86836b000eba1ead81c3b2315230062b7552f53d780925a03e727100343bb size=7885

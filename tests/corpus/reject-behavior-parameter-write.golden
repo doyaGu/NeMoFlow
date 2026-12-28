@@ -3,10 +3,10 @@ status=0
 tree sha256=17719dc9fb5b4aaceecc5aa0e717d68cca8e7851d7251938e5af2a7dcc18b18d size=414
 [format]
 status=0
-text sha256=19ac06d00fbe0162f4666614b7024a1d707c9050bfc03c8918b68da7f0449721 size=272
+text sha256=88a9448ef135b7c6b84f8c0db1fe8d1f52790443dae282da064e9f2f4f8f03fe size=266
 stable=1
 faithful=1
 [analyze]
-status=3 line=6 column=17 detail=E_FLOW_RTL 6:17: 'Open' is an input or setting of the graph, which a behavior reads and does not write
+status=3 line=6 column=19 detail=E_FLOW_RTL 6:19: 'Open' is an input or setting of the graph, which a behavior reads and does not write
 [damage]
-cases=480 diagnostics sha256=aad09f872689d39c7807a1daf2472955dcc933fd3fa839b29426a02ad97dbaa9 size=42581
+cases=468 diagnostics sha256=1f1bf74842b9a4f2a63ee13e7071883e0a07d5905a5144517cfa4c0a897e89ce size=41465

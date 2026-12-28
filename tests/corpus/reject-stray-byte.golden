@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=20 detail=E_FLOW_SYNTAX 1:20: Expected a declaration but found byte 0xC3
+status=3 line=1 column=12 detail=E_FLOW_SYNTAX 1:12: Expected a declaration but found byte 0xC3
 [format]
-status=3 line=1 column=20 detail=E_FLOW_SYNTAX 1:20: Expected a declaration but found byte 0xC3
+status=3 line=1 column=12 detail=E_FLOW_SYNTAX 1:12: Expected a declaration but found byte 0xC3
 [analyze]
-status=3 line=1 column=20 detail=E_FLOW_SYNTAX 1:20: Expected a declaration but found byte 0xC3
+status=3 line=1 column=12 detail=E_FLOW_SYNTAX 1:12: Expected a declaration but found byte 0xC3
 [damage]
-cases=50 diagnostics sha256=a08b4bbd3f5861c60be2b402757ae70b89c9b17d4f4bf98866ff0be4f65a0ac3 size=4952
+cases=34 diagnostics sha256=12e67b2e1c9c7dc0d2c05a7dfb9791698dbc4e056d0bb8ec7bed6a6bcde2ddab size=3345

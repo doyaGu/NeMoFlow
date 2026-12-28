@@ -1,8 +1,8 @@
 [parse]
-status=3 line=3 column=55 detail=E_FLOW_SYNTAX 3:55: A node's body lists only slots: in, out, pin, pout, local, setting and target
+status=3 line=3 column=47 detail=E_FLOW_SYNTAX 3:47: A node's body lists only slots: in, out, pin, pout, local, setting and target
 [format]
-status=3 line=3 column=55 detail=E_FLOW_SYNTAX 3:55: A node's body lists only slots: in, out, pin, pout, local, setting and target
+status=3 line=3 column=47 detail=E_FLOW_SYNTAX 3:47: A node's body lists only slots: in, out, pin, pout, local, setting and target
 [analyze]
-status=3 line=3 column=55 detail=E_FLOW_SYNTAX 3:55: A node's body lists only slots: in, out, pin, pout, local, setting and target
+status=3 line=3 column=47 detail=E_FLOW_SYNTAX 3:47: A node's body lists only slots: in, out, pin, pout, local, setting and target
 [damage]
-cases=388 diagnostics sha256=0699e063934159a9793f71cbe75d2ad8dab444473e02e715df6b8ce51ae2a061 size=41222
+cases=372 diagnostics sha256=744d38562b78304d736c7ef2984363ad62dc7801080a9d4423507c29f5d2da53 size=39449

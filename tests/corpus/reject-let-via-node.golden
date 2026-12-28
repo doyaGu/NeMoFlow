@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=f27d51904120f2e7825157045c52bdfb911b53d53c359a7b5ff71be5df571e1d size=330
+tree sha256=3ea5ed832d90b92ee55b04ff6e43d523fc0befd2508a595067e42ecaa0b1dd4f size=438
 [format]
 status=0
-text sha256=a0eb4c52df60a211b1d42821fec2f8bb90013577efc88cff7c4485f0ce84e3c9 size=346
+text sha256=bb1c1306acab15638797f6f3a0793d8f49ce470fa4b4cf9c69ad2516c2c9260b size=205
 stable=1
 faithful=1
 [analyze]
-status=3 line=8 column=23 detail=E_FLOW_STATIC 8:23: via names an Identity, Parameter Selector, Op, Binary Switch, Test or Switch On Parameter
+status=3 line=4 column=5 detail=E_FLOW_STATIC 4:5: Compact native inputs require a supported prototype, version and slot shape
 [damage]
-cases=326 diagnostics sha256=f1e68ac2f33f87dc19980b2582e2f95423369dccb58d33d6f9c45d9cc7dc933c size=28324
+cases=402 diagnostics sha256=7df319c23881ab1e39267c9501cee29b057dcbb23dbcecfe73f71f72fef17715 size=35900

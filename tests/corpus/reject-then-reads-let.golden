@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=2cfd41c1f0e2483a766fc8ced23f883e9b7857654927fc08115709d10dd534b6 size=488
+tree sha256=4dfba123a094fc90678af75adadec8c85b6bd35a9e5e8687b79c6173b0be2e15 size=588
 [format]
 status=0
-text sha256=33e193c2364d8809616163d4718071358b0a15fda73eb074fe5beb952989ff97 size=363
+text sha256=be1e695ac2a6735bb5927b420a95e1cb0bcac975e7f000708e9333ba81617949 size=363
 stable=1
 faithful=1
 [analyze]
-status=3 line=8 column=48 detail=E_FLOW_STATIC 8:48: A then body runs after its handler ends and cannot read its 'step'
+status=3 line=8 column=50 detail=E_FLOW_STATIC 8:50: A then body runs after its handler ends and cannot read its 'step'
 [damage]
-cases=310 diagnostics sha256=c5b10ae321072c5ed46b7233a3d7b3eeed4e1b0f7e9bdef02cba14614b1d8161 size=27499
+cases=312 diagnostics sha256=ffd09d7f41f0f20f469f77ec1b51272a2687c2f36475f898382d720a9ea2c8e6 size=27589

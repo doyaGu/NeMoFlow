@@ -3,10 +3,10 @@ status=0
 tree sha256=edb883830f90059992f401c3143a5450fbba05a6de2238c0c6f44bc354bd67fd size=424
 [format]
 status=0
-text sha256=9ea335709a47672037c8052187442ed858a1aa7f9d6fbb700eb756edde8c32c9 size=183
+text sha256=a5f20409f9d5674417652dc9b9fdb3ed22e5180f457ea4221ab6e919767bc6cc size=175
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=53 detail=E_FLOW_STATIC 2:53: The body of 'r' lists the slots of block 'Relay' in their order, kinds, names and types
+status=3 line=2 column=45 detail=E_FLOW_STATIC 2:45: The body of 'r' lists the slots of block 'Relay' in their order, kinds, names and types
 [damage]
-cases=270 diagnostics sha256=0c2ea8b351a283969ed69db41e716c2fea592d1253268fc8ed07913b0d31b38b size=25630
+cases=254 diagnostics sha256=659c20db3f36e14142fd154ad8ab5432ab80ac56bc586439849943df0d1c70af size=24111

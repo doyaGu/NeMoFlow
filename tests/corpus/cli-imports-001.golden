@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=1 line=0 column=0 detail=E_FLOW_IMPORT: expected a relative path inside the entry directory: ../shared/chain parts.nmf
 [damage]
-cases=372 diagnostics sha256=ae714e258feee8423127c678ba932b48d2e6148a08c73baa9ff0d50bf2ee0c00 size=33807
+cases=372 diagnostics sha256=ed6c5d4aaee9eaf86661fc3633b9ba8cfc2a3e5bf4ded2c6ee93d4fd06013a8b size=33832

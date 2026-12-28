@@ -5,4 +5,4 @@ status=3 line=4 column=8 detail=E_FLOW_SYNTAX 4:8: Expected Ok or Err but found 
 [analyze]
 status=3 line=4 column=8 detail=E_FLOW_SYNTAX 4:8: Expected Ok or Err but found 'Some'
 [damage]
-cases=198 diagnostics sha256=0afd5d4880c98bb41100cdab1a9b5060796c4ef0f4edfc32c47b70936e9a786e size=19067
+cases=186 diagnostics sha256=735e05b0bf5d978660df82dc33ad095a741a4a3cb6343dc714eedcb07d90aa13 size=17840

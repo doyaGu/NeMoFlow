@@ -3,10 +3,10 @@ status=0
 tree sha256=c30436090a08cc8d11e2f7c34736bdbbe9a35eb5b4c26709818be2b103ac932a size=282
 [format]
 status=0
-text sha256=dd93fbfb2c16d60ae34662ee9142a65d19f79b4d234d3e035baec9e019ca7b07 size=168
+text sha256=f74c0b716f991a7d602c3c6842a13937eeac231d5c86984c07e0100cce672618 size=160
 stable=1
 faithful=1
 [analyze]
 status=3 line=4 column=28 detail=E_FLOW_STATIC 4:28: Operation 'Addition' has no function for (str, float) -> float: none is registered for these types, for the types they derive from, or for its inputs swapped
 [damage]
-cases=336 diagnostics sha256=53c60cfbf0d9b40e8ddf55d4d8ff7c05d21a994cb43c208ae51f059cf029929b size=29784
+cases=320 diagnostics sha256=de4b437d41832594f8f0e8473a74ef7e1a6290f683da56c9952f56ff2483c950 size=28268

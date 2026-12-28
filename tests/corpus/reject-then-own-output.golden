@@ -1,8 +1,12 @@
 [parse]
-status=3 line=6 column=27 detail=E_FLOW_SYNTAX 6:27: then follows a statement that starts a child node: emit x.in[k] or an assignment a node makes
+status=0
+tree sha256=39d94afaae91d3fa51043ab095b5509076b0776dad0b4a421c7e982c615ccd59 size=402
 [format]
-status=3 line=6 column=27 detail=E_FLOW_SYNTAX 6:27: then follows a statement that starts a child node: emit x.in[k] or an assignment a node makes
+status=0
+text sha256=7b9b7f307a8efbae35f2b77170d7b0563a657bd9d69a7f6cb5e7f9ac38b29b36 size=338
+stable=1
+faithful=1
 [analyze]
-status=3 line=6 column=27 detail=E_FLOW_SYNTAX 6:27: then follows a statement that starts a child node: emit x.in[k] or an assignment a node makes
+status=3 line=6 column=29 detail=E_FLOW_STATIC 6:29: then follows a statement that starts a child node
 [damage]
-cases=280 diagnostics sha256=fc3be8288b8b84b8fdae982b2d8eaddbbaf067d659f5b6a8edb65d2602a5a1dc size=31969
+cases=290 diagnostics sha256=c85739cfce3c54fd7414d888114c1ce56ec299b37c66b97803faa2421c26fc96 size=25150

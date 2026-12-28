@@ -3,10 +3,10 @@ status=0
 tree sha256=64570bb3a1cc3ea4b01678fee73acf17163e8d1801226a6395ced371f4e6d1c6 size=351
 [format]
 status=0
-text sha256=916b3603bc87ef5151bc2d2842cf6d076cacb737834780c422c0d6886bcbacf6 size=145
+text sha256=4d423255f1d414fabcebe3263a8441359c73e988cf48057b131d7cd5333d1e6a size=137
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=30 detail=E_FLOW_STATIC 2:30: Parameter 'count' of block 'Relay' has no value
+status=3 line=2 column=22 detail=E_FLOW_STATIC 2:22: Parameter 'count' of block 'Relay' has no value
 [damage]
-cases=218 diagnostics sha256=589a5868c175a3f354e6b707d218d31efa4d30d3a386e522fa05043ace547cdf size=20585
+cases=202 diagnostics sha256=a9c5e28818f338facc4bb39a44d03644e7e67f8d2e0a4cc052ccc637e2877ffb size=19066

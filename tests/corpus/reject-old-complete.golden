@@ -5,4 +5,4 @@ status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: Expected a declaration but fo
 [analyze]
 status=3 line=1 column=1 detail=E_FLOW_SYNTAX 1:1: Expected a declaration but found 'complete'
 [damage]
-cases=60 diagnostics sha256=00e96016dff2598ab8278ac91af1a3221dcc1154297f134540163a9653c28ab9 size=5944
+cases=44 diagnostics sha256=052abc431b0cf91a5acf19ff40f099986ef84b8175ccbecc64cbf35d1be4a993 size=4336

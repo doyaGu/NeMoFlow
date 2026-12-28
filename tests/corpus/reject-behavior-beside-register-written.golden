@@ -3,10 +3,10 @@ status=0
 tree sha256=7b4d8b57cb366aeba2d769bd650918000fcb16b080031abf13237ec20faf7f9c size=571
 [format]
 status=0
-text sha256=1bb518faf671d374e6ae7478f6b89ce637a3da49e8e13fa214ef4bc5dda3dea3 size=243
+text sha256=b90965a4775b5847e904fd6e81b3f6b8c825b4c22d713567b32df388aeef5021 size=237
 stable=1
 faithful=1
 [analyze]
 status=3 line=6 column=26 detail=E_FLOW_RTL 6:26: Only the handlers write register 'lit'
 [damage]
-cases=438 diagnostics sha256=68730a1a020e8216a44c1384f42c30438765ad3c17a8550966d4bbc6b99e50b7 size=41235
+cases=426 diagnostics sha256=b3020509ba8f4cb43d3d960b6bf7e22c4064682bcc691a5c6917b5dd742082e9 size=40122

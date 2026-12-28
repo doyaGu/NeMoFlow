@@ -3,10 +3,10 @@ status=0
 tree sha256=43e671d2519ef952428be9ea5d58835e14acd27d59ba623d441aa725e6f2e392 size=248
 [format]
 status=0
-text sha256=4d03e33292d3c0809091fb28b1eb950d98a6446a33972996e77f15d84804e369 size=115
+text sha256=7c991a969af730611ca26996252600b8a60077df36202a718d95f3b20feacca6 size=107
 stable=1
 faithful=1
 [analyze]
 status=3 line=1 column=80 detail=E_FLOW_STATIC 1:80: A target refers to an object; 'str' is a value type
 [damage]
-cases=214 diagnostics sha256=4012649c5312d448cc0ed3eaa970064b46dc0e37d70bddd11df6ac02b2b433ca size=20375
+cases=198 diagnostics sha256=9bd5a5164d67a2adf658739be57d48252d6b9e86d7dfa8e59f1138f7a4e38deb size=18858

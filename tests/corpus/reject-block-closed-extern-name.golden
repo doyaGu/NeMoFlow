@@ -3,10 +3,10 @@ status=0
 tree sha256=832147c18499e8b3a5f2654f0e8e429d9e79614fc787e8e0c1ad599142ad8a2c size=426
 [format]
 status=0
-text sha256=bc35c2241fd2b7b1a81812d478d29e807daad2b032910b75f926e87dc022cbe4 size=201
+text sha256=da788122d26234184d6e98bfcadb3bd3a55c33999ed04c98148bb226aabd1095 size=203
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=105 detail=E_FLOW_STATIC 2:105: A block with identity is closed: it cannot use 'trap', an extern object of its file
+status=3 line=2 column=99 detail=E_FLOW_STATIC 2:99: A block with identity is closed: it cannot use 'trap', an extern object of its file
 [damage]
-cases=354 diagnostics sha256=1e218eb60bf0aa81a491d2500276c6e87880899860051a15af7b424b2af179b3 size=33084
+cases=358 diagnostics sha256=8c14b55488b4c169abd1c1ee400d77203132329e1b6fdaf532632c1a89859f9b size=33594

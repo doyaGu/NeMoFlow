@@ -3,10 +3,10 @@ status=0
 tree sha256=a9864d80423ef25259ec70a1572e36141913dcd218025a97c27fd6f46a101dba size=516
 [format]
 status=0
-text sha256=8a2f9913075770dae115a8d4d4d88605ee38869e427e5fed9e4544ce6c656a63 size=241
+text sha256=a31007d38c9eea1d7e1973475403144a3e14ec658eeaf5bb2fd991919ecccd77 size=243
 stable=1
 faithful=1
 [analyze]
-status=3 line=3 column=81 detail=E_FLOW_STATIC 3:81: A block with identity is closed: it cannot use 'o', an extern object of its file
+status=3 line=3 column=83 detail=E_FLOW_STATIC 3:83: A block with identity is closed: it cannot use 'o', an extern object of its file
 [damage]
-cases=362 diagnostics sha256=aa3af9ded93d47eb0e956e68e3c0af86a02ca0b6b980ea85627e2af091e23c68 size=34321
+cases=366 diagnostics sha256=aa407760fec51e6e0ea7be7430f4f5fff59edeae5b5f544eed59ba7fc1289508 size=34673

@@ -3,10 +3,10 @@ status=0
 tree sha256=024b8dc4eca04f7621b05e99d4c83f217f7494ab8cd5adf7980ce643c47c60e0 size=165
 [format]
 status=0
-text sha256=5e49b823e44d42a935e39e14d4be1c047b77fe1ff0cded0a0ab996da4d3415f9 size=98
+text sha256=419c0498c4920ac05a039fb3097205793c41ae6e51b71987070a4e44ff4ec3c3 size=90
 stable=1
 faithful=1
 [analyze]
 status=3 line=2 column=12 detail=E_FLOW_STATIC 2:12: 'path' is not a static function
 [damage]
-cases=164 diagnostics sha256=5760937faba1747cee1077ee0ba5a73404ec930588043f7cf7830d51b8a220fa size=14952
+cases=148 diagnostics sha256=690b4ac160c4976b1fe16452785bf8b330073f655de07c3676b5968af9e3c684 size=13457

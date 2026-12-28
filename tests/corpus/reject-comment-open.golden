@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=20 detail=E_FLOW_SYNTAX 1:20: Unterminated comment
+status=3 line=1 column=12 detail=E_FLOW_SYNTAX 1:12: Unterminated comment
 [format]
-status=3 line=1 column=20 detail=E_FLOW_SYNTAX 1:20: Unterminated comment
+status=3 line=1 column=12 detail=E_FLOW_SYNTAX 1:12: Unterminated comment
 [analyze]
-status=3 line=1 column=20 detail=E_FLOW_SYNTAX 1:20: Unterminated comment
+status=3 line=1 column=12 detail=E_FLOW_SYNTAX 1:12: Unterminated comment
 [damage]
-cases=68 diagnostics sha256=aa27eb493cf352a5275a4c98035b1b4279bd93c3a4a382b25c30d6b3875e0711 size=6045
+cases=52 diagnostics sha256=fa782ec0fc3e6adc2761441e0eaba28a7514ec09534c2f02b3c4c4d7c7c6a83f size=4526

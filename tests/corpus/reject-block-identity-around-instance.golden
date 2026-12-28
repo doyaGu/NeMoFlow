@@ -3,10 +3,10 @@ status=0
 tree sha256=86ef91b21d74848e532af41a3fbebe3759fe4dcfc94473d8b93ddb7c56df9e65 size=596
 [format]
 status=0
-text sha256=ae6a4915871382ea6d1e04f608d553acbd03b6b61fb5d727f180d0edd4fa1e9c size=275
+text sha256=1713968136ba0d0f5f6c43ff278c0113385bc0e5de7a2d3f6ac208e333a4d230 size=267
 stable=1
 faithful=1
 [analyze]
 status=3 line=4 column=54 detail=E_FLOW_STATIC 4:54: Block 'A' depends on where it is defined: block 'L', which it instantiates, uses 'i', a compile-time value around it
 [damage]
-cases=358 diagnostics sha256=ae3d556bbdc1c8ba64b10b644ab9728403eebfe320c53cfe7dc6444a9214b20a size=35225
+cases=342 diagnostics sha256=6cb97e0f1fad2ccb7ea1dab74de3d0ceef11f981301960fe1fd80c5ac66b39ef size=33706

@@ -5,4 +5,4 @@ status=3 line=4 column=12 detail=E_FLOW_SYNTAX 4:12: Expected '..' or '..=' but 
 [analyze]
 status=3 line=4 column=12 detail=E_FLOW_SYNTAX 4:12: Expected '..' or '..=' but found '5'
 [damage]
-cases=164 diagnostics sha256=e1246f27afe7d3b3bd5894d65b39989d03f11390d1c20261110206fa39ab0c5b size=16092
+cases=152 diagnostics sha256=598e4070362876aa265cc5e58fd1b591437b3b062cbc8f2e3ab61929ac50207f size=14853

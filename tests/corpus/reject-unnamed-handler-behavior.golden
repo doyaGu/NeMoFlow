@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=091a592db55812d76ac3150972b606352c4595979c135e39808c95ed8ba9e8c8 size=463
+tree sha256=773a5a052a36698b086176e86035fe0d11d3d6d1d8e02ce3eae6efacd36c9a56 size=359
 [format]
 status=0
-text sha256=0c89a355041e68aa8a7f936e983e9524c3c2c777ce28c4f0718fcae8175602fe size=347
+text sha256=9820855a7d70d4143efb830f0d20dd2d5e8b8c3a913a5aa252d32f05cc480df8 size=222
 stable=1
 faithful=1
 [analyze]
-status=3 line=7 column=17 detail=E_FLOW_STATIC 7:17: A flow is links: it starts nodes and outputs of this graph, itself or with via; use a named 'on' handler for a behavior
+status=3 line=6 column=16 detail=E_FLOW_STATIC 6:16: Expected a graph pulse or direct child in flow; use link for an internal pulse
 [damage]
-cases=316 diagnostics sha256=c3e4c3b57cddd4c68b74289ba848956dca5a8acd16c969a42fb95f9ba1b739d0 size=27060
+cases=420 diagnostics sha256=9e8e66be367481a5fff41c3f1587ff1eb334acf69cf3ca41181528719177ccbd size=37017

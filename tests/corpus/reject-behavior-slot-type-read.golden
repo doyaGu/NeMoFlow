@@ -3,10 +3,10 @@ status=0
 tree sha256=1b5367114c99df1b1b05ce1b2e06e734bc55049eeb5fd22c2098350c2eb35762 size=463
 [format]
 status=0
-text sha256=3dff260fd50227a802effddbc1c35346426b047cf60f53ede776fa07003076ad size=320
+text sha256=fe58a976e19453b44fb013c86e3dcbdb2f123630ab35e93b771bcb90dc17326c size=314
 stable=1
 faithful=1
 [analyze]
-status=3 line=7 column=20 detail=E_FLOW_RTL 7:20: 'Label' is a slot of a type a behavior does not read; it reads int, bool and time slots
+status=3 line=7 column=22 detail=E_FLOW_RTL 7:22: 'Label' is a slot of a type a behavior does not read; it reads int, bool and time slots
 [damage]
-cases=276 diagnostics sha256=d227f3176c15469382b88c82bf45272c52a4dc0263089a1b07e9858798d371eb size=24144
+cases=270 diagnostics sha256=a1b007c2733766ec1d4070c990f7a0716b586cbfcaff0da2ef43df471de17166 size=23604

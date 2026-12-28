@@ -3,10 +3,10 @@ status=0
 tree sha256=9b859f7d551841b5d4475e13f894a3ee1b9c091e4f35d2709a8dbf0a5f6972d9 size=294
 [format]
 status=0
-text sha256=dc1a3ee0c9eb6c12fc68db27ee5ba3d0b0c7be1fc3840e6a9484568177582fa6 size=143
+text sha256=feac3d44cdbd79109bb36faae4291777281881eba74c80f9e6ba20ba2160ed00 size=135
 stable=1
 faithful=1
 [analyze]
 status=3 line=2 column=49 detail=E_FLOW_STATIC 2:49: Block 'Wait' has no 'guid'; a block's identity is written '@[guid: guid"XXXXXXXX-XXXXXXXX", version: N]'
 [damage]
-cases=194 diagnostics sha256=a46de433852b7c3d7d9486460146a22c61f31e6c13014c60d8e0a7cc902131e1 size=17924
+cases=178 diagnostics sha256=9208d800b53222b4d8e1fd4d77cdfd4277c6876e26b40cf3ff963bcc01ede0b5 size=16429

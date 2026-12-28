@@ -5,4 +5,4 @@ status=3 line=3 column=15 detail=E_FLOW_SYNTAX 3:15: A record key cannot be empt
 [analyze]
 status=3 line=3 column=15 detail=E_FLOW_SYNTAX 3:15: A record key cannot be empty, start with '$' or contain NUL
 [damage]
-cases=278 diagnostics sha256=6d5d5394ee4fb3541d768fdf11db3259181434fdd9b45255708679557612fb94 size=28604
+cases=262 diagnostics sha256=104632a1fce3358a870c63bc05075396a5d18ac1e0e1854f1b82adad785f5bc3 size=27045

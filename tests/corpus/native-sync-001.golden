@@ -3,10 +3,10 @@ status=0
 tree sha256=c7215b1bc1b3c02e63814d7205dd1368da6f527f18e5edbed828d670cdc3b668 size=102
 [format]
 status=0
-text sha256=b4db32a360daab34d031d3988974026705d7637ef4fcc73887142825b41589f1 size=40
+text sha256=84f7eb38f698cf382874d56696f37980fd132a48815b1f781f83eaeb5b20b913 size=32
 stable=1
 faithful=1
 [analyze]
-status=3 line=1 column=31 detail=E_FLOW_STATIC 1:31: 'WorkUnit' is not a block that a script can instantiate
+status=3 line=1 column=23 detail=E_FLOW_STATIC 1:23: 'WorkUnit' is not a block that a script can instantiate
 [damage]
-cases=80 diagnostics sha256=0b1d81967af71369cdd710b8210bd2de05efdecc9a84a77887d068b530491520 size=7261
+cases=64 diagnostics sha256=681b0e535418580ea95c7f0fe74c8dffcd4a2f95dc994751dd7076f685e5dba0 size=5779

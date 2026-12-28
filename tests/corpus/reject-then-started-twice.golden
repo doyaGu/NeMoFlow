@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=506dc3f46ad73f02432dd2c6d9a43bc7330c518db3cc351d66a901bbfa7dc497 size=449
+tree sha256=286ef44d8a176f85b05f8d9291a4c7516be525054d53f01a5e2fdaf4c8042620 size=679
 [format]
 status=0
-text sha256=45883bd35d1a1dc02c6e2662d7a44c757c477d745985d4f3e7b34454ebc76f5d size=320
+text sha256=e97baaa25f46d2e9563a4947d6fdc95769c4a1234b78c139bf5a00a983a73f05 size=457
 stable=1
 faithful=1
 [analyze]
-status=3 line=6 column=22 detail=E_FLOW_STATIC 6:22: A node a then follows starts only there, but 'relay' starts 2 times
+status=3 line=12 column=36 detail=E_FLOW_STATIC 12:36: A then requires exactly one start and no other reader of 'relay' on this outlet
 [damage]
-cases=288 diagnostics sha256=03ab0d37d5372151003fa39cf5b2c28e528ac10b920065fdfed44d4ec67488e1 size=24712
+cases=418 diagnostics sha256=3da84cbfa0f03151f6216093c6bcf6d7e210a07152d2611576e0b15efc4b948d size=37198

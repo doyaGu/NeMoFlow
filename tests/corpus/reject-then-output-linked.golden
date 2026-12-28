@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=c2506b5f1942753846753b6558b45ad326881e7cfe43971b23fdf338c3d0f00e size=412
+tree sha256=3c59da0a16a0993be5682d38fa729ad7f86ee9b84b5c3a922d7af2830269b460 size=464
 [format]
 status=0
-text sha256=43e031cff21398c83e5bc6fc98b6e8d196c2ded054238c5aa9915d148753328f size=222
+text sha256=3c2beeaecf4c68e773f750bf3dff2950531f032b85bb6e496ee9304e309ba9fc size=252
 stable=1
 faithful=1
 [analyze]
-status=3 line=5 column=22 detail=E_FLOW_STATIC 5:22: An output a then follows has no other reader, but one of 'relay''s does
+status=3 line=5 column=36 detail=E_FLOW_STATIC 5:36: A then requires exactly one start and no other reader of 'relay' on this outlet
 [damage]
-cases=404 diagnostics sha256=a34053803d8054394a152f790aa18b94a5ff7dc32326234900e23a9dce81ac23 size=36222
+cases=424 diagnostics sha256=301ac801dd0398fa39ed538144e9ca4531e25d25a32f5d04d6fca958b0dc4fc6 size=38224

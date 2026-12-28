@@ -1,8 +1,8 @@
 [parse]
-status=3 line=7 column=54 detail=E_FLOW_SYNTAX 7:54: then without an output follows the node's only output, so it is its only clause
+status=3 line=6 column=41 detail=E_FLOW_SYNTAX 6:41: Expected 'out' but found '{'
 [format]
-status=3 line=7 column=54 detail=E_FLOW_SYNTAX 7:54: then without an output follows the node's only output, so it is its only clause
+status=3 line=6 column=41 detail=E_FLOW_SYNTAX 6:41: Expected 'out' but found '{'
 [analyze]
-status=3 line=7 column=54 detail=E_FLOW_SYNTAX 7:54: then without an output follows the node's only output, so it is its only clause
+status=3 line=6 column=41 detail=E_FLOW_SYNTAX 6:41: Expected 'out' but found '{'
 [damage]
-cases=322 diagnostics sha256=0fb4f7ca993e2ee4661a34d90250e21edf8b0a4a2b3d26ffbcfbc54a92803691 size=35912
+cases=272 diagnostics sha256=d057b08da3d6fb46a409c51afac44749ffc5593a8e0851339915ad340890be54 size=25097

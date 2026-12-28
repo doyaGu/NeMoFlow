@@ -3,10 +3,10 @@ status=0
 tree sha256=1f80e3bc74f8503a2e7dce2281734aeba997537ea8e1ef908b7726b28ce6f32a size=203
 [format]
 status=0
-text sha256=0ae639e8f54dc6f5632ea03230fd94ae14460971de668b9a9f8fb42ee638e594 size=94
+text sha256=b9d5139daa2931ce380281ba7f118338c80ac1b4c8bfbed66b3ac50d9e1d31a2 size=86
 stable=1
 faithful=1
 [analyze]
 status=3 line=1 column=34 detail=E_FLOW_STATIC 1:34: Type 'X' is an enum, kept as every enum is; 'size' is not written
 [damage]
-cases=188 diagnostics sha256=f7f5baa3d81fb29bea0b1280d4c94ff1bca2936e32e4852fcf58e568a77c55b0 size=18497
+cases=172 diagnostics sha256=924359936a8b09e0e842365d6b1637dbf09f1eac41a23ac327364fc8b86a4d8d size=17002

@@ -3,13 +3,13 @@ status=0
 tree sha256=bbab99c002aa97eb41e2902650436be334e4dd92daaeb2428df01fec024a0fc9 size=1733
 [format]
 status=0
-text sha256=c3512dc17dfa9247b0d648655d90916ed5745b65ed69d164f36d42bc93448fdf size=773
+text sha256=8f2982c7cfef14a8e4b8928c73a37700e59302baacf1c1038f08f23025bdaa94 size=779
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior EdgeWitness inputs=3 outputs=5 registers=3 handlers=7 statements=9
-expanded sha256=c3512dc17dfa9247b0d648655d90916ed5745b65ed69d164f36d42bc93448fdf size=773
+expanded sha256=8f2982c7cfef14a8e4b8928c73a37700e59302baacf1c1038f08f23025bdaa94 size=779
 [run]
 behavior EdgeWitness visits=11 faults=0 pulses=12 trace sha256=83ca7647f2a2ea3525ae2603915dae91c54425e4acc3e5d838a0655d221588a7 size=806
 [lower]
@@ -17,4 +17,4 @@ behavior EdgeWitness graph sha256=b0b2fac66d66d28297128c85656b5526e8d28b0b867b88
 [build]
 behavior EdgeWitness roles=797 wires=193 objects=797 calls sha256=06f5ea7736e0a48a686c152018b104f573e6640f10c8b6b203166c302e3a4afc size=42318
 [damage]
-cases=412 diagnostics sha256=44ddbfa732cf53263fc1c5e3a2dba6695029a6d3669b20542a8d03e28b0acf76 size=38793
+cases=416 diagnostics sha256=6a0b14940a8fa72a9b68b61d725f9db25d3b65c69d068977fba0e510327cd185 size=39721

@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=46 detail=E_FLOW_STATIC 2:46: A block definition starts when its body is started; 'active' is written only on an extern block
 [damage]
-cases=406 diagnostics sha256=a0ca9495babfe771e49942d9d0a5d8452a3bb872988d6ce082443fc2eaa02522 size=36448
+cases=406 diagnostics sha256=8e1b3fa1757e434ab62ef85e7a0546c332e490c192bfaeb88994311c27a59f47 size=36462

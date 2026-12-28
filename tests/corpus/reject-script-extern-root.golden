@@ -3,10 +3,10 @@ status=0
 tree sha256=d801e7e62a9cd41edeb26410047937626212e82e70d89d54845281e2d67a4139 size=226
 [format]
 status=0
-text sha256=666f3b8bf49e7e8b2c0181517dc4148dd005201c94c6307f21450e566fa5b5e8 size=97
+text sha256=856623a3e6ef373baa90f9ccca0f086388e73e576196007d4a2844ff3ae417fb size=89
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=20 detail=E_FLOW_STATIC 2:20: A script is a graph; 'A' is an extern block, which cannot be one
+status=3 line=2 column=12 detail=E_FLOW_STATIC 2:12: A script is a graph; 'A' is an extern block, which cannot be one
 [damage]
-cases=186 diagnostics sha256=198badefe00a02144531a8d4b745531cc760f54659adbed813d4b3e4c0f087a7 size=17639
+cases=170 diagnostics sha256=5e769fb8c2e40f308134c1b516d521f015a5e6803783d43facf9c741d547e594 size=16144

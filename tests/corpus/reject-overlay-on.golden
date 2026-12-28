@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=11 detail=E_FLOW_SYNTAX 1:11: Expected 'on' but found 'script'
+status=3 line=1 column=11 detail=E_FLOW_SYNTAX 1:11: Expected 'for' but found 'script'
 [format]
-status=3 line=1 column=11 detail=E_FLOW_SYNTAX 1:11: Expected 'on' but found 'script'
+status=3 line=1 column=11 detail=E_FLOW_SYNTAX 1:11: Expected 'for' but found 'script'
 [analyze]
-status=3 line=1 column=11 detail=E_FLOW_SYNTAX 1:11: Expected 'on' but found 'script'
+status=3 line=1 column=11 detail=E_FLOW_SYNTAX 1:11: Expected 'for' but found 'script'
 [damage]
-cases=50 diagnostics sha256=3201a2ba41994950deb34d6d1b324bd51c3f01930eb9ca8e80565446b690be2b size=4664
+cases=50 diagnostics sha256=bd3cb07a20c8aed54ed70afd4bdf5e59fd6873c326efae439588dcf58340971e size=4696

@@ -3,10 +3,10 @@ status=0
 tree sha256=760b188ee50033478da67440f375bead40add4cbaeec426cf6b3468a517a9df5 size=151
 [format]
 status=0
-text sha256=79cb7b9e8b8dce166458f1a015408b5ca72662de0282f0854d2109637df54a58 size=47
+text sha256=1c36685362308dc1408dca8793b7455f19f7e0d5d0eda6f2eab28e8badc1b997 size=39
 stable=1
 faithful=1
 [analyze]
 status=3 line=2 column=18 detail=E_FLOW_STATIC 2:18: A constant has no members and cannot be called
 [damage]
-cases=88 diagnostics sha256=9275c93d95834d76f16408dd7843d348a901e836ce6d2fa4e82f0e7b7c53d459 size=8241
+cases=72 diagnostics sha256=871f66d329f188e6e73dab6eb42138f52683ae77d545af5628b9263270c66430 size=6746

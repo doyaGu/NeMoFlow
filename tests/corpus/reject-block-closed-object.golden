@@ -3,10 +3,10 @@ status=0
 tree sha256=0ffac13965d38bae5a6d9864b08c1c7ac57509e79f64675a1c14508d6068b460 size=345
 [format]
 status=0
-text sha256=6b2938ae8bc1a9ba2b462abfbcdac5bf55b9a55e24810aaa2baef1dd55258217 size=164
+text sha256=fbe3f26d60482d5771eb611e710cb306405524cfdf5c092604b30c97e958ca3e size=166
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=60 detail=E_FLOW_STATIC 2:60: A block with identity is closed: it cannot name a saved object with object(...)
+status=3 line=2 column=54 detail=E_FLOW_STATIC 2:54: A block with identity is closed: it cannot name a saved object with object(...)
 [damage]
-cases=280 diagnostics sha256=9d87e47e22f7a8c3e4b41ac03096697b72788d98d2f691c8d8e507e5a6ebc5b0 size=26065
+cases=284 diagnostics sha256=37d0febc501de487043c389ce3f9715c54840456e0f86b8d31f8b826cdb7377c size=26570

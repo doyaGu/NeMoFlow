@@ -3,10 +3,10 @@ status=0
 tree sha256=e9d4f9c22ddca9c0b13192b6ecf2d05dc3f943e7a0185c0c1fb7980cf2f4c7f8 size=365
 [format]
 status=0
-text sha256=90c6a79bb8aab8bdd85aa64b8a8b95d94372d2f39eee4f2e730868e783985d77 size=132
+text sha256=862d7048eda8140c375bc9ba60941e6976bc974f046e01c85bda7518d9975e66 size=124
 stable=1
 faithful=1
 [analyze]
 status=3 line=2 column=13 detail=E_FLOW_STATIC 2:13: 'count' hides the compile-time value of that name declared around it
 [damage]
-cases=232 diagnostics sha256=1e49f684c22cc8db9b7505d2ee563993b0aaf3403d285932ec1e744cb7c9ba64 size=21788
+cases=216 diagnostics sha256=806c9041ee2a74d53c1c1902dde13100ffdda04d7dcb645c6d5e91136d1e5050 size=20269

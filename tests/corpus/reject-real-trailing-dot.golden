@@ -5,4 +5,4 @@ status=3 line=2 column=21 detail=E_FLOW_SYNTAX 2:21: Expected a member name but 
 [analyze]
 status=3 line=2 column=21 detail=E_FLOW_SYNTAX 2:21: Expected a member name but found ';'
 [damage]
-cases=86 diagnostics sha256=5f2b489dc9fa76a731cca4875af605da39ee608257684bf7b353bf9a585f43f4 size=8421
+cases=70 diagnostics sha256=03eccd5bfbe7c63cc7cb9e687bf6bc653b25174520d6af2a4af7f90f1c206643 size=6838

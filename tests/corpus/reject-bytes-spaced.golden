@@ -5,4 +5,4 @@ status=3 line=3 column=24 detail=E_FLOW_SYNTAX 3:24: Expected '}' but found '"00
 [analyze]
 status=3 line=3 column=24 detail=E_FLOW_SYNTAX 3:24: Expected '}' but found '"00"'
 [damage]
-cases=294 diagnostics sha256=bfd5b866840bd7ec8a5f89cc0a696d7bafb90d2777e8df2303f4051bcbd1b7df size=29336
+cases=278 diagnostics sha256=9a335189644e97e26dc34e073ec2428d68d13bfaaab5bc38f32510656e8c35ca size=27777

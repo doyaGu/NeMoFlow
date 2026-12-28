@@ -5,4 +5,4 @@ status=3 line=4 column=9 detail=E_FLOW_SYNTAX 4:9: A node's body lists only slot
 [analyze]
 status=3 line=4 column=9 detail=E_FLOW_SYNTAX 4:9: A node's body lists only slots: in, out, pin, pout, local, setting and target
 [damage]
-cases=246 diagnostics sha256=5644d7de7802bfb661b19a132e73558ae6e59e4c5cf1f3b5407599fc203d5ddd size=28015
+cases=230 diagnostics sha256=3f01c06fabd40f5710d6b19f5e598ff473ddf117addba472ca1f474ba0b3ec7c size=26255

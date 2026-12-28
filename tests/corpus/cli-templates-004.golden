@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=7 detail=E_FLOW_STATIC 2:7: 'delay' is not declared in this graph
 [damage]
-cases=234 diagnostics sha256=97df072aac609a8fb669484be3446b4f0192d1c4b2f60c9350138a9c9e62a797 size=21865
+cases=234 diagnostics sha256=a7ca5ea3f73d0c79ab9347812ef355828b3f79dd725d21bb553d37f5085bd446 size=21891

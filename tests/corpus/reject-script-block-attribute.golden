@@ -5,4 +5,4 @@ status=3 line=1 column=3 detail=E_FLOW_SYNTAX 1:3: A script cannot have the attr
 [analyze]
 status=3 line=1 column=3 detail=E_FLOW_SYNTAX 1:3: A script cannot have the attribute 'guid'
 [damage]
-cases=108 diagnostics sha256=c1e361570985a6be86e8a4f4c14e2893deb0fc64920e3ef44ae88ee9b2431d26 size=10443
+cases=92 diagnostics sha256=e306cc0694565bfed750ec65b20366add54af85206152c7552acd99a6e2d4223 size=8867

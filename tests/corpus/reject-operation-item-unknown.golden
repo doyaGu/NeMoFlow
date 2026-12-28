@@ -3,10 +3,10 @@ status=0
 tree sha256=af7c663b6195da979a007010faf50acdc36f495da177d8354904730285c947db size=193
 [format]
 status=0
-text sha256=ea4dd2e606ed6150990ffff28ebb36dc2774e54d7b8e4579f018dcbf9750f9f0 size=63
+text sha256=7edbbf4279d2abbc4a13f488bc87e523f395261d178d283b12e8fab28dc60577 size=55
 stable=1
 faithful=1
 [analyze]
 status=3 line=2 column=18 detail=E_FLOW_STATIC 2:18: 'Nothing' is not a declared operation
 [damage]
-cases=126 diagnostics sha256=bb3d1068d83c12e82770f5c28e38ae8cbb2a7aeb711700199d215b084c3ea17c size=11769
+cases=110 diagnostics sha256=6069931c11a46b6ffc38584e0aa9cba74b72f72d2cb8674918b45b016d5e3eb2 size=10277

@@ -3,10 +3,10 @@ status=0
 tree sha256=effdf7bc84747c5552112ebf2c0f4ea0b773070a4641d9ffca002002d5945c78 size=235
 [format]
 status=0
-text sha256=fac2889281eb98793bb58f70b82520075574742bc202f4913407188d8c7a40d3 size=146
+text sha256=a8289127af244d589b8862f3049325f64d86451fdb483dc1fd8638a72b42b07d size=138
 stable=1
 faithful=1
 [analyze]
-status=3 line=3 column=49 detail=E_FLOW_STATIC 3:49: Type 'Floor' is a value only of a type whose values are parameter types, not of 'int'
+status=3 line=3 column=41 detail=E_FLOW_STATIC 3:41: Type 'Floor' is a value only of a type whose values are parameter types, not of 'int'
 [damage]
-cases=276 diagnostics sha256=38119cb2a3142e27e304b6ee1798dc4c37b63ddbef417e0f6ea0a8e920915713 size=24379
+cases=260 diagnostics sha256=811b7766ac387411f6b3fc90082f477d406e421630d71d2c8ee8e975c70ed020 size=22860

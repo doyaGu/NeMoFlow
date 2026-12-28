@@ -5,4 +5,4 @@ status=3 line=2 column=13 detail=E_FLOW_SYNTAX 2:13: Expected ';' but found 'X1F
 [analyze]
 status=3 line=2 column=13 detail=E_FLOW_SYNTAX 2:13: Expected ';' but found 'X1F'
 [damage]
-cases=76 diagnostics sha256=cc6277d54045a61662ff5254279dd87197e516fb63cf907a04b4ab3164dd2218 size=7201
+cases=60 diagnostics sha256=4242c45cb81404c7e27ad2d8de6e9d72b52cd1079adffa479166ec53ea0a3969 size=5650

@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=81 detail=E_FLOW_STATIC 2:81: Operation 'Addition' lists this function twice
 [damage]
-cases=316 diagnostics sha256=3f5c74c4181e01f65fe334c9d9dad17e854f42c68ff0c1b4c9c175bde1e5e566 size=27765
+cases=316 diagnostics sha256=1d301ba109b1a3c694f1040fae09063212610407a0783d1701394d6abfb8e349 size=27771

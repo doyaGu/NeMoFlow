@@ -5,4 +5,4 @@ status=3 line=7 column=18 detail=E_FLOW_SYNTAX 7:18: A state holds no links; use
 [analyze]
 status=3 line=7 column=18 detail=E_FLOW_SYNTAX 7:18: A state holds no links; use a named 'on' handler inside a state
 [damage]
-cases=268 diagnostics sha256=9cb5216a125a3c8841b3870f35fb34ed0b289b27b07844497463d6bf49f725ae size=28630
+cases=502 diagnostics sha256=98b2db8d6b8a421b5e22fdd8048b3fb2457decd8aba805cde48f35feecda99bf size=53391

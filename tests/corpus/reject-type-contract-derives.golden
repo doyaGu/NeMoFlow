@@ -3,10 +3,10 @@ status=0
 tree sha256=42be42bf5727cfcd0d639b7dd9e3ddc8597a78306ce75fbb17c4eb31122275e2 size=276
 [format]
 status=0
-text sha256=1a8fd56e0c00747cb9672d12b9e7035e425db7a8dc3c77a8e6c2a80b4c2f88ba size=132
+text sha256=4093215f7d82a0bd0c0ccb9ffe287a403d24a54ea67b9dae967f14899c113ed6 size=124
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=42 detail=E_FLOW_STATIC 2:42: integer storage requires an int32 value for 'p'
+status=3 line=2 column=34 detail=E_FLOW_STATIC 2:34: integer storage requires an int32 value for 'p'
 [damage]
-cases=260 diagnostics sha256=a8d3ae672e8dec41c8c8b0a85afc0924b78549d80f403865516783bedd9d657b size=24384
+cases=244 diagnostics sha256=1d115cd9a0957a64fc10cc330e331e50737b763ef5780f483754b6d65714382e size=22865

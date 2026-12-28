@@ -3,13 +3,13 @@ status=0
 tree sha256=d3d60e95371b7a9d99e137e31c7f39b4684a594378a2a7d857756c2388418549 size=3073
 [format]
 status=0
-text sha256=180cecda21a2f09b39243c2c49465b04af0f06776dc3739ca7f31642d1adcbad size=1934
+text sha256=5228badafe9211d0fe2676f7c21aea222184e409622209e8eb3597a494279fa6 size=1938
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior Exits inputs=6 outputs=7 registers=4 handlers=6 statements=34
-expanded sha256=ee4f06429d747c11b1d8d28a484c996bc84ac3f573b24b082d86282f3f624787 size=1946
+expanded sha256=730bb41f9d82a56dd3bf7b427c9babae6d179e83a95e2ea5a9c7587b797e86e8 size=1950
 [run]
 behavior Exits visits=14 faults=0 pulses=23 trace sha256=9d1551006e283f0bf478e1b6f2a660dcff19e08ea661b17faca8ff3809392ec8 size=1344
 [lower]
@@ -17,4 +17,4 @@ behavior Exits has no native graph
 [build]
 behavior Exits is not built: status=4 detail=E_FLOW_CAPABILITY: checked arrays require libnmo-sync-v3
 [damage]
-cases=446 diagnostics sha256=1ab942ff261f31bf29a77642ccf3df06d854ddeeaeb2e9e051597a292dd9c04f size=42396
+cases=448 diagnostics sha256=b2ade53d2013a32f97edbb5bf04b37a0962bd3a2a5dd8ab3467f842d9d9ca9d8 size=42980

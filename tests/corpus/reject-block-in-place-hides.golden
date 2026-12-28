@@ -3,10 +3,10 @@ status=0
 tree sha256=606bef44c37735b34d74b6100f6f301bbed9c21af39fb952d528d5ca97792086 size=369
 [format]
 status=0
-text sha256=46bab9a15a3e85d7449fab0cf65899de250da45097234ae724ce6382ec46fac1 size=137
+text sha256=d146a53ef338f0c9009555d8a3b2a5b8e9701d32e6717dd58e8cdd0f8aef823a size=129
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=52 detail=E_FLOW_STATIC 2:52: 'P' hides the block of that name declared around it
+status=3 line=2 column=44 detail=E_FLOW_STATIC 2:44: 'P' hides the block of that name declared around it
 [damage]
-cases=170 diagnostics sha256=b1ff658008ae627518991ff30ff189aaa4ab2816f84ce69f47ca62a3a241450a size=16294
+cases=154 diagnostics sha256=58d29657b8f845f1d928bc1f9cd830293ea457f0202ff551961c00db290c5455 size=14799

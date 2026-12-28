@@ -3,10 +3,10 @@ status=0
 tree sha256=156d69f41b20a7bf407f7ed64a8eed25fe4793be605da2e6429995980b4a65b0 size=272
 [format]
 status=0
-text sha256=0c3d5d66735ddca541cbb4860ec1f36575584a01b56cf748f8e305bb1e13f3cb size=97
+text sha256=fd2a5ce4474beaaf8e134e204efe28d7e4d78bf90da58efc16335c078a72f038 size=89
 stable=1
 faithful=1
 [analyze]
 status=3 line=3 column=34 detail=E_FLOW_STATIC 3:34: Operation 'Square Root' names 'Mystery', which is not a declared type; an operation's functions name their types by their declarations
 [damage]
-cases=194 diagnostics sha256=2a06282ec32e4a7a73628452cd19c75a2dfc152a0d3f3b4e589dfe71b34d268c size=18860
+cases=178 diagnostics sha256=d41135d8e0578f6aabeb63c6e0b7c08642d921273e8078c72326b8731f2932de size=17368

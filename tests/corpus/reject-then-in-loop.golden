@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=d0f006f6991bf96df980e20512fb5bd4962e16894499fe3523ac068a1a458c0b size=467
+tree sha256=fc9a574de43514fe1ad80d12664715bf6aae5369a5bd7db52bdabc9088f490d0 size=525
 [format]
 status=0
-text sha256=ce1e5eb821fe36185bd155c09a06297f2b77779dfaf67cc8559dad3b5584326a size=318
+text sha256=d92cea9ffb7abc3bf22f87f92127cb23706161fa6f525d3c0022e415d66766f7 size=356
 stable=1
 faithful=1
 [analyze]
-status=3 line=7 column=50 detail=E_FLOW_STATIC 7:50: then cannot follow a statement in for or update, which can start 'relay' more than once
+status=3 line=7 column=52 detail=E_FLOW_STATIC 7:52: then cannot follow a statement in for or update, which can start 'relay' more than once
 [damage]
-cases=272 diagnostics sha256=a39098233c3c665b19bf8b12b656bec858e4de562a1a2af9b1aea8f97a2e6272 size=24399
+cases=282 diagnostics sha256=d157f85f73a14da76270b0884d86524f77c6a389abc0dc2897ef565cdb6b1a36 size=25386

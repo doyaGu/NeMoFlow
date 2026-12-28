@@ -5,4 +5,4 @@ status=3 line=1 column=13 detail=E_FLOW_SYNTAX 1:13: Expected 'as' after the nam
 [analyze]
 status=3 line=1 column=13 detail=E_FLOW_SYNTAX 1:13: Expected 'as' after the name of a library; a file is imported by its path in quotes, 'import "path" as Alias;'
 [damage]
-cases=100 diagnostics sha256=10324d3d923e207a0c3f0d5ba480696e116be0f426ae83d935d2f50d27d19770 size=15843
+cases=84 diagnostics sha256=f391bc787e376bf0b5ed9765f1b7140e7ed978774b9394df17aa23d9dbf2d0ee size=13131

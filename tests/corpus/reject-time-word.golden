@@ -5,4 +5,4 @@ status=3 line=2 column=13 detail=E_FLOW_SYNTAX 2:13: Expected ';' but found 'sx'
 [analyze]
 status=3 line=2 column=13 detail=E_FLOW_SYNTAX 2:13: Expected ';' but found 'sx'
 [damage]
-cases=74 diagnostics sha256=0fab650722de47da8f33931dc65685af3202f3ed864b33f4edb3a53cbe3909be size=7016
+cases=58 diagnostics sha256=aae3d3f7b4e791d7ab9f349ca1905f1f3f5133049800b1aa2c326b5e52e6f7ba size=5469

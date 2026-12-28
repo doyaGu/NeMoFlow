@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: Expected ';' or a body but found 'exact'
+status=3 line=1 column=24 detail=E_FLOW_SYNTAX 1:24: Expected ';' or a body but found 'exact'
 [format]
-status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: Expected ';' or a body but found 'exact'
+status=3 line=1 column=24 detail=E_FLOW_SYNTAX 1:24: Expected ';' or a body but found 'exact'
 [analyze]
-status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: Expected ';' or a body but found 'exact'
+status=3 line=1 column=24 detail=E_FLOW_SYNTAX 1:24: Expected ';' or a body but found 'exact'
 [damage]
-cases=86 diagnostics sha256=a81ae0323e6f7c31c3c89518f184defef40bef4164ce5ffb60e32c8ccc009672 size=8514
+cases=70 diagnostics sha256=096d6869b8d2cf0757f0a6b23d53906904c604e8074c83a64f973e48164b08dd size=6915

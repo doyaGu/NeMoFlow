@@ -1,8 +1,8 @@
 [parse]
-status=3 line=8 column=23 detail=E_FLOW_SYNTAX 8:23: A compound assignment cannot name a node with via
+status=3 line=7 column=26 detail=E_FLOW_SYNTAX 7:26: Unexpected via. Declare a node and activate it with flow or emit
 [format]
-status=3 line=8 column=23 detail=E_FLOW_SYNTAX 8:23: A compound assignment cannot name a node with via
+status=3 line=7 column=26 detail=E_FLOW_SYNTAX 7:26: Unexpected via. Declare a node and activate it with flow or emit
 [analyze]
-status=3 line=8 column=23 detail=E_FLOW_SYNTAX 8:23: A compound assignment cannot name a node with via
+status=3 line=7 column=26 detail=E_FLOW_SYNTAX 7:26: Unexpected via. Declare a node and activate it with flow or emit
 [damage]
-cases=308 diagnostics sha256=f7248fe9a279284ef01c6e5b11363b5d2a2695275a2dd9165951b55ec0faf70d size=30284
+cases=446 diagnostics sha256=a36adfd4b990b7c76dfbe0b1274de0d46d3074e1a02e169145677156996cfc35 size=47023

@@ -3,10 +3,10 @@ status=0
 tree sha256=c1cd683f474b6c380de85497f089118cadd138804e731b6893e1ff038881472d size=226
 [format]
 status=0
-text sha256=c57ea825e581e0010c65b3c4e1a3466422fd0d2ec9307318bb3778622dcbee46 size=167
+text sha256=9fdee441e926d1569b69b1c9186f635a86bc4a2bd90593f5bfd64b491b1593be size=159
 stable=1
 faithful=1
 [analyze]
 status=3 line=2 column=67 detail=E_FLOW_STATIC 2:67: Member 'A' is declared twice
 [damage]
-cases=334 diagnostics sha256=da17984d4a3ceba4d6aada1625e2d56948ed8b9aee77ddf3e2494cbf240e5dfe size=29947
+cases=318 diagnostics sha256=beeaf49d747008ed0d5f0a052231fb4e8c91af16dcd9dfb524cb4f1f21d8df28 size=28428

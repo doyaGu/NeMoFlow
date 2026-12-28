@@ -3,10 +3,10 @@ status=0
 tree sha256=2b368a42dc12a97bb8289bf1d0818e06571a52993f4d883aca5f2a90cbe2aa17 size=172
 [format]
 status=0
-text sha256=a80ed1e0c438bfbaaa3c6b3528194992b7f9854184fbf4cfc82bc3e61ab887fb size=81
+text sha256=5b65f207c672a78e69be920eabadc782c600b5cf176b05cbee52783d6d1d299d size=73
 stable=1
 faithful=1
 [analyze]
 status=3 line=1 column=46 detail=E_FLOW_STATIC 1:46: Type 'X' is an enum without members
 [damage]
-cases=160 diagnostics sha256=40f9d2ece8cd7d980b15fab1108d53637f96783e6ef25a9920ed12e63a1d761d size=15880
+cases=144 diagnostics sha256=57b31bf5ed1b85ebfa0c8c1701b9b3a7f976fd8fd820b9cb760a8e377f484e05 size=14385

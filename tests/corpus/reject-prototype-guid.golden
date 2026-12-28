@@ -5,4 +5,4 @@ status=3 line=2 column=20 detail=E_FLOW_SYNTAX 2:20: A prototype GUID cannot be 
 [analyze]
 status=3 line=2 column=20 detail=E_FLOW_SYNTAX 2:20: A prototype GUID cannot be zero
 [damage]
-cases=132 diagnostics sha256=9e3facc2339079819674adc5ee5da314d74ad7e03d9ce1c7eaaa4df57fc99d2b size=12987
+cases=116 diagnostics sha256=797cd155cf190000eba93056ca3bf516b814d318464626ff176219e62fc9bf6f size=11424

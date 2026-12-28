@@ -1,15 +1,15 @@
 [parse]
 status=0
-tree sha256=c5ddbd4b86b01b4df886f4f7c539e3fce9b3ff177c0adabf44f3be2557ea4f31 size=1729
+tree sha256=1387200eb4512a864251588b9061ae0af5bf2b29941634619efaea53dda4e615 size=1737
 [format]
 status=0
-text sha256=4e17eb2488b142cd451106f4325dbb04d92ca08cbde14e364122ccd24290ffe7 size=755
+text sha256=f65b1a2cc7918d004210d17c5854c694a185a5290d5b5964c9b42802518652a9 size=768
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior listener inputs=5 outputs=1 registers=0 handlers=2 statements=2
-expanded sha256=61793d6f796ee0e3494911cbfc40481457f3927f8befe18a499ebb41dce770f0 size=842
+expanded sha256=e4bbb0fc169381d3e1d16e00dc233728eaf29a1edcf573f0d5caf5c1487324aa size=855
 [run]
 behavior listener visits=13 faults=0 pulses=6 trace sha256=e79610ca59c3a791d7cb86efdb3d87c6d33705af47a74e95a552ce6b242b2d5f size=354
 [lower]
@@ -17,4 +17,4 @@ behavior listener graph sha256=a732f7aeb91b43a9f3048269501a2b19a679903cbe6d90090
 [build]
 behavior listener is not built: status=4 detail=E_FLOW_CAPABILITY: message target must be one saved origin behavioral object
 [damage]
-cases=420 diagnostics sha256=cea311c07a56d75748d18a9640c8d415cd95025719d5fbd17a5777c132c52111 size=39638
+cases=428 diagnostics sha256=1388e4a8bc78636bddf3a08c8d76dac04f29f6643d2662422a226fcd2ba15e52 size=41253

@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=ef8624e4bfcdeca0751207ca0ee69398be3c14390588d5b29549a8c0f68c900b size=379
+tree sha256=b384cf2d4ad70c8b08ef517f27eee3b7a676c8a7f99cced0b9e086cb51587f43 size=320
 [format]
 status=0
-text sha256=3822ffe20bddf900eea02a26189be98baa1b3f2099e4d7700415059f161fadf5 size=256
+text sha256=4570fc003a731b40626e234fdc0777fae4ab8123617905d121d64dcf756deeef size=213
 stable=1
 faithful=1
 [analyze]
-status=3 line=6 column=11 detail=E_FLOW_STATIC 6:11: A flow is links, and its event is not a pulse of this graph or of a node in it; use a named 'on' handler for a behavior
+status=3 line=5 column=10 detail=E_FLOW_STATIC 5:10: 'all' is not declared in this graph
 [damage]
-cases=456 diagnostics sha256=016a8e778f4f2b069f8515db8d444b4f3e41ef7e0534b56d3b6c0f90121a41a5 size=40044
+cases=390 diagnostics sha256=b75bbde741497265df008822fe9cb8f8461413d002732db8e1f2ab785303636e size=34097

@@ -3,10 +3,10 @@ status=0
 tree sha256=8843ded25ac7d0a0f4dea8a32330f1cf4509cc3ee31bd01ca8e40ec5c98c4e4c size=693
 [format]
 status=0
-text sha256=8f1c8819048c8a51eb57b611c7d3435da81409b0566d64813732b0e58911421b size=241
+text sha256=d9891bf5317521d6d099b11b32aee2e0444e62ea31bcabe7768619d0b0c97f7c size=233
 stable=1
 faithful=1
 [analyze]
 status=3 line=4 column=12 detail=E_FLOW_STATIC 4:12: 'a' is not a constant
 [damage]
-cases=398 diagnostics sha256=8ce3ccce5cff55ff7b1a01a300fa12fd34d6b76a38820d5ee9e261dbf3afc787 size=37604
+cases=382 diagnostics sha256=26f401a1c2d50ce758cd1ca46f188c57cf2299a492c9705cd37f313ff119cdac size=36085

@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: 'node' is a reserved word and cannot name a declaration
+status=3 line=1 column=33 detail=E_FLOW_SYNTAX 1:33: 'node' is a reserved word and cannot name a declaration
 [format]
-status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: 'node' is a reserved word and cannot name a declaration
+status=3 line=1 column=33 detail=E_FLOW_SYNTAX 1:33: 'node' is a reserved word and cannot name a declaration
 [analyze]
-status=3 line=1 column=32 detail=E_FLOW_SYNTAX 1:32: 'node' is a reserved word and cannot name a declaration
+status=3 line=1 column=33 detail=E_FLOW_SYNTAX 1:33: 'node' is a reserved word and cannot name a declaration
 [damage]
-cases=118 diagnostics sha256=b9f0ccc5289ba851c2ebfd9c6d30b28187cce8edbf31e24df1cc9c8d5e6d14ac size=12449
+cases=120 diagnostics sha256=c215021bc405593564aa09c40890822d85a1dd7de603e6c2f7fbbbbc56a9605f size=12637

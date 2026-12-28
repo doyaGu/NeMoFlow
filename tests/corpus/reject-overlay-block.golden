@@ -3,10 +3,10 @@ status=0
 tree sha256=c8359d9262d35f1cc75b5cdfd4fb864557135abb44facb61a7724fba8a54e8fc size=222
 [format]
 status=0
-text sha256=9ce597e5e7515176e7b0a1be7e458b3028ac6c1e897aecc795b392392d6e9131 size=63
+text sha256=2f9eea220122e2c3e337e2f2f86ac82f3432a6b0a96a7f6284039dea046ee85d size=64
 stable=1
 faithful=1
 [analyze]
-status=3 line=1 column=28 detail=E_FLOW_STATIC 1:28: This declaration is not allowed at the overlay edit level
+status=3 line=1 column=29 detail=E_FLOW_STATIC 1:29: This declaration is not allowed at the overlay edit level
 [damage]
-cases=94 diagnostics sha256=2c1ccd525c3ca99fc3f554d07c4535e62e4ec574768aa7edfa637672f1824d4a size=8918
+cases=96 diagnostics sha256=5830c9888a74287f38f8acf40cbcc5b1947c3b03f31ec5df0b09a8e81a46ff3b size=9106

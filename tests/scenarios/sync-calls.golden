@@ -3,13 +3,13 @@ status=0
 tree sha256=229d62ebf72323a8360e26a51df4a48ea5c50110205d8d3e6bcc34b9c698830a size=823
 [format]
 status=0
-text sha256=5efaf4e2cd6efcb0812ed286abae81d4cfe9b9e0ffb8795587bff9b7e7c916e3 size=348
+text sha256=c33bf164d57118d0db8eb93d2ad70e4b4997f0cb6949b7d91ce75c2d1447dac0 size=342
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior SyncCalls inputs=1 outputs=1 registers=0 handlers=1 statements=4
-expanded sha256=5efaf4e2cd6efcb0812ed286abae81d4cfe9b9e0ffb8795587bff9b7e7c916e3 size=348
+expanded sha256=c33bf164d57118d0db8eb93d2ad70e4b4997f0cb6949b7d91ce75c2d1447dac0 size=342
 [run]
 behavior SyncCalls visits=11 faults=5 pulses=0 trace sha256=e9a8e114ea770cfead91cf0f5014d78ccfce7f953651784ae231aa85bac1e824 size=294
 [lower]
@@ -17,4 +17,4 @@ behavior SyncCalls has no native graph
 [build]
 behavior SyncCalls is not built: status=4 detail=E_FLOW_CAPABILITY: synchronous calls require libnmo-sync-v3
 [damage]
-cases=350 diagnostics sha256=91603f783b70fd12f43c83faf325afe4e92e8cbbd0d1c8ddac4f9d09e48e7b0a size=32516
+cases=344 diagnostics sha256=e6cd0663612688d8f333d16facc1f72151ea9ea85ceaec130f5a0040d5c8dc5d size=31979
