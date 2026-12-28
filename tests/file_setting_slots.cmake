@@ -83,7 +83,7 @@ foreach(fragment IN ITEMS
         "pin \"Maximum Speed\": float = 100;"
         "local blank: string = bytes\"00000000\";"
         "wire fontNameOutput: str = O.Convert(other.total);"
-        "flow sw.out[1] -> output;" "flow sw.out[2] -> output;"
+        "flow sw {" "case 0 -> output;" "case 1 -> output;" "default -> output;"
         "flow input -> pick.in[1];" "flow again -> pick.in[1];")
     string(FIND "${lifted}" "${fragment}" at)
     if(at LESS 0)

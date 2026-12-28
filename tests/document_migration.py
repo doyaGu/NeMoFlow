@@ -92,17 +92,20 @@ def rebuild(cli, src, error=None):
 
 
 def choices(cli, source, node, labels, expected):
-    # Replace just the first switch's contiguous outlets. Other scripts
-    # may use the same node name.
-    start = source.index('        flow ' + node + '.out[')
-    match = re.match(r'(?:        flow ' + node + r'\.out\[.*?\] -> .*?;\n)+', source[start:])
-    paths = dict(re.findall(r'\.out\[(.*?)\] -> (.*?);', match[0]))
-    arms = [f'case {label} -> {paths[str(i)]};' for i, label in enumerate(labels, 1)]
-    default = paths.get('"None"', '_')
-    table = f'flow {node} {{ ' + ' '.join(arms) + f' default -> {default}; }}\n'
-    test = source[:start] + table + source[start + len(match[0]):]
-    assert rebuild(cli, test) == expected
-    rebuild(cli, test.replace(arms[0], 'case 88 -> _;', 1), 'case does not match')
+    # Expand the first emitted choice back to physical ports. Another
+    # script can contain a different switch under the same local name.
+    match = re.search(r'^        flow ' + node + r' \{\n(.*?)^        \}', source, re.M | re.S)
+    assert match, node
+    arms = re.findall(r'case (-?\d+) -> (.*?);', match[1])
+    assert [int(label) for label, _ in arms] == list(labels)
+    default = re.search(r'default -> (.*?);', match[1])[1]
+    assert (default == '_') == (node == 'switchOnParameterActiveRow')
+    ports = [f'flow {node}.out[{i}] -> {dest};' for i, (_, dest) in enumerate(arms, 1) if dest != '_']
+    if default != '_':
+        ports.append(f'flow {node}.out[0] -> {default};')
+    assert rebuild(cli, source[:match.start()] + '\n'.join(ports) + source[match.end():]) == expected
+    broken = re.sub(r'case -?\d+ ->', 'case 88 ->', match[0], count=1)
+    rebuild(cli, source.replace(match[0], broken, 1), 'case does not match')
 
 
 def partial_menu(cli, source):

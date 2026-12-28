@@ -1326,6 +1326,49 @@ static val *route_delay(nmf_arena_t *a, int n)
     return v;
 }
 
+/* A choice expands in label order, then default. Keep the physical edges
+ * when that expansion would move a route or hide a shared label. The
+ * binding groups below are independent of the spelling of the exits. */
+static bool write_choice(projection *p, const val *b, const route *edges, size_t count,
+                         const fold *branch, size_t first, int depth, size_t *end)
+{
+    const val *body = behavior(branch->node);
+    const val *pins = get(body, "pins"), *outs = get(body, "outputs");
+    size_t n = length(outs), next = first, previous = 0;
+    for (size_t j = 1; j < n; j++) {
+        const val *direct = get(project_fields(p, at(pins, j)), "direct");
+        symbol *local = lookup(p, get(direct, "source"));
+        if (!local || local->readers != 1)
+            return true;
+    }
+    for (size_t i = 0; i < count; i++) {
+        size_t slot = output_index(outs, edges[i].src);
+        if (slot == SIZE_MAX)
+            continue;
+        size_t rank = slot ? slot : n;
+        if (i != next || rank <= previous || !immediate(edges + i) || marks_loop(p, b, edges, count, i))
+            return true;
+        previous = rank;
+        next++;
+    }
+    nmf_printf(p->out, "%*sflow %s {\n", depth, "", branch->node->label.data);
+    for (size_t k = 1; k <= n; k++) {
+        size_t slot = k % n;
+        if (slot)
+            nmf_printf(p->out, "%*scase %d -> ", depth + 4, "", branch->labels[slot]);
+        else
+            nmf_printf(p->out, "%*sdefault -> ", depth + 4, "");
+        if (first == next || !same_ref(at(outs, slot), edges[first].src))
+            nmf_append(p->out, "_", 1);
+        else if (!endpoint(p, b, edges[first++].dst, true))
+            return false;
+        nmf_append(p->out, ";\n", 2);
+    }
+    nmf_printf(p->out, "%*s}\n", depth, "");
+    *end = next;
+    return true;
+}
+
 static bool write_routes(projection *p, const val *b, val *binding, const link_plan *planned, int depth)
 {
     const val *links = get(b, "links");
@@ -1375,6 +1418,7 @@ static bool write_routes(projection *p, const val *b, val *binding, const link_p
     }
     if (length(routes) != length(links))
         return false;
+    size_t choice_end = 0;
     /* Emit the physical sequence. Only a sole, immediate activation can
      * use flow without changing order when bindings are removed. */
     each(i, links) {
@@ -1384,6 +1428,15 @@ static bool write_routes(projection *p, const val *b, val *binding, const link_p
         put(row, "to", e->dst);
         if (at(routes, i) != row)
             put(row, "order", number(p->arena, i));
+        if (i < choice_end)
+            continue;
+        if (p->readable && plan[i].parent) {
+            const fold *branch = &plan[plan[i].parent - 1];
+            if (branch->labels && !write_choice(p, b, edges, length(links), branch, i, depth, &choice_end))
+                return false;
+            if (i < choice_end)
+                continue;
+        }
         bool repeated = false, fanout = false;
         each(j, links) if (i != j && same_ref(e->src, edges[j].src)) {
             fanout = true;
