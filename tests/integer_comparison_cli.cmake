@@ -25,8 +25,18 @@ endforeach()
 # Omit the semicolon because it also separates CMake list items.
 string(REGEX MATCHALL "operation [^:\n]+: operations\\.[^\n]+\\(int, int\\) -> bool" comparisons "${text}")
 list(LENGTH comparisons count)
-if(NOT count EQUAL 6)
-    message(FATAL_ERROR "Expected six operations, not ${count}; faulting operands must not reach the comparison")
+if(NOT count EQUAL 12)
+    message(FATAL_ERROR "Expected six source comparisons and six division guards, got ${count}")
+endif()
+# Two unconditional divisions retain their actual operands and three
+# checked-arithmetic comparisons each. Neither faulting RHS may acquire
+# the source comparison that would follow a successful division.
+string(REGEX MATCHALL "operation [^:\n]+: operations\\.Equal\\(int, int\\) -> bool" equals "${text}")
+list(LENGTH equals equal_count)
+string(REGEX MATCHALL "operation [^:\n]+: operations\\.Division\\(int, int\\) -> int" divisions "${text}")
+list(LENGTH divisions division_count)
+if(NOT equal_count EQUAL 7 OR NOT division_count EQUAL 2)
+    message(FATAL_ERROR "Expected one source equality plus six guards and two retained divisions; got ${equal_count}/${division_count}")
 endif()
 if(text MATCHES "4c42aace[- ]1da45635")
     message(FATAL_ERROR "Integer comparisons must not use Switch On Parameter")
