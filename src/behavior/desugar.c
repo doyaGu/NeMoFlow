@@ -436,6 +436,29 @@ static int call(builder_t *d, const nmf_action_t *a, int next)
     nmf_step_t step = {.op = NMF_STEP_INVOKE, .span = a->span, .next = next};
     step.as.invoke.kind = NMF_INVOKE_CALL;
     step.as.invoke.target = a->as.call.instance;
+    /* The host consumes arguments in pin order. Materialize the values
+     * in source order, so a failed copy even of a constant suppresses all
+     * later pulls. Native synthesis supplies its own argument protocol. */
+    if (!d->native) {
+        const nmf_value_t *vector = a->as.call.vector;
+        size_t count = vector ? 1 : a->as.call.argument_count;
+        nmf_operand_t pins[] = {{0}, number(0)};
+        for (size_t i = 0; i < count; ++i) {
+            unsigned pin = vector ? 0 : a->as.call.arguments[i].parameter;
+            nmf_type_t type = vector ? NMF_TYPE_VEC3 : NMF_TYPE_INT;
+            pins[pin] = cell(new_cells(d, type), type);
+        }
+        step.as.invoke.a = pins[0];
+        step.as.invoke.b = pins[1];
+        step.as.invoke.entity = a->as.call.entity;
+        int entry = add(d, step);
+        for (size_t i = count; i-- > 0;) {
+            unsigned pin = vector ? 0 : a->as.call.arguments[i].parameter;
+            const nmf_value_t *value = vector ? vector : a->as.call.arguments[i].value;
+            entry = snapshot(d, value, pins[pin].index, entry, NMF_FX_CALL_ARGUMENT, pin);
+        }
+        return entry;
+    }
     if (a->as.call.vector) {
         step.as.invoke.a = place(d, a->as.call.vector);
         step.as.invoke.entity = a->as.call.entity;

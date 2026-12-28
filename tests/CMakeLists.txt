@@ -170,7 +170,7 @@ add_test(NAME nmf_runtime COMMAND test_nmf_runtime)
 
 # Each public header compiles by itself, as C and, given a compiler for it,
 # as C++, with every warning an error.
-set(nmf_public_headers common syntax behavior block steps interpreter native core host build runtime
+set(nmf_public_headers common syntax behavior block steps interpreter effects semantics native core host build runtime
     workflow files library export region schedule)
 include(CheckLanguage)
 check_language(CXX)

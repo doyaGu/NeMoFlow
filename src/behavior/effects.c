@@ -133,6 +133,8 @@ static void actions(const nmf_behavior_t *model, bounds_t *b, nmf_actions_t body
             value(b, a->as.call.vector);
             for (size_t j = 0; j < a->as.call.argument_count; ++j)
                 value(b, a->as.call.arguments[j].value);
+            if (a->as.call.vector || a->as.call.argument_count)
+                b->effects |= BIT(NMF_FX_CALL_ARGUMENT);
             b->effects |= BIT(NMF_FX_CALL);
             b->failures |= BIT(NMF_FAILURE_CALL);
             break;
@@ -171,7 +173,7 @@ bounds_t nmf_behavior_effect_bounds(const nmf_behavior_t *model)
         b.failures |= BIT(NMF_FAILURE_CLOCK);
         actions(model, &b, model->timers[i].body, false);
     }
-    if (b.effects & (BIT(NMF_FX_LET) | BIT(NMF_FX_ARGUMENT) | BIT(NMF_FX_TIMER_ARGUMENT) |
+    if (b.effects & (BIT(NMF_FX_LET) | BIT(NMF_FX_CALL_ARGUMENT) | BIT(NMF_FX_ARGUMENT) | BIT(NMF_FX_TIMER_ARGUMENT) |
                      BIT(NMF_FX_PENDING_REGISTER) | BIT(NMF_FX_PENDING_PARAMETER)))
         b.failures |= BIT(NMF_FAILURE_COPY);
     if (b.failures)

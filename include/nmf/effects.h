@@ -8,7 +8,8 @@ extern "C" {
 #endif
 
 /* Events are in evaluation order. Indices refer to the checked behavior,
- * not native file IDs or temporary cells introduced by lowering. */
+ * not native file IDs or temporary cells introduced by lowering. For
+ * CALL_ARGUMENT the index is the actual pin, in source evaluation order. */
 typedef enum nmf_effect_kind {
     NMF_FX_VISIT, NMF_FX_HANDLER, NMF_FX_CALLBACK,
     NMF_FX_PARAMETER, NMF_FX_REGISTER, NMF_FX_LET, NMF_FX_ARGUMENT,
@@ -16,7 +17,7 @@ typedef enum nmf_effect_kind {
     NMF_FX_STORE, NMF_FX_WRITE, NMF_FX_PUBLISH, NMF_FX_EMIT,
     NMF_FX_CELL_READ, NMF_FX_CELL_WRITE, NMF_FX_POSITION, NMF_FX_CALL,
     NMF_FX_ARM, NMF_FX_CANCEL, NMF_FX_FAULT, NMF_FX_END,
-    NMF_FX_PULL, NMF_FX_NATIVE, NMF_FX_FORWARD, NMF_FX_UNKNOWN,
+    NMF_FX_PULL, NMF_FX_NATIVE, NMF_FX_FORWARD, NMF_FX_UNKNOWN, NMF_FX_CALL_ARGUMENT,
     NMF_FX_COUNT
 } nmf_effect_kind_t;
 

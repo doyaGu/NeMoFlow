@@ -145,11 +145,15 @@ static bool arm(nmf_interpreter_t *in, const nmf_action_t *a)
 static bool call(nmf_interpreter_t *in, const nmf_action_t *a)
 {
     int32_t pins[2][3] = {{0}};
-    if (a->as.call.vector && !evaluate(in, a->as.call.vector, pins[0]))
+    if (a->as.call.vector && (!evaluate(in, a->as.call.vector, pins[0]) ||
+                              !nmf_snapshot(in, NMF_FX_CALL_ARGUMENT, 0, NMF_TYPE_VEC3, pins[0])))
         return false;
-    for (size_t i = 0; i < a->as.call.argument_count; i++)
-        if (!evaluate(in, a->as.call.arguments[i].value, pins[a->as.call.arguments[i].parameter]))
+    for (size_t i = 0; i < a->as.call.argument_count; i++) {
+        unsigned pin = a->as.call.arguments[i].parameter;
+        if (!evaluate(in, a->as.call.arguments[i].value, pins[pin]) ||
+            !nmf_snapshot(in, NMF_FX_CALL_ARGUMENT, pin, NMF_TYPE_INT, pins[pin]))
             return false;
+    }
     return nmf_runtime_call(in, a->as.call.instance, a->as.call.entity, pins[0], pins[1]);
 }
 

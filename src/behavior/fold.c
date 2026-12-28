@@ -168,11 +168,14 @@ static bool pure(const nmf_step_t *s)
 {
     if (s->as.capture.required || s->snapshot.next)
         return false;
-    /* A live input can pull a host operation even if a later step faults
-     * before the captured value is used. */
+    /* Both host pulls and register reads are source observations,
+     * including the successful prefix of an expression that faults. */
     if (s->as.capture.a.kind == NMF_OPERAND_PARAMETER ||
         s->as.capture.b.kind == NMF_OPERAND_PARAMETER ||
-        s->as.capture.c.kind == NMF_OPERAND_PARAMETER)
+        s->as.capture.c.kind == NMF_OPERAND_PARAMETER ||
+        s->as.capture.a.kind == NMF_OPERAND_REGISTER ||
+        s->as.capture.b.kind == NMF_OPERAND_REGISTER ||
+        s->as.capture.c.kind == NMF_OPERAND_REGISTER)
         return false;
     switch (s->as.capture.compute) {
     case NMF_COMPUTE_COPY:

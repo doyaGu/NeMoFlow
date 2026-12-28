@@ -200,8 +200,51 @@ static void failures(nmf_effect_kind_t deny)
     nmf_program_destroy(p);
 }
 
+static void staged_failure(void)
+{
+    nmf_program_t *p = analyze(
+        "script S {in Go; in Try; in Check; in Start; in Stop; lifecycle(start:Start,stop:Stop); pin Actual:int=7; reg n:int=3; pout X:int=9;"
+        "node check: \"NeMoFlow Check Int v1\";"
+        "on Go as go {update {X=1; n=2;}}"
+        "on Try as tryCall {call check(expected:7, actual:Actual);}"
+        "on Check as readBack {n=X;} order go < readBack;}");
+    const nmf_behavior_t *b = nmf_program_behavior(p, 0);
+    nmf_steps_t *steps = NULL;
+    CHECK(nmf_steps_build(b, &steps) == NMF_OK);
+    CHECK(nmf_steps_fold(steps) == NMF_OK);
+    log_t ref = {0}, actual = {0};
+    for (int lowered = 0; lowered < 2; ++lowered) {
+        nmf_world_t *w = NULL;
+        nmf_interpreter_t *in = NULL;
+        nmf_visit_result_t r;
+        CHECK(nmf_world_create(b, &w) == NMF_OK);
+        CHECK((lowered ? nmf_interpreter_create_steps(steps, w, &in)
+                       : nmf_interpreter_create(b, w, &in)) == NMF_OK);
+        log_t *log = lowered ? &actual : &ref;
+        nmf_interpreter_observe(in, &(nmf_observer_t){log, record, accept});
+        CHECK(nmf_interpreter_visit(in, 8, 0, 1, &r) == NMF_OK && !r.fault);
+        log->reject = NMF_FX_PENDING_REGISTER;
+        CHECK(nmf_interpreter_visit(in, 1, 1, 1, &r) == NMF_OK && r.fault);
+        CHECK(*nmf_interpreter_register(in, "n") == 3);
+        CHECK(occurrences(log, NMF_FX_PENDING_PARAMETER) == 1);
+        CHECK(occurrences(log, NMF_FX_WRITE) == 0);
+        log->reject = NMF_FX_CALL_ARGUMENT;
+        CHECK(nmf_interpreter_visit(in, 2, 2, 1, &r) == NMF_OK && r.fault);
+        CHECK(occurrences(log, NMF_FX_CALL_ARGUMENT) == 1);
+        CHECK(occurrences(log, NMF_FX_PARAMETER) == 0 && occurrences(log, NMF_FX_CALL) == 0);
+        CHECK(nmf_interpreter_visit(in, 4, 3, 1, &r) == NMF_OK && !r.fault);
+        CHECK(*nmf_interpreter_register(in, "n") == 9);
+        nmf_interpreter_destroy(in);
+        nmf_world_destroy(w);
+    }
+    compare(b, &ref, &actual, NULL);
+    nmf_steps_destroy(steps);
+    nmf_program_destroy(p);
+}
+
 int main(void)
 {
+    staged_failure();
     failures(NMF_FX_VISIT);
     failures(NMF_FX_PARAMETER);
     failures(NMF_FX_LET);
