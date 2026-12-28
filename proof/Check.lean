@@ -1,5 +1,6 @@
 import Folded
 import Inference
+import Variants
 
 open Flow
 
@@ -56,6 +57,9 @@ example : Tag.fault ∈ F (.act (.calc .div) .done) := by
 #print axioms Flow.EvidenceCorrect
 #print axioms Flow.ForcedArgument
 #print axioms Flow.InterfaceClosure
+#print axioms Flow.SkipInactive
+#print axioms Flow.ConstructorDispatch
+#print axioms Flow.InvalidOrdinal
 #print axioms Flow.ComposeTypes
 #print axioms Flow.NumericSpecialization
 #print axioms Flow.BlockBoundary
@@ -140,3 +144,10 @@ example : validateV (fun _ => .int) packet
       (lowerV boom) (.load 0)) = false := by decide
 example : validateV (fun _ => .int) (ignorePayload .readX)
     (lowerV ((ignorePayload .readY).specialize (fun _ => .int))) = false := by decide
+
+private def choices : Alternatives :=
+  [(.unit, .readY), (.pair .int .int, boom), (.int, .localAt 0)]
+example : matchPacket demo [] choices (.ok [2, 77, 99, 6]) = .ok [6] := by decide
+example : matchPacket demo [] choices (.ok [-1, 0, 0, 6]) = .invalid := by decide
+example : matchPacket demo [] choices (.ok [1, 0, 0, 6]) =
+    .failed .div [.value .rx 9, .value .ry 0, .arithFault .div 9 0] := by decide

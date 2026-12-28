@@ -230,7 +230,7 @@ def main():
                                            cwd=directory, env=dict(os.environ, LEAN_PATH=tmp), text=True)
 
         for module in ("Source", "Effects", "Kernel", "Generic", "Inference", "Values", "Lowering",
-                       "ValueEffects", "Range", "Folded", "Check"):
+                       "Variants", "ValueEffects", "Range", "Folded", "Check"):
             path = PROOF / f"{module}.lean"
             (directory / path.name).write_bytes(path.read_bytes())
             output = check(module)
@@ -240,6 +240,7 @@ def main():
                     "Simulation", "CheckedLowering", "PrefixSimulation"}
         required.update({
             "JointSolution", "EvidenceCorrect", "ForcedArgument", "InterfaceClosure",
+            "SkipInactive", "ConstructorDispatch", "InvalidOrdinal",
             "ComposeTypes", "NumericSpecialization", "BlockBoundary", "ComposeSpecializations",
             "Specialization", "BindingMonotone", "RefinementIntro", "SpecializationTrace",
             "PayloadWidth", "Agrees.before", "Agrees.seq", "Locals.push", "GroundNumeric",

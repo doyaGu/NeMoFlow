@@ -78,6 +78,7 @@ class Case:
     effect: int = 6
     block: bool = False
     aborted_capture: bool = False
+    latent_arithmetic: bool = False
 
     def marks(self):
         emitted = tuple((self.effect, i, int(type(v) is bool)) for i, (_, v) in enumerate(self.captures))
@@ -149,6 +150,15 @@ def fixtures():
                    f"(.make 7 false .unit .int .unit)) {div} (.localAt 0)",
                    f".arms (.choose .flag (.right .readX) (.left .unit)) {div_ok} {var}",
                    (8, y, flag), ((1, bool(flag)), (1, flag), (1+flag, 8*flag)), 5)
+    # The only reachable arms are One and Zero. Pair occupies two lanes
+    # before One and would divide by zero on these inputs if evaluated.
+    for flag in (0, 1):
+        yield Case("variant Choice<T> {Zero(); Pair(T,T); One(T);}",
+                   """let v=flag ? make Choice<int>::One(x) : make Choice<int>::Zero();
+                      x=match(v)=>{ Zero()=>y; Pair(a,b)=>a/b; One(n)=>n; };""",
+                   ".choose .flag .readX .readY", ".choose .flag .readX .readY",
+                   (8, 0, flag), ((1, bool(flag)), (1, 2*flag), (1, 0), (1, 0),
+                                  (1+flag, 8*flag)), 5, latent_arithmetic=True)
     for x in (-2147483648, 0, 37, 100, 101, 2147483647):
         yield Case("refine P=int[0..=100];", "let a=x; let p:P=a<0 ? 0 : (a>100 ? 100 : a); x=p;",
                    ".forget (.clip 9 0 100 .readX)", ".forget (.clip (by decide) .readX)",
@@ -206,7 +216,7 @@ def check_bounds(rows, f):
     (effect, failure), = rows["bounds"]
     need = {4, f.effect, 10, 13}
     require(all(int(effect) & (1 << x) for x in need), "effect mask")
-    if ".arith" in f.expression:
+    if ".arith" in f.expression or f.latent_arithmetic:
         require(int(failure) & 8, "failure mask")
 
 
