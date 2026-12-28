@@ -55,7 +55,8 @@ static const sample_t standalone[] = {
     BAD(SCRIPT "generate empty for i in 0..0 {in A;on A as h{let n=\vUnknown();}}}", "Unknown operation"),
     OK(SCRIPT "generate empty for i in 0..0 {in A;pin p:int;on A as h{let n=p;let q=n+i;}}}"),
     BAD(SCRIPT "generate empty for i in 0..0 {in A;on A as h{let n:bool=\v42;}}}", "another type"),
-    BAD(SCRIPT "generate empty for i in 0..0 {reg x:int;in A;on A as h{x=\vfalse;}}}", "another type"),
+    BAD(SCRIPT "in Start;in Stop;lifecycle(start:Start,stop:Stop);"
+               "generate empty for i in 0..0 {reg x:int;in A;on A as h{x=\vfalse;}}}", "another type"),
     BAD(SCRIPT "generate empty for i in 0..0 {wire w:int=\vtrue;}}", "another type"),
     BAD(SCRIPT "generate empty for i in 0..0 {in A;on A as h{if \v42 {}}}}", "another type"),
     BAD("operation F{()->int=1;} " SCRIPT "generate empty for i in 0..0 {in A;on A as h{let b:bool=\vF();}}}", "No matching operation type"),
@@ -67,7 +68,11 @@ static const sample_t standalone[] = {
     BAD(SCRIPT "generate empty for i in 0..0 {in A;on \vMissing as h{}}}", "Unknown pulse"),
     BAD(SCRIPT "generate empty for i in 0..0 {reg n:int=\vfalse;}}", "Initial value has another type"),
     BAD(SCRIPT "generate empty for i in 0..0 {timer t(v:int):frames{let n:bool=\vv;}}}", "another type"),
-    OK(SCRIPT "generate empty for i in 0..0 {timer t(v:int):frames{let n:int=v;}}}"),
+    OK(SCRIPT "in Start;in Stop;lifecycle(start:Start,stop:Stop);"
+              "generate empty for i in 0..0 {timer t(v:int):frames{let n:int=v;}}}"),
+    BAD(SCRIPT "generate empty for i in 0..0 {\von frame as h{}}}", "needs lifecycle"),
+    OK(SCRIPT "in Start;in Stop;lifecycle(start:Start,stop:Stop);"
+              "generate empty for i in 0..0 {on frame as h{}}}"),
     BAD(SCRIPT "reg r:int=0; generate empty for i in 0..0 {generate row for j in i..\vr {}}}",
         "not a constant"),
     BAD("block T(k:int){} " SCRIPT "pin p:int; generate empty for i in 1..0 {node n:T(k:\vp);}}",

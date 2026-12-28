@@ -315,6 +315,37 @@ static void empty_arguments(elaboration_t *e, nmf_static_scope_t *env, size_t sc
     }
 }
 
+static bool empty_lifecycle(const capture_scope_t *c)
+{
+    const nmf_scopes_t *scopes = &c->e->blocks.scopes;
+    for (size_t at = c->scope; at != NMF_NO_SCOPE; at = scopes->items[at].parent) {
+        const nmf_scope_t *scope = scopes->items + at;
+        for (size_t i = 0; i < scope->items.count; i++)
+            if (scope->items.data[i]->kind == NMF_ITEM_LIFECYCLE)
+                return true;
+        if (scope->graph)
+            break;
+    }
+    return false;
+}
+
+static bool empty_needs_lifecycle(const nmf_ast_item_t *v)
+{
+    if (v->kind == NMF_ITEM_REG || v->kind == NMF_ITEM_TIMER || v->kind == NMF_ITEM_FSM)
+        return true;
+    if (v->kind != NMF_ITEM_HANDLER)
+        return false;
+    const nmf_ast_expr_t *x = v->as.handler.event;
+    if (x->kind != NMF_EXPR_PATH)
+        return false;
+    nmf_text_t name = nmf_ast_callee(x);
+    if (!name.data && !x->as.path.count)
+        name = x->as.path.name.text;
+    return nmf_text_is(name, "frame") || nmf_text_is(name, "any") || nmf_text_is(name, "all") ||
+           nmf_text_is(name, "message") || nmf_text_is(name, "rise") || nmf_text_is(name, "fall") ||
+           nmf_text_is(name, "change");
+}
+
 static void empty_captures(elaboration_t *e, nmf_static_scope_t *parent, nmf_ast_items_t items, size_t around)
 {
     size_t scope = nmf_scopes_locate(&e->blocks.scopes, items);
@@ -374,7 +405,10 @@ static void empty_captures(elaboration_t *e, nmf_static_scope_t *parent, nmf_ast
                 if (!d || (d->kind != NMF_ITEM_PULSE && !(d->kind == NMF_ITEM_PORT && d->as.port.pulse && d->as.port.lane == NMF_PORT_IN)))
                     fail(e, event->span, "Unknown pulse in empty generator");
             }
-            nmf_ast_search_expr(&search, v->as.handler.event);
+            if (!(event && event->kind == NMF_EXPR_PATH &&
+                  ((!event->as.path.count && nmf_text_is(event->as.path.name.text, "frame")) ||
+                   nmf_text_is(event->as.path.name.text, "lifecycle"))))
+                nmf_ast_search_expr(&search, v->as.handler.event);
             nmf_ast_search_block(&search, v->as.handler.body);
             c.runtime = false;
             break;
@@ -406,6 +440,8 @@ static void empty_captures(elaboration_t *e, nmf_static_scope_t *parent, nmf_ast
         default:
             break;
         }
+        if (!e->st.failed && empty_needs_lifecycle(v) && !empty_lifecycle(&c))
+            fail(e, v->span, "This behavior needs lifecycle(start: ..., stop: ...) in empty generator");
         nmf_ast_items_t children;
         if (nmf_ast_item_children(v, &children))
             empty_captures(e, &env, children, c.scope);
