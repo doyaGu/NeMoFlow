@@ -293,7 +293,7 @@ static term_t apply_operation(env_t *e, expr_t *x, def_t *d, size_t index, type_
     fn_t *f = d->root->as.operation_definition.overloads + index;
     if (!committing(e))
         return term(result, x);
-    instance_t *inst = instance(e, d, index, types, x->span);
+    instance_t *inst = instance(e, d, index, types, NULL, x->span);
     if (!inst->root) {
         if (++c->depth > DEPTH)
             error(e, x->span, "Specialization depth exceeds 32", NULL);

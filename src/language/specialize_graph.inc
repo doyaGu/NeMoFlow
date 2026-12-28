@@ -318,25 +318,29 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
     for (size_t i = 0; i < n; i++)
         if (variant(types[i]) || refined(types[i]))
             error(e, last.span, "Nominal block argument is not allowed", last.text.data);
-    if (++c->depth > DEPTH || ++c->specializations > SPECIALIZATIONS)
-        error(e, last.span, "Block specialization budget exhausted", last.text.data);
-    d->checking = true;
-    env_t scope = applied(d, types);
-    root_t *out = COPY(c, r);
-    out->name = unique(c, "block", r->name.span);
-    out->parameters = (nmf_type_params_t){0};
-    out->as.block.specialized = true;
-    out->as.block.parameters = params;
-    for (size_t i = 0; i < m; i++) {
-        type_t *t = slot(&scope, &params[i].type);
-        bind(&scope, params[i].name, term(t, NULL), true, false);
+    instance_t *inst = instance(e, d, 0, types, given, last.span);
+    if (!inst->root) {
+        if (++c->depth > DEPTH)
+            error(e, last.span, "Block specialization depth exhausted (33 > 32)", last.text.data);
+        d->checking = true;
+        env_t scope = applied(d, types);
+        root_t *out = COPY(c, r);
+        out->name = unique(c, "block", r->name.span);
+        out->parameters = (nmf_type_params_t){0};
+        out->as.block.specialized = true;
+        out->as.block.parameters = params;
+        for (size_t i = 0; i < m; i++) {
+            type_t *t = slot(&scope, &params[i].type);
+            bind(&scope, params[i].name, term(t, NULL), true, false);
+        }
+        out->as.block.items = graph(&scope, r->as.block.items);
+        append(d->env, out);
+        d->checking = false;
+        c->depth--;
+        inst->root = out;
     }
-    out->as.block.items = graph(&scope, r->as.block.items);
-    append(d->env, out);
-    d->checking = false;
-    c->depth--;
     name->segments = copy(c, name->segments, name->count * sizeof(name_t));
-    name->segments[name->count - 1] = out->name;
+    name->segments[name->count - 1] = inst->root->name;
     name->segments[name->count - 1].span = last.span;
     if (operation)
         *operation = (name_t){0};

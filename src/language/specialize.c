@@ -70,6 +70,7 @@ struct definition {
 struct instance {
     def_t *def;
     size_t overload;
+    expr_t **given;
     type_t **types;
     root_t *root;
     instance_t *next;
@@ -381,17 +382,36 @@ static void append(env_t *e, root_t *r)
     e->extra[e->count++] = r;
 }
 
-static instance_t *instance(env_t *e, def_t *d, size_t overload, type_t **types, nmf_span_t at)
+/* Only reuse closed arguments. Two identical paths at different use sites
+ * need not denote the same constant. The ordinary elaborator still expands
+ * and verifies each physical instance, including every source and override. */
+static bool same_static_arguments(const root_t *r, expr_t **a, expr_t **b)
+{
+    if (r->kind != NMF_ROOT_BLOCK)
+        return true;
+    for (size_t i = 0; i < r->as.block.parameter_count; i++) {
+        if (!a[i] && !b[i])
+            continue;
+        if (!a[i] || !b[i] || a[i]->kind != NMF_EXPR_VALUE || b[i]->kind != NMF_EXPR_VALUE ||
+            a[i]->as.value->kind == NMF_VALUE_REF || !nmf_ast_expr_equal(a[i], b[i]))
+            return false;
+    }
+    return true;
+}
+
+static instance_t *instance(env_t *e, def_t *d, size_t overload, type_t **types, expr_t **given,
+                            nmf_span_t at)
 {
     context_t *c = e->c;
     size_t bytes = d->root->parameters.count * sizeof(*types);
     for (instance_t *i = c->instances; i; i = i->next)
-        if (i->def == d && i->overload == overload && (!bytes || !memcmp(types, i->types, bytes)))
+        if (i->def == d && i->overload == overload && (!bytes || !memcmp(types, i->types, bytes)) &&
+            same_static_arguments(d->root, given, i->given))
             return i;
     if (++c->specializations > SPECIALIZATIONS)
         error(e, at, "Specialization budget exhausted (1025 > 1024)", d->root->name.text.data);
     instance_t *i = NEW(c, instance_t, 1);
-    *i = (instance_t){.def = d, .overload = overload, .types = types, .next = c->instances};
+    *i = (instance_t){.def = d, .overload = overload, .given = given, .types = types, .next = c->instances};
     c->instances = i;
     return i;
 }
