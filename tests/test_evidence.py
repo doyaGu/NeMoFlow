@@ -3,9 +3,13 @@ from pathlib import Path
 import struct
 import sys
 import unittest
+from dataclasses import replace
+from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from evidence.codec import encode, decode, Decimal, Set, Float32, LIMIT
+from evidence.codec import encode, decode, Decimal, Set, Float32, LIMIT, digest, key
+from evidence.contracts import live_at, inline_time
+from evidence.proof import Policy, Rule, Store, produce, verify, authorize, Rejected
 
 
 def counted(tag, n):
@@ -74,6 +78,99 @@ class Codec(unittest.TestCase):
         self.assertEqual(len(wire), LIMIT)
         self.assertRaises(ValueError, encode, {"": blob+b"x"})
         self.assertRaises(ValueError, decode, wire+b"x")
+
+
+class Verification(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.store = Store(folder.name)
+        self.host = digest(b"libnmo-host")
+        self.contract = dict(host=self.host, identity=42, generation=7, through=4)
+        self.steps = [dict(check=42, generation=7, mismatch="fault-before-use"),
+                      dict(access=42, point=4)]
+        self.rules = live_at(self.host, 42, 7, 4, contract=self.contract, steps=self.steps)
+        self.policy = Policy(dict(slot=42), dict(host=self.host), dict(use=4), dict(read=True),
+                             dict(graph=digest(b"graph")), self.rules, ("LiveAt",))
+        self.static = produce(self.store, self.policy)
+        self.guard = produce(self.store, self.policy, {"LiveAt": "guard"})
+
+    def changed(self, address, **updates):
+        obj = dict(self.store.record(address), **updates)
+        self.store.put("records", key(obj), encode(obj))
+        return key(obj)
+
+    def test_live(self):
+        for roots in self.static, self.guard:
+            verify(self.store, self.policy, roots)
+        for bad in (dict(through=3), dict(generation=6), dict(identity=41), dict(host=digest(b"other"))):
+            rules = live_at(self.host, 42, 7, 4, contract=dict(self.contract, **bad))
+            with self.assertRaisesRegex(Rejected, "unsupported LiveAt -> Lifetime"):
+                verify(self.store, replace(self.policy, rules=rules), self.static)
+        for bad in (self.steps[::-1], [self.steps[0], "unknown-call", self.steps[1]],
+                    [dict(self.steps[0], mismatch="continue"), self.steps[1]]):
+            rules = live_at(self.host, 42, 7, 4, steps=bad)
+            with self.assertRaisesRegex(Rejected, "unsupported LiveAt -> Generation"):
+                verify(self.store, replace(self.policy, rules=rules), self.guard)
+
+    def test_forged_closure(self):
+        a = self.static["LiveAt"]
+        obj = self.store.record(a)
+        addr = obj["dependencies"]["contract"][0]
+        dynamic = self.store.record(self.guard["LiveAt"])
+        for change in (dict(schema="1"), dict(schema=True), dict(unexpected=True), dict(rule={}),
+                       dict(witness=dict(obj["witness"], strategy="always")),
+                       dict(witness=dict(obj["witness"], digest=addr.hex())),
+                       dict(witness=dynamic["witness"]), dict(dependencies={}),
+                       dict(dependencies=dict(contract=Set([addr]))),
+                       dict(dependencies=dict(contract=[addr.hex()])),
+                       dict(dependencies=dict(contract=[addr, addr])),
+                       dict(dependencies=dict(contract=[addr], extra=[addr])),
+                       dict(dependencies=dict(contract=[bytes(32)])),
+                       dict(dependencies=dict(contract=[self.guard["LiveAt"]]))):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                verify(self.store, self.policy, {"LiveAt": self.changed(a, **change)})
+        self.assertRaises(ValueError, verify, self.store, self.policy, {})
+        self.assertRaises(ValueError, verify, self.store, replace(self.policy, rules={}), self.static)
+
+    def test_rehash(self):
+        rules = dict(self.rules, Capture=(Rule("copy", (("lifetime", "LiveAt"),), {}),))
+        policy = replace(self.policy, rules=rules, roots=("Capture",))
+        roots = produce(self.store, policy)
+        authorize(self.store, policy, roots)
+        child = self.changed(self.static["LiveAt"], dependencies={})
+        edited = self.changed(roots["Capture"], dependencies={"lifetime": [child]})
+        with self.assertRaisesRegex(ValueError, "Capture -> LiveAt dependencies"):
+            verify(self.store, policy, {"Capture": edited})
+        for name in ("environment", "artifacts", "semantics", "domain", "subject"):
+            changed = replace(policy, **{name: dict(host=digest(b"other"))})
+            self.assertRaises(Rejected, verify, self.store, changed, roots)
+            self.assertRaises(ValueError, authorize, self.store, changed)
+        authorize(self.store, policy)
+        blob = self.store.record(self.static["LiveAt"])["witness"]["digest"]
+        (self.store.path / "witnesses" / blob.hex()).unlink()
+        with self.assertRaisesRegex(Rejected, "Capture -> LiveAt: missing witness"):
+            authorize(self.store, policy)
+
+    def test_time(self):
+        for duration, delta, expected in [(262144, 1e9, None), (262145, 1, "unsupported"),
+                                          (2**-29, 1, "unsupported"), (1, 2**-30, "unsupported"),
+                                          (2**-28, 2**-29, None), (1, -1, "unsupported")]:
+            policy = replace(self.policy, rules=inline_time(duration, delta), roots=("Timer",))
+            roots = produce(self.store, policy)
+            if expected:
+                with self.assertRaisesRegex(Rejected, expected):
+                    authorize(self.store, policy, roots)
+            else:
+                verify(self.store, policy, roots)
+        guard = ["check-duration-before-arm", "fault-keep-old-ticket", "saturate-delta"]
+        policy = replace(self.policy, rules=inline_time(1, 1, dynamic=True, guard=guard), roots=("Timer",))
+        roots = produce(self.store, policy)
+        verify(self.store, policy, roots)
+        for steps, reason in [(None, "unverified"), (guard[::-1], "unsupported")]:
+            stale = replace(policy, rules=inline_time(1, 1, dynamic=True, guard=steps))
+            with self.assertRaisesRegex(Rejected, reason + " Timer -> TimeGuard"):
+                verify(self.store, stale, roots)
 
 
 if __name__ == "__main__":
