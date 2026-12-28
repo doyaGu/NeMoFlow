@@ -4,8 +4,13 @@
 #include "structure.h"
 #include "fs.h"
 #include "src/language/literal.h"
+#include "src/documents/objects.h"
 #include "object/nmo_object_edit.h"
 #include "object/nmo_class_ids.h"
+#include "object/builtin/nmo_behavior_schemas.h"
+#include "object/builtin/nmo_parameterin_schemas.h"
+#include "object/builtin/nmo_parameterout_schemas.h"
+#include "object/builtin/nmo_parameteroperation_schemas.h"
 #include "object/builtin/nmo_level_schemas.h"
 #include "object/builtin/nmo_scene_schemas.h"
 #include "document/nmo_document_load.h"
@@ -107,13 +112,165 @@ static bool scene_contains_object(const nmo_scene_state_t *scene, nmo_object_id_
     return false;
 }
 
+/* The engine recycles object registrations in reverse release order. Its
+ * equal-priority activation queue and dependency copier both use these
+ * registrations. Emit a script's dependencies before their consumers. */
+typedef struct {
+    nmo_object_id_t id;
+    size_t index;
+    bool visited;
+} registration_t;
+
+typedef struct {
+    const nmo_object_repository_t *repo;
+    registration_t *entries;
+    size_t count, used;
+    size_t *result;
+} traversal_t;
+
+static int compare_registration(const void *a, const void *b)
+{
+    return compare_id(&((const registration_t *)a)->id, &((const registration_t *)b)->id);
+}
+
+static void dependency(traversal_t *walk, nmo_object_id_t id, unsigned depth)
+{
+    if (!id)
+        return;
+    registration_t key = {.id = id};
+    registration_t *entry = bsearch(&key, walk->entries, walk->count, sizeof(key), compare_registration);
+    if (!entry || entry->visited)
+        return;
+    entry->visited = true;
+    const nmo_object_t *obj = nmo_object_repository_find_by_id(walk->repo, id);
+    /* Very deep data chains continue in declaration order in the outer pass. */
+    if (depth < 256 && obj->state) {
+        if (obj->class_id == NMO_CID_BEHAVIOR) {
+            const nmo_behavior_state_t *b = obj->state;
+            const nmo_array_t *lanes[] = {&b->sub_behaviors, &b->sub_behavior_links, &b->operations,
+                                         &b->inputs, &b->outputs, &b->in_parameters, &b->out_parameters,
+                                         &b->local_parameters};
+            for (size_t i = 0; i < sizeof(lanes) / sizeof(*lanes); ++i)
+                for (size_t j = 0; j < lanes[i]->count; ++j)
+                    dependency(walk, nmo_behavior_ref_array_get_id(lanes[i], j), depth + 1);
+            dependency(walk, nmo_behavior_target_parameter_id(b), depth + 1);
+        } else if (obj->class_id == NMO_CID_PARAMETERIN) {
+            const nmo_parameterin_state_t *pin = obj->state;
+            if (!pin->is_shared)
+                dependency(walk, nmo_parameterin_source_id(pin), depth + 1);
+        } else if (obj->class_id == NMO_CID_PARAMETEROUT) {
+            const nmo_parameterout_state_t *out = obj->state;
+            for (size_t j = 0; j < out->destination_count; ++j)
+                dependency(walk, nmo_parameterout_destination_id(out, j), depth + 1);
+        } else if (obj->class_id == NMO_CID_PARAMETEROPERATION) {
+            dependency(walk, nmo_parameteroperation_in1_id(obj->state), depth + 1);
+            dependency(walk, nmo_parameteroperation_in2_id(obj->state), depth + 1);
+            dependency(walk, nmo_parameteroperation_out_id(obj->state), depth + 1);
+        }
+    }
+    walk->result[walk->used++] = entry->index;
+}
+
+/* Dense v8 object IDs leave room for generated objects. Keep declared
+ * objects in source order, including dependencies from the low end of
+ * the ID range (such as animations attached to a later entity). */
+static nmo_status_t registration(const nmf_ast_t *tree, const nmo_object_repository_t *repo,
+                                 const nmf_structure_t *const *graphs, const nmo_object_id_t *order,
+                                 size_t count, size_t **permutation)
+{
+    const nmf_ast_value_t *document = tree->roots[0]->as.object.fields;
+    const nmf_ast_value_t *limit = nmf_ast_record_field(document, "max_id");
+    if (!limit || !nmf_ast_record_field(document, "format"))
+        return NMO_OK;
+    size_t max = limit->as.unsigned_integer;
+    if (nmf_ast_record_field(document, "format")->as.unsigned_integer != 8 || !count || count > max)
+        return NMO_OK;
+    for (size_t j = 1; j < tree->root_count; ++j)
+        if (!tree->roots[j]->as.script.native_host || tree->roots[j]->as.script.native_binding)
+            return NMO_OK;
+    size_t first = max - count + 1, kept = 0;
+    size_t *slots = calloc(count, sizeof(*slots));
+    if (!slots)
+        return NMO_ERR_NOMEM;
+    for (size_t i = 0; i < count; ++i) {
+        const nmo_object_t *object = nmo_object_repository_find_by_id(repo, order[i]);
+        /* External classes can carry private table-relative references. */
+        if (nmf_plugin_class(object->class_id)) {
+            free(slots);
+            return NMO_OK;
+        }
+        size_t id = object->file_id;
+        if (!id)
+            continue;
+        if (i != kept || id < first || id > max || slots[id - first]) {
+            free(slots);
+            return NMO_OK;
+        }
+        slots[id - first] = ++kept;
+    }
+    if (!slots[count - 1] || kept == count) {
+        free(slots);
+        return NMO_OK;
+    }
+    size_t low = 0;
+    while (slots[low])
+        ++low;
+    size_t fresh = count - kept;
+    traversal_t walk = {.repo = repo, .entries = calloc(fresh, sizeof(registration_t)),
+                        .count = fresh, .result = calloc(fresh, sizeof(size_t))};
+    if (!walk.entries || !walk.result) {
+        free(walk.entries);
+        free(walk.result);
+        free(slots);
+        return NMO_ERR_NOMEM;
+    }
+    for (size_t i = 0; i < fresh; ++i)
+        walk.entries[i] = (registration_t){.id = order[kept + i], .index = kept + i};
+    qsort(walk.entries, fresh, sizeof(registration_t), compare_registration);
+    for (size_t i = 0; i + 1 < tree->root_count; ++i)
+        dependency(&walk, graphs[i]->roles[graphs[i]->root].id, 0);
+    for (size_t i = kept; i < count; ++i)
+        dependency(&walk, order[i], 0);
+    /* Walk the occupancy bitmap after the continuous prefix. Reinsert
+     * each low-ID dependency at its declaration, consuming no bitmap bit.
+     * The write cursor can never overtake the read cursor. */
+    size_t next = 0, offset = low, generated = 0;
+    for (size_t i = 0; i < count; ++i) {
+        size_t id = next < kept ? nmo_object_repository_find_by_id(repo, order[next])->file_id : 0;
+        if (id && id - first < low) {
+            slots[i] = next++;
+            --offset;
+        } else if (i + offset < count && slots[i + offset])
+            slots[i] = next++;
+        else
+            slots[i] = walk.result[generated++];
+    }
+    free(walk.entries);
+    free(walk.result);
+    *permutation = slots;
+    return NMO_OK;
+}
+
 static nmo_status_t persist(const nmf_ast_t *tree, const nmf_structure_t *const *graphs, size_t graph_count,
                             nmo_document_t *doc, nmo_object_id_t *order, size_t count,
                             const nmo_id_remap_t *ids, nmf_buffer_t *out, nmf_report_t *report)
 {
     const nmf_fs_t *fs = nmf_libnmo_fs();
     nmf_libnmo_snapshot_t *expected = NULL, *actual = NULL;
-    nmo_status_t st = nmf_snapshot_native(doc, ids, order, count, &expected);
+    size_t *permutation = NULL;
+    nmo_status_t st = registration(tree, nmo_document_get_repository(doc), graphs, order, count, &permutation);
+    if (permutation) {
+        nmo_object_id_t *planned = calloc(count, sizeof(*planned));
+        if (!planned) {
+            free(permutation);
+            return NMO_ERR_NOMEM;
+        }
+        for (size_t i = 0; i < count; ++i)
+            planned[i] = order[permutation[i]];
+        st = nmf_snapshot_native(doc, ids, planned, count, &expected);
+        free(planned);
+    } else if (st == NMO_OK)
+        st = nmf_snapshot_native(doc, ids, order, count, &expected);
     char *dir = st == NMO_OK ? fs->make_temp_directory(fs->user, "nmf-doc-scripts-") : NULL;
     nmf_buffer_t path = {0}, bytes = {0};
     if (dir)
@@ -178,7 +335,7 @@ static nmo_status_t persist(const nmf_ast_t *tree, const nmf_structure_t *const 
         st = nmf_read(path.data, &bytes);
     if (st == NMO_OK)
         st = nmf_records_update_scripts(nmo_document_get_context(doc), &bytes, tree->roots[0]->as.object.fields,
-                                        destroyed, stubs, whole, whole_count, report);
+                                        destroyed, stubs, whole, whole_count, permutation, count, report);
     if (st == NMO_OK)
         st = nmo_document_load_memory(nmo_document_get_context(doc), bytes.data, bytes.size, NULL, &loaded);
     if (st == NMO_OK)
@@ -197,6 +354,7 @@ static nmo_status_t persist(const nmf_ast_t *tree, const nmf_structure_t *const 
         fs->remove_file(fs->user, path.data);
     if (dir)
         fs->remove_directory(fs->user, dir);
+    free(permutation);
     free(whole);
     free(destroyed);
     free(changed);

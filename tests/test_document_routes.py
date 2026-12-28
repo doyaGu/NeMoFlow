@@ -52,6 +52,26 @@ def check(cli, dispatch, data, work):
         run('decompile', '--objects', *args, path, '-o', 'view.nmf')
         return (work / 'view.nmf').read_text()
 
+    # With dense IDs the group registers after its dependencies. New
+    # behaviors get fresh file IDs, independent of the table position.
+    dense = compile_new("""document { format: 8; engine: 318906370; mode: 0; max_id: 80; product: 0; build: 0;
+    compression: [0,0,0,0]; managers: []; plugins: []; files: []; }
+object host: Group { id: 80; name: "Host"; members: []; }
+@[name: "Level Controller"] script controller for host {
+    in start;
+    out done;
+    node forward: Nop;
+    flow start -> forward -> done;
+}
+""", 'dense')
+    dense_view = export(dense)
+    graph = behavior_graphs.Graphs(dense_view)
+    assert [kind for kind, _ in graph.objects.values()] == [
+        'BehaviorIO', 'BehaviorIO', 'Behavior', 'BehaviorLink', 'BehaviorLink',
+        'BehaviorIO', 'BehaviorIO', 'Behavior', 'Group']
+    assert graph.fields(graph.scripts[0][1])['name'] == 'Level Controller'
+    assert compile_new(dense_view, 'indexed').read_bytes() == dense.read_bytes()
+
     original = compile_new(fixture(), 'original')
     baseline = export(original)
     text = export(original, '--compact', '--lift').replace('immediate_3', 'finishNow')

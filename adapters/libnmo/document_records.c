@@ -493,10 +493,45 @@ static bool merge_scripts(nmf_ast_t *tree, value_t *v, const value_t *base, cons
     return true;
 }
 
+/* Resolve indices to symbols before moving objects, then encode references
+ * against the new table (including managers and nested chunks). */
+static nmo_status_t place_created(nmo_context_t *ctx, const value_t *v, const size_t *permutation, size_t count,
+                                  nmf_buffer_t *out, nmf_report_t *report)
+{
+    if (count != field(v, "records")->as.array.count)
+        return NMO_ERR_INVALID_FORMAT;
+    nmf_buffer_t text = {0};
+    nmf_ast_t *tree = NULL;
+    char why[128] = {0};
+    nmo_status_t st = NMO_ERR_INVALID_FORMAT;
+    if (!nmf_indexed_project(v, &text, false, why, sizeof(why)) ||
+        nmf_source_parse((nmf_source_t){"objects", text.data, text.size}, &tree, report) != NMO_OK ||
+        tree->root_count != count + 1)
+        goto done;
+    nmf_ast_root_t **slots = calloc(count, sizeof(*slots));
+    if (!slots) {
+        st = NMO_ERR_NOMEM;
+        goto done;
+    }
+    for (size_t i = 0; i < count; ++i)
+        slots[i] = tree->roots[permutation[i]];
+    memcpy(tree->roots, slots, count * sizeof(*slots));
+    free(slots);
+    nmf_diagnostics_t diagnostics = {.quiet = true};
+    nmf_static_t check = {.arena = &tree->arena, .source = &tree->source, .diagnostics = &diagnostics};
+    if (nmf_indexed_lower(&check, tree, tree) && !check.failed && !tree->arena.failed && tree->root_count == 1)
+        st = nmf_records_build(ctx, tree->roots[0]->as.object.fields, out, NULL);
+    nmf_diagnostics_release(&diagnostics);
+done:
+    nmf_ast_destroy(tree);
+    free(text.data);
+    return st;
+}
+
 static nmo_status_t update(nmo_context_t *ctx, nmf_buffer_t *input, const value_t *settings,
                            const value_t *manager, const value_t *chunk, const uint32_t *destroyed,
                            size_t destroyed_count, const uint32_t *whole, size_t whole_count,
-                           nmf_report_t *report)
+                           const size_t *permutation, size_t count, nmf_report_t *report)
 {
     nmf_buffer_t text = {0}, next = {0};
     nmf_ast_t *tree = NULL;
@@ -533,7 +568,10 @@ static nmo_status_t update(nmo_context_t *ctx, nmf_buffer_t *input, const value_
     stage = "invalid record fields or duplicate file IDs";
     if (!nmf_records_valid(v)) { st = NMO_ERR_INVALID_FORMAT; goto done; }
     stage = "updated document cannot reload with the requested native tables";
-    st = nmf_records_build(ctx,v,&next,NULL);
+    if (permutation)
+        st = place_created(ctx, v, permutation, count, &next, report);
+    else
+        st = nmf_records_build(ctx,v,&next,NULL);
     if (st == NMO_OK) {
         if (manager && report)
             report->changed_objects = input->size != next.size || memcmp(input->data,next.data,input->size);
@@ -550,14 +588,16 @@ done:
 nmo_status_t nmf_records_update(nmo_context_t *ctx, nmf_buffer_t *input, const value_t *settings,
                                  const value_t *manager, const value_t *chunk, nmf_report_t *report)
 {
-    return update(ctx, input, settings, manager, chunk, NULL, 0, NULL, 0, report);
+    return update(ctx, input, settings, manager, chunk, NULL, 0, NULL, 0, NULL, 0, report);
 }
 
 nmo_status_t nmf_records_update_scripts(nmo_context_t *ctx, nmf_buffer_t *input, const value_t *settings,
                                         const uint32_t *destroyed, size_t destroyed_count,
-                                        const uint32_t *whole, size_t whole_count, nmf_report_t *report)
+                                        const uint32_t *whole, size_t whole_count,
+                                        const size_t *permutation, size_t count, nmf_report_t *report)
 {
-    return update(ctx, input, settings, NULL, NULL, destroyed, destroyed_count, whole, whole_count, report);
+    return update(ctx, input, settings, NULL, NULL, destroyed, destroyed_count, whole, whole_count,
+                  permutation, count, report);
 }
 
 nmo_status_t nmf_indexed_source(const nmf_buffer_t *input, const char *path, bool geometry,

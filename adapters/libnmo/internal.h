@@ -96,7 +96,8 @@ nmo_status_t nmf_records_update(nmo_context_t *, nmf_buffer_t *, const nmf_ast_v
  * of records whose non-script sections also changed (e.g. redirected referrers). */
 nmo_status_t nmf_records_update_scripts(nmo_context_t *, nmf_buffer_t *, const nmf_ast_value_t *,
                                         const uint32_t *destroyed, size_t destroyed_count,
-                                        const uint32_t *whole, size_t whole_count, nmf_report_t *);
+                                        const uint32_t *whole, size_t whole_count,
+                                        const size_t *permutation, size_t count, nmf_report_t *);
 bool nmf_object_batch(nmo_document_t *, const char *, const nmf_ast_t *);
 nmo_status_t nmf_edit_projection(nmo_document_t *, const char *, const char *, const nmf_ast_t *,
                                  const nmf_libraries_t *, nmf_buffer_t *, nmf_report_t *);
