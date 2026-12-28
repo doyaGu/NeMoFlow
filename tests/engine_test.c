@@ -5083,7 +5083,8 @@ static bool expected_result(const char *row, const char *stem, outcome_t outcome
         routes->passive++;
     else if (!strcmp(category, "plugin"))
         routes->plugins++;
-    else if (!strcmp(category, "completed") || !strcmp(category, "structural-fragment"))
+    else if (!strcmp(category, "completed") || !strcmp(category, "structural-fragment") ||
+             !strcmp(category, "recovered"))
         routes->controls++;
     else if (!strcmp(category, "host-base"))
         routes->bases++;

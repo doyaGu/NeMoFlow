@@ -12,6 +12,8 @@ HERE = Path(__file__).resolve().parent
 
 
 def graph(row):
+    if row["category"] == "recovered":
+        return "recovered"
     if row["stage"] == "run":
         return "engine-corpus"
     if row["stage"] == "lower" or row["category"] == "completed":

@@ -154,7 +154,7 @@ frame-cases-000	open	E_FLOW_SYNTAX	not-driven	completed	Header only; exercise th
 frame-cases-001	run	agreed	agreed	existing	Direct behavior
 fsm-cases-000	open	E_FLOW_SYNTAX	not-driven	completed	Header only; exercise the companion body from state-machine
 layout-000	open	no-model	not-driven	structure	Gameplay_Energy route via Delayer and sub Life
-level0-merge-000	open	no-model	not-driven	host-base	Requires the 374e9d9f4208 MergePulses document, not the graph produced by the current compiler
+level0-merge-000	open	no-model	not-driven	recovered	Original MergePulses digest reproduced with ff9f416 and libnmo 2cf6645f; reload and drive both inputs
 native-sync-000	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
 native-sync-001	run	agreed	agreed	companion	Instantiate with declarations from native-sync-000
 native-sync-002	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
@@ -564,7 +564,7 @@ scratch-088	run	agreed	agreed	existing	Direct behavior
 unit-000	open	E_FLOW_SYNTAX	not-driven	reject	An anchored script needs a positive file_id and a 64-digit base_sha256
 unit-008	open	no-model	not-driven	structure	Gameplay_Energy route via Delayer and sub Life
 unit-009	open	no-model	not-driven	structure	Drive the structural script and observe its output
-unit-010	open	E_FLOW_SYNTAX	not-driven	fragment	Substring assertion from decompiler output, not a script definition
+unit-010	open	E_FLOW_SYNTAX	not-driven	recovered	standalone_file_adapter assertion on the export of unit-009; replay the saved Standalone and the detached script_1
 activity-timer-cancel	run	agreed	agreed	existing	Direct behavior
 activity-timer-carry	run	agreed	agreed	existing	Direct behavior
 activity-timer	run	agreed	agreed	existing	Direct behavior

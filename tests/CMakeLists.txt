@@ -623,6 +623,15 @@ if(TARGET nmf_cli)
                 "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-forward-handler"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/file_forward_handler.cmake")
         if(Python3_Interpreter_FOUND)
+            if(TARGET test_nmf_structural_corpus)
+                add_executable(test_nmf_recovered_pulses recovered_pulses.c engine_harness.c)
+                target_link_libraries(test_nmf_recovered_pulses PRIVATE nmf::libnmo_engine nmo::bb_virtools)
+                target_compile_features(test_nmf_recovered_pulses PRIVATE c_std_17)
+                add_test(NAME nmf_file_recovered_corpus
+                    COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_recovered_corpus.py"
+                        "$<TARGET_FILE:nmf_cli>" "$<TARGET_FILE:test_nmf_recovered_pulses>"
+                        "${libnmo_DATA_DIR}" "${NMF_LIBRARY_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/recovered")
+            endif()
             set(specialization_runtime)
             if(TARGET test_nmf_libnmo_runtime)
                 set(specialization_runtime "$<TARGET_FILE:test_nmf_libnmo_runtime>")
