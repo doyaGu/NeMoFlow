@@ -22,7 +22,8 @@ document {
             instance: &Compute, symbol: &saved, index: 0, id: 2, name: "Compute",
             settings: {flags: 2},
             inputs: [{symbol: &entry, index: 1, id: 3, name: "Run", flags: 1}],
-            routes: [{symbol: &routeSaved, index: 4, id: 6, name: "edge"}]
+            routes: [{symbol: &routeSaved, index: 4, id: 6, name: "edge", from: &entry, to: &childPulse}],
+            replacements: [{group: &routeSaved, members: [&routeSaved], handler: "hit"}]
         },
         {
             instance: &Compute.n, symbol: &savedn, index: 2, id: 4, name: "n",
