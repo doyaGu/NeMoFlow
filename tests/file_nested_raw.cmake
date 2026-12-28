@@ -36,7 +36,7 @@ endfunction()
 
 # A private local keeps the child retained even when its settings can be printed.
 set(template [=[
-script Mixed on none {
+script Mixed {
     in Start;
     out Done;
     graph Pipeline {
@@ -179,7 +179,7 @@ foreach(mode IN ITEMS closed control through delayed data-read data-write shared
     endif()
     if(NOT mode MATCHES "^(private|interleaved)$")
         set(expected [=[
-script Mixed on none {
+script Mixed {
     in Start;
     out Done;
     graph Pipeline {
@@ -216,7 +216,7 @@ script Mixed on none {
            OR NOT actual MATCHES "\"is_setting\": 1" OR NOT actual MATCHES "raw behavior o_")
             message(FATAL_ERROR "${mode}: expected nested raw records and the saved parent links")
         endif()
-    elseif(NOT actual MATCHES "script Mixed on none"
+    elseif(NOT actual MATCHES "script Mixed"
            OR NOT topology MATCHES "    @\\[file_id: [0-9]+\\] graph Pipeline [{]\n        raw self"
            OR NOT actual MATCHES "    link Start -> Pipeline.in\\[0\\]"
            OR NOT actual MATCHES "raw parameter " OR actual MATCHES "link \"Saved options\".pout")

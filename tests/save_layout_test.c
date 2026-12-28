@@ -61,7 +61,7 @@ static int report_ownership(void)
     char name[1025], source[1100], path[] = "example/source.nmf";
     memset(name, 'x', sizeof(name) - 1);
     name[sizeof(name) - 1] = 0;
-    size_t size = (size_t)snprintf(source, sizeof(source), "// Heading\n@[%s: 1] script S on none {}", name);
+    size_t size = (size_t)snprintf(source, sizeof(source), "// Heading\n@[%s: 1] script S {}", name);
     nmf_report_t report = {0};
     nmf_ast_t *tree = NULL;
     nmo_status_t parsed = nmf_source_parse((nmf_source_t){path, source, size}, &tree, &report);
@@ -75,7 +75,7 @@ static int report_ownership(void)
     char *text = NULL;
     size_t written = 0;
     CHECK(nmf_libnmo_format(source, size, &text, &written, NULL) == parsed && !text);
-    static const char valid[] = "script S on none {}";
+    static const char valid[] = "script S {}";
     CHECK(nmf_libnmo_format(valid, sizeof(valid) - 1, &text, &written, &report) == NMO_OK);
     CHECK(text && written && !report.path && !report.detail && !report.line && !report.end_line);
     nmf_free(text);
@@ -103,15 +103,15 @@ int main(int argc, char **argv)
     CHECK(context != NULL);
     nmf_report_t report = {0};
     const nmf_compile_options_t dry = {.dry_run = true, .libraries = test_libraries()};
-    const char invalid[] = "script S on none {\n in Start; in Stop;\n"
-                           " lifecycle(start: Start, stop: Stop);\n on run(Stop) {}\n}\n";
+    const char invalid[] = "script S {\n in Start; in Stop;\n"
+                           " lifecycle(start: Start, stop: Stop);\n on Stop as run {}\n}\n";
     CHECK(nmf_write(path, invalid, sizeof(invalid) - 1) == NMO_OK);
     nmo_status_t status = nmf_libnmo_compile_new(context, path, NULL, &dry, &report);
     CHECK(status == NMO_ERR_VALIDATION_FAILED && report.detail &&
           strstr(report.detail, "use 'lifecycle.stop'") && report.path && !strcmp(report.path, path) &&
-          report.line == 4 && report.column == 9 && report.end_line == 4 && report.end_column == 13);
+          report.line == 4 && report.column == 5 && report.end_line == 4 && report.end_column == 9);
     CHECK(nmf_libnmo_compile_new(context, path, NULL, &dry, NULL) == status);
-    const char valid[] = "script S on none {}\n";
+    const char valid[] = "script S {}\n";
     CHECK(nmf_write(path, valid, sizeof(valid) - 1) == NMO_OK);
     CHECK(nmf_libnmo_compile_new(context, path, NULL, &dry, NULL) == NMO_OK);
 
