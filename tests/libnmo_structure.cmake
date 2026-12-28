@@ -92,7 +92,7 @@ foreach(key IN LISTS structural ITEMS qualified-nop qualified-relay)
         # reserves IDs 99..102 for the two curves, buffer and message.
         set(script Script)
         set(entry Source)
-        set(reference message)
+        set(reference stored)
         string(APPEND source [=[
     in Activate; out Done;
     local actor: "Behavioral Object" = object(file_id: 1);
@@ -114,10 +114,12 @@ foreach(key IN LISTS structural ITEMS qualified-nop qualified-relay)
     link listener.out[0] -> Done;
 }
 ]=])
-        read_sample(design-018 route)
-        string(FIND "${route}" "overlay StoredRoute" start)
-        string(SUBSTRING "${route}" ${start} -1 route)
-        string(REPLACE "StoredListener" "Stored" route "${route}")
+        # The storage integration test instantiated the generated(2)
+        # template with Stored instead of Relay.
+        read_sample(cli-templates-011 route)
+        string(REPLACE "SCOPE" "banks" route "${route}")
+        string(REPLACE "INTERVAL" "0..2" route "${route}")
+        string(REPLACE "bridge: Relay" "bridge: Stored" route "${route}")
         string(APPEND source "${route}")
     elseif(key MATCHES "^cli-imports-02[012]$")
         set(block lib.Relay)

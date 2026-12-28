@@ -47,7 +47,8 @@ static void observe(const nmo_engine_event_t *event, void *user)
 
 static bool compare(const char *kind, const observation_t *o)
 {
-    bool message = !strcmp(kind, "message");
+    bool stored = !strcmp(kind, "stored");
+    bool message = stored || !strcmp(kind, "message");
     bool counter = !strcmp(kind, "counter");
     const char *body = message || !strcmp(kind, "relay") ? "emit Done;" :
                        !strcmp(kind, "wire") ? "if (true ? 1 : 0) == 1 { emit Done; }" :
@@ -64,9 +65,10 @@ static bool compare(const char *kind, const observation_t *o)
                  " on lifecycle.start as run { let a = 6; let b = 8; let n = 3;"
                  " sum = a+b; negative = -a; draw = 1; scaled = n*a; doubled = n+n; } }");
     else if (message)
-        snprintf(oracle, sizeof(oracle), "script Expected { in Start; in Stop; out Done;"
+        snprintf(oracle, sizeof(oracle), "script Expected { in Start; in Stop; out Done; out Other;"
                  " lifecycle(start: Start, stop: Stop);"
-                 " on message(\"Custom Ping\", target: object(\"Receiver\")) as heard { emit Done; } }");
+                 " on message(\"Custom Ping\", target: object(\"Receiver\")) as heard { emit Done; %s } }",
+                 stored ? "emit Other;" : "");
     else if (counter)
         snprintf(oracle, sizeof(oracle), "script Expected { in Start; in Stop; out Done;"
                  " reg latest: int = 0; lifecycle(start: Start, stop: Stop);"
@@ -195,10 +197,16 @@ static bool seed_curve(nmo_script_edit_tx_t *tx, nmo_object_id_t id, nmo_object_
 
 static const uint8_t borrowed[] = {0xa1, 0xb2, 0xc3, 0xd4, 0xe5};
 
-static const nmo_parameter_state_t *stored_local(const nmo_object_repository_t *repo, const char *name)
+static const nmo_parameter_state_t *stored_local(const nmo_object_repository_t *repo,
+                                                  const nmo_behavior_state_t *graph, const char *name)
 {
-    const nmo_object_t *o = nmo_object_repository_find_by_id(repo, local_named(repo, name));
-    return o ? nmo_parameter_get_state(o) : NULL;
+    for (size_t i = 0; i < graph->local_parameters.count; ++i) {
+        nmo_object_id_t id = nmo_behavior_ref_array_get_id(&graph->local_parameters, i);
+        const nmo_object_t *o = nmo_object_repository_find_by_id(repo, id);
+        if (o && o->name && !strcmp(o->name, name))
+            return nmo_parameter_get_state(o);
+    }
+    return NULL;
 }
 
 static bool buffer_matches(const nmo_parameter_state_t *p, const uint8_t *data, size_t size)
@@ -229,14 +237,55 @@ static bool storage_matches(const nmo_object_repository_t *repo)
 {
     const uint8_t literal[] = {1, 2, 3};
     nmo_object_id_t owner = object_named(repo, "Receiver");
-    return owner && buffer_matches(stored_local(repo, "buffer"), literal, sizeof(literal)) &&
-           buffer_matches(stored_local(repo, "borrowed"), borrowed, sizeof(borrowed)) &&
-           manager_matches(stored_local(repo, "ping"), 1) &&
-           manager_matches(stored_local(repo, "copied_message"), 1) &&
-           manager_matches(stored_local(repo, "attribute_id"), 0) &&
-           curve_matches(stored_local(repo, "curve"), 0) &&
-           curve_matches(stored_local(repo, "literal"), 0) &&
-           curve_matches(stored_local(repo, "refs"), owner);
+    size_t instances = 0;
+    for (size_t i = 0; i < nmo_object_repository_get_count(repo); ++i) {
+        const nmo_object_t *o = nmo_object_repository_get_by_index(repo, i);
+        if (o->class_id != NMO_CID_BEHAVIOR)
+            continue;
+        const nmo_behavior_state_t *graph = o->state;
+        const nmo_parameter_state_t *actor = stored_local(repo, graph, "actor");
+        if (!actor)
+            continue;
+        if (nmo_parameter_object_id(actor) != owner ||
+            !buffer_matches(stored_local(repo, graph, "buffer"), literal, sizeof(literal)) ||
+            !buffer_matches(stored_local(repo, graph, "borrowed"), borrowed, sizeof(borrowed)) ||
+            !manager_matches(stored_local(repo, graph, "ping"), 1) ||
+            !manager_matches(stored_local(repo, graph, "copied_message"), 1) ||
+            !manager_matches(stored_local(repo, graph, "attribute_id"), 0) ||
+            !curve_matches(stored_local(repo, graph, "curve"), 0) ||
+            !curve_matches(stored_local(repo, graph, "literal"), 0) ||
+            !curve_matches(stored_local(repo, graph, "refs"), owner))
+            return false;
+        ++instances;
+    }
+    return owner && instances == 2;
+}
+
+static bool message_route(nmo_script_edit_tx_t *tx, const nmo_object_repository_t *repo,
+                          nmo_object_id_t root, nmo_object_id_t start, bool second)
+{
+    nmo_object_id_t source, sink, end, target, in, out, edge;
+    const nmo_guid_t nop = NMO_GUID(0x302561c4, 0x0d282980);
+    if (nmo_script_edit_add_io(tx, root, NMO_SCRIPT_EDIT_IO_OUTPUT, second ? "End2" : "End", &end) != NMO_OK ||
+        nmo_script_edit_add_node(tx, root, nop, second ? "Source2" : "Source", &source) != NMO_OK ||
+        nmo_script_edit_add_graph(tx, root, second ? "Target2" : "Target", &target) != NMO_OK ||
+        nmo_script_edit_add_io(tx, target, NMO_SCRIPT_EDIT_IO_INPUT, "A", &in) != NMO_OK ||
+        nmo_script_edit_add_io(tx, target, NMO_SCRIPT_EDIT_IO_OUTPUT, "B", &out) != NMO_OK ||
+        nmo_script_edit_add_node(tx, root, nop, second ? "Sink2" : "Sink", &sink) != NMO_OK)
+        return false;
+    const nmo_behavior_state_t *a = nmo_object_repository_find_by_id(repo, source)->state;
+    const nmo_behavior_state_t *b = nmo_object_repository_find_by_id(repo, sink)->state;
+    nmo_object_id_t links[][3] = {
+        {root, start, nmo_behavior_ref_array_get_id(&a->inputs, 0)},
+        {root, nmo_behavior_ref_array_get_id(&a->outputs, 0), in},
+        {target, in, out},
+        {root, out, nmo_behavior_ref_array_get_id(&b->inputs, 0)},
+        {root, nmo_behavior_ref_array_get_id(&b->outputs, 0), end},
+    };
+    for (size_t i = 0; i < sizeof(links) / sizeof(*links); i++)
+        if (nmo_script_edit_add_behavior_link(tx, links[i][0], links[i][1], links[i][2], 0, &edge) != NMO_OK)
+            return false;
+    return true;
 }
 
 static bool message_origin(nmo_context_t *ctx, const char *name)
@@ -249,33 +298,17 @@ static bool message_origin(nmo_context_t *ctx, const char *name)
     nmo_document_edit_t *edit = nmo_script_edit_document_edit(tx);
     uint32_t index;
     bool storage = !strcmp(name, "cli-storage-000");
-    nmo_object_id_t receiver, root, source, sink, start, end, target, in, out, edge;
-    const nmo_guid_t nop = NMO_GUID(0x302561c4, 0x0d282980);
+    nmo_object_id_t receiver, root, start;
     if (nmo_object_edit_create(edit, &(nmo_object_create_desc_t){.class_id = NMO_CID_BEOBJECT,
                                                                 .name = "Receiver"}, &receiver) != NMO_OK ||
         (storage && nmo_object_edit_ensure_message_manager_entry(edit, "OnClick", &index) != NMO_OK) ||
         nmo_object_edit_ensure_message_manager_entry(edit, "Custom Ping", &index) != NMO_OK ||
         nmo_script_edit_add_graph(tx, 0, "Script", &root) != NMO_OK ||
-        nmo_script_edit_add_io(tx, root, NMO_SCRIPT_EDIT_IO_INPUT, "Go", &start) != NMO_OK ||
-        nmo_script_edit_add_io(tx, root, NMO_SCRIPT_EDIT_IO_OUTPUT, "End", &end) != NMO_OK ||
-        nmo_script_edit_add_node(tx, root, nop, "Source", &source) != NMO_OK ||
-        nmo_script_edit_add_graph(tx, root, "Target", &target) != NMO_OK ||
-        nmo_script_edit_add_io(tx, target, NMO_SCRIPT_EDIT_IO_INPUT, "A", &in) != NMO_OK ||
-        nmo_script_edit_add_io(tx, target, NMO_SCRIPT_EDIT_IO_OUTPUT, "B", &out) != NMO_OK ||
-        nmo_script_edit_add_node(tx, root, nop, "Sink", &sink) != NMO_OK)
+        nmo_script_edit_add_io(tx, root, NMO_SCRIPT_EDIT_IO_INPUT, "Go", &start) != NMO_OK)
         goto done;
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-    const nmo_behavior_state_t *a = nmo_object_repository_find_by_id(repo, source)->state;
-    const nmo_behavior_state_t *b = nmo_object_repository_find_by_id(repo, sink)->state;
-    nmo_object_id_t links[][3] = {
-        {root, start, nmo_behavior_ref_array_get_id(&a->inputs, 0)},
-        {root, nmo_behavior_ref_array_get_id(&a->outputs, 0), in},
-        {target, in, out},
-        {root, out, nmo_behavior_ref_array_get_id(&b->inputs, 0)},
-        {root, nmo_behavior_ref_array_get_id(&b->outputs, 0), end},
-    };
-    for (size_t i = 0; i < sizeof(links) / sizeof(*links); i++)
-        if (nmo_script_edit_add_behavior_link(tx, links[i][0], links[i][1], links[i][2], 0, &edge) != NMO_OK)
+    for (int i = 0; i < (storage ? 2 : 1); i++)
+        if (!message_route(tx, repo, root, start, i != 0))
             goto done;
     if (storage || !strcmp(name, "design-018")) {
         const nmo_manager_entry_create_options_t attr = {.enabled = true, .attribute_type_guid = CKPGUID_INT,
@@ -326,7 +359,8 @@ static bool run(nmo_context_t *ctx, const char *name, const char *script, const 
     char graph[160], prior[160];
     snprintf(graph, sizeof(graph), "%s.nms", name);
     snprintf(prior, sizeof(prior), "%s.prior.nms", name);
-    bool message = !strcmp(kind, "message");
+    bool stored = !strcmp(kind, "stored");
+    bool message = stored || !strcmp(kind, "message");
     if (message) {
         if (!message_origin(ctx, name))
             goto done;
@@ -346,7 +380,7 @@ static bool run(nmo_context_t *ctx, const char *name, const char *script, const 
         goto done;
 
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-    if (!strcmp(name, "cli-storage-000") && !storage_matches(repo)) {
+    if (stored && !storage_matches(repo)) {
         fprintf(stderr, "Stored payload mismatch\n");
         goto done;
     }
@@ -376,7 +410,7 @@ static bool run(nmo_context_t *ctx, const char *name, const char *script, const 
         goto done;
     if (message) {
         int32_t type = nmo_engine_message_type(engine, "Custom Ping");
-        if (type < 0 || o.hits ||
+        if (type < 0 || o.hits || o.other ||
             nmo_engine_send_message(engine, type, object_named(repo, "Receiver"), 0) != NMO_OK ||
             nmo_engine_step(engine, 16.0f) != NMO_OK || nmo_engine_step(engine, 16.0f) != NMO_OK)
             goto done;

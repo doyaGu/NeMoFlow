@@ -101,7 +101,7 @@ cli-patch-004	open	E_FLOW_IMPORT	not-driven	structure	Load nodes.Listener from c
 cli-patch-005	open	E_FLOW_SYNTAX	not-driven	completed	Header only; exercise the companion body from scratch-050
 cli-regions-000	open	E_FLOW_SYNTAX	not-driven	reject	A region name cannot be empty or contain NUL
 cli-regions-001	open	E_FLOW_SYNTAX	not-driven	structural-fragment	Overlay prefix completed with schedule-000 and a saved two-branch Script
-cli-storage-000	open	E_FLOW_SYNTAX	not-driven	structural-fragment	Complete Stored with the archived multi-storage seeds and route Custom Ping through its Wait Message listener
+cli-storage-000	open	E_FLOW_SYNTAX	not-driven	structural-fragment	Complete Stored with multi-storage seeds and cli-templates-011; verify both generated listeners on Custom Ping
 cli-templates-000	open	no-model	not-driven	structure	Instantiate the declared relay with its own defaults
 cli-templates-001	open	no-model	not-driven	structure	Supply Chain from cli-templates-000
 cli-templates-002	open	no-model	not-driven	structure	Instantiate the declared relay with its own defaults
