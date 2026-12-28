@@ -462,6 +462,38 @@ def check_level_entry(trace, failures):
         raise ValueError('expected active sky updates followed by one inactive tick')
 
 
+def check_fans(trace, failures, approach):
+    # Before any sound is allocated all nine instances exit range. Keep
+    # the saved node distinct from its eight runtime copies.
+    starts = [(1484, 'copy', 0), (1485, 'copy', 0), (1485, 'copy', 0),
+              (1492, 'P_Modul_18.nmo', 652)] + [(1492, 'copy', 0)] * 5
+    if [row[:3] for row in failures] != starts or len({row[-1] for row in failures}) != len(starts):
+        raise ValueError('expected nine distinct initial fan stops')
+    ticks = paired_samples(trace, 'fan_tick')
+    # Pulse mask 1 = On, 2 = Off. No gain effect on an unassigned Off.
+    initial = [[str(at), obj, '2', '40968', '0', '0', '0x0p+0', '-'] for at, _, _, _, obj in failures]
+    if ticks[:len(initial)] != initial:
+        raise ValueError('fan failed outside its first unassigned Off')
+    runs = defaultdict(list)
+    for frame, obj, pulse, result, sound, effects, gain, name in ticks[len(initial):]:
+        if not int(sound) or effects != '1' or not re.fullmatch(r'Misc_Ventilator_0[1-4]', name):
+            raise ValueError(f'fan {obj}: missing sound or gain effect at {frame}')
+        runs[obj].append((int(frame), pulse, result, sound, name, float.fromhex(gain)))
+    if set(runs) != ({row[-1] for row in failures} if approach else set()):
+        raise ValueError('successful fan controls do not match the original instances')
+    for obj, run in runs.items():
+        # Enter, uninterrupted next-frame updates, then a successful Off
+        # on the same wave. Each route reaches full gain before leaving.
+        if (len(run) < 3 or run[0][0] <= starts[-1][0] or max(t[-1] for t in run) != 1
+                or run[-1][-1] != float.fromhex('0x1.47ae14p-6')):  # binary32 0.02
+            raise ValueError(f'fan {obj}: incomplete gain envelope')
+        for i, (frame, pulse, result, sound, name, gain) in enumerate(run):
+            expected = ('1', '1') if not i else ('2', '0') if i == len(run) - 1 else ('0', '1')
+            if (frame != run[0][0] + i or (pulse, result) != expected
+                    or (sound, name) != run[0][3:5] or not 0 < gain <= 1):
+                raise ValueError(f'fan {obj}: invalid update at {frame}')
+
+
 def level_budget(number, groups, placeholders):
     # Return budgets are per site and argument. An absent group is only
     # expected if the level has no declaration for that exact name.
@@ -539,6 +571,7 @@ def level_returns(number, trace, docs, groups, placeholders, successes, replay=N
         raise ValueError(f'{replay.title}: missing native return {expected[0]}')
     if replay in (PAUSED, FANS):
         check_level_entry(trace, failures)
+        check_fans(trace, failures[1 + len(GROUP_QUERIES):], replay == FANS)
     return observed
 
 

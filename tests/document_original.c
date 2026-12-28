@@ -14,6 +14,7 @@
 #include "engine/nmo_engine_physics.h"
 #include "engine/nmo_engine_render.h"
 #include "engine/sdk/nmo_engine_files.h"
+#include "engine/sdk/nmo_engine_sound.h"
 #include "engine/sdk/nmo_engine_object.h"
 #include "engine/sdk/nmo_engine_camera.h"
 #include "engine/sdk/nmo_engine_physics_blocks.h"
@@ -1212,6 +1213,47 @@ static const char *failure_argument(const observation *obs, nmo_object_id_t id, 
     return NULL;
 }
 
+/* Each cloned PlaySound graph has its own links. Resolve both routes
+ * there and sample the gain before another fan can reuse the sound. */
+static void fan_tick(const observation *obs, const nmo_engine_event_t *e, const char *name)
+{
+    nmo_engine_t *engine = obs->engine;
+    nmo_object_id_t id = e->behavior_id, graph = nmo_engine_behavior_parent(engine, id);
+    nmo_object_id_t on = nmo_engine_behavior_link(engine, graph, "Set Cell", name);
+    nmo_object_id_t off = nmo_engine_behavior_link(engine, graph, "Identity", name);
+    nmo_object_id_t sound;
+    if (!on || !off || on == off ||
+        !read_word(engine, nmo_engine_behavior_input_parameter(engine, id, 4), &sound)) {
+        obs->log->failed = true;
+        return;
+    }
+    unsigned pulses = 0, effects = 0;
+    for (size_t i = obs->log->count - 1; i > 0; --i) {
+        const nmo_engine_event_t *prev = &obs->log->events[i - 1];
+        if (prev->kind == NMO_ENGINE_EVENT_EXECUTE && prev->behavior_id == id)
+            break;
+        if (prev->kind == NMO_ENGINE_EVENT_LINK && prev->behavior_id == graph) {
+            if (prev->object_id == on)
+                pulses |= 1;
+            if (prev->object_id == off)
+                pulses |= 2;
+        }
+        if (prev->kind == NMO_ENGINE_EVENT_EFFECT && prev->behavior_id == id) {
+            if (prev->object_id != sound)
+                obs->log->failed = true;
+            ++effects;
+        }
+    }
+    float gain = 0;
+    if (sound && !nmo_engine_sound_read_control(engine, sound, NMO_ENGINE_SOUND_GAIN, &gain)) {
+        obs->log->failed = true;
+        return;
+    }
+    const char *wave = sound ? nmo_engine_object_name(engine, sound) : NULL;
+    printf("fan_tick %d %u %u %u %d %u %u %a %s\n", obs->side, (unsigned)e->frame + 1, id, pulses,
+           e->result, sound, effects, (double)gain, wave ? wave : "-");
+}
+
 /* Sample successful iterator inputs before the next row replaces them.
  * Only count populated groups, not the iterator's empty-list fast path. */
 static void project_control(const observation *obs, const nmo_engine_event_t *e)
@@ -1236,6 +1278,8 @@ static void project_control(const observation *obs, const nmo_engine_event_t *e)
             printf("group_hit %d %u %u %u %u %s\n", obs->side, (unsigned)e->frame + 1,
                    (unsigned)node->file, node->object->file_id, group, label);
     }
+    if (obs->gameplay_audit && !strcmp(name, "TT ProximityVolumeControl"))
+        fan_tick(obs, e, name);
     if (obs->gameplay_audit && !strcmp(name, "TT Sky")) {
         const live_object *node = live(obs->map, id);
         if (node && node->object->file_id == 404)
@@ -1248,7 +1292,7 @@ static void project_event(const nmo_engine_event_t *e, void *user)
 {
     observation *obs = user;
     record(e, obs->log);
-    if (e->kind == NMO_ENGINE_EVENT_EXECUTE && (obs->level_audit || obs->gameplay_audit))
+    if (!obs->log->failed && e->kind == NMO_ENGINE_EVENT_EXECUTE && (obs->level_audit || obs->gameplay_audit))
         project_control(obs, e);
     /* Capture the startup query synchronously, before the level loader
      * or a later node in the same frame can change the result. */

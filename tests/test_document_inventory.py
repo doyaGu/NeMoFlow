@@ -13,7 +13,7 @@ from document_project import missing_condition, project_report, unwired_inputs
 from document_replay import (CHAPTER_KEYS, EDITOR, INSTALLED, LOCKED_SCORE, NO_WRITE, ODD_VOLUME,
                              PROJECT_CASES, PROJECT_LINKS, SCORE_WAIT, SOUND_EVENTS)
 from document_route_hosts import CASES, CONTROLS, SITES, verify_returns
-from document_inventory import (COPY_PATH, GROUP_QUERIES, LEVEL_STEPS, check_level_entry,
+from document_inventory import (COPY_PATH, GROUP_QUERIES, LEVEL_STEPS, check_fans, check_level_entry,
                                 group_controls, level_returns, rename_visibility)
 from document_replay import (ADVANCE, CAMERA, CLOUDS, DEBUG, EXIT, EXTENDED, FALL, FINISH, GAMEPLAY, PAUSED,
                              HOST_CASES, HOST_LINKS, LEGACY, PARTIAL, READONLY, RELOAD, SETTINGS, TRIAL,
@@ -85,6 +85,29 @@ class GameplayEntry(unittest.TestCase):
         for bad in (rows[:-1], rows[:1] + rows[2:], rows[:-1] + rows[1:2]):
             with self.assertRaises(ValueError):
                 check_level_entry(trace + stop, bad)
+
+    def test_fan_recovery_is_per_instance_and_requires_gain_writes(self):
+        failures = [(frame, 'P_Modul_18.nmo' if i == 3 else 'copy', 652 if i == 3 else 0,
+                     'empty-sound', str(i + 1)) for i, frame in enumerate([1484, 1485, 1485] + [1492] * 6)]
+        stops = [f'{at} {obj} 2 40968 0 0 0x0p+0 -' for at, _, _, _, obj in failures]
+        runs = [f'{2000 + i * 3 + j} {i} {pulse} {code} 12 1 {gain} Misc_Ventilator_01'
+                for i in range(1, 10) for j, (pulse, code, gain) in enumerate(
+                    [(1, 1, '0x1p+0'), (0, 1, '0x1p+0'), (2, 0, '0x1.47ae14p-6')])]
+
+        def paired(rows):
+            return ''.join(f'fan_tick {side} {row}\n' for row in rows for side in (0, 1))
+
+        check_fans(paired(stops), failures, False)
+        trace = paired(stops + runs)
+        check_fans(trace, failures, True)
+        for bad in (trace.replace('2 40968', '1 40968'), trace.replace('12 1 0x', '12 0 0x'),
+                    trace.replace('2004 1', '2005 1'), trace.replace('2004 1 0 1 12', '2004 1 0 1 13'),
+                    trace.replace('0x1p+0', '0x1p-1', 1), trace.replace('0x1p+0', '0x1p-1'),
+                    paired(stops + runs[:-3]), paired(stops + runs[:-1])):
+            with self.assertRaises(ValueError):
+                check_fans(bad, failures, True)
+        with self.assertRaises(ValueError):
+            check_fans(trace, failures[:-1] + failures[-2:-1], True)
 
 
 class SkyLifecycle(unittest.TestCase):
