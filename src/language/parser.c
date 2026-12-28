@@ -2404,6 +2404,20 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             need(p, ';');
         } else if (word(p, "wire")) {
             wire_item(p, &item);
+        } else if (at_word(p, "enqueue") || at_word(p, "dispatch")) {
+            if (body != BODY_GRAPH) {
+                fail(p, "Native dispatch belongs in a graph");
+                break;
+            }
+            if (word(p, "enqueue"))
+                item.as.connect.delivery = NMF_ENQUEUE;
+            else {
+                word(p, "dispatch");
+                item.as.connect.delivery = NMF_DISPATCH;
+            }
+            connection(p, &item);
+            if (!p->failed && item.as.connect.delays)
+                fail_at(p, item.as.connect.name.span, "Native dispatch requires anonymous immediate edges");
         } else if (word(p, "link")) {
             connection(p, &item);
         } else if (word(p, "expose")) {

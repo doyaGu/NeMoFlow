@@ -427,6 +427,27 @@ on Windows has it: GBK is CP936 and Shift_JIS CP932. A byte sequence the
 encoding does not define reads as U+FFFD, and another name, or an encoding
 the system cannot convert, is refused.
 
+#### Dispatch one pulse to several native inputs
+
+In a structural script, use an explicit activation queue when the targets
+share state. Each instruction creates an immediate edge at its own position.
+
+```nmf
+enqueue start -> copy.in[0];
+dispatch start -> inspect.in[0];
+```
+
+This queues both inputs before the graph resumes. At graph entry the
+engine builds the initial stack from active children. At a child output it
+pushes newly active children in priority order, last push first at equal
+priority. A pending child gets another active input without a second stack
+entry. Use a success outlet and `flow` when an action must finish first.
+
+Each resolved source needs at least one `enqueue` and exactly one final
+`dispatch`. Other sources may interleave. Ordinary immediate links and
+handlers cannot join the queue. A named link with both delays positive runs
+separately. Enclosing forks still see all reads and writes of the queue.
+
 ### Editing objects in an existing document
 
 The [edit example](examples/document-edit.nmf) renames the platform, moves

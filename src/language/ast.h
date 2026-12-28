@@ -604,6 +604,8 @@ struct nmf_ast_item {
              * or `script.graph.local`, to a slot of another graph: the end
              * `from` or `to` names it, and the builder resolves it. */
             bool remote_from, remote_to;
+            /* Explicit operations on one source's native activation queue. */
+            enum { NMF_LINK, NMF_ENQUEUE, NMF_DISPATCH } delivery;
             bool loops; /* The link closes a loop on purpose: an emit's mark. */
         } connect;
         struct {

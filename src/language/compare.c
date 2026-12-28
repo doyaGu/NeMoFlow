@@ -719,7 +719,8 @@ static bool same_item(comparison_t *c, const nmf_ast_item_t *a, const nmf_ast_it
         return same;
     }
     if (a->kind == NMF_ITEM_CONNECT)
-        return a->as.connect.file_id == b->as.connect.file_id &&
+        return a->as.connect.delivery == b->as.connect.delivery &&
+               a->as.connect.file_id == b->as.connect.file_id &&
                same_reference(c, a->as.connect.from, b->as.connect.from, true) &&
                same_reference(c, a->as.connect.to, b->as.connect.to, true) &&
                nmf_ast_value_equal(a->as.connect.delays, b->as.connect.delays);

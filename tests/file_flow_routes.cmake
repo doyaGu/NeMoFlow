@@ -52,6 +52,30 @@ equivalent(causal "flow Go -> copy -> peek;" "link Go -> copy.in[0]; link copy.o
 reject(parallel "flow Go -> [copy, peek];" "Pulse conflict.*access 'x'")
 reject(overlap "flow [Go, Alt] -> copy; flow Alt -> peek;" "Pulse conflict on 'Alt'")
 reject(explicit "flow Go -> copy; link Go -> peek.in[0];" "Pulse conflict")
+# Explicit queues drain as one native dispatch. They retain their physical
+# slots when interleaved, and never absorb independent immediate consumers.
+equivalent(interleaved "node a: Nop; node b: Nop;
+    enqueue Go -> a.in[0]; enqueue Alt -> b.in[0];
+    dispatch Go -> b.in[0]; dispatch Alt -> a.in[0];"
+    "node a: Nop; node b: Nop;
+    link Go -> a.in[0]; link Alt -> b.in[0]; link Go -> b.in[0]; link Alt -> a.in[0];")
+set(queue "enqueue Go -> copy.in[0]; dispatch Go -> peek.in[0];")
+equivalent(serial "${queue}")
+reject(unclosed "enqueue Go -> copy.in[0];" "Unfinished enqueue")
+reject(wrongSource "enqueue Go -> copy.in[0]; dispatch Alt -> peek.in[0];" "preceding enqueue")
+reject(duplicateClose "${queue} dispatch Go -> Alt;" "resolved pulse ports")
+reject(afterClose "node n: Nop; ${queue} dispatch Go -> n.in[0];" "already closed")
+reject(mixed "node n: Nop; ${queue} flow Go -> n;" "cannot mix")
+reject(earlyMixed "node n: Nop; link Go -> n.in[0]; ${queue}" "cannot mix")
+reject(aliased [=[node n: Nop; node a: Nop;
+    enqueue n.out[0] -> copy.in[0]; dispatch n.out["Out 0"] -> peek.in[0];
+    link n.out["Out 0"] -> a.in[0];]=] "cannot mix")
+reject(data "enqueue x -> peek.pin[0];" "resolved pulse ports")
+reject(handlerQueue "${queue} on Alt as run {let read = x;}" "closed structural script")
+reject(queuedDelay "enqueue wait = Go -> copy.in[0] {current_delay: 1, initial_delay: 1};"
+       "anonymous immediate")
+reject(outerFork "node a: Nop; node read: Identity(x) writes y;
+    flow Go -> [a, read]; enqueue a.out[0] -> copy.in[0]; dispatch a.out[0] -> peek.in[0];" "Pulse conflict")
 reject(relayed "pulse p; link Go -> p; link p -> copy.in[0]; flow Go -> peek;" "Pulse conflict")
 reject(descendant "node a: Nop; flow Go -> [copy, a]; flow a -> peek;" "Pulse conflict")
 reject(alias "node read: Identity(saved) writes y; flow Go -> [copy,read];" "access 'pOut 0'")

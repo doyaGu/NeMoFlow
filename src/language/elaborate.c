@@ -4796,6 +4796,10 @@ static nmf_ast_items_t bound_inputs(elaboration_t *e, nmf_ast_items_t input, sym
     native_warnings(e, &env, &scope, math);
     for (size_t i = 0; i < body.count && !e->st.failed; i++) {
         nmf_ast_item_t *v = body.data[i];
+        if (v->kind == NMF_ITEM_CONNECT && v->as.connect.delivery != NMF_LINK) {
+            fail(e, v->span, "Native dispatch requires a graph without saved route bindings");
+            break;
+        }
         if (v->kind != NMF_ITEM_GRAPH)
             continue;
         nmf_ast_items_t child = bound_inputs(e, v->as.graph.items, &scope);

@@ -48,6 +48,8 @@ struct binding {
     dependency_t *reads, *cursor;
     binding_t *parent;
     dependency_t *publishes, *fires;
+    /* Indexed by resolved port, never by selector spelling. */
+    binding_t *delivery;
     size_t epoch;
     binding_t *work;
     const struct shared_slot *shared;
@@ -67,7 +69,7 @@ struct graph {
     size_t count;
     size_t owner;
     size_t positions[NMF_FACT_TARGET - NMF_FACT_INPUT + 1];
-    bool overlay, native, partial;
+    bool overlay, native, partial, closed;
 };
 
 static nmf_guid_t builtin(nmf_ast_type_ref_t type)
@@ -480,8 +482,35 @@ static nmf_ast_expr_t *endpoint_path(graph_t *g, nmf_ast_expr_t *e)
     return path;
 }
 
-static void connection(graph_t *g, const nmf_ast_item_t *v, nmf_static_fact_t *fact)
+static bool delayed(const nmf_ast_value_t *v);
+
+/* Enqueue and dispatch form one explicit, serial activation program per
+ * source. Other programs may interleave in the file. A plain link is never
+ * implicitly included, even if its selector is an alias of the source. */
+static const char *delivery(binding_t *edge, binding_t *source)
 {
+    const nmf_ast_item_t *v = edge->item;
+    if (!source)
+        return v->as.connect.delivery ? "Native dispatch needs a resolved source" : NULL;
+    const nmf_ast_value_t *r = v->as.connect.delays;
+    if (r && delayed(nmf_ast_record_field(r, "current_delay")) &&
+             delayed(nmf_ast_record_field(r, "initial_delay")))
+        return NULL;
+    const nmf_ast_item_t *last = source->delivery ? source->delivery->item : NULL;
+    if (last && !!last->as.connect.delivery != !!v->as.connect.delivery)
+        return "Native dispatch cannot mix with ordinary immediate routes from the same pulse";
+    if (last && last->as.connect.delivery == NMF_DISPATCH)
+        return "Native dispatch already closed this pulse queue";
+    if (v->as.connect.delivery == NMF_DISPATCH && !last)
+        return "A dispatch needs a preceding enqueue from the same pulse";
+    source->delivery = edge;
+    return NULL;
+}
+
+static void connection(graph_t *g, binding_t *edge)
+{
+    const nmf_ast_item_t *v = edge->item;
+    nmf_static_fact_t *fact = edge->fact;
     if (v->as.connect.from->kind != NMF_EXPR_PATH || v->as.connect.to->kind != NMF_EXPR_PATH) {
         nmf_ast_item_t *copy = nmf_static_alloc(g->st, sizeof(*copy));
         if (!copy)
@@ -501,6 +530,11 @@ static void connection(graph_t *g, const nmf_ast_item_t *v, nmf_static_fact_t *f
     if (remote && (v->as.connect.remote_from ? b.kind != PIN && b.kind != TARGET : a.kind != POUT)) {
         error(g, v->span, v->as.connect.remote_from ? "a qualified path can only feed a data input"
                                                     : "only an output writes a qualified path");
+        return;
+    }
+    if (v->as.connect.delivery && (!g->closed || a.kind != SEND || b.kind != RECEIVE ||
+                                   !a.slot || !b.slot || a.slot->selector || b.slot->selector)) {
+        error(g, v->span, "Native dispatch requires resolved pulse ports in a closed structural script");
         return;
     }
     relation(g, fact, v, a, b);
@@ -524,7 +558,7 @@ static void connection(graph_t *g, const nmf_ast_item_t *v, nmf_static_fact_t *f
         if ((a.kind != SEND && a.kind != RELAY) || (b.kind != RECEIVE && b.kind != RELAY))
             why = v->as.connect.delays ? "control endpoint is unbound, ambiguous or has the wrong direction"
                                        : "unbound/ambiguous data endpoint or wrong pulse direction";
-        else if (!v->as.connect.delays) {
+        else if (!(why = delivery(edge, a.slot)) && !v->as.connect.delays) {
             /* Named links between the same two endpoints have independent
              * identities and delays. Only anonymous duplicates conflict. */
             why = unique_link(g, a.slot, b.slot, v->span, "duplicate role path for anonymous pulse link");
@@ -742,16 +776,36 @@ static void edge_assertion(graph_t *g, const nmf_ast_expr_t *edge)
         error(g, edge->span, "edge endpoints must belong to the same parent graph");
 }
 
-static void connections(graph_t *g)
+static bool structural_script(const graph_t *g)
 {
+    for (size_t i = 0; i < g->count; ++i) {
+        const binding_t *b = &g->bindings[i];
+        switch (b->item->kind) {
+        case NMF_ITEM_GRAPH:
+            if (!structural_script(b->child))
+                return false;
+            break;
+        case NMF_ITEM_HANDLER: case NMF_ITEM_TIMER: case NMF_ITEM_FSM:
+        case NMF_ITEM_PULSE: case NMF_ITEM_REG: case NMF_ITEM_REF:
+            return false;
+        default:
+            break;
+        }
+    }
+    return true;
+}
+
+static void connections(graph_t *g, bool closed)
+{
+    g->closed = closed;
     for (size_t i = 0; i < g->count && !g->st->failed; ++i) {
         binding_t *b = &g->bindings[i];
         const nmf_ast_item_t *v = b->item;
         g->st->source = v->origin;
         if (v->kind == NMF_ITEM_GRAPH)
-            connections(b->child);
+            connections(b->child, closed);
         else if (v->kind == NMF_ITEM_CONNECT)
-            connection(g, v, b->fact);
+            connection(g, b);
         else if (v->kind == NMF_ITEM_REF && nmf_text_is(v->as.ref.object.text, "link"))
             edge_assertion(g, v->as.ref.selector);
         else if (v->kind == NMF_ITEM_DELETE) {
@@ -762,6 +816,16 @@ static void connections(graph_t *g)
                 error(g, v->span, "a saved reference cannot be deleted twice");
             else
                 ref->incoming = v;
+        }
+    }
+    for (size_t i = 0; i < g->count && !g->st->failed; ++i) {
+        const nmf_ast_item_t *v = g->bindings[i].item;
+        if (v->kind != NMF_ITEM_CONNECT || v->as.connect.delivery != NMF_ENQUEUE)
+            continue;
+        binding_t *source = resolve(g, v->as.connect.from).slot;
+        if (!source || !source->delivery || source->delivery->item->as.connect.delivery != NMF_DISPATCH) {
+            g->st->source = v->origin;
+            error(g, v->span, "Unfinished enqueue needs a final dispatch from the same pulse");
         }
     }
 }
@@ -846,7 +910,7 @@ static void check_graph(nmf_static_t *st, nmf_ast_items_t items, bool overlay, b
     const nmf_source_t *original = st->source;
     graph_t *g = index_graph(st, items, false, overlay, partial, st->facts ? st->facts->owner : 0);
     if (!st->failed)
-        connections(g);
+        connections(g, !overlay && !saved && structural_script(g));
     if (!st->failed && !partial)
         check_wires(g);
     if (!st->failed && !saved)

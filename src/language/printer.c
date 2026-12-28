@@ -1122,7 +1122,8 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
             out_t anchor = before_source(b);
             nmf_printf(anchor.text, "@[file_id: %u] ", v->as.connect.file_id);
         }
-        text(b, "link ");
+        text(b, v->as.connect.delivery == NMF_ENQUEUE ? "enqueue " :
+                v->as.connect.delivery == NMF_DISPATCH ? "dispatch " : "link ");
         if (v->as.connect.name.text.data) {
             name(b, v->as.connect.name);
             text(b, " = ");

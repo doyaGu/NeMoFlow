@@ -323,6 +323,25 @@ static void check_claims(forwarding_t *f)
 
 static void forwarding_links(elaboration_t *e, item_list_t *output)
 {
+    /* A queue must include even ordinary links using another spelling
+     * of the same port. Resolve omitted native interfaces before indexing
+     * the graph, without turning them into authored slot overrides. */
+    for (size_t i = 0; i < output->count; ++i) {
+        const nmf_ast_item_t *edge = output->items[i];
+        if (edge->kind != NMF_ITEM_CONNECT || !edge->as.connect.delivery)
+            continue;
+        for (size_t j = 0; j < output->count; ++j) {
+            nmf_ast_item_t *child = output->items[j];
+            if (child->kind != NMF_ITEM_NODE || !child->as.node.prototype || child->as.node.exact ||
+                child->as.node.with_values || child->as.node.declared_ports)
+                continue;
+            nmf_ast_items_t *schema = nmf_static_alloc(&e->st, sizeof(*schema));
+            if (!schema || !native_schema(e, child, child->as.node.prototype, schema))
+                return;
+            child->as.node.declared_ports = schema;
+        }
+        break;
+    }
     forwarding_t f = {.e = e, .items = {output->items, output->count},
                       .sources = {.same = same_flow_source, .arena = e->st.arena}};
     size_t first = 0;
