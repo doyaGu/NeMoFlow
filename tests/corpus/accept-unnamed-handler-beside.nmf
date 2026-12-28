@@ -1,12 +1,25 @@
-// A handler without a name stays links beside a behavior: the nodes run from
-// Go whether or not the behavior has been started, and only `count` waits for
-// its lifecycle.
-script S on none {
-    in Start; in Stop; in Go; out Counted;
+// The isolated interpreter needs the same Nop declaration as the native catalog.
+@[guid: guid"302561c4-0d282980", version: 65536, variable: ["in", "out"]]
+extern block Nop {
+    in "In 0";
+    out "Out 0";
+}
+
+script S {
+    in Start;
+    in Stop;
+    in Go;
+    out Counted;
+
     lifecycle(start: Start, stop: Stop);
     reg count: int = 0;
     node first: Nop;
     node second: Nop;
-    flow (Go) { emit first.in[0] then second.in[0]; }
-    on count_go(Go) { count += 1; emit Counted; }
+
+    // Go always forwards. Only the handler waits for Start.
+    flow Go -> first -> second;
+    on Go as count_go {
+        count += 1;
+        emit Counted;
+    }
 }

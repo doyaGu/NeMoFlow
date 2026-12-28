@@ -560,6 +560,12 @@ if(TARGET nmf_cli)
         endforeach()
         target_compile_features(test_nmf_document_dispatch PRIVATE c_std_17)
         set(dispatch_test "-DDISPATCH_TEST=$<TARGET_FILE:test_nmf_document_dispatch>")
+        add_test(NAME nmf_file_forward_handler
+            COMMAND "${CMAKE_COMMAND}" "-DCLI=$<TARGET_FILE:nmf_cli>" "${dispatch_test}"
+                "-DCORPUS=$<TARGET_FILE:test_nmf_corpus>"
+                "-DDATA_DIR=${libnmo_DATA_DIR}" "-DLIBRARY=${NMF_LIBRARY_DIR}"
+                "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-forward-handler"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/file_forward_handler.cmake")
         find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
         if(Python3_Interpreter_FOUND)
             add_test(NAME nmf_document_replay_diagnostics

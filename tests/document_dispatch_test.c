@@ -71,6 +71,81 @@ static bool drive(nmo_document_t *doc, int32_t enabled, int32_t selector, bool e
     return ok;
 }
 
+typedef struct {
+    const nmo_object_repository_t *repo;
+    nmo_object_id_t first, second, counted;
+    int sequence, outputs;
+} forward_trace_t;
+
+static void observe_forward(const nmo_engine_event_t *event, void *user)
+{
+    forward_trace_t *t = user;
+    if (event->kind == NMO_ENGINE_EVENT_EXECUTE && t->sequence < 100) {
+        if (event->behavior_id == t->first)
+            t->sequence = 10 * t->sequence + 1;
+        if (event->behavior_id == t->second)
+            t->sequence = 10 * t->sequence + 2;
+    }
+    if (event->kind == NMO_ENGINE_EVENT_LINK) {
+        const nmo_object_t *link = nmo_object_repository_find_by_id(t->repo, event->object_id);
+        if (link && link->class_id == NMO_CID_BEHAVIORLINK &&
+            nmo_behaviorlink_out_io_id(link->state) == t->counted)
+            ++t->outputs;
+    }
+}
+
+static bool drive_forward(nmo_document_t *doc, const char *reference)
+{
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_object_id_t script = behavior_named(repo, "S"), count = local_named(repo, "count");
+    forward_trace_t t = {repo, behavior_named(repo, "first"), behavior_named(repo, "second"),
+                         object_named(repo, "Counted")};
+    nmo_engine_t *engine = NULL;
+    behavior_set_t set = {0};
+    nmf_world_t *world = NULL;
+    nmf_interpreter_t *model = NULL;
+    char *source = NULL;
+    size_t size = 0;
+    bool ok = nmf_test_read_file(reference, &source, &size) &&
+              behaviors_open(&set, source, size) && set.count == 1 &&
+              nmf_world_create(set.items[0].model, &world) == NMF_OK &&
+              nmf_interpreter_create(set.items[0].model, world, &model) == NMF_OK &&
+              script && count && t.first && t.second && t.counted && bind_control_script(doc, script) &&
+              nmo_engine_create(doc, NULL, &engine) == NMO_OK && nmo_bb_virtools_register(engine) == NMO_OK &&
+              nmo_engine_start(engine, NMO_ENGINE_START_NONE) == NMO_OK;
+    if (ok)
+        nmo_engine_set_trace(engine, observe_forward, &t);
+    else
+        fprintf(stderr, "Cannot prepare the forwarding graph: %s\n", set.error);
+    enum { START, STOP, GO };
+    static const struct { unsigned input; int emitted, count; } visits[] = {
+        {GO, 0, 0}, {START, 0, 0}, {GO, 1, 1}, {GO, 1, 2}, {STOP, 0, 2}, {GO, 0, 2}
+    };
+    for (size_t i = 0; ok && i < sizeof(visits) / sizeof(*visits); ++i) {
+        int32_t value = -1;
+        nmf_visit_result_t result = {0};
+        const int32_t *reg = nmf_interpreter_register(model, "count");
+        t.sequence = t.outputs = 0;
+        /* Reset latches the first script input. Drive Start only on its own visit. */
+        ok = reg && nmf_interpreter_visit(model, 1u << visits[i].input, i + 1, 16, &result) == NMF_OK &&
+             !result.fault && nmo_engine_activate_script(engine, script, true, false) == NMO_OK &&
+             nmo_engine_behavior_activate_input(engine, script, visits[i].input) &&
+             (i || nmo_engine_set_io_active(engine, object_named(repo, "Start"), false) == NMO_OK) &&
+             nmo_engine_step(engine, 16) == NMO_OK && word(engine, count, &value) &&
+             t.sequence == (visits[i].input == GO ? 12 : 0) &&
+             t.outputs == visits[i].emitted && value == visits[i].count &&
+             result.pulses == (unsigned)t.outputs && *reg == value;
+        if (!ok)
+            fprintf(stderr, "visit %zu: Nop order %d, Counted %d, count %d\n", i, t.sequence, t.outputs, value);
+    }
+    nmf_interpreter_destroy(model);
+    nmf_world_destroy(world);
+    behaviors_close(&set);
+    free(source);
+    nmo_engine_destroy(engine);
+    return ok;
+}
+
 /* Activate only the script added to the document. A real project can have
  * hundreds of similarly named ports, so count links to this exact output. */
 static bool drive_counter(nmo_context_t *ctx, const char *path, const char *reference)
@@ -154,11 +229,12 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **fil
 
 int main(int argc, char **argv)
 {
+    bool forward = argc == 5 && !strcmp(argv[3], "forward");
     bool counter = argc == 5 && !strcmp(argv[3], "counter");
     bool original = argc == 5 && !strcmp(argv[3], "original");
     bool routes = argc == 5 && !strcmp(argv[3], "routes");
     bool project = argc >= 7 && !strcmp(argv[2], "project") && (argc - 4) % 3 == 0;
-    if (!counter && !original && !routes && !project && argc != 4)
+    if (!forward && !counter && !original && !routes && !project && argc != 4)
         return EXIT_FAILURE;
     nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     if (!ctx)
@@ -177,6 +253,13 @@ int main(int argc, char **argv)
         bool matched = original ? compare_original(ctx, argv[2], argv[4]) : drive_counter(ctx, argv[2], argv[4]);
         nmo_context_release(ctx);
         return matched ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+    if (forward) {
+        nmo_document_t *doc = NULL;
+        bool ok = nmo_document_load_file(ctx, argv[2], NULL, &doc) == NMO_OK && drive_forward(doc, argv[4]);
+        nmo_document_release(doc);
+        nmo_context_release(ctx);
+        return ok ? EXIT_SUCCESS : EXIT_FAILURE;
     }
     int32_t labels[] = {-1, 3, 42, -1};
     bool ok = true;
