@@ -1,5 +1,17 @@
 static void declare(env_t *e, const root_t *r)
 {
+    if (r->kind == NMF_ROOT_CONST) {
+        type_t *type = simple(e, r->as.constant.type);
+        expr_t *x = r->as.constant.value;
+        if (!type && x && x->kind == NMF_EXPR_VALUE)
+            type = solve(e, x, NULL).type;
+        term_t v = term(type, NULL);
+        int64_t n;
+        if (nmf_static_int(x, &n))
+            v.range = bounds(n, n);
+        bind(e, r->name, v, true, false);
+        return;
+    }
     if (r->kind != NMF_ROOT_OPERATION_DEFINITION && r->kind != NMF_ROOT_BLOCK && r->kind != NMF_ROOT_TYPE)
         return;
     for (def_t *d = e->defs; d; d = d->next)
@@ -48,6 +60,8 @@ static type_t **rigid(def_t *d)
     return types;
 }
 
+#include "template_checks.inc"
+
 static void check_definition(def_t *d)
 {
     if (d->checked)
@@ -59,6 +73,8 @@ static void check_definition(def_t *d)
         error(e, r->span, "Recursive generic or value definition", r->name.text.data);
     d->checking = true;
     nmf_type_params_t p = r->parameters;
+    if (p.count > DEPTH)
+        error(e, r->span, "Type parameter budget exceeds 32", NULL);
     for (size_t i = 0; i < p.count; i++) {
         name_t n = p.items[i];
         if (variable(r, (ref_t){.name = n}) != i || find(e, n, true) ||
@@ -71,6 +87,24 @@ static void check_definition(def_t *d)
             error(e, p.bounds[i].name.span, "Unknown type parameter or constraint",
                   p.bounds[i].name.text.data);
     }
+    if (r->kind == NMF_ROOT_OPERATION_DEFINITION) {
+        for (size_t j = 0; j < p.count; ++j) {
+            name_t n = p.items[j];
+            capture_t use = {.scope = e, .variable = n};
+            const nmf_ast_search_t search = {.expression = type_use, .user = &use};
+            bool used = false;
+            for (size_t i = 0; !used && i < r->as.operation_definition.count; ++i) {
+                fn_t *f = r->as.operation_definition.overloads + i;
+                used = mentions(f->result, n) || nmf_ast_search_expr(&search, f->body);
+                for (size_t k = 0; !used && k < f->parameter_count; ++k)
+                    used = mentions(f->parameters[k].type, n);
+            }
+            if (!used)
+                error(e, n.span, "Unused type parameter", n.text.data);
+        }
+    }
+    if (r->kind == NMF_ROOT_BLOCK && p.count)
+        check_block(d);
     if (r->value_decl) {
         env_t scope = applied(d, rigid(d));
         const nmf_value_decl_t *v = r->value_decl;
@@ -96,8 +130,11 @@ static void check_definition(def_t *d)
             for (size_t j = 0; j < f->parameter_count; j++) {
                 nmf_ast_formal_t a = f->parameters[j];
                 validate_type(&scope, a.type);
-                if (find(&scope, a.name, false))
-                    error(e, a.name.span, "Duplicate operation parameter", a.name.text.data);
+                if (find(&scope, a.name, true))
+                    error(e, a.name.span, "Value parameter shadows type parameter", a.name.text.data);
+                for (size_t k = 0; k < j; ++k)
+                    if (same(f->parameters[k].name, a.name))
+                        error(e, a.name.span, "Duplicate operation parameter", a.name.text.data);
                 bind(&scope, a.name, term(resolve(&scope, a.type), NULL), true, false);
             }
             validate_type(&scope, f->result);
@@ -116,7 +153,11 @@ static void check_definition(def_t *d)
             for (size_t j = 0; j < p.bound_count; j++)
                 types[variable(r, (ref_t){.name = p.bounds[j].variable})]->domain &=
                     capability(p.bounds[j].name);
-            solve(&scope, f->body, resolve(&scope, f->result));
+            const nmf_ast_search_t calls = {.expression = overloaded_call, .user = &scope};
+            if (p.count && nmf_ast_search_expr(&calls, f->body))
+                cover(d, f, types, 0);
+            else
+                solve(&scope, f->body, resolve(&scope, f->result));
             d->requirements[i] = NEW(c, unsigned, p.count);
             for (size_t j = 0; j < p.count; j++)
                 d->requirements[i][j] = types[j]->domain;
@@ -155,7 +196,7 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
         ref.qualifier = name->segments[0];
     def_t *d = name->count <= 2 ? definition(e, ref, NMF_ROOT_BLOCK) : NULL;
     if (!d || !d->root->parameters.count) {
-        if (args && !(operation && operation->text.data && is(last, "Op") && !d))
+        if (args && !(operation && operation->text.data && (!d || d->root->as.block.external)))
             error(e, last.span, "Type arguments require a generic block or native Op", last.text.data);
         return;
     }

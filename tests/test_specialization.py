@@ -101,11 +101,26 @@ operation R { ()->int=2; ()->time=2ms; }
         check(joint + script(f"let r = Choose(true,{args}); output=r;"))
         check(joint.replace("time=2ms", "bool=true") + script(f"let r = Choose(true,{args});"), "Ambiguous")
     check(joint + script("let r=Choose(true,x,true);"), "Incompatible")
-    check("operation F<T> { (x:int)->int=x; }" + script("let y=F(x);"), "Undetermined")
+    check("operation F<T> { (x:int)->int=x; }" + script("let y=F(x);"), "Unused")
+    check("operation F<T> { (x:int)->int=x; (x:T,y:T)->T=x; }" + script("let y=F(x);"), "Undetermined")
     block = "block B<T>(x:T=0) { pin value:T=x; } script Main = "
     for tail in ("B;", "B<bool>(x:true);", "B(x:true);"):
         check(block + tail)
     check(block + "B<bool>;", "bool")
+    check(block.replace("x:T=0", "x:T=missing") + "B(x:true);", "default")
+    check(block.replace("x:T=0", "x:T=true+false") + "B(x:true);", "default")
+    check("block D<T>(x:T,y:T=x+x){pin value:T=y;} script Main=D<bool>(x:true,y:false);")
+    check('block D<T>(x:T,y:T=x+x){pin value:T=y;} script Main=D<str>(x:"a");')
+    check("block Bad<T> { extern block X { pin p:T; } }" + script(""), "captures")
+    check("block Bad<T> { block Inner { pin p:T; } @[guid:guid\"12345678-12345678\"] block X { node v:Inner; } }" + script(""), "captures")
+    check("block Bad<T> { pin p:int; }" + script(""), "Unused")
+    check("block Bad<T>(T:T) { pin p:T; }" + script(""), "shadows")
+    coverage = """operation Inner { (x:int)->int=x; (x:time)->time=x; }
+operation Outer<T> where Ordered<T> { (x:T)->T=Inner(x); }
+"""
+    check(coverage + script("output=Outer(x);"))
+    check(coverage.replace("time", "bool") + script(""), "No matching")
+    check(coverage.replace("where Ordered<T>", "") + script(""), "No matching")
     check(KEEP + "script A=Register<int>(initial:0); script B=Register(initial:false);")
     check("refine P=int[0..=1];" + block + "B<P>;", "Nominal block")
     check("refine P=int[0..=1];" + script("").replace("pin x:int", "pin x:P"), "native storage")
