@@ -43,3 +43,73 @@ reject(repeated "${copy} writes [x, \"x\"]; }" "duplicate publication")
 reject(external "${copy} writes x; } link n.pout[0] -> x;" "duplicate publication")
 reject(input "pin p: int; ${copy} writes p; }" "Local or graph output")
 reject(register "reg r: int; ${copy} writes r; }" "handlers write register")
+
+equivalent(copy "node n: Identity(1) as result writes [y, x];"
+    "${copy} as result writes [y, x]; }")
+equivalent(index [=[node n: Identity(3) as v with {pin[0]: int;} node b: Identity(v) writes y;]=]
+    [=[node n: Identity with {pin "pIn 0": int = 3; pout "pOut 0": int as v;}
+       node b: Identity with {pin "pIn 0": int = v; pout "pOut 0": int writes y;}]=])
+reject(unknown "node n: Nop(x);" "supported prototype")
+reject(ambiguous "node n: Identity(3) as v;" "ambiguous")
+reject(double "node n: Identity(x) as a with {pout[0] as b;}" "Duplicate alias")
+reject(doubleWrite "node n: Identity(x) writes x with {pout[0] writes y;}" "Duplicate alias")
+reject(doublePin "node n: Identity(x) with {pin[0] = y;}" "Duplicate source")
+reject(shape "node n: Identity(x) with {add pout Extra: int;}" "slot shape")
+reject(badSlot "node n: Identity(x) with {pin[1]: int;}" "Unknown compact slot")
+reject(wrongType "node n: Identity(x) with {pout[0]: float;}" "Conflicting types")
+reject(gate [=[node n: "Binary Switch"(x);]=] "Conflicting types")
+reject(test "node n: Test(x + y);" "one comparison")
+reject(result "node n: Test(x == y) as foo;" "one data output")
+reject(nested "node n: Op(x + y * x);" "single slot")
+reject(modulo "node n: Op(x % y);" "imported operation")
+reject(unbound "node n: Op(O.Addition(x, y));" "imported native operation")
+
+set(pre "local x: int; local y: int; local flag: bool;")
+equivalent(gate [=[node n: "Binary Switch"(flag);]=]
+    [=[node n: "Binary Switch" with {pin Condition = flag;}]=])
+set(code 0)
+foreach(op IN ITEMS == != < <= > >=)
+    math(EXPR code "${code}+1")
+    equivalent(test "node n: Test(x ${op} 1);"
+        "node n: Test with {pin Test = ${code}; pin A: int = x; pin B: int = 1;}")
+endforeach()
+equivalent(menu "node add: Op(x + 1) as sum writes x; node clear: Identity(0) writes x; node n: Identity(sum) writes y;"
+    [=[node add: Op<Addition> with {pin p1: int = x; pin p2: int = 1; pout res: int as sum writes x;}
+       node clear: Identity with {pin "pIn 0": int = 0; pout "pOut 0": int writes x;}
+       node n: Identity with {pin "pIn 0": int = sum; pout "pOut 0": int writes y;}]=])
+set(imports "import operations as O;")
+equivalent(saved "node d: Op(O.Division(1.0, x)) as v with {pout res: float = 0.11111111;}"
+    "node d: Op<Division> with {pin p1: float = 1.0; pin p2: int = x; pout res: float = 0.11111111 as v;}")
+equivalent(unary [=[local arr: Array; node n: Op(O."Get Row Count"(arr)) as rows; node m: Op(rows - 1) writes y;]=]
+    [=[local arr: Array; node n: Op<"Get Row Count"> with {pin p1: Array = arr; pin p2: none; pout res: int as rows;}
+       node m: Op<Subtraction> with {pin p1: int = rows; pin p2: int = 1; pout res: int writes y;}]=])
+reject(signature "node n: Op(O.Modulo(flag, x));" "No matching native signature")
+set(imports "")
+
+equivalent(named [=[node n: Test(x > y) with {@[raw_name: "iB"] pin B: int;}]=]
+    [=[node n: Test with {pin Test = 5; pin A: int = x; @[raw_name: "iB"] pin B: int = y;}]=])
+equivalent(backward "node a: Identity(3) as v; node b: Identity(v) writes y;"
+    [=[node a: Identity with {pin "pIn 0": int = 3; pout "pOut 0": int as v;}
+       node b: Identity with {pin "pIn 0": int = v; pout "pOut 0": int writes y;}]=])
+equivalent(explicit "node n: Identity(1); link n.pout[0] -> x;" "${copy} writes x; }")
+reject(source "node n: Identity(x); link y -> n.pin[0];" "multiple producers")
+set(pre "local loadingCount: float; local sizefactor: float;")
+set(pair [=[node n: Identity with {pin "pIn 0": float = 9; add pin "Pin 1": float = 0;]=])
+equivalent(base
+    [=[node n: Identity with {pin "pIn 0": float = 9; add pin "Pin 1": float = 0;
+       pout "pOut 0": float = 9 writes loadingCount; add pout "pOut 1": float writes sizefactor;}]=]
+    "${pair} pout \"pOut 0\": float = 9; add pout \"pOut 1\": float;}
+     link n.pout[0] -> loadingCount; link n.pout[1] -> sizefactor;")
+set(pre [=[local a: CKWaveSound; local b: CKWaveSound; local c: CKWaveSound;
+    node selectSound: "Parameter Selector" with {add in "In 2"; pin "pIn 0": CKWaveSound = a;
+    pin "pIn 1": CKWaveSound = b; add pin "pIn 2": CKWaveSound = c; pout Selected: CKWaveSound as selected;}]=])
+equivalent(sound "node n: Test(selected != none);"
+    "node n: Test with {pin Test = 2; pin A: CKWaveSound = selected; pin B: CKWaveSound = none;}")
+set(pre "local x: int;")
+set(sw [=[node sw: "Switch On Parameter"(x, [9, -2]);]=])
+set(slots [=[node sw: "Switch On Parameter" with {pin Test: int = x; pin "Pin 1": int = 9;
+    add pin "Pin 2": int = -2; add out "Out 2";}]=])
+equivalent(labels "${sw}" "${slots}")
+reject(duplicate [=[node n: "Switch On Parameter"(x, [0, -0]);]=] "Duplicate switch label")
+reject(empty [=[node n: "Switch On Parameter"(x, []);]=] "nonempty")
+reject(outside [=[node n: "Switch On Parameter"(x, [2147483648]);]=] "int32|integer")

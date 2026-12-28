@@ -77,6 +77,7 @@ typedef struct nmf_frontend_catalog {
     bool (*prototype_has_guid)(void *, const void *, nmf_guid_t);
     /* The behavior flags of a native prototype `find` returned: which of its
      * lanes an instance may add slots to. */
+    uint32_t (*prototype_version)(void *, const void *);
     uint32_t (*prototype_flags)(void *, const void *);
 } nmf_frontend_catalog_t;
 
