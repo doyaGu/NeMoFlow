@@ -53,7 +53,8 @@ static bool inferred_input(writer *w, const readable_item *pin)
         x = x->as.unary.operand;
     if (!x || x->kind != NMF_EXPR_VALUE)
         return false;
-    return (x->as.value->kind == NMF_VALUE_REAL && nmf_text_is(pin->as.port.type.name.text, "float")) ||
+    return (x->as.value->kind == NMF_VALUE_STRING && nmf_text_is(pin->as.port.type.name.text, "string")) ||
+           (x->as.value->kind == NMF_VALUE_REAL && nmf_text_is(pin->as.port.type.name.text, "float")) ||
            (x->as.value->kind == NMF_VALUE_BOOL && nmf_text_is(pin->as.port.type.name.text, "bool"));
 }
 
@@ -124,6 +125,8 @@ static bool positional_node(writer *w, nmf_buffer_t *out, const readable_item *n
             continue;
         nmf_text_t source = known_type(w, p[i]->as.port.lane == NMF_PORT_OUT
                                           ? p[i]->as.port.destination : p[i]->as.port.value);
+        if (nmf_text_is(source, "str") && nmf_text_is(p[i]->as.port.type.name.text, "string"))
+            continue;
         if (source.size && !nmf_text_equal(source, p[i]->as.port.type.name.text))
             return false;
     }

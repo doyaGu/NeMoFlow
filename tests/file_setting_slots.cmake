@@ -41,6 +41,8 @@ script S for host {
         local blank: string = bytes"00000000";
         local picked: float = 0;
         wire label: str = O.Convert(other.total);
+        local greeting: string = "";
+        node chooseGreeting: Identity("Select the next challenge before starting the game") writes greeting;
         node speed: TT_Gravity_RT."TT SpeedOMeter" with {
             setting "Calculate relative speed?": bool = true;
             pin "Minimum Speed": float = 0;
@@ -48,6 +50,7 @@ script S for host {
             pout "Relative Speed": float as relative;
         }
         node font: TT_CreateFontEx with { pin "Font Name": string = label; }
+        node copyLabel: Identity(label) writes blank;
         node pick: "Parameter Selector" with { pin "pIn 1": float = 0.5; pout Selected: float writes picked; }
         graph inner {
             in input;
@@ -83,6 +86,8 @@ foreach(fragment IN ITEMS
         "pin \"Maximum Speed\": float = 100;"
         "local blank: string = bytes\"00000000\";"
         "wire fontNameOutput: str = O.Convert(other.total);"
+        "node chooseGreeting: Identity(\"Select the next challenge before starting the game\")\n            writes greeting;"
+        "node copyLabel: Identity(fontNameOutput) writes blank;"
         "node setCount: Identity(2) writes count;"
         "node sw: \"Switch On Parameter\"(count, [0, 1]);"
         "flow sw {" "case 0 -> output;" "case 1 -> output;" "default -> output;"

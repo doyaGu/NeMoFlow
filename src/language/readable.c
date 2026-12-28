@@ -263,7 +263,7 @@ static bool script(writer *w, const nmf_ast_root_t *r, nmf_set_t *reserve_only, 
     }
     nmf_lexer_t lex;
     nmf_lexer_start(&lex, (nmf_source_t){"script", body.data, body.size});
-    size_t last = 0, split = 0;
+    size_t last = 0, split = 0, call_end = 0;
     int previous = 0;
     nmf_text_t word = {0}; /* The identifier before this token, if it was one. */
     scope_tracker scope = {.arena = arena};
@@ -301,9 +301,15 @@ static bool script(writer *w, const nmf_ast_root_t *r, nmf_set_t *reserve_only, 
         }
         word = lex.kind == NMF_TOKEN_IDENTIFIER ? slice(body.data, lex.span) : (nmf_text_t){0};
         if (!reserve_only && w->lifted) {
+            /* Split a long call before its output alias or publication,
+             * once scoped names have their final lengths. */
+            if (lex.kind == ')')
+                call_end = w->out->size + lex.span.end - last;
+            if (previous == ')' && (nmf_text_is(word, "as") || nmf_text_is(word, "writes")))
+                split = call_end;
             if (lex.kind == '=')
                 split = w->out->size + (lex.span.end - last);
-            else if (lex.kind == ';' && split) {
+            else if ((lex.kind == ';' || lex.kind == '{') && split) {
                 nmf_append(w->out, body.data + last, lex.span.end - last);
                 last = lex.span.end;
                 wrap_assignment(w->out, split);

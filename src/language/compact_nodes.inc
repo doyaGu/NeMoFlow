@@ -656,12 +656,20 @@ static nmf_ast_items_t compact_nodes(elaboration_t *e, nmf_static_scope_t *env, 
     for (compact_node_t *c = nodes; c && !e->st.failed; c = c->next) {
         c->node->as.node.positional = false;
         nmf_ast_item_t *ports[] = {c->pin[0], c->pin[1], c->pin[2], c->result};
-        for (int i = c->kind == COMPARE; i < 4; ++i)
-            if (ports[i] && !ports[i]->as.port.type.name.text.size) {
+        for (int i = c->kind == COMPARE; i < 4; ++i) {
+            if (!ports[i])
+                continue;
+            nmf_ast_type_ref_t *type = &ports[i]->as.port.type;
+            if (!type->name.text.size) {
                 fail(e, ports[i]->span, "Compact native inputs are ambiguous; specify the type of '%s' in with",
                      ports[i]->as.port.name.text.data);
                 return input;
             }
+            /* The native string slot and the source str literal share
+             * a GUID. The document codec reads the catalog spelling. */
+            if (bound && !type->qualifier.text.size && nmf_text_is(type->name.text, "str"))
+                type->name.text = literal("string");
+        }
         /* A bound Op retains its named selector. The document codec owns
          * the saved GUID locals and reconstructs them from that selector. */
         if (bound && c->kind == COMPARE)
