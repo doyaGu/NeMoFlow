@@ -117,6 +117,8 @@ def check_frontend(folder):
         compile_source(folder, "case", source, why)
 
     identity = "operation Id<U> { (x:U)->U=x; }\n"
+    chain = "".join(f"operation Depth{i}<T> {{ (x:T)->T=Depth{i-1}(x); }}" for i in range(1, 34))
+    check(identity.replace("Id", "Depth0") + chain + script(""), "33 > 32")
     wrappers = identity + """operation Wrap<T> { (x:T)->T=Id(x); }
 operation Explicit<T> { (x:T)->T=Id::<T>(x); }
 """
@@ -132,6 +134,8 @@ operation Explicit<T> { (x:T)->T=Id::<T>(x); }
     check(rem + script("let r = Rem(true,false);"), "constraint")
     check(SCORE.replace("Larger(points,10)", "Larger(true,false)"), "constraint")
     check(identity.replace("Id<U>", "Id<U> where Missing<U>") + script(""), "constraint")
+    check(identity.replace("Id<U>", "Id<U> where Ordered<U>, Ordered<U>") + script(""), "Duplicate")
+    check(KEEP.replace("Keep(value)", "true") + script(""), "Incompatible")
     check(identity.replace("=x;", "=Id(x);") + script(""), "Recursive")
     choose = SCORE.split("operation Larger")[0]
     joint = choose + """operation L { ()->int=1; ()->bool=true; }
@@ -203,6 +207,8 @@ def check_values(folder):
     check(NOMINAL.replace("Some(v)=>v", "Empty()=>1"), "duplicate constructor")
     check(NOMINAL.replace("Some(v)=>v", "Some()=>0"), "arity")
     check(NOMINAL.replace("::Some(v)", "::Other(v)"), "constructor")
+    check(NOMINAL.replace("::Some(v)", "::Some(value:v)"), "positional")
+    check("refine int=int[1..=3];" + script(""), "built-in")
     check(NOMINAL.replace("Some(T);", "Some(Maybe<T>);"), "Recursive")
     check(NOMINAL.replace("0..=100", "100..=0"), "Empty")
     check(NOMINAL.replace("Some(T);", "Some(T); Some();"), "Duplicate constructor")

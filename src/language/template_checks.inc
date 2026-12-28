@@ -141,7 +141,13 @@ static void check_block(def_t *d)
     env_t *e = d->env;
     if (r->as.block.external || nmf_ast_attribute(r, "guid"))
         error(e, r->span, "A native block identity cannot be generic", r->name.text.data);
-    env_t scope = applied(d, rigid(d));
+    type_t **types = rigid(d);
+    for (size_t i = 0; i < r->parameters.bound_count; ++i) {
+        nmf_constraint_t b = r->parameters.bounds[i];
+        types[variable(r, (ref_t){.name = b.variable})]->domain &= capability(b.name);
+    }
+    env_t scope = applied(d, types);
+    scope.symbolic = true;
     nmf_ast_items_t body = r->as.block.items;
     for (size_t i = 0; i < body.count; i++)
         if (body.data[i]->kind == NMF_ITEM_DECLARATION)
@@ -174,8 +180,14 @@ static void check_block(def_t *d)
         if (!used)
             error(e, n.span, "Unused block type parameter", n.text.data);
     }
-    for (def_t *local = scope.defs; local; local = local->next)
-        check_definition(local);
+    /* Check handler bodies before any instance can select concrete types.
+     * Only the type requirements escape this pass, never generated slots. */
+    scope.defs = NULL;
+    graph(&scope, body);
+    d->requirements = NEW(e->c, unsigned *, 1);
+    d->requirements[0] = NEW(e->c, unsigned, r->parameters.count);
+    for (size_t j = 0; j < r->parameters.count; j++)
+        d->requirements[0][j] = types[j]->domain;
 }
 
 /* A nested overloaded call has to be unambiguous in every partition of

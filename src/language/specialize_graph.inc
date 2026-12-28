@@ -1,5 +1,8 @@
 static void declare(env_t *e, const root_t *r)
 {
+    if (r->value_decl && (is(r->name, "int") || is(r->name, "bool") || is(r->name, "time") ||
+                          is(r->name, "vec3") || is(r->name, "float") || is(r->name, "str")))
+        error(e, r->name.span, "Cannot shadow a built-in type", r->name.text.data);
     if (r->kind == NMF_ROOT_CONST) {
         type_t *type = simple(e, r->as.constant.type);
         expr_t *x = r->as.constant.value;
@@ -85,6 +88,9 @@ static void check_definition(def_t *d)
             error(e, n.span, "Duplicate or shadowing type parameter", n.text.data);
     }
     for (size_t i = 0; i < p.bound_count; i++) {
+        for (size_t j = 0; j < i; ++j)
+            if (same(p.bounds[i].name, p.bounds[j].name) && same(p.bounds[i].variable, p.bounds[j].variable))
+                error(e, p.bounds[i].name.span, "Duplicate type constraint", p.bounds[i].name.text.data);
         if (variable(r, (ref_t){.name = p.bounds[i].variable}) == SIZE_MAX || !capability(p.bounds[i].name))
             error(e, p.bounds[i].name.span, "Unknown type parameter or constraint",
                   p.bounds[i].name.text.data);
@@ -355,6 +361,10 @@ static body_t statements(env_t *outer, body_t input)
             term_t v = solve(e, s->as.let.value, t);
             if (bottom(v.range))
                 e->unreachable = true;
+            if (e->symbolic) {
+                bind(e, n, v, true, false);
+                continue;
+            }
             if (variant(v.type)) {
                 if (!is(n, "_") && find(e, n, false))
                     error(e, n.span, "Shadowed variant binding", n.text.data);
@@ -475,6 +485,8 @@ static nmf_ast_items_t graph(env_t *outer, nmf_ast_items_t items)
         out.data[out.count++] = a;
         switch (a->kind) {
         case NMF_ITEM_DECLARATION:
+            if (e->symbolic)
+                break;
             a->as.definition = transform(e, a->as.definition);
             if (!a->as.definition)
                 out.count--;
@@ -509,7 +521,7 @@ static nmf_ast_items_t graph(env_t *outer, nmf_ast_items_t items)
         item_t *a = out.data[i];
         switch (a->kind) {
         case NMF_ITEM_NODE:
-            if (!a->as.node.prototype_guid)
+            if (!e->symbolic && !a->as.node.prototype_guid)
                 instantiate(e, &a->as.node.type, a->as.node.suffix, a->as.node.arguments, a);
             a->as.node.suffix = NULL;
             a->as.node.body = graph(e, a->as.node.body);
