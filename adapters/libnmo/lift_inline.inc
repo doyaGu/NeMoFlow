@@ -16,8 +16,9 @@ static nmf_ast_expr_t *formal_ref(nmf_arena_t *a, size_t index)
     return expr;
 }
 
-static nmf_ast_expr_t *operation_call(protocol_t *p, nmf_arena_t *a, const update_sample_t *args,
-                                      size_t count, nmf_ast_expr_t *body, const char *type)
+static nmf_ast_expr_t *typed_operation_call(protocol_t *p, nmf_arena_t *a, const update_sample_t *args,
+                                            size_t count, nmf_ast_expr_t *body, const char *type,
+                                            const bool *booleans)
 {
     nmf_ast_argument_t *actual = nmf_arena_alloc(a, count * sizeof(*actual));
     if (!actual || !body)
@@ -27,7 +28,11 @@ static nmf_ast_expr_t *operation_call(protocol_t *p, nmf_arena_t *a, const updat
     for (size_t i = 0; i < p->operation_count; ++i) {
         nmf_ast_root_t *root = p->operations[i];
         nmf_ast_overload_t *old = root->as.operation_definition.overloads;
-        if (old->parameter_count == count && nmf_text_is(old->result.name.text, type) &&
+        size_t j = 0;
+        while (j < count && j < old->parameter_count &&
+               nmf_text_is(old->parameters[j].type.name.text, booleans && booleans[j] ? "bool" : "int"))
+            j++;
+        if (j == count && old->parameter_count == count && nmf_text_is(old->result.name.text, type) &&
             nmf_ast_expr_equal(old->body, body))
             return protocol_call(a, root->name.text.data, actual, count);
     }
@@ -40,16 +45,23 @@ static nmf_ast_expr_t *operation_call(protocol_t *p, nmf_arena_t *a, const updat
         return NULL;
     for (size_t i = 0; i < count; ++i) {
         formals[i].name = formal_name(a, i);
-        formals[i].type.name = event_name(a, "int");
+        formals[i].type.name = event_name(a, booleans && booleans[i] ? "bool" : "int");
     }
-    *fn = (nmf_ast_overload_t){.parameters = formals, .parameter_count = count,
-                               .result.name = event_name(a, type), .body = body};
+    *fn = (nmf_ast_overload_t){
+        .parameters = formals, .parameter_count = count, .result.name = event_name(a, type), .body = body};
     char name[40];
     snprintf(name, sizeof(name), "evaluate_%zu", p->operation_count + 1);
-    *root = (nmf_ast_root_t){.kind = NMF_ROOT_OPERATION_DEFINITION, .name = event_name(a, name),
+    *root = (nmf_ast_root_t){.kind = NMF_ROOT_OPERATION_DEFINITION,
+                             .name = event_name(a, name),
                              .as.operation_definition = {.overloads = fn, .count = 1}};
     p->operations[p->operation_count++] = root;
     return protocol_call(a, name, actual, count);
+}
+
+static nmf_ast_expr_t *operation_call(protocol_t *p, nmf_arena_t *a, const update_sample_t *args,
+                                      size_t count, nmf_ast_expr_t *body, const char *type)
+{
+    return typed_operation_call(p, a, args, count, body, type, NULL);
 }
 
 static bool inline_guard(const events_t *e, nmf_arena_t *a, nmo_object_id_t port,
@@ -166,7 +178,8 @@ static bool inline_assignment(const events_t *e, nmf_arena_t *a, nmo_object_id_t
                 continue;
             for (size_t i = 0; i < count; ++i) {
                 int32_t value;
-                if (nmf_scalar_literal(args[i].value, &value) == NMF_TYPE_INT && value == writes[n].literal.value) {
+                if (nmf_scalar_literal(args[i].value, &value) == NMF_TYPE_INT &&
+                    value == writes[n].literal.value) {
                     body = formal_ref(a, i);
                     break;
                 }
@@ -190,10 +203,97 @@ static bool inline_assignment(const events_t *e, nmf_arena_t *a, nmo_object_id_t
             items[i] = nmf_arena_alloc(a, sizeof(**items));
             if (!items[i])
                 return false;
-            *items[i] = i == n ? *stmt : update_assignment(a, &(update_sample_t){
-                .dest = writes[i].dest, .value = scalar_value(a, writes[i].literal)});
+            *items[i] =
+                i == n
+                    ? *stmt
+                    : update_assignment(a, &(update_sample_t){.dest = writes[i].dest,
+                                                              .value = scalar_value(a, writes[i].literal)});
         }
         *stmt = (nmf_ast_stmt_t){.kind = NMF_STMT_UPDATE, .as.update = {.items = items, .count = n + 1}};
     }
     return !a->failed;
+}
+/* A strict call has consecutive argument cells followed by its result.
+ * Comparison temporaries live above that range. Bind those to their
+ * operands only while decoding the predicate. The full graph comparison
+ * in project_events is the admission test, including folded constants. */
+static bool captured_call(const events_t *e, nmf_arena_t *a, nmo_object_id_t port, nmf_ast_stmt_t *stmt,
+                          nmo_object_id_t *next)
+{
+    protocol_t *p = e->protocol;
+    size_t saved = p->binding_count, count = 0;
+    update_sample_t args[EVENT_PORTS], result;
+    bool booleans[EVENT_PORTS];
+    unsigned first = 0;
+    nmo_object_id_t at = port, end;
+    bool ok = false;
+    for (size_t step = 0; step < EVENT_PORTS; step++) {
+        const nmo_object_t *node = node_at(e, at);
+        const nmo_parameterin_state_t *pin = protocol_pin(e, node, 0);
+        if (!pin || (!role_name(node, "$flow.capture.") && !role_name(node, "$flow.value.")))
+            break;
+        unsigned index;
+        update_sample_t value = {0};
+        if (!protocol_value(e, a, at, &value, &end, 0) || !cell_index(e, value.cell, &index))
+            break;
+        bool boolean = scalar_type(pin->type_guid) == NMF_TYPE_BOOL;
+        if (!boolean && scalar_type(pin->type_guid) != NMF_TYPE_INT)
+            break;
+        if (!count && role_name(node_at(e, end), "$flow.value.")) {
+            if (!bind_value(p, value.cell, value.value))
+                break;
+        } else if (!count || index == first + count) {
+            if (!count)
+                first = index;
+            if (count && value.value->kind == NMF_EXPR_PATH &&
+                nmf_ast_expr_equal(value.value, formal_ref(a, 0)) && count == 1) {
+                result = value;
+                ok = true;
+                break;
+            }
+            args[count] = value;
+            booleans[count] = boolean;
+            if (!bind_value(p, value.cell, formal_ref(a, count)))
+                break;
+            count++;
+        } else if (index <= first + count || !bind_value(p, value.cell, value.value))
+            break;
+        at = end;
+        if (count && role_name(node_at(e, at), "$flow.test.")) {
+            unsigned id;
+            ok = protocol_value(e, a, at, &result, &end, 0) && cell_index(e, result.cell, &id) &&
+                 id == first + count;
+            break;
+        }
+    }
+    p->binding_count = saved;
+    if (!ok || !result.value)
+        return false;
+    bool identity = result.value->kind == NMF_EXPR_PATH;
+    if (result.value->kind == NMF_EXPR_CONDITIONAL) {
+        for (size_t i = 0; i < count; i++) {
+            int32_t literal;
+            if (nmf_scalar_literal(args[i].value, &literal) != NMF_TYPE_INT)
+                continue;
+            folded_formal(a, &result.value->as.conditional.condition, literal, i);
+            folded_formal(a, &result.value->as.conditional.then, literal, i);
+            folded_formal(a, &result.value->as.conditional.otherwise, literal, i);
+        }
+    }
+    update_commit_t write;
+    nmo_object_id_t after;
+    bool store = commit_update(e, end, &write, &after) && write.cell == result.cell;
+    if (!store && !role_name(node_at(e, end), "$flow.capture."))
+        return false;
+    nmf_ast_expr_t *call = typed_operation_call(p, a, args, count, result.value,
+                                                identity && booleans[0] ? "bool" : "int", booleans);
+    if (!call)
+        return false;
+    if (!store) {
+        *next = end;
+        return handler_let(p, a, result.cell, call, stmt);
+    }
+    *stmt = update_assignment(a, &(update_sample_t){.dest = write.dest, .value = call});
+    *next = after;
+    return true;
 }

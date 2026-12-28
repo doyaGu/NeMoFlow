@@ -91,6 +91,8 @@ static bool handler_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t port
     if (!input)
         return false;
     protocol_t *p = e->protocol;
+    if (captured_call(e, a, port, stmt, next))
+        return true;
     if (scalar_type(input->type_guid) == NMF_TYPE_BOOL) {
         bool_value_t left = {0};
         saved_switch_t guard, end;
