@@ -1,0 +1,182 @@
+"""Compile closed specializations and check diagnostics against the real frontend."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import re
+import subprocess
+import sys
+
+CLI, LIB, DATA, *RUNTIME = sys.argv[1:]
+
+
+def cli(*args, reject=None):
+    proc = subprocess.run([CLI, "--library", LIB, "--data-dir", DATA, *args],
+                          text=True, capture_output=True)
+    if reject is None:
+        assert proc.returncode == 0, (args, proc.stderr)
+    else:
+        assert proc.returncode and reject in proc.stderr, (reject, proc.stderr)
+        assert re.search(r"\d+:\d+", proc.stderr), proc.stderr
+
+
+def compile_source(folder, name, source, reject=None):
+    path = folder / (name + ".nmf")
+    graph = path.with_suffix(".nms")
+    path.write_text(source)
+    cli("compile", "--new", path, "-o", graph, reject=reject)
+    return graph
+
+
+KEEP = """operation Keep<T> { (x:T) -> T = x; }
+block Register<T>(initial:T) where CaptureValue<T>, LocalStore<T> {
+    in Start; in Stop; in Run;
+    pin value:T; pout current:T;
+    lifecycle(start:Start, stop:Stop);
+    reg saved:T = initial;
+    on Run as run { saved = Keep(value); current = saved; }
+}
+"""
+
+SCORE = """operation Choose<T> { (test:bool, yes:T, no:T) -> T = test ? yes : no; }
+operation Larger<T> where Ordered<T> { (a:T,b:T) -> T = a > b ? a : b; }
+script Score {
+    in Run; pin points:int = 0; pout result:int = 0;
+    on Run as run {
+        let best = Larger(points,10);
+        result = Choose::<int>(best > 20,best,0);
+    }
+}
+"""
+
+NOMINAL = """variant Maybe<T> { Empty(); Some(T); }
+refine Percent = int[0..=100];
+operation Clamp { (x:int) -> Percent = x < 0 ? 0 : (x > 100 ? 100 : x); }
+operation ReadOr {
+    (x:Maybe<int>, fallback:int) -> int = match (x) => {Empty()=>fallback; Some(v)=>v;};
+}
+script Test {
+    in Start; in Stop; in Run;
+    lifecycle(start:Start, stop:Stop);
+    reg result:int = 0;
+    on Run as run {
+        let v:Percent = Clamp(200);
+        let y = make Maybe<int>::Some(v);
+        result = ReadOr(y,0);
+    }
+}
+"""
+
+
+def script(body):
+    return "script Main { in Run; pin x:int=0; pout output:int=0; on Run as run {" + body + "} }\n"
+
+
+def check_frontend(folder):
+    def check(source, why=None):
+        compile_source(folder, "case", source, why)
+
+    identity = "operation Id<U> { (x:U)->U=x; }\n"
+    wrappers = identity + """operation Wrap<T> { (x:T)->T=Id(x); }
+operation Explicit<T> { (x:T)->T=Id::<T>(x); }
+"""
+    check(wrappers + script("let flag = Explicit(true); output = flag ? Wrap(x) : 0;"))
+    check(wrappers + script("output = Explicit::<bool>(true);"), "Incompatible")
+    check(wrappers + script("output = Id::<int,bool>(1);"), "number")
+    check(identity + script("output = Id::<>(1);"), "SYNTAX")
+    check(identity + script("output = Id:: <int>(1);"), "SYNTAX")
+    check("operation Bad<T> { (x:T)->bool=x; }" + script(""), "Incompatible")
+    check("operation Bad<T,U> { (x:T,y:U)->T=x+y; }" + script(""), "identical")
+    rem = "operation Rem<T> { (x:T,y:T)->T=x%y; }"
+    check(rem + script("output = Rem(21,5);"))
+    check(rem + script("let r = Rem(true,false);"), "constraint")
+    check(SCORE.replace("Larger(points,10)", "Larger(true,false)"), "constraint")
+    check(identity.replace("Id<U>", "Id<U> where Missing<U>") + script(""), "constraint")
+    check(identity.replace("=x;", "=Id(x);") + script(""), "Recursive")
+    choose = SCORE.split("operation Larger")[0]
+    joint = choose + """operation L { ()->int=1; ()->bool=true; }
+operation R { ()->int=2; ()->time=2ms; }
+"""
+    for args in ("L(),R()", "R(),L()"):
+        check(joint + script(f"let r = Choose(true,{args}); output=r;"))
+        check(joint.replace("time=2ms", "bool=true") + script(f"let r = Choose(true,{args});"), "Ambiguous")
+    check(joint + script("let r=Choose(true,x,true);"), "Incompatible")
+    check("operation F<T> { (x:int)->int=x; }" + script("let y=F(x);"), "Undetermined")
+    block = "block B<T>(x:T=0) { pin value:T=x; } script Main = "
+    for tail in ("B;", "B<bool>(x:true);", "B(x:true);"):
+        check(block + tail)
+    check(block + "B<bool>;", "bool")
+    check(KEEP + "script A=Register<int>(initial:0); script B=Register(initial:false);")
+    check("refine P=int[0..=1];" + block + "B<P>;", "Nominal block")
+    check("refine P=int[0..=1];" + script("").replace("pin x:int", "pin x:P"), "native storage")
+
+
+def check_values(folder):
+    def check(source, why=None):
+        compile_source(folder, "value", source, why)
+
+    types = "refine P=int[0..=100]; refine H=int[0..=100];\n"
+    split = types + "operation Split { (x:P)->bool=x>50; (x:int)->int=x+1; }\n"
+    for value in ("101", "50", "x"):
+        check(split + script(f"let r=Split({value});"), "Ambiguous")
+    check(split + script("let y=x; if y>=0 && y<=100 { let r=Split(y); }"), "Ambiguous")
+    check(split + script("let r:bool=Split(101);"), "Cannot prove")
+    check(split + script("output=Split(101);"))
+    check(types + script("let p:P=20; let h:H=p;"), "Incompatible")
+    check(types + script("let p:P=20; let h:H=+p; output=h;"))
+    check(types + script("let p:P=x<0?0:(x>100?100:x);"), "Cannot prove")
+    check(types + script("let y=x; let p:P=y<0?0:(y>100?100:y); output=p;"))
+    for loop in ("0..=100 step 2", "100..=0 step -2"):
+        check(types + script(f"for i in {loop} {{ let p:P=i; output=p; }}"))
+    check(types + script("for i in 0..=101 step 2 { let p:P=i; }"), "Cannot prove")
+    check(types + "operation Narrow { (x:P,y:int)->P=x<0 || y==50 ? y : 0; }" + script(""))
+    check(types + "operation Bad { (x:int,y:int)->P=x<0 || y==50 ? y : 0; }" + script(""), "Cannot prove")
+    check(types + "operation Dup { (x:P)->int=x; (x:H)->int=x; }" + script(""), "Duplicate erased")
+    check(NOMINAL.replace("100 : x", "101 : x"), "Cannot prove")
+    check(NOMINAL.replace("Empty()=>fallback;", ""), "Non-exhaustive")
+    check(NOMINAL.replace("Some(v)=>v", "Some(x)=>x"), "shadowing")
+    check(NOMINAL.replace("Some(v)=>v", "Empty()=>1"), "duplicate constructor")
+    check(NOMINAL.replace("Some(v)=>v", "Some()=>0"), "arity")
+    check(NOMINAL.replace("::Some(v)", "::Other(v)"), "constructor")
+    check(NOMINAL.replace("Some(T);", "Some(Maybe<T>);"), "Recursive")
+    check(NOMINAL.replace("0..=100", "100..=0"), "Empty")
+    check(NOMINAL.replace("Some(T);", "Some(T); Some();"), "Duplicate constructor")
+
+
+def check_execution(folder):
+    manifest = []
+    for name, program, action in (
+        ("integer", KEEP+"script Main=Register<int>(initial:0);", "input value 7\nvisit 2 0 Run\nexpect reg saved 7"),
+        ("boolean", KEEP+"script Main=Register(initial:false);", "input value true\nvisit 2 0 Run\nexpect reg saved true"),
+        ("score", SCORE, "input points 31\nvisit 1 0 Run\ninput points 5\nvisit 2 0 Run"),
+        ("nominal", NOMINAL, "visit 2 0 Run\nexpect reg result 100"),
+    ):
+        graph = compile_source(folder, name, program)
+        scenario = folder / (name+".scn")
+        start = "" if name == "score" else "visit 1 0 Start\n"
+        scenario.write_text(start+action+"\nexpect fault no\n")
+        manifest.append(str(scenario))
+        if name == "nominal":
+            continue
+        lifted = folder / (name+".lift.nmf")
+        cli("decompile", "--lift", graph, "-o", lifted)
+        text = lifted.read_text().split("\n", 1)[1]
+        assert "on Run as" in text and "operation " in text and "$flow" not in text, text
+        for suffix in ("plain", "renamed"):
+            if suffix == "renamed":
+                text = text.replace("arg_", "param_").replace("saved_", "temp_").replace("evaluate_", "apply_")
+            target = name+suffix
+            rebuilt = compile_source(folder, target, text)
+            assert rebuilt.read_bytes() == graph.read_bytes(), text
+            scn = rebuilt.with_suffix(".scn")
+            scn.write_text(scenario.read_text())
+            manifest.append(f"{scn}\t{scenario}")
+    if RUNTIME:
+        cases = folder / "scenarios.list"
+        cases.write_text("\n".join(manifest)+"\n")
+        subprocess.run([RUNTIME[0], DATA, folder, cases], check=True)
+
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as tmp:
+        check_frontend(Path(tmp))
+        check_values(Path(tmp))
+        check_execution(Path(tmp))

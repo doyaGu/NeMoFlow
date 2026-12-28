@@ -1,5 +1,6 @@
 #include "engine_harness.h"
 
+#include "../src/language/operation.h"
 #include "../src/behavior/interpret.h"
 #include "../src/behavior/runtime.h"
 #include "../src/synthesis/native.h"
@@ -414,6 +415,15 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b, cons
     nmf_ast_root_t unit_block = {.kind = NMF_ROOT_BLOCK,
                                  .name.text = {"FlowUnit", strlen("FlowUnit")},
                                  .as.block.items = declarations};
+    /* Expanded handlers reference the specialized overloads. Print their
+     * actual declaration environment when building the standalone unit. */
+    for (size_t i = 0; written->extensions && i < declarations.count; ++i) {
+        const nmf_operation_context_t *ops = declarations.data[i]->operations;
+        if (ops) {
+            written = ops->sources->units[0].tree;
+            break;
+        }
+    }
     nmf_ast_root_t **roots = calloc(written->root_count + 1, sizeof(*roots));
     if (!roots)
         return NULL;
