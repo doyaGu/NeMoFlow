@@ -134,6 +134,23 @@ class HandlerLedger(unittest.TestCase):
         self.assertIn('instance: &game.showVersion,', after)
         self.assertIn('instance: &game.showVersion.visibilityTest0,', after)
 
+    def test_chain_preserves_each_physical_edge(self):
+        source = """script game for host {
+    node show: Show;
+    node save: Save;
+    flow start -> show -> save -> done;
+}
+    script_bindings: [
+            instance: &game,
+            routes: [{id: 32, order: 1}, {id: 31, order: 0}, {id: 33}]
+            instance: &game.show,
+"""
+        renamed = rename_visibility(source)
+        self.assertIn('flow start -> visibilityTest0 -> save -> done;', renamed)
+        handlers = handler_sources(renamed, [{31}, {32}, {33}])
+        self.assertEqual([h.trigger for h in handlers], ['start', 'visibilityTest0.out[0]', 'save.out[0]'])
+        self.assertEqual([h.producers for h in handlers], ['input', 'Show', 'Save'])
+
     def test_binding_order_and_fanout(self):
         source = """script game for host {
     graph rotate {

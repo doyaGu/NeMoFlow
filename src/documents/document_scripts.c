@@ -1370,6 +1370,35 @@ static bool write_choice(projection *p, const val *b, const route *edges, size_t
     return true;
 }
 
+/* A chain is shorthand for adjacent physical edges. The middle
+ * child must have one start and one reader in the entire graph, even
+ * counting delayed links. Do not hide meaningful saved port names. */
+static const symbol *chain_child(projection *p, const val *b, const route *edges, size_t n, size_t i)
+{
+    if (i + 1 >= n || !immediate(edges + i + 1))
+        return NULL;
+    const val *in = edges[i].dst, *out = edges[i + 1].src;
+    symbol *a = lookup(p, in), *z = lookup(p, out);
+    if (!a || !z || a->port_owner != z->port_owner || !a->port_owner ||
+        !generic_pulse(a, false) || !generic_pulse(z, true))
+        return NULL;
+    const val *body = a->port_owner;
+    if (!get(body, "prototype") || length(get(body, "inputs")) != 1 || length(get(body, "outputs")) != 1)
+        return NULL;
+    for (size_t j = 0; j < n; ++j)
+        if ((j != i && same_ref(edges[j].dst, in)) || (j != i + 1 && same_ref(edges[j].src, out)))
+            return NULL;
+    if (marks_loop(p, b, edges, n, i + 1))
+        return NULL;
+    const val *nodes = get(b, "nodes");
+    each(j, nodes) {
+        symbol *child = lookup(p, at(nodes, j));
+        if (child && behavior(child) == body)
+            return child;
+    }
+    return NULL;
+}
+
 static bool write_routes(projection *p, const val *b, val *binding, const link_plan *planned, int depth)
 {
     const val *links = get(b, "links");
@@ -1419,7 +1448,7 @@ static bool write_routes(projection *p, const val *b, val *binding, const link_p
     }
     if (length(routes) != length(links))
         return false;
-    size_t choice_end = 0;
+    size_t covered = 0;
     /* Emit the physical sequence. Only a sole, immediate activation can
      * use flow without changing order when bindings are removed. */
     each(i, links) {
@@ -1429,13 +1458,13 @@ static bool write_routes(projection *p, const val *b, val *binding, const link_p
         put(row, "to", e->dst);
         if (at(routes, i) != row)
             put(row, "order", number(p->arena, i));
-        if (i < choice_end)
+        if (i < covered)
             continue;
         if (p->readable && plan[i].parent) {
             const fold *branch = &plan[plan[i].parent - 1];
-            if (branch->labels && !write_choice(p, b, edges, length(links), branch, i, depth, &choice_end))
+            if (branch->labels && !write_choice(p, b, edges, length(links), branch, i, depth, &covered))
                 return false;
-            if (i < choice_end)
+            if (i < covered)
                 continue;
         }
         bool repeated = false, fanout = false;
@@ -1446,6 +1475,7 @@ static bool write_routes(projection *p, const val *b, val *binding, const link_p
         bool named = repeated || !immediate(e);
         bool loop = named ? closes_loop(p, b, edges, length(links), i)
                           : marks_loop(p, b, edges, length(links), i);
+        size_t line = p->out->size;
         nmf_printf(p->out, "%*s%s ", depth, "", named || (fanout && !loop) ? "link" : "flow");
         if (named) {
             char stem[48];
@@ -1463,7 +1493,28 @@ static bool write_routes(projection *p, const val *b, val *binding, const link_p
         if (!endpoint(p, b, e->src, false))
             return false;
         nmf_printf(p->out, " -> ");
-        if (!endpoint(p, b, e->dst, true))
+        size_t last = i;
+        if (p->readable && !named && !fanout && !loop) {
+            /* Stop at the line width. The outer loop still emits every
+             * binding row in physical order. */
+            for (; last + 1 < length(links); ++last) {
+                const symbol *child = chain_child(p, b, edges, length(links), last);
+                if (!child)
+                    break;
+                size_t mark = p->out->size;
+                nmf_printf(p->out, "%s -> ", child->label.data);
+                size_t next = p->out->size;
+                if (!endpoint(p, b, edges[last + 1].dst, true) || p->out->failed)
+                    return false;
+                if (p->out->size - line >= 100) {
+                    p->out->size = mark;
+                    break;
+                }
+                p->out->size = next;
+            }
+        }
+        covered = last + 1;
+        if (!endpoint(p, b, edges[last].dst, true))
             return false;
         if (named) {
             nmf_printf(p->out, " { current_delay: %d, initial_delay: %d%s }", e->current, e->initial,

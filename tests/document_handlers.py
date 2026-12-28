@@ -58,7 +58,13 @@ def handler_sources(lifted, groups):
             if tail.endswith(' ='):
                 tail = lines[line].strip()
             trigger = tail.split(' -> ')[0].split(' = ')[-1]
-        physical['.'.join(scope)].append((line, trigger))
+        rows = physical['.'.join(scope)]
+        rows.append((line, trigger))
+        # A bare intermediate child has exactly one pulse in each
+        # direction. Each step consumes its own physical binding row.
+        if kind == 'flow':
+            for child in re.findall(r' -> (\w+)(?= -> )', tail):
+                rows.append((line, f'{child}.out[0]'))
 
     by_edge = {edge: i for i, group in enumerate(groups) for edge in group}
     result = [None] * len(groups)

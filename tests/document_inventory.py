@@ -71,7 +71,7 @@ def rename_visibility(lifted):
             indent -= 1
         lines.append((tuple(stack[:indent]), line))
 
-    token = re.compile(r'"(?:[^"\\]|\\.)*"|instance: &(?:\w+\.)*\w+|\bnode \w+|\b\w+(?=\.(?:in|out)\[)')
+    token = re.compile(r'"(?:[^"\\]|\\.)*"|instance: &(?:\w+\.)*\w+|\bnode \w+|(?<= -> )\w+(?= -> )|\b\w+(?=\.(?:in|out)\[)')
 
     def rename_token(match, scope):
         text = match[0]
@@ -169,6 +169,8 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
         counts = Counter(re.findall(r'^ *(script|graph|node|flow|link|case|wire) ', script_text, re.M))
         counts['ports'] = len(re.findall(r'symbol: &BehaviorIO_\d+,', lifted))
         counts['routes'] = counts['link'] + len(re.findall(r'^ *(?:(?:flow|case) .+|default) -> (?!_;)', script_text, re.M))
+        counts['intermediates'] = len(re.findall(r' -> (\w+)(?= -> )', script_text))
+        counts['routes'] += counts['intermediates']
         counts['choices'] = len(re.findall(r'^ *flow \w+ \{', script_text, re.M))
         rebuild('lifted', lifted)
         visibility = re.findall(r'^ *node (\w+): (Show|Hide)\b', script_text, re.M)
@@ -215,7 +217,7 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
                 counts['physics'] = ' physics' in result.stdout
             # Attach a conditional handler alongside an existing physical
             # route. The bound route keeps its identity and its destination.
-            route = re.search(r'^ *flow (.+?) -> (.+?);$', lifted, re.M)
+            route = re.search(r'^ *flow ((?:(?! -> ).)+?) -> ((?:(?! -> ).)+?);$', lifted, re.M)
             host = re.search(r'^script \w+ for (\w+) \{', lifted, re.M)
             if not host or not route:
                 raise ValueError(f'{path}: no editable route or script host')

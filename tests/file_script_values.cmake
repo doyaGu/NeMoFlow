@@ -227,8 +227,19 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${stem}.nmo" "${ste
 if(differs)
     message(FATAL_ERROR "A loop's mark changed the file")
 endif()
-foreach(open IN ITEMS "-> speed.in[0]" "-> make.in[0]" "-> output")
-    string(REPLACE "${open}" "${open} loops" bad "${lifted}")
+# Expand the chain before moving the mark to each intermediate edge.
+string(REPLACE "flow input -> speed -> make -> each.in[0];"
+    "flow input -> speed.in[0]; flow speed.out[0] -> make.in[0]; flow make.out[0] -> each.in[0];"
+    expanded "${lifted}")
+if(expanded STREQUAL lifted)
+    message(FATAL_ERROR "Expected a chain of exclusive, immediate steps")
+endif()
+file(WRITE "${stem}.expanded.nmf" "${expanded}")
+run_cli(0 "" compile --new "${stem}.expanded.nmf" -o "${stem}.expanded.nmo")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${stem}.nmo" "${stem}.expanded.nmo"
+    COMMAND_ERROR_IS_FATAL ANY)
+foreach(open IN ITEMS "-> speed.in[0]" "-> make.in[0]" "each.out[0] -> output")
+    string(REPLACE "${open}" "${open} loops" bad "${expanded}")
     file(WRITE "${stem}.open.nmf" "${bad}")
     run_cli(2 "loops marks a loop, but nothing '[a-z]+' starts leads back here"
             compile --new "${stem}.open.nmf" -o "${stem}.open.nmo")

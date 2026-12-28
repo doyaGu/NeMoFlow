@@ -2126,7 +2126,7 @@ require_text("${v8}.wide.readable.nmf" "wire sumOutput: int =\n        O.Additio
 require_text("${v8}.flow.readable.nmf" "link delayFinish = start -> finish {")
 require_text("${v8}.flow.readable.nmf" "link delayFinish2 = start -> finish { current_delay: 0, initial_delay: 0 };")
 require_text("${v8}.logic.readable.nmf" "wire sumOutput: int = O.Addition(left, right);")
-require_text("${v8}.logic.readable.nmf" "flow copy.out[0] -> check.in[0];")
+require_text("${v8}.logic.readable.nmf" "flow go -> copy -> check.in[0];")
 require_text("${v8}.nested.readable.nmf" [=[flow Enter -> notify.in["Trigger"];]=])
 file(READ "${v8}.nested.readable.nmf" nested)
 string(REPLACE [=[notify.in["Trigger"]]=] "notify.in[Trigger]" invalid "${nested}")
@@ -2216,8 +2216,8 @@ string(REPLACE "add pin Second: int = right;" "add pin Second: bool;" invalid "$
 reject("${invalid}" "the added pin's type is not")
 # Shared switch labels and noncanonical fan-out stay in explicit slot form.
 foreach(expr IN ITEMS "node check: \"Binary Switch\"(true);" "add pin Second: int = right;"
-        "flow pick.out[\"None\"] -> no;" "flow pick.out[\"First\"] -> add.in[0];"
-        "pout res: int as computedOutput;" "flow add.out[0] -> yes;")
+        "flow pick.out[\"None\"] -> no;" "flow pick.out[\"First\"] -> add -> yes;"
+        "pout res: int as computedOutput;" "flow go -> copy.in[0];")
     require_text("${v8}.tree.readable.nmf" "${expr}")
 endforeach()
 string(REPLACE "int = sumOutput;" "int = right;" edited "${pulse_tree}")
@@ -2230,10 +2230,11 @@ foreach(expr IN ITEMS "pin \"pIn 0\": int = right;" "node check: \"Binary Switch
         "pin p1: int = right;" "pin p2: int = left;")
     require_text("${v8}.slot_edit.readable.nmf" "${expr}")
 endforeach()
-string(REPLACE "flow " "link " exact "${pulse_tree}")
+string(REPLACE " -> add -> yes;" " -> add.in[0]; flow add.out[0] -> yes;" split "${pulse_tree}")
+string(REPLACE "flow " "link " exact "${split}")
 build_pulse_variant(exact_links "${exact}")
 same("${v8}.tree.nmo" "${v8}.exact_links.nmo")
-string(REPLACE "add.out[0]" "add.out[3]" invalid "${pulse_tree}")
+string(REPLACE "add.out[0]" "add.out[3]" invalid "${split}")
 reject("${invalid}" "unknown pulse")
 string(REPLACE "copy.in[0]" "nobody.in[0]" invalid "${pulse_tree}")
 reject("${invalid}" "unknown pulse")
