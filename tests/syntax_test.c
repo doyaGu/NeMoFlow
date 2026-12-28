@@ -429,6 +429,38 @@ static void locale_independent(void)
     nmf_free(expected);
 }
 
+static void formats_templates(void)
+{
+    const char text[] =
+        "variant Maybe<T>{Empty();Some(T,);}\n"
+        "refine Percent=int[0..=100];\n"
+        "operation Get<T> where CaptureValue<T> {"
+        " (v:Maybe<T>,fallback:T)->T=match(v)=>{Empty()=>fallback;Some(x,)=>x;}; }\n"
+        "block Box<U>(initial:U) where LocalStore<U> {pin p:U=initial;}\n"
+        "script Main=Box<int>(initial:1);\n"
+        "script Other {node a:prototype<int>; node b:prototype<guid>; node c:Lib.Box<Lib.T,>;"
+        " node d:prototype<guid\"6df3b5e2-4ee45a4b\">;"
+        " in Run; on Run as run {let v:Maybe<Maybe<int>>=make Maybe<Maybe<int>>::Empty();"
+        " let y=Get::<Maybe<int>>(v,make Maybe<int>::Some(2));} }\n";
+    nmf_ast_t *first = parsed(text);
+    REQUIRE(first->extensions && first->root_count == 6);
+    nmf_ast_item_t **nodes = first->roots[5]->as.script.items.data;
+    for (size_t i = 0; i < 3; ++i)
+        REQUIRE(nodes[i]->as.node.suffix && !nodes[i]->as.node.prototype_guid);
+    REQUIRE(nodes[3]->as.node.prototype_guid && !nodes[3]->as.node.suffix);
+    char *once = NULL, *twice = NULL;
+    size_t n = 0;
+    REQUIRE(nmf_ast_format(text, sizeof(text)-1, &once, &n, NULL) == NMF_OK);
+    REQUIRE(nmf_ast_format(once, n, &twice, NULL, NULL) == NMF_OK && !strcmp(once, twice));
+    nmf_ast_t *second = parsed(once);
+    REQUIRE(nmf_ast_expr_equal(first->roots[2]->as.operation_definition.overloads[0].body,
+                               second->roots[2]->as.operation_definition.overloads[0].body));
+    free(once);
+    free(twice);
+    nmf_ast_destroy(first);
+    nmf_ast_destroy(second);
+}
+
 static void formats_expressions(void)
 {
     static const struct { const char *input, *expected; } cases[] = {
@@ -1231,6 +1263,7 @@ int main(int argc, char **argv)
     } else if (!strcmp(argv[1], "locale"))
         locale_independent();
     else if (!strcmp(argv[1], "format")) {
+        formats_templates();
         formats_expressions();
         formats_comments();
         comments_on_rewritten_syntax();

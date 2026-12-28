@@ -48,11 +48,13 @@ static void put_name(tree_t *t, json_t *o, const char *key, nmf_ast_name_t name)
 }
 /* A type where a declared type may be named, with its qualifier when it
  * has one. */
+static void type_args(tree_t *t, json_t *o, const nmf_type_args_t *args);
 static void put_type_ref(tree_t *t, json_t *o, nmf_ast_type_ref_t type)
 {
     if (type.qualifier.text.data)
         put_name(t, o, "type_qualifier", type.qualifier);
     put_name(t, o, "type", type.name);
+    type_args(t, o, type.args);
 }
 static void put_kind(tree_t *t, json_t *o, const char *kind)
 {
@@ -62,6 +64,19 @@ static void append(tree_t *t, json_t *a, json_t *v)
 {
     if (!v || !yyjson_mut_arr_append(a, v))
         t->failed = true;
+}
+
+static void type_args(tree_t *t, json_t *o, const nmf_type_args_t *args)
+{
+    if (!args)
+        return;
+    json_t *types = array(t);
+    for (size_t i = 0; i < args->count; ++i) {
+        json_t *type = object(t);
+        put_type_ref(t, type, args->items[i]);
+        append(t, types, type);
+    }
+    put(t, o, "type_arguments", types);
 }
 
 static json_t *expression(tree_t *t, const nmf_ast_expr_t *e);
@@ -195,6 +210,29 @@ static json_t *expression(tree_t *t, const nmf_ast_expr_t *e)
         /* The historical digest stores calls and ports outside the chain. */
         json_t *access = array(t);
         o = object(t);
+        type_args(t, o, e->type_args);
+        const nmf_value_expr_t *v = e->value_expr;
+        if (v && v->subject) {
+            put(t, o, "match", expression(t, v->subject));
+            json_t *arms = array(t);
+            for (size_t i = 0; i < v->count; ++i) {
+                const nmf_match_arm_t *arm = v->arms + i;
+                json_t *entry = object(t), *bindings = array(t);
+                put_name(t, entry, "constructor", arm->name);
+                for (size_t j = 0; j < arm->count; ++j)
+                    append(t, bindings, string(t, arm->bindings[j].text));
+                put(t, entry, "bindings", bindings);
+                put(t, entry, "result", expression(t, arm->value));
+                append(t, arms, entry);
+            }
+            put(t, o, "arms", arms);
+            return o;
+        }
+        if (v) {
+            json_t *made = object(t);
+            put_type_ref(t, made, v->make);
+            put(t, o, "make", made);
+        }
         if (e->as.path.base)
             put(t, o, "base", expression(t, e->as.path.base));
         else
@@ -362,7 +400,9 @@ static json_t *statement(tree_t *t, const nmf_ast_stmt_t *s)
         break;
     case NMF_STMT_LET:
         put_name(t, o, "name", s->as.let.name);
-        if (s->as.let.type.text.data)
+        if (s->as.let.annotation.args || s->as.let.annotation.qualifier.text.data)
+            put_type_ref(t, o, s->as.let.annotation);
+        else if (s->as.let.type.text.data)
             put_name(t, o, "type", s->as.let.type);
         put(t, o, "value", expression(t, s->as.let.value));
         put_kind(t, o, "let");
@@ -591,7 +631,10 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
             put(t, o, "prototype_guid", value(t, v->as.node.prototype_guid));
         else
             put_type(t, o, v->as.node.type);
-        if (v->as.node.operation.text.data)
+        if (v->as.node.suffix && (!v->as.node.operation.text.data || !v->as.node.type.count ||
+            !nmf_text_is(v->as.node.type.segments[v->as.node.type.count-1].text, "Op")))
+            type_args(t, o, v->as.node.suffix);
+        else if (v->as.node.operation.text.data)
             put_name(t, o, "operation", v->as.node.operation);
         if (v->as.node.positional)
             put(t, o, "positional", checked(t, yyjson_mut_bool(t->doc, true)));
@@ -729,6 +772,39 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
     if (r->kind == NMF_ROOT_EXTERN)
         return item(t, r->as.item);
     json_t *o = object(t);
+    type_args(t, o, r->type_args);
+    if (r->parameters.count) {
+        json_t *names = array(t), *bounds = array(t);
+        for (size_t i = 0; i < r->parameters.count; ++i)
+            append(t, names, string(t, r->parameters.items[i].text));
+        for (size_t i = 0; i < r->parameters.bound_count; ++i) {
+            json_t *entry = object(t);
+            put_name(t, entry, "constraint", r->parameters.bounds[i].name);
+            put_name(t, entry, "parameter", r->parameters.bounds[i].variable);
+            append(t, bounds, entry);
+        }
+        put(t, o, "type_parameters", names);
+        put(t, o, "constraints", bounds);
+    }
+    if (r->value_decl) {
+        const nmf_value_decl_t *v = r->value_decl;
+        put_name(t, o, "name", r->name);
+        put_kind(t, o, v->refinement ? "refine" : "variant");
+        if (v->refinement) {
+            put(t, o, "low", checked(t, yyjson_mut_sint(t->doc, v->low)));
+            put(t, o, "high", checked(t, yyjson_mut_sint(t->doc, v->high)));
+        } else {
+            json_t *constructors = array(t);
+            for (size_t i = 0; i < v->count; ++i) {
+                json_t *entry = object(t);
+                put_name(t, entry, "name", v->constructors[i].name);
+                type_args(t, entry, &v->constructors[i].fields);
+                append(t, constructors, entry);
+            }
+            put(t, o, "constructors", constructors);
+        }
+        return o;
+    }
     switch (r->kind) {
     case NMF_ROOT_IMPORT:
         put_kind(t, o, "import");
