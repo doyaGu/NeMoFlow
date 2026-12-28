@@ -62,7 +62,10 @@ static term_t solve(env_t *e, expr_t *x, type_t *expected)
     return value;
 }
 
-static bool committing(env_t *e) { return !e->symbolic && e->c->trial->commit; }
+static bool committing(env_t *e)
+{
+    return !e->symbolic && (!e->c->trial || e->c->trial->commit);
+}
 
 static void unify(env_t *e, const root_t *r, ref_t ref, type_t *t, type_t **types, nmf_span_t at)
 {

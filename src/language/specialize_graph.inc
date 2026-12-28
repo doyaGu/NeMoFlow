@@ -357,6 +357,46 @@ static void push_stmt(env_t *e, body_t *body, size_t *cap, stmt_t *s)
     body->items[body->count++] = s;
 }
 
+/* A product RHS may introduce captures. Sample the complete update in
+ * source order before its commit-only block. Guards keep unselected reads
+ * lazy, and no destination is written if any sample fails. */
+static body_t update_samples(env_t *e, body_t input)
+{
+    body_t out = {.unbraced = input.unbraced};
+    size_t cap = 0;
+    for (size_t i = 0; i < input.count; ++i) {
+        stmt_t *s = COPY(e->c, input.items[i]);
+        if (s->kind == NMF_STMT_ASSIGN) {
+            binding_t *b = find(e, s->as.assign.name, false);
+            term_t value = solve(e, s->as.assign.value, b ? b->value.type : NULL);
+            if (variant(value.type))
+                error(e, s->span, "Cannot store a variant", NULL);
+            value = capture_value(e, value, s->span);
+            s->as.assign.value = value.expr;
+            e->unreachable |= bottom(value.range);
+        } else if (s->kind == NMF_STMT_IF) {
+            expr_t *condition = s->as.branch.condition;
+            term_t value = solve(e, condition, e->c->boolean);
+            value = capture_value(e, value, condition->span);
+            s->as.branch.condition = value.expr;
+            env_t yes = child(e), no = child(e);
+            yes.unreachable |= bottom(value.range);
+            no.unreachable |= bottom(value.range);
+            narrow(&yes, condition, true);
+            narrow(&no, condition, false);
+            guard_path(&yes, value.expr, true);
+            guard_path(&no, value.expr, false);
+            s->as.branch.then = update_samples(&yes, s->as.branch.then);
+            s->as.branch.otherwise = update_samples(&no, s->as.branch.otherwise);
+            e->unreachable |= yes.unreachable && no.unreachable;
+        } else {
+            error(e, s->span, "An update block holds assignments and if statements only", NULL);
+        }
+        push_stmt(e, &out, &cap, s);
+    }
+    return out;
+}
+
 static body_t statements_result(env_t *, body_t, bool *);
 
 static body_t statements(env_t *outer, body_t input)
@@ -447,9 +487,14 @@ static body_t statements_result(env_t *outer, body_t input, bool *normal)
             break;
         }
         case NMF_STMT_UPDATE: {
-            bool normal_update;
-            s->as.update = statements_result(e, s->as.update, &normal_update);
-            e->unreachable |= !normal_update;
+            const nmf_ast_search_t captures = {.expression = requires_capture, .user = e};
+            if (!e->symbolic && nmf_ast_search_block(&captures, s->as.update)) {
+                s->as.update = update_samples(e, s->as.update);
+            } else {
+                bool normal_update;
+                s->as.update = statements_result(e, s->as.update, &normal_update);
+                e->unreachable |= !normal_update;
+            }
             break;
         }
         case NMF_STMT_IF_LET:

@@ -337,6 +337,55 @@ def check_execution(folder):
         subprocess.run([RUNTIME[0], DATA, folder, cases], check=True)
 
 
+def check_update_values(folder):
+    declaration = "variant V { A(int); }"
+    compile_source(folder, "update-user-let", declaration + script("update { let a=x; output=a; }"), "assignments and if")
+    program = declaration + """script Core {
+ in Start; in Stop; in Run; in Fail; in Skip; out Done;
+ reg x:int=5; reg y:int=2; reg flag:bool=false; pin divisor:int=0;
+ lifecycle(start:Start,stop:Stop); order run < fail; order fail < skip;
+ on Run as run { update {x=match(make V::A(y))=>{A(n)=>n;}; y=x;} emit Done; }
+ on Fail as fail {update {x=match(make V::A(y))=>{A(n)=>n;}; y=x/divisor;} }
+ on Skip as skip { update { if false {x=match(make V::A(x/divisor))=>{A(n)=>n;};} y=y+1;} }
+}"""
+    graph = compile_source(folder, "nominal-update", program)
+    scenario = folder / "nominal-update.scn"
+    scenario.write_text("visit 1 0 Start\nvisit 2 0 Run\nexpect reg x 2\nexpect reg y 5\n"
+                        "expect fault no\nvisit 3 0 Fail\nexpect fault yes\nexpect reg x 2\nexpect reg y 5\n"
+                        "visit 4 0 Skip\nexpect fault no\nexpect reg x 2\nexpect reg y 6\n")
+    manifest = folder / "update.list"
+    manifest.write_text(str(scenario)+"\n")
+    subprocess.run([SCENARIOS, "update", manifest], check=True)
+    if RUNTIME:
+        subprocess.run([RUNTIME[0], DATA, folder, manifest], check=True)
+        for mode, y, body, expected in (
+            ("swap", 2, "x=match(make V::A(y))=>{A(n)=>n;}; y=x;", [1, 0]),
+            ("fault", 0, "x=match(make V::A(y))=>{A(n)=>n;}; y=x/y;", [1, 0, 1]),
+            ("skip", 0, "if false {x=match(make V::A(x/y))=>{A(n)=>n;};} y=y+1;", [1]),
+        ):
+            name = "update-" + mode
+            text = declaration + f"""script Core {{ in Start; in Stop; in Run; out Done;
+reg x:int=5; reg y:int={y}; reg flag:bool=false; lifecycle(start:Start,stop:Stop);
+on Run as run {{ update {{ {body} }} emit Done; }} }}"""
+            compile_source(folder, name, text)
+            scenario = folder / (name+".scn")
+            scenario.write_text("visit 1 0 Start\nvisit 2 0 Run\n")
+            manifest.write_text(str(scenario)+"\n")
+            raw = subprocess.check_output([RUNTIME[0], DATA, folder, manifest, "--kernel"], text=True)
+            for side in ("source", "engine"):
+                frames = [line.split()[1:] for line in raw.splitlines() if line.startswith(side+" ")]
+                assert len(frames) == 2, raw
+                reads = [int(t.split(":")[1]) for t in frames[1] if t.startswith("4:")]
+                assert reads == expected, (mode, side, expected, reads, raw)
+                if mode == "fault":
+                    assert not any(t.startswith("10:") for t in frames[1]), raw
+    source = folder / "update.lift.nmf"
+    cli("decompile", graph, "--lift", "-o", source)
+    rebuilt = folder / "update.rebuilt.nms"
+    cli("compile", source, graph, "-o", rebuilt)
+    assert rebuilt.read_bytes() == graph.read_bytes()
+
+
 def check_capture_order(folder):
     if not RUNTIME:
         return
@@ -481,6 +530,7 @@ if __name__ == "__main__":
         check_frontend(Path(tmp))
         check_values(Path(tmp))
         check_execution(Path(tmp))
+        check_update_values(Path(tmp))
         check_capture_order(Path(tmp))
         check_regions(Path(tmp))
         check_inverse(Path(tmp))
