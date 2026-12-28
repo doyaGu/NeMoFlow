@@ -185,3 +185,11 @@ reject(extraOperand "node n: Op(O.Modulo(x, y, x));" "unary or binary")
 set(pre "local sky: CK3dEntity; local mesh: CKMesh;")
 equivalent(objects [=[node n: Op(O."Get Current"(sky)) as m writes mesh with {pin p2: none; pout res: CKMesh;}]=]
     [=[node n: Op<"Get Current"> with {pin p1: CK3dEntity = sky; pin p2: none; pout res: CKMesh as m writes mesh;}]=])
+
+set(imports "const Five: int = 5;")
+set(pre "")
+equivalent(typedConstant "node n: Identity(Five) as v;"
+    [=[node n: Identity with {pin "pIn 0": int = Five; pout "pOut 0": int as v;}]=])
+equivalent(vector "node n: Identity(vec3(1, 2, 3)) as v;"
+    [=[node n: Identity with {pin "pIn 0": vec3 = vec3(1, 2, 3); pout "pOut 0": vec3 as v;}]=])
+reject(noTargets "node n: Identity(1) writes [];" "at least one destination")

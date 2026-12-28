@@ -50,6 +50,11 @@ static const nmf_ast_item_t *qualified_item(const compact_graph_t *v, const nmf_
 static nmf_ast_type_ref_t compact_slot_type(const compact_graph_t *v, const nmf_ast_expr_t *x)
 {
     const nmf_ast_item_t *d = compact_named(v, x);
+    if (!d && x && x->kind == NMF_EXPR_PATH && !x->as.path.base && !x->as.path.count) {
+        const nmf_static_binding_t *binding = nmf_static_find(v->env, x->as.path.name.text);
+        if (binding && binding->type.text.size)
+            return (nmf_ast_type_ref_t){.name = binding->type};
+    }
     if (d && d->kind == NMF_ITEM_EXPOSE)
         x = d->as.expose.parameter;
     if (x && x->kind == NMF_EXPR_PATH && !x->as.path.base && x->as.path.count == 1 &&
@@ -86,7 +91,8 @@ static nmf_ast_type_ref_t compact_type(const compact_graph_t *v, const nmf_ast_e
     nmf_ast_type_ref_t t = compact_slot_type(v, x);
     if (t.name.text.size)
         return t;
-    const char *name = NULL;
+    int32_t components[3];
+    const char *name = nmf_vector_literal(x, components) ? "vec3" : NULL;
     if (x && x->kind == NMF_EXPR_UNARY && x->as.unary.op == '-')
         x = x->as.unary.operand;
     if (x && x->kind == NMF_EXPR_VALUE)
@@ -319,6 +325,11 @@ static bool compact_shape(elaboration_t *e, nmf_static_scope_t *env, compact_nod
         return false;
     }
     const nmf_ast_arguments_t a = node->as.node.arguments;
+    if (node->as.node.destination && node->as.node.destination->kind == NMF_EXPR_LIST &&
+        !node->as.node.destination->as.list.count) {
+        fail(e, node->as.node.destination->span, "writes requires at least one destination");
+        return false;
+    }
     if (a.count != (c->kind == CHOOSE ? 2 : 1)) {
         fail(e, node->span, "Wrong number of compact native inputs");
         return false;
