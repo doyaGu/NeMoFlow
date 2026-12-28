@@ -437,6 +437,7 @@ struct nmf_ast_item {
     const nmf_operation_binding_t *native_binding;
     const struct nmf_static_scope *instance; /* Closed argument vector of an expanded block. */
     uint32_t anchor_id; /* Private saved-record projection only. */
+    const nmf_ast_value_t *anchor_name;
     const struct nmf_ast_item_attributes *annotations;
     /* Elaborated handlers/timers/hooks: the lookup environment for calls. */
     const struct nmf_operation_context *operations;

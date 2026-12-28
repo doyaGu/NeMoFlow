@@ -13,7 +13,7 @@ extern "C" {
  * Zero means unresolved or inapplicable. A source span is half open. */
 typedef enum nmf_fact_kind {
     NMF_FACT_SCRIPT, NMF_FACT_REGION, NMF_FACT_SAVED, NMF_FACT_OBJECT, NMF_FACT_DOCUMENT,
-    NMF_FACT_EDIT, NMF_FACT_SET, NMF_FACT_DELETE, NMF_FACT_REFERENCE,
+    NMF_FACT_EDIT, NMF_FACT_SET, NMF_FACT_DELETE, NMF_FACT_REFERENCE, NMF_FACT_FIELD,
     NMF_FACT_GRAPH, NMF_FACT_NODE, NMF_FACT_OPERATION, NMF_FACT_HANDLER,
     NMF_FACT_FSM, NMF_FACT_STATE, NMF_FACT_TIMER, NMF_FACT_ARGUMENT,
     NMF_FACT_INPUT, NMF_FACT_OUTPUT, NMF_FACT_PULSE, NMF_FACT_PIN, NMF_FACT_POUT,
@@ -38,12 +38,14 @@ typedef struct nmf_static_fact {
     size_t begin, end;
     unsigned needs;
     uint32_t file_id;
+    unsigned class_id, format; /* Authored object class and document schema version. */
     nmf_guid_t type;
     /* Port position in this owner's lane. Settings and locals share a lane.
      * EXPOSE has its own position but borrows storage from the child.
      * Handler rights are local to the declaring graph. */
     size_t slot, storage;
     const char *source_name, *raw_name;
+    bool raw_bytes; /* raw_name is hexadecimal for a saved byte string. */
     bool readable, writable, has_default, overridden, added;
     /* Relationships point at the resolved endpoints, in declaration order.
      * Publication does not change the destination's storage identity. */

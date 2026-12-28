@@ -141,5 +141,26 @@ int main(void)
     b = find(a->next, NMF_FACT_PUBLISH, NULL);
     REQUIRE(b && a->from == b->from && b->to == x->id);
     nmf_program_destroy(program);
+    program = analyze("object lens:Camera {fov:75deg;}", NULL);
+    p = nmf_program_facts(program);
+    a = find(p, NMF_FACT_FIELD, "fov");
+    REQUIRE(p && p->kind == NMF_FACT_OBJECT && p->class_id && p->format == 9 && !p->file_id);
+    REQUIRE(a && a->owner == p->id && a->begin < a->end && a->slot == 0);
+    nmf_program_destroy(program);
+
+    program = analyze("object subject:Group {id:7; name:\"Host\"; scripts:[]; members:[];}"
+                      "document {format:8;engine:318906370;mode:8;max_id:10;product:3;build:33619982;"
+                      "compression:[5,2,6,2];managers:[];plugins:[];files:[];}", NULL);
+    p = nmf_program_facts(program);
+    a = find(p, NMF_FACT_DOCUMENT, NULL);
+    REQUIRE(p && p->kind == NMF_FACT_OBJECT && p->class_id && p->format == 8 && p->file_id == 7);
+    REQUIRE(a && a->format == 8 && (a->needs & NMF_NEEDS_LAYOUT));
+    nmf_program_destroy(program);
+
+    program = analyze("@[file_id:1,base_sha256:\"" HASH "\"] script S {"
+                      "@[file_id:2,raw_name:\"Original\"] local renamed:int=1;}", NULL);
+    a = find(nmf_program_facts(program), NMF_FACT_LOCAL, "renamed");
+    REQUIRE(a && a->file_id == 2 && a->raw_name && !a->raw_bytes && !strcmp(a->raw_name, "Original"));
+    nmf_program_destroy(program);
     return 0;
 }

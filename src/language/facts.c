@@ -70,6 +70,34 @@ void nmf_fact_arguments(nmf_static_t *st, size_t owner, const nmf_static_scope_t
     }
 }
 
+void nmf_fact_object(nmf_static_t *st, const nmf_ast_root_t *r, unsigned format)
+{
+    bool object = r->kind == NMF_ROOT_OBJECT;
+    nmf_static_fact_t *root = nmf_fact(st, 0, object ? NMF_FACT_OBJECT : NMF_FACT_DOCUMENT,
+                                       r->name.text.data, r->origin, r->span);
+    if (!root)
+        return;
+    root->needs = NMF_NEEDS_LAYOUT | NMF_NEEDS_RELOCATION;
+    root->class_id = object ? r->as.object.class_id : 0;
+    root->format = format;
+    const nmf_ast_value_t *fields = r->as.object.fields;
+    if (!fields || fields->kind != NMF_VALUE_RECORD)
+        return;
+    for (size_t i = 0; i < fields->as.record.count; ++i) {
+        const nmf_ast_field_t *field = &fields->as.record.fields[i];
+        const nmf_ast_value_t *value = field->value;
+        if (object && nmf_text_is(field->key, "id") && value->kind == NMF_VALUE_UNSIGNED)
+            root->file_id = (uint32_t)value->as.unsigned_integer;
+        nmf_static_fact_t *f = nmf_fact(st, root->id, NMF_FACT_FIELD, field->key.data,
+                                        r->origin, value->span);
+        if (!f)
+            return;
+        f->slot = i;
+        if (value->kind == NMF_VALUE_REF)
+            f->needs = NMF_NEEDS_RELOCATION;
+    }
+}
+
 void nmf_fact_root(nmf_static_t *st, const nmf_ast_root_t *r)
 {
     if (!st->facts)
@@ -95,11 +123,6 @@ void nmf_fact_root(nmf_static_t *st, const nmf_ast_root_t *r)
     case NMF_ROOT_EXACT_SCRIPT:
         kind = NMF_FACT_SAVED;
         needs = NMF_NEEDS_PREIMAGE;
-        break;
-    case NMF_ROOT_OBJECT:
-    case NMF_ROOT_DOCUMENT:
-        kind = r->kind == NMF_ROOT_OBJECT ? NMF_FACT_OBJECT : NMF_FACT_DOCUMENT;
-        needs = NMF_NEEDS_LAYOUT | NMF_NEEDS_RELOCATION;
         break;
     case NMF_ROOT_SCRIPT:
     case NMF_ROOT_INSTANCE:

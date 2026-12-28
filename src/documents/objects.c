@@ -1,5 +1,6 @@
 /* Validate the creation contract before a native transaction exists. */
 #include "objects.h"
+#include "../language/facts.h"
 #include <float.h>
 #include <math.h>
 #include <string.h>
@@ -641,6 +642,14 @@ void nmf_doc_check(nmf_static_t *s, const nmf_sources_t *sources, nmf_ast_t *a)
             r->as.object.class_id = resolve(sources, 0, r->as.object.type);
     }
     unsigned format = private_format(a);
+    /* Keep declared identities and field spans before private sections and
+     * indexed scripts replace the authored representation. */
+    if (s->facts)
+        for (size_t i = 0; i < a->root_count && !s->failed; ++i) {
+            const root_t *r = a->roots[i];
+            if (r->kind == NMF_ROOT_DOCUMENT || r->kind == NMF_ROOT_OBJECT)
+                nmf_fact_object(s, r, format);
+        }
     for (size_t i = 0; i < a->root_count; ++i) {
         root_t *r = a->roots[i];
         if (r->kind != NMF_ROOT_OBJECT || !nmf_plugin_class(r->as.object.class_id)) continue;

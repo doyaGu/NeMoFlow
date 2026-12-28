@@ -4782,12 +4782,13 @@ static nmf_ast_items_t visible_records(assertions_t *s, nmf_ast_record_t *record
                 item = copy;
             }
         }
-        if (s->e->st.facts && r->file_id) {
+        if (s->e->st.facts && (r->file_id || r->raw_name)) {
             nmf_ast_item_t *projected = nmf_static_alloc(&s->e->st, sizeof(*projected));
             if (!projected)
                 break;
             *projected = *item;
             projected->anchor_id = r->file_id;
+            projected->anchor_name = r->raw_name;
             item = projected;
         }
         body.data[body.count++] = item;
@@ -4867,8 +4868,7 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_che
     }
     for (size_t i = 0; i < entry->root_count && !e.st.failed; i++) {
         const nmf_ast_root_t *root = entry->roots[i];
-        if (root->kind == NMF_ROOT_DOCUMENT || root->kind == NMF_ROOT_OBJECT ||
-            root->kind == NMF_ROOT_OBJECT_OVERLAY)
+        if (root->kind == NMF_ROOT_OBJECT_OVERLAY)
             nmf_fact_root(&e.st, root);
         /* An indexed script binding supplies the native interface, even without a host catalog. */
         if (indexed && root->kind == NMF_ROOT_SCRIPT) {

@@ -85,6 +85,8 @@ static nmf_static_fact_t *declaration(graph_t *g, const nmf_ast_item_t *v,
         f->source_name = v->as.port.source_name.text.data;
         if (!f->source_name)
             f->source_name = f->name;
+        else if (!f->raw_name)
+            f->raw_name = f->name; /* override_values already applied the label. */
         f->has_default = v->as.port.value && !v->as.port.unfed;
         f->overridden = v->as.port.overridden;
         f->added = v->as.port.added;
@@ -124,6 +126,10 @@ static nmf_static_fact_t *declaration(graph_t *g, const nmf_ast_item_t *v,
             f->swapped = v->native_binding->swapped;
             f->catalog_sha256 = v->native_binding->catalog;
         }
+    }
+    if (v->anchor_name) {
+        f->raw_bytes = v->anchor_name->kind == NMF_VALUE_BYTES;
+        f->raw_name = v->anchor_name->kind == NMF_VALUE_NONE ? NULL : v->anchor_name->as.text.data;
     }
     return f;
 }
