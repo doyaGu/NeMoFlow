@@ -125,6 +125,31 @@ def hits(groups, fired):
     return sum(bool(group & fired) for group in groups)
 
 
+def check_project_syntax(path, scripts):
+    # Byte equality alone would also pass if the printer silently retried
+    # the whole document with explicit native slots.
+    if re.search(r'^ *node \w+: prototype<', scripts, re.M):
+        raise ValueError(f'{path}: unnamed native prototype in project scripts')
+    examples = {
+        'MenuLevel.nmo': ('Op(O."Get Object By Name"("AllLevel"))',),
+        'Menu.nmo': (
+            'Op(activeRow + 1) as activeRowOutput2 writes activeRow;',
+            'Identity(0) writes activeRow;',
+            'Test(activeRow > highestRow)',
+            '"Switch On Parameter"(keyboard.activeRow, [0, 1, 2, 3, 4])',
+        ),
+        'Gameplay.nmo': (
+            'Test(distanceOutput < 4.3)',
+            '"Switch On Parameter"(resetType, [1, 2])',
+            'Op(O."Get Object By Name"("Ball_Paper"))\n                as ballPaperOutput writes ballPaper;',
+            'flow getBallMatrix.out[0] -> getBallPaper -> getBallWood.in[0];',
+        ),
+    }
+    for fragment in examples.get(path.name, ()):
+        if fragment not in scripts:
+            raise ValueError(f'{path}: missing lifted expression {fragment!r}')
+
+
 def check(cli, path, dispatch=None, project_file=None, coverage=None):
     with tempfile.TemporaryDirectory(prefix='nmf-detached-') as tmp:
         directory = Path(tmp)
@@ -183,6 +208,7 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
             counts['visibility_files'] = 1
         rebuilt = directory / 'lifted' / ('result' + path.suffix)
         if project_file:
+            check_project_syntax(path, script_text)
             project_file.parent.mkdir(parents=True, exist_ok=True)
             project_file.write_bytes(rebuilt.read_bytes())
             if path.name in ('Level_02.NMO', 'Level_03.NMO', 'Level_08.NMO', 'Level_12.NMO', 'Tutorial.nmo'):
