@@ -856,8 +856,34 @@ static void checks_resource_aliases(void)
     nmf_program_destroy(program);
 }
 
+/* The source span of a then precedes later named handlers, but its
+ * dispatch is appended after those handlers, parent before child. */
+static void continuation_order(void)
+{
+    static const char text[] = SCRIPT(
+        "in Go; in Alt; out Done; node a: Nop; node b: Nop; "
+        "on Go as startChain {emit a.in[0] then out[0] {emit b.in[0] then out[0] {emit Done;}}} "
+        "on Alt as other {} order startChain < other;");
+    const nmf_source_t source = SOURCE("tie.nmf", text);
+    nmf_program_t *program = NULL;
+    REQUIRE(nmf_program_analyze(&source, 1, test_libraries(), &program, NULL) == NMF_OK);
+    const nmf_behavior_t *b = nmf_program_behavior(program, 0);
+    REQUIRE(b && b->dispatch.event_count == 4);
+    for (size_t i = 0; i < 4; i++) {
+        REQUIRE(b->dispatch.events[i].reaction == i);
+        REQUIRE(b->reactions[i].continuation == (i >= 2));
+    }
+    nmf_program_destroy(program);
+}
+
 static void checks_order(void)
 {
+    continuation_order();
+    accepts(SCRIPT("in A; on lifecycle.start as boot {} on A as run {} order boot < run;"));
+    rejects(SCRIPT("on lifecycle.start as boot {} on lifecycle.stop as halt {} order boot < halt;"),
+            NMF_INVALID_SOURCE, "Lifecycle handlers cannot be ordered");
+    rejects(SCRIPT("in Go; node a: Nop; on Go as run {emit a.in[0] then out[0] {}} "
+                   "order run < \"run@1\";"), NMF_INVALID_SOURCE, "Unknown handler or timer");
 #define PUBLISH "in A; in B; pout x: int; local dst: int = 0; link x -> dst; " \
                 "on A as set { update { x = 2; } } on B as readDst { let q = dst; } "
     rejects(SCRIPT(PUBLISH), NMF_INVALID_SOURCE, "set and readDst access local dst without ordering");
@@ -1127,9 +1153,9 @@ static bool deliver_during_body(nmf_interpreter_t *in, unsigned reaction)
 
 static void freezes_message_deliveries(bool ordered)
 {
-#define HANDLERS "script S on none { in Start; in Stop; in Go; out A; out B;" \
-                 "lifecycle(start: Start, stop: Stop); on inject(Go) {}" \
-                 "on first(message(\"Ping\")) { emit A; } on second(message(\"Ping\")) { emit B; }"
+#define HANDLERS "script S { in Start; in Stop; in Go; out A; out B;" \
+                 "lifecycle(start: Start, stop: Stop); on Go as inject {}" \
+                 "on message(\"Ping\") as first { emit A; } on message(\"Ping\") as second { emit B; }"
     const char *text = ordered ? HANDLERS "order inject < first; order first < second; }"
                                : HANDLERS "}";
 #undef HANDLERS
