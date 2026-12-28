@@ -11,7 +11,7 @@ enum { LIFECYCLE, EVENTS, TIMERS, HOOK };
 enum { AFTER, BEFORE };
 
 struct nmf_dispatch_node {
-    size_t head[2];
+    size_t head[2], ordinal;
 };
 struct nmf_dispatch_edge {
     size_t end[2], next[2]; /* Edges are numbered from one; zero ends a list. */
@@ -25,6 +25,7 @@ typedef struct scheduler {
     nmf_dispatch_edge_t *edges;
     size_t count;
     bool ordered_timers;
+    size_t ordinal, reactions[2], timers[2];
 } scheduler_t;
 
 static unsigned bucket(const nmf_reaction_t *r)
@@ -99,7 +100,7 @@ static size_t resolve(const scheduler_t *s, const nmf_ast_item_t *v,
     for (size_t i = 0; i < b->reaction_count + b->timer_count; i++) {
         const nmf_reaction_t *r = i < b->reaction_count ? &b->reactions[i] : NULL;
         const nmf_timer_slot_t *t = r ? NULL : &b->timers[i - b->reaction_count];
-        if ((r ? r->owner : t->owner) != owner ||
+        if ((r && (r->continuation || !r->name.data)) || (r ? r->owner : t->owner) != owner ||
             !nmf_text_equal(r ? r->name : t->name, name->text))
             continue;
         if (id != SIZE_MAX) {
@@ -155,6 +156,12 @@ static bool collect(scheduler_t *s, nmf_ast_items_t items, unsigned owner, unsig
 {
     for (size_t i = 0; i < items.count; i++) {
         const nmf_ast_item_t *v = items.data[i];
+        /* The checker stores module entries first, then states. Walk both
+         * cursors in expanded lexical order; file offsets are not comparable. */
+        if (s && v->kind == NMF_ITEM_TIMER)
+            s->nodes[s->timers[owner != 0]++].ordinal = s->ordinal++;
+        if (s && (v->kind == NMF_ITEM_HANDLER || v->kind == NMF_ITEM_ENTER || v->kind == NMF_ITEM_EXIT))
+            s->nodes[s->reactions[owner != 0]++].ordinal = s->ordinal++;
         if (v->kind == NMF_ITEM_ORDER) {
             if (!s)
                 ++*count;
@@ -171,20 +178,13 @@ static bool collect(scheduler_t *s, nmf_ast_items_t items, unsigned owner, unsig
 }
 
 typedef struct ready {
-    const nmf_behavior_t *b;
+    const nmf_dispatch_node_t *nodes;
     size_t *ids, count;
 } ready_t;
 
-static size_t position(const nmf_behavior_t *b, size_t id)
-{
-    return id < b->reaction_count ? b->reactions[id].span.begin
-                                  : b->timers[id - b->reaction_count].span.begin;
-}
-
 static bool earlier(const ready_t *ready, size_t x, size_t y)
 {
-    size_t a = position(ready->b, x), b = position(ready->b, y);
-    return a == b ? x < y : a < b;
+    return ready->nodes[x].ordinal < ready->nodes[y].ordinal;
 }
 
 static void push(ready_t *ready, size_t id)
@@ -219,7 +219,7 @@ static const nmf_ast_item_t *sort(const scheduler_t *s, size_t *degree, size_t *
 {
     const nmf_behavior_t *b = s->b;
     size_t total = b->reaction_count + b->timer_count;
-    ready_t ready = {.b = b, .ids = heap};
+    ready_t ready = {.nodes = s->nodes, .ids = heap};
     for (size_t i = 1; i <= s->count; i++)
         degree[s->edges[i].end[AFTER]]++;
     for (size_t i = 0; i < total; i++) {
@@ -330,6 +330,11 @@ bool nmf_dispatch_plan_build(nmf_behavior_t *b, nmf_arena_t *arena, nmf_ast_item
                      .edges = nmf_arena_alloc(arena, (clauses + 1) * sizeof(*s.edges))};
     if (arena->failed)
         goto memory;
+    while (s.reactions[1] < b->reaction_count && !b->reactions[s.reactions[1]].owner)
+        ++s.reactions[1];
+    s.timers[0] = s.timers[1] = b->reaction_count;
+    while (s.timers[1] < total && !b->timers[s.timers[1] - b->reaction_count].owner)
+        ++s.timers[1];
     states = 0;
     if (!collect(&s, items, 0, &states, NULL))
         return false;

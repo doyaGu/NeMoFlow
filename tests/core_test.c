@@ -704,7 +704,7 @@ static void checks_operation_bodies(void)
 }
 
 #define LIFECYCLE " in Start; in Stop; lifecycle(start: Start, stop: Stop);\n"
-#define SCRIPT(body) "script Checked on none {\n" LIFECYCLE body "}"
+#define SCRIPT(body) "script Checked {\n" LIFECYCLE body "}"
 #define CONFLICT(where, what) "E_FLOW_RTL_CONFLICT " where ": " what " without ordering"
 
 /* Handlers that can meet in a frame and use one resource with a write. */
@@ -713,75 +713,75 @@ static void checks_conflicts(void)
     /* A column is one resource whatever the row; reads are shared. */
     rejects("extern array Energy = object(\"Energy\") { column Points: int; column Bonus: int; }\n"
             SCRIPT(" in A; in B; out Done;\n"
-                   " on first(A) { if let Ok(points) = read(Energy[0].Points) { emit Done; } }\n"
-                   " on second(B) { let _ = write(Energy[1].Points, 5); }\n"),
+                   " on A as first { if let Ok(points) = read(Energy[0].Points) { emit Done; } }\n"
+                   " on B as second { let _ = write(Energy[1].Points, 5); }\n"),
             NMF_INVALID_SOURCE,
-            CONFLICT("6:17", "first and second access array column Energy.Points"));
+            CONFLICT("6:19", "first and second access array column Energy.Points"));
     accepts("extern array Energy = object(\"Energy\") { column Points: int; column Bonus: int; }\n"
             SCRIPT(" in A; in B; in C; out Done;\n"
-                   " on first(A) { if let Ok(points) = read(Energy[0].Points) { emit Done; } }\n"
-                   " on again(C) { if let Ok(points) = read(Energy[0].Points) { emit Done; } }\n"
-                   " on second(B) { let _ = write(Energy[0].Bonus, 5); }\n"));
+                   " on A as first { if let Ok(points) = read(Energy[0].Points) { emit Done; } }\n"
+                   " on C as again { if let Ok(points) = read(Energy[0].Points) { emit Done; } }\n"
+                   " on B as second { let _ = write(Energy[0].Bonus, 5); }\n"));
     /* Entities declared apart can be the same saved object. */
     rejects("extern object trap: Entity3D = object(\"Trap_01\");\n"
             "extern object same: Entity3D = object(\"Trap_01\");\n"
             SCRIPT(" in A; in B; node shake: Translate;\n"
-                   " on look(A) { let position = position(trap); }\n"
-                   " on move(B) { call shake(target: same, \"Translate Vector\": vec3(0.0, 1.0, 0.0)); }\n"),
-            NMF_INVALID_SOURCE, CONFLICT("7:15", "look and move access entity Trap_01"));
+                   " on A as look { let position = position(trap); }\n"
+                   " on B as move { call shake(target: same, \"Translate Vector\": vec3(0.0, 1.0, 0.0)); }\n"),
+            NMF_INVALID_SOURCE, CONFLICT("7:17", "look and move access entity Trap_01"));
     accepts("extern object trap: Entity3D = object(\"Trap_01\");\n"
             "extern object other: Entity3D = object(\"Trap_02\");\n"
             SCRIPT(" in A; in B; in C; node shake: Translate;\n"
-                   " on look(A) { let position = position(trap); }\n"
-                   " on peek(C) { let position = position(trap); }\n"
-                   " on move(B) { call shake(target: other, \"Translate Vector\": vec3(0.0, 1.0, 0.0)); }\n"));
+                   " on A as look { let position = position(trap); }\n"
+                   " on C as peek { let position = position(trap); }\n"
+                   " on B as move { call shake(target: other, \"Translate Vector\": vec3(0.0, 1.0, 0.0)); }\n"));
     /* States of one machine are never current together. */
     accepts(SCRIPT(" in A; in B; reg n: int = 0;\n"
                    " fsm Mode(initial: One) {\n"
-                   "  state One { on a(A) { n = 1; } on go(B) { goto Two; } }\n"
-                   "  state Two { on b(A) { n = 2; } on back(B) { goto One; } }\n"
+                   "  state One { on A as a { n = 1; } on B as go { goto Two; } }\n"
+                   "  state Two { on A as b { n = 2; } on B as back { goto One; } }\n"
                    " }\n"));
     rejects(SCRIPT(" in A; in B; reg n: int = 0;\n"
-                   " fsm Mode(initial: One) { state One { on a(A) { n = 1; } on b(B) { n = 2; } } }\n"),
-            NMF_INVALID_SOURCE, CONFLICT("4:68", "a and b access register n"));
+                   " fsm Mode(initial: One) { state One { on A as a { n = 1; } on B as b { n = 2; } } }\n"),
+            NMF_INVALID_SOURCE, CONFLICT("4:72", "a and b access register n"));
     rejects(SCRIPT(" in A; in B; reg n: int = 0;\n"
-                   " fsm Mode(initial: One) { state One { on a(A) { n = 1; } } }\n"
-                   " fsm Gear(initial: Up) { state Up { on b(B) { n = 2; } } }\n"),
-            NMF_INVALID_SOURCE, CONFLICT("5:47", "a and b access register n"));
+                   " fsm Mode(initial: One) { state One { on A as a { n = 1; } } }\n"
+                   " fsm Gear(initial: Up) { state Up { on B as b { n = 2; } } }\n"),
+            NMF_INVALID_SOURCE, CONFLICT("5:49", "a and b access register n"));
     rejects(SCRIPT(" in A; in B; reg n: int = 0;\n"
-                   " on top(A) { n = 3; }\n"
-                   " fsm Mode(initial: One) { state One { on b(B) { let seen = n; } } }\n"),
-            NMF_INVALID_SOURCE, CONFLICT("5:60", "top and b access register n"));
+                   " on A as top { n = 3; }\n"
+                   " fsm Mode(initial: One) { state One { on B as b { let seen = n; } } }\n"),
+            NMF_INVALID_SOURCE, CONFLICT("5:62", "top and b access register n"));
     /* A transition runs the exit and enter blocks inside the handler that
      * asked for it; the blocks are not handlers of their own. */
     rejects(SCRIPT(" in A; in B; reg n: int = 0; reg m: int = 0;\n"
-                   " on top(A) { m = n; }\n"
+                   " on A as top { m = n; }\n"
                    " fsm Mode(initial: One) {\n"
-                   "  state One { on go(B) { goto Two; } }\n"
+                   "  state One { on B as go { goto Two; } }\n"
                    "  state Two { enter { n = 2; } }\n"
                    " }\n"),
             NMF_INVALID_SOURCE, CONFLICT("7:23", "top and go access register n"));
     rejects(SCRIPT(" in A; in B; reg n: int = 0; reg m: int = 0;\n"
-                   " on top(A) { m = n; }\n"
+                   " on A as top { m = n; }\n"
                    " fsm Mode(initial: One) {\n"
-                   "  state One { exit { n = 1; } on go(B) { goto Two; } }\n"
+                   "  state One { exit { n = 1; } on B as go { goto Two; } }\n"
                    "  state Two { }\n"
                    " }\n"),
             NMF_INVALID_SOURCE, CONFLICT("6:22", "top and go access register n"));
     accepts(SCRIPT(" in A; in B; out Done; reg n: int = 0; reg m: int = 0;\n"
-                   " on top(A) { m = n; }\n"
+                   " on A as top { m = n; }\n"
                    " fsm Mode(initial: One) {\n"
-                   "  state One { enter { n = 2; } exit { n = 1; } on stay(B) { emit Done; } }\n"
+                   "  state One { enter { n = 2; } exit { n = 1; } on B as stay { emit Done; } }\n"
                    " }\n"));
     /* The lifecycle's handlers are barriers. */
     accepts(SCRIPT(" in A; reg n: int = 0;\n"
-                   " on boot(lifecycle.start) { n = 1; }\n"
-                   " on halt(lifecycle.stop) { n = 2; }\n"
-                   " on work(A) { n += 1; }\n"));
+                   " on lifecycle.start as boot { n = 1; }\n"
+                   " on lifecycle.stop as halt { n = 2; }\n"
+                   " on A as work { n += 1; }\n"));
     /* What a constant rules out does not count. */
     accepts(SCRIPT(" in A; in B; out Done; reg n: int = 0;\n"
-                   " on work(A) { n += 1; }\n"
-                   " on other(B) {\n"
+                   " on A as work { n += 1; }\n"
+                   " on B as other {\n"
                    "  if (false) { n = 0; }\n"
                    "  case (2) { 1: { n = 5; } default: { emit Done; } }\n"
                    "  let unread = false && (n > 0);\n"
@@ -789,37 +789,37 @@ static void checks_conflicts(void)
                    "  for i in 0..0 { n = 9; }\n"
                    " }\n"));
     rejects(SCRIPT(" in A; in B; out Done; reg n: int = 0;\n"
-                   " on work(A) { n += 1; }\n"
-                   " on other(B) {\n"
+                   " on A as work { n += 1; }\n"
+                   " on B as other {\n"
                    "  case (1) { 1: { n = 5; } default: { emit Done; } }\n"
                    " }\n"),
             NMF_INVALID_SOURCE, CONFLICT("6:19", "work and other access register n"));
     /* Arming reads the duration; a local the callback uses was read where it
      * was bound; the callback is a handler of its own. */
     rejects(SCRIPT(" in A; in B; out Done; reg wait: time = 10ms;\n"
-                   " on arm(A) { after later(wait); }\n"
-                   " on set(B) { wait = 20ms; }\n"
+                   " on A as arm { after later(wait); }\n"
+                   " on B as set { wait = 20ms; }\n"
                    " timer later: time { emit Done; }\n"),
-            NMF_INVALID_SOURCE, CONFLICT("5:14", "arm and set access register wait"));
+            NMF_INVALID_SOURCE, CONFLICT("5:16", "arm and set access register wait"));
     rejects(SCRIPT(" in A; in B; reg n: int = 0; reg m: int = 0;\n"
-                   " on arm(A) { let saved = n; after later(1, saved: saved); }\n"
-                   " on set(B) { n = 1; }\n"
+                   " on A as arm { let saved = n; after later(1, saved: saved); }\n"
+                   " on B as set { n = 1; }\n"
                    " timer later(saved: int): frames { m = saved; }\n"),
-            NMF_INVALID_SOURCE, CONFLICT("5:14", "arm and set access register n"));
+            NMF_INVALID_SOURCE, CONFLICT("5:16", "arm and set access register n"));
     rejects(SCRIPT(" in A; in B; reg n: int = 0; "
-                   " on arm(A) { after later(0, sample: n); } on set(B) { n = 1; } "
+                   " on A as arm { after later(0, sample: n); } on B as set { n = 1; } "
                    " timer later(sample: int): frames {}"),
             NMF_INVALID_SOURCE, "arm and set access register n without ordering");
     /* Different stages already have a barrier. */
     accepts(SCRIPT(" in A; in B; reg m: int = 0;\n"
-                   " on arm(A) { after later(1); }\n"
-                   " on set(B) { m = 2; }\n"
+                   " on A as arm { after later(1); }\n"
+                   " on B as set { m = 2; }\n"
                    " timer later: frames { m = 1; }\n"));
     rejects("extern array Energy = object(\"Energy\") { column Points: int; }\n"
             "extern array Alias = object(\"Energy\") { column Points: int; }\n"
             SCRIPT(" in A; in B;\n"
-                   " on first(A) { let _ = read(Energy[0].Points); }\n"
-                   " on second(B) { let _ = write(Alias[1].Points, 5); }\n"),
+                   " on A as first { let _ = read(Energy[0].Points); }\n"
+                   " on B as second { let _ = write(Alias[1].Points, 5); }\n"),
             NMF_INVALID_SOURCE, "first and second access array column Energy.Points without ordering");
 }
 
@@ -831,9 +831,9 @@ static void checks_resource_aliases(void)
         "extern object trap: Entity3D = object(\"Trap\");"
         "extern object alias: Entity3D = object(\"Trap\");"
         SCRIPT("in Go; out Read; order write_point < inspect; "
-               "on write_point(lifecycle.start) { let _ = write(Energy[0].Points, 7); "
+               "on lifecycle.start as write_point { let _ = write(Energy[0].Points, 7); "
                "let q = position(trap); } "
-               "on inspect(Go) { if let Ok(n) = read(Alias[0].Points) { "
+               "on Go as inspect { if let Ok(n) = read(Alias[0].Points) { "
                "if (n == 7) { emit Read; } } let p = position(alias); }");
     const nmf_source_t source = SOURCE("resources.nmf", text);
     nmf_program_t *program = NULL;
@@ -859,7 +859,7 @@ static void checks_resource_aliases(void)
 static void checks_order(void)
 {
 #define CHAIN " in A; in B; in C; reg n: int = 0; " \
-              "on first(A) { n = 1; } on middle(B) {} on last(C) { let saved = n; } "
+              "on A as first { n = 1; } on B as middle {} on C as last { let saved = n; } "
     accepts(SCRIPT(CHAIN "order last < middle; order middle < first;"));
     rejects(SCRIPT(CHAIN "order first < middle;"),
             NMF_INVALID_SOURCE, "first and last access register n without ordering");
@@ -875,36 +875,36 @@ static void checks_order(void)
             "Unknown state 'Mode.Running' in order");
 #undef CHAIN
 #define TIMERS " in A; in B; reg n: int = 0; " \
-               "on one(A) { after first(0); } on two(B) { after second(0); } " \
+               "on A as one { after first(0); } on B as two { after second(0); } " \
                "timer first: frames { n = 1; } timer second: frames { n = 2; } "
     rejects(SCRIPT(TIMERS), NMF_INVALID_SOURCE, "first and second access register n without ordering");
     accepts(SCRIPT(TIMERS "order second < first; order one < second;"));
     rejects(SCRIPT(TIMERS "order second < one;"), NMF_INVALID_SOURCE,
             "cannot reverse the lifecycle, event and timer stages");
 #undef TIMERS
-    accepts(SCRIPT(" in A; in B; reg n: int = 0; on plan(A) { n = 1; } "
+    accepts(SCRIPT(" in A; in B; reg n: int = 0; on A as plan { n = 1; } "
                    " fsm Mode(initial: Running) { state Running { "
-                   " on work(B) { n = 2; } on more(any(A, B)) { n = 3; } order more < work; } } "
+                   " on B as work { n = 2; } on any(A, B) as more { n = 3; } order more < work; } } "
                    " order plan < Mode.Running.more; "));
     accepts(SCRIPT(" in A; in B; reg n: int = 0; "
-                   " on sample(A) { let saved = n; } "
-                   " fsm Mode(initial: Idle) { state Idle { on go(B) { goto Active; } } "
+                   " on A as sample { let saved = n; } "
+                   " fsm Mode(initial: Idle) { state Idle { on B as go { goto Active; } } "
                    " state Active { enter { n = 9; } } } order Mode.Idle.go < sample;"));
-    rejects(SCRIPT(" in A; in B; on a(A) { after b(0); } on b(B) {} timer b: frames {} order b < a;"),
+    rejects(SCRIPT(" in A; in B; on A as a { after b(0); } on B as b {} timer b: frames {} order b < a;"),
             NMF_INVALID_SOURCE, "both a handler and a timer");
-    rejects(SCRIPT(" in A; on go(A) {} on init(lifecycle.start) {} order go < init;"),
+    rejects(SCRIPT(" in A; on A as go {} on lifecycle.start as init {} order go < init;"),
             NMF_INVALID_SOURCE, "cannot reverse the lifecycle, event and timer stages");
 }
 
 static void checks_timer_slots(void)
 {
-    rejects_syntax(SCRIPT("in A; on go(A) { after later(0) {} }"), "Expected ';' but found '{'");
-    accepts(SCRIPT("in A; on go(A) { let timer = true; after late(0 + 2, flag: timer); } "
+    rejects_syntax(SCRIPT("in A; on A as go { after later(0) {} }"), "Expected ';' but found '{'");
+    accepts(SCRIPT("in A; on A as go { let timer = true; after late(0 + 2, flag: timer); } "
                    "timer late(flag: bool): frames { if flag { after late(0, flag: false); } }"));
     accepts(SCRIPT("in A; fsm Mode(initial: Idle) { "
                    "state Idle { enter { after wait(0); } timer wait: frames { goto Busy; } } "
-                   "state Busy { on go(A) { after wait(1ms); } timer wait: time { goto Idle; } } }"));
-    rejects(SCRIPT("in A; on go(A) { after late(0); }"), NMF_INVALID_SOURCE, "There is no timer 'late'");
+                   "state Busy { on A as go { after wait(1ms); } timer wait: time { goto Idle; } } }"));
+    rejects(SCRIPT("in A; on A as go { after late(0); }"), NMF_INVALID_SOURCE, "There is no timer 'late'");
     rejects(SCRIPT("in A; timer late: frames {} timer late: wall {}"), NMF_INVALID_SOURCE,
             "Timer 'late' is declared twice");
     rejects(SCRIPT("in A; timer late: global {}"), NMF_INVALID_SOURCE, "A timer clock is");
@@ -914,59 +914,59 @@ static void checks_timer_slots(void)
             "A timer parameter must be");
     rejects(SCRIPT("in A; timer late(v: int): frames { v = 3; }"), NMF_INVALID_SOURCE,
             "'v' is not a register that can be assigned");
-    rejects(SCRIPT("in A; on go(A) { let captured = true; after late(0); } "
+    rejects(SCRIPT("in A; on A as go { let captured = true; after late(0); } "
                    "timer late: frames { if captured {} }"), NMF_INVALID_SOURCE,
             "'captured' is not a register, local, slot or constant");
-    rejects(SCRIPT("in A; on go(A) { after late(0); } "
+    rejects(SCRIPT("in A; on A as go { after late(0); } "
                    "fsm Mode(initial: Idle) { state Idle { timer late: frames {} } }"),
             NMF_INVALID_SOURCE, "There is no timer 'late' in this module");
     rejects(SCRIPT("in A; timer late: frames {} fsm Mode(initial: Idle) { "
-                   "state Idle { on go(A) { cancel late; } } }"),
+                   "state Idle { on A as go { cancel late; } } }"),
             NMF_INVALID_SOURCE, "There is no timer 'late' in this state");
-    rejects(SCRIPT("in A; pin n: int = 2; timer late: frames {} on go(A) { after late(n); }"),
+    rejects(SCRIPT("in A; pin n: int = 2; timer late: frames {} on A as go { after late(n); }"),
             NMF_INVALID_SOURCE, "A frame count must be a nonnegative constant int");
-    rejects(SCRIPT("in A; timer late: frames {} on go(A) { after late(-1); }"),
+    rejects(SCRIPT("in A; timer late: frames {} on A as go { after late(-1); }"),
             NMF_INVALID_SOURCE, "A frame count must be a nonnegative constant int");
-    rejects(SCRIPT("in A; timer late: wall {} on go(A) { after late(2); }"),
+    rejects(SCRIPT("in A; timer late: wall {} on A as go { after late(2); }"),
             NMF_INVALID_SOURCE, "takes a time duration");
-    rejects(SCRIPT("in A; timer late: frames {} on go(A) { after late(); }"),
+    rejects(SCRIPT("in A; timer late: frames {} on A as go { after late(); }"),
             NMF_INVALID_SOURCE, "takes the duration first");
-    rejects(SCRIPT("in A; timer late(v: int): frames {} on go(A) { after late(0); }"),
+    rejects(SCRIPT("in A; timer late(v: int): frames {} on A as go { after late(0); }"),
             NMF_INVALID_SOURCE, "1 named argument");
-    rejects(SCRIPT("in A; timer late(v: int): frames {} on go(A) { after late(0, 2); }"),
+    rejects(SCRIPT("in A; timer late(v: int): frames {} on A as go { after late(0, 2); }"),
             NMF_INVALID_SOURCE, "A timer argument needs a parameter name");
-    rejects(SCRIPT("in A; timer late(v: int): frames {} on go(A) { after late(0, x: 2); }"),
+    rejects(SCRIPT("in A; timer late(v: int): frames {} on A as go { after late(0, x: 2); }"),
             NMF_INVALID_SOURCE, "Unknown timer parameter 'x'");
-    rejects(SCRIPT("in A; timer late(v: int, w: int): frames {} on go(A) { after late(0, v: 2, v: 3); }"),
+    rejects(SCRIPT("in A; timer late(v: int, w: int): frames {} on A as go { after late(0, v: 2, v: 3); }"),
             NMF_INVALID_SOURCE, "Timer parameter 'v' supplied twice");
-    rejects(SCRIPT("in A; timer late(v: int): frames {} on go(A) { after late(0, v: true); }"),
+    rejects(SCRIPT("in A; timer late(v: int): frames {} on A as go { after late(0, v: true); }"),
             NMF_INVALID_SOURCE, "takes int, not bool");
-    rejects(SCRIPT("in A; timer late: frames {} on stop(lifecycle.stop) { after late(0); }"),
+    rejects(SCRIPT("in A; timer late: frames {} on lifecycle.stop as stop { after late(0); }"),
             NMF_INVALID_SOURCE, "The stop handler cannot start a timer");
 }
 
 static void checks_effects(void)
 {
-    rejects("script Conflict on none {\n"
+    rejects("script Conflict {\n"
             " in Work; out Done; reg score: int = 0;\n"
             " in Start; in Stop; lifecycle(start: Start, stop: Stop);\n"
-            " on work(Work) { score += 1; }\n"
-            " on sample(change(score)) { let snapshot = score; emit Done; }\n"
+            " on Work as work { score += 1; }\n"
+            " on change(score) as sample { let snapshot = score; emit Done; }\n"
             "}", NMF_INVALID_SOURCE, "work and sample access register score");
-    accepts("script Phases on none {\n"
+    accepts("script Phases {\n"
             " in Start; in Stop; in Work; reg score: int = 0;\n"
             " lifecycle(start: Start, stop: Stop);\n"
-            " on boot(lifecycle.start) { after pending(2); }\n"
-            " on read(Work) { let snapshot = score; }\n"
+            " on lifecycle.start as boot { after pending(2); }\n"
+            " on Work as read { let snapshot = score; }\n"
             " timer pending: frames { score = 3; }\n"
             "}");
     const char valid[] =
-        "script Safe on none {\n"
+        "script Safe {\n"
         " in Work; in Trigger; out Done; reg score: int = 0;\n"
         " in Start; in Stop; lifecycle(start: Start, stop: Stop);\n"
-        " on work(Work) { score += 1; }\n"
-        " on sample(change(score)) { emit Done; }\n"
-        " on notify(Trigger) { if (false) { let unused = score; } emit Done; }\n"
+        " on Work as work { score += 1; }\n"
+        " on change(score) as sample { emit Done; }\n"
+        " on Trigger as notify { if (false) { let unused = score; } emit Done; }\n"
         "}";
     const nmf_source_t sources[] = {SOURCE("main.nmf", valid)};
     nmf_program_t *program = NULL;

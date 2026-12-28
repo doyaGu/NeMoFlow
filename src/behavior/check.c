@@ -2285,7 +2285,8 @@ static void module_handler(checker_t *c, const nmf_ast_item_t *v)
     operation_site(c, v);
     nmf_ast_name_t name = v->as.handler.name;
     const nmf_ast_expr_t *event = v->as.handler.event;
-    nmf_reaction_t reaction = {.name = name.text, .span = v->span, .entity = -1};
+    nmf_reaction_t reaction = {.name = name.text, .span = v->span, .entity = -1,
+                               .continuation = v->as.handler.continuation};
     bool composed = composite_event(event);
     if (!composed && !plain_event(c, event, &reaction)) {
         fail(c, event->span, "Handler '%s' needs an input pulse, an output of a node beside it, "

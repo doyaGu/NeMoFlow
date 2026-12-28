@@ -233,6 +233,7 @@ typedef struct nmf_reaction {
     nmf_text_t name;
     nmf_span_t span;
     nmf_trigger_t trigger;
+    bool continuation; /* No source-level order name. */
     unsigned owner;   /* 0 for the module, otherwise a state's index plus one. */
     uint32_t inputs;  /* PULSE, ALL, ANY: a bit per input port. */
     nmf_value_t *sample; /* RISE, FALL, CHANGE */
