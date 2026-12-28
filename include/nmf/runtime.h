@@ -59,6 +59,14 @@ typedef enum nmf_runtime_action {
     NMF_RUNTIME_SET_POSITION
 } nmf_runtime_action_t;
 
+typedef struct nmf_runtime_identity {
+    uint64_t context, id, generation;
+} nmf_runtime_identity_t;
+
+typedef enum nmf_runtime_resource {
+    NMF_RUNTIME_ENTITY, NMF_RUNTIME_ARRAY
+} nmf_runtime_resource_t;
+
 /* Host callbacks supplied for one access of an instance. Any callback may be
  * NULL when unused by the block or caller. */
 typedef struct nmf_runtime_env {
@@ -86,6 +94,13 @@ typedef struct nmf_runtime_env {
     /* At the end of an access, copy registers read by sibling pins to their
      * output slots. Values have one word, or three for a vector. */
     void (*publish_register)(void *user, size_t slot, const int32_t *words, size_t count);
+    /* Pure lookup, pinned at binding and rechecked immediately before use.
+     * All three fields must be nonzero. Keep the checked object stable
+     * through the following access. A host that guarantees stable bindings
+     * through reset may instead supply a unique nonzero lifetime token. */
+    bool (*identity)(void *user, nmf_runtime_resource_t kind, const char *object,
+                     nmf_runtime_identity_t *out);
+    uint64_t stable_lifetime;
 } nmf_runtime_env_t;
 
 typedef struct nmf_runtime_visit_result {

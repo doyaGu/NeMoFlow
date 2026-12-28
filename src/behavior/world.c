@@ -6,15 +6,18 @@
 typedef struct array_column {
     int32_t *cells;
     size_t rows;
+    uint64_t born;
     bool missing;
 } array_column_t;
 
 typedef struct entity_state {
+    uint64_t born;
     bool missing;
     float position[3];
 } entity_state_t;
 
 struct nmf_world {
+    uint64_t epoch;
     const nmf_behavior_t *b;
     int32_t *parameters;
     array_column_t *columns;
@@ -107,19 +110,34 @@ nmf_status_t nmf_world_array_rows(nmf_world_t *w, const char *array, size_t rows
     nmf_text_t object = array_object(w, array);
     if (!object.data)
         return NMF_INVALID_ARGUMENT;
-    for (size_t i = 0; i < w->b->column_count; i++) {
-        array_column_t *column = &w->columns[i];
-        const nmf_column_t *definition = &w->b->columns[i];
-        if (definition->storage != i || !nmf_text_equal(definition->object, object))
+    if (rows > SIZE_MAX / sizeof(int32_t))
+        return NMF_OUT_OF_MEMORY;
+    /* All columns have one length, including after allocation failure. */
+    int32_t **next = calloc(w->b->column_count, sizeof(*next));
+    if (!next)
+        return NMF_OUT_OF_MEMORY;
+    for (size_t i = 0; i < w->b->column_count; ++i) {
+        const nmf_column_t *d = &w->b->columns[i];
+        if (d->storage != i || !nmf_text_equal(d->object, object))
             continue;
-        int32_t *cells = realloc(column->cells, (rows ? rows : 1) * sizeof(*cells));
-        if (!cells)
+        next[i] = calloc(rows ? rows : 1, sizeof(int32_t));
+        if (!next[i]) {
+            for (size_t j = 0; j < i; ++j)
+                free(next[j]);
+            free(next);
             return NMF_OUT_OF_MEMORY;
-        for (size_t row = column->rows; row < rows; row++)
-            cells[row] = 0;
-        column->cells = cells;
-        column->rows = rows;
+        }
+        size_t old = w->columns[i].rows;
+        if (old && rows)
+            memcpy(next[i], w->columns[i].cells, (old < rows ? old : rows) * sizeof(int32_t));
     }
+    for (size_t i = 0; i < w->b->column_count; ++i)
+        if (next[i]) {
+            free(w->columns[i].cells);
+            w->columns[i].cells = next[i];
+            w->columns[i].rows = rows;
+        }
+    free(next);
     return NMF_OK;
 }
 
@@ -160,6 +178,54 @@ nmf_status_t nmf_world_entity(nmf_world_t *w, const char *name, bool exists,
             return NMF_OK;
         }
     return NMF_INVALID_ARGUMENT;
+}
+
+uint64_t nmf_world_epoch(const nmf_world_t *w)
+{
+    return w->epoch;
+}
+
+/* The world has fixed storage IDs. A single binding epoch covers every
+ * alias and column, even for an object first used by a later callback. */
+bool nmf_world_live(const nmf_world_t *w, uint64_t epoch, bool entity, unsigned index)
+{
+    if (entity) {
+        const entity_state_t *s = &w->entities[w->b->entities[index].storage];
+        return !s->missing && s->born <= epoch;
+    }
+    const array_column_t *s = &w->columns[w->b->columns[index].storage];
+    return !s->missing && s->born <= epoch;
+}
+
+nmf_status_t nmf_world_replace_entity(nmf_world_t *w, const char *name, const float position[3])
+{
+    if (!w || w->epoch == UINT64_MAX)
+        return NMF_INVALID_ARGUMENT;
+    for (size_t i = 0; i < w->b->entity_count; ++i)
+        if (is(w->b->entities[i].name, name)) {
+            entity_state_t *s = &w->entities[w->b->entities[i].storage];
+            *s = (entity_state_t){.born = ++w->epoch};
+            if (position)
+                memcpy(s->position, position, sizeof(s->position));
+            return NMF_OK;
+        }
+    return NMF_INVALID_ARGUMENT;
+}
+
+nmf_status_t nmf_world_replace_array(nmf_world_t *w, const char *name)
+{
+    if (!w || w->epoch == UINT64_MAX)
+        return NMF_INVALID_ARGUMENT;
+    nmf_text_t object = array_object(w, name);
+    if (!object.data)
+        return NMF_INVALID_ARGUMENT;
+    ++w->epoch;
+    for (size_t i = 0; i < w->b->column_count; ++i)
+        if (w->b->columns[i].storage == i && nmf_text_equal(w->b->columns[i].object, object)) {
+            free(w->columns[i].cells);
+            w->columns[i] = (array_column_t){.born = w->epoch};
+        }
+    return NMF_OK;
 }
 
 bool nmf_world_sample_wall(nmf_world_t *w, uint64_t *nanoseconds)

@@ -165,6 +165,8 @@ bounds_t nmf_behavior_effect_bounds(const nmf_behavior_t *model)
         b.effects |= BIT(NMF_FX_PUBLISH);
     for (size_t i = 0; i < model->reaction_count; ++i) {
         b.effects |= BIT(NMF_FX_HANDLER);
+        if (model->reactions[i].trigger == NMF_TRIGGER_MESSAGE && model->reactions[i].entity >= 0)
+            b.failures |= BIT(NMF_FAILURE_RESOURCE);
         value(&b, model->reactions[i].sample);
         actions(model, &b, model->reactions[i].body, false);
     }

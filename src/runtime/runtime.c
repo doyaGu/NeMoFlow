@@ -50,7 +50,9 @@ struct nmf_runtime_instance {
     const nmf_runtime_block_t *block;
     nmf_interpreter_t *in;
     uint32_t inputs, outputs;
-    bool visited, fault;
+    bool visited, fault, bound;
+    nmf_runtime_identity_t *resources;
+    uint64_t stable_lifetime;
 };
 
 /* ---- Formatting host catalog default text ------------------------------ */
@@ -730,6 +732,7 @@ const nmf_steps_t *nmf_runtime_block_steps(const nmf_runtime_block_t *block)
 /* ---- Instance execution ------------------------------------------------ */
 
 typedef struct visit_bridge {
+    nmf_runtime_instance_t *instance;
     const nmf_runtime_block_t *block;
     const nmf_runtime_env_t *env;
     uint32_t outputs;
@@ -765,11 +768,41 @@ static void bridge_publish(void *user, unsigned index, int32_t word)
         b->env->publish_parameter(b->env->user, b->block->parameters + index, word);
 }
 
+/* The instance retains identity, never a liveness result. A failed lookup
+ * cannot manufacture a binding on a later callback. Reset explicitly rebinds. */
+static bool identity(const visit_bridge_t *b, size_t slot, nmf_runtime_identity_t *out)
+{
+    const nmf_behavior_t *model = b->block->behavior;
+    bool entity = slot < model->entity_count;
+    const char *object = entity ? model->entities[slot].object.data
+                                : model->columns[slot - model->entity_count].object.data;
+    *out = (nmf_runtime_identity_t){0};
+    return b->env && b->env->identity &&
+           b->env->identity(b->env->user, entity ? NMF_RUNTIME_ENTITY : NMF_RUNTIME_ARRAY, object, out) &&
+           out->context && out->id && out->generation;
+}
+
+static bool live(const visit_bridge_t *b, size_t slot)
+{
+    if (b->instance->stable_lifetime)
+        return b->env && !b->env->identity &&
+               b->instance->stable_lifetime == b->env->stable_lifetime;
+    const nmf_runtime_identity_t *saved = &b->instance->resources[slot];
+    nmf_runtime_identity_t now;
+    return saved->id && identity(b, slot, &now) && saved->context == now.context &&
+           saved->id == now.id && saved->generation == now.generation;
+}
+
+static bool bridge_live_entity(void *user, unsigned entity)
+{
+    return live(user, entity);
+}
+
 static bool bridge_cell(void *user, unsigned column, int32_t row, const int32_t *write,
                         int32_t *read, bool *found)
 {
     const visit_bridge_t *b = user;
-    if (!b->env || !b->env->cell)
+    if (!b->env || !b->env->cell || !live(b, b->block->behavior->entity_count + column))
         return false;
     const nmf_column_t *c = b->block->behavior->columns + column;
     nmf_runtime_cell_status_t status =
@@ -781,7 +814,7 @@ static bool bridge_cell(void *user, unsigned column, int32_t row, const int32_t 
 static bool bridge_position(void *user, unsigned entity, float xyz[3])
 {
     const visit_bridge_t *b = user;
-    return b->env && b->env->position &&
+    return b->env && b->env->position && live(b, entity) &&
         b->env->position(b->env->user, b->block->behavior->entities[entity].object.data, xyz);
 }
 
@@ -798,7 +831,7 @@ static bool bridge_call(void *user, unsigned index, unsigned entity, const int32
         return b->env->call(b->env->user, name, NMF_RUNTIME_CHECK_INT, NULL, NULL,
                             (const int32_t[]){a[0], c[0]});
     float v[3] = {nmf_word_float(a[0]), nmf_word_float(a[1]), nmf_word_float(a[2])};
-    return b->env->call(b->env->user, name, callee->kind == NMF_INSTANCE_TRANSLATE
+    return live(b, entity) && b->env->call(b->env->user, name, callee->kind == NMF_INSTANCE_TRANSLATE
         ? NMF_RUNTIME_TRANSLATE : NMF_RUNTIME_SET_POSITION,
         b->block->behavior->entities[entity].object.data, v, NULL);
 }
@@ -807,6 +840,7 @@ static const nmf_runtime_hooks_t bridge_hooks = {
     .publish_parameter = bridge_publish,
     .cell = bridge_cell,
     .position = bridge_position,
+    .live_entity = bridge_live_entity,
     .call = bridge_call,
     .read_parameter = bridge_read_parameter,
     .emit_output = bridge_emit_output,
@@ -829,6 +863,11 @@ nmf_status_t nmf_runtime_instance_create(const nmf_runtime_block_t *block,
         free(inst);
         return status;
     }
+    size_t count = block->behavior->entity_count + block->behavior->column_count;
+    if (count && !(inst->resources = calloc(count, sizeof(*inst->resources)))) {
+        nmf_runtime_instance_destroy(inst);
+        return NMF_OUT_OF_MEMORY;
+    }
     inst->block = block;
     *out = inst;
     return NMF_OK;
@@ -843,6 +882,7 @@ void nmf_runtime_observe(nmf_runtime_instance_t *instance, const nmf_observer_t 
 void nmf_runtime_instance_reset(nmf_runtime_instance_t *instance)
 {
     if (instance && instance->in) {
+        instance->bound = false;
         instance->visited = false;
         nmf_interpreter_reset(instance->in);
     }
@@ -853,6 +893,7 @@ void nmf_runtime_instance_destroy(nmf_runtime_instance_t *instance)
     if (!instance)
         return;
     nmf_interpreter_destroy(instance->in);
+    free(instance->resources);
     free(instance);
 }
 
@@ -891,7 +932,15 @@ nmf_status_t nmf_runtime_visit(nmf_runtime_instance_t *instance, uint32_t pulses
         *result = (nmf_runtime_visit_result_t){0};
     if (!instance || !instance->in)
         return NMF_INVALID_ARGUMENT;
-    visit_bridge_t bridge = {.block = instance->block, .env = env};
+    visit_bridge_t bridge = {.instance = instance, .block = instance->block, .env = env};
+    if (!instance->bound) {
+        const nmf_behavior_t *model = instance->block->behavior;
+        instance->stable_lifetime = env && !env->identity ? env->stable_lifetime : 0;
+        for (size_t i = 0; i < model->entity_count + model->column_count; ++i)
+            if (!identity(&bridge, i, &instance->resources[i]))
+                instance->resources[i] = (nmf_runtime_identity_t){0};
+        instance->bound = true;
+    }
     nmf_interpreter_set_hooks(instance->in, &bridge_hooks, &bridge);
     nmf_visit_result_t inner = {0};
     nmf_status_t status = nmf_interpreter_visit(instance->in, pulses, frame, delta_ms, &inner);

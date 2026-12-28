@@ -164,7 +164,8 @@ bool nmf_runtime_position(nmf_interpreter_t *in, unsigned entity, int32_t words[
     char text[96];
     bool found = in->hooks && in->hooks->position
         ? in->hooks->position(in->hook_user, entity, position)
-        : in->world && nmf_world_position(in->world, entity, position);
+        : in->world && nmf_world_live(in->world, in->binding_epoch, true, entity) &&
+          nmf_world_position(in->world, entity, position);
     if (!found) {
         in->failure = NMF_FAILURE_RESOURCE;
         nmf_effect(in, NMF_FX_POSITION, entity, 0, NMF_TYPE_VEC3, NULL, in->failure);
@@ -188,7 +189,7 @@ bool nmf_runtime_cell(nmf_interpreter_t *in, unsigned column, int32_t row, const
         bool found = false;
         if (in->hooks->cell(in->hook_user, column, row, value, &read, &found))
             result = found ? NMF_CELL_OK : NMF_CELL_NOT_FOUND;
-    } else if (in->world)
+    } else if (in->world && nmf_world_live(in->world, in->binding_epoch, false, column))
         result = value ? nmf_world_write(in->world, column, row, *value)
                        : nmf_world_read(in->world, column, row, &read);
     nmf_effect(in, value ? NMF_FX_CELL_WRITE : NMF_FX_CELL_READ, column, row, NMF_TYPE_INT,
@@ -235,7 +236,8 @@ static bool invoke_host(nmf_interpreter_t *in, unsigned index, unsigned entity,
     const char *object = in->b->entities[entity].object.data;
     for (unsigned i = 0; i < 3; i++)
         amount[i] = nmf_word_float(a[i]);
-    if (!nmf_world_move(in->world, entity, instance->kind == NMF_INSTANCE_TRANSLATE, amount)) {
+    if (!nmf_world_live(in->world, in->binding_epoch, true, entity) ||
+        !nmf_world_move(in->world, entity, instance->kind == NMF_INSTANCE_TRANSLATE, amount)) {
         note(in, "lost %s", object);
         return false;
     }
@@ -525,6 +527,14 @@ static void message(nmf_interpreter_t *in, size_t next, size_t first, size_t end
             state->waiting = true;
     }
     in->reactions[next].eligible = false;
+    if (r->entity >= 0 &&
+        ((in->world && !nmf_world_live(in->world, in->binding_epoch, true, (unsigned)r->entity)) ||
+         (in->hooks && in->hooks->live_entity &&
+          !in->hooks->live_entity(in->hook_user, (unsigned)r->entity)))) {
+        in->failure = NMF_FAILURE_RESOURCE;
+        fault(in);
+        return;
+    }
     note(in, "message %s", r->message.data);
     react(in, r->owner, false, next);
 }
@@ -711,6 +721,9 @@ static bool reaches(const nmf_interpreter_t *in, size_t reaction, const char *me
     if (r->trigger != NMF_TRIGGER_MESSAGE || !in->reactions[reaction].waiting ||
         !is(r->message, message))
         return false;
+    if (r->entity >= 0 && in->world &&
+        !nmf_world_live(in->world, in->binding_epoch, true, (unsigned)r->entity))
+        return false;
     return r->entity >= 0   ? is(in->b->entities[r->entity].object, target)
            : r->target.size ? is(r->target, target)
                             : target == NULL;
@@ -833,6 +846,7 @@ static nmf_status_t create(const nmf_behavior_t *b, const nmf_steps_t *steps, nm
     in->steps = steps;
     in->engine = steps ? &nmf_steps_engine : &nmf_model_engine;
     in->world = world;
+    in->binding_epoch = world ? nmf_world_epoch(world) : 0;
     in->quiet_trace = runtime;
     in->registers = zeroed(b->register_count, sizeof(*in->registers));
     if (b->uses.written_data)

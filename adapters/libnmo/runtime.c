@@ -429,7 +429,6 @@ typedef struct instance_entry {
     size_t entity_count;
     bool publish_failed;
     uint64_t reset_generation;
-    uint64_t next_ticket;
     size_t scope_count;
     size_t message_count;
     /* Indexed as [scope * message_count + msg_idx]; 0 when unarmed. */
@@ -685,6 +684,26 @@ static bool runtime_entity(nmo_engine_block_t *block, const char *name, nmo_engi
     return true;
 }
 
+static bool libnmo_identity(void *user, nmf_runtime_resource_t kind, const char *name,
+                            nmf_runtime_identity_t *out)
+{
+    nmo_engine_t *engine = nmo_engine_block_engine(user);
+    out->context = (uintptr_t)engine;
+    if (kind == NMF_RUNTIME_ENTITY) {
+        nmo_engine_entity_handle_t h;
+        if (!runtime_entity(user, name, &h))
+            return false;
+        out->id = h.id;
+        out->generation = h.instance;
+    } else {
+        /* Array IDs are scoped to the loaded module. Engine ID windows
+         * grow monotonically until reset, unlike reusable entity slots. */
+        out->id = nmo_engine_object_named(engine, name, NMO_CID_DATAARRAY);
+        out->generation = 1;
+    }
+    return out->id != 0;
+}
+
 static bool libnmo_position(void *user, const char *object, float xyz[3])
 {
     nmo_engine_entity_handle_t target;
@@ -779,9 +798,9 @@ static void sync_messages(nmo_engine_block_t *block, instance_entry_t *e)
                 } else if (object)
                     target = nmo_engine_object_named(engine, object, NMO_CID_BEOBJECT);
                 if (type >= 0 && target != 0) {
-                    uint64_t ticket = ++e->next_ticket;
-                    if (!ticket)
-                        ticket = ++e->next_ticket;
+                    /* One outstanding wait per scope/message pair. Drain
+                     * precedes sync, and cancel also removes ready tickets. */
+                    uint64_t ticket = (uint64_t)slot + 1;
                     if (nmo_engine_block_arm_message(block, type, target, ticket) == NMO_OK)
                         e->armed_tickets[slot] = ticket;
                 }
@@ -803,8 +822,10 @@ static int libnmo_block_execute(nmo_engine_block_t *block)
         return NMO_ENGINE_BR_GENERICERROR;
 
     uint64_t reset_gen = nmo_engine_block_reset_generation(block);
-    if (reset_gen != e->reset_generation)
+    if (reset_gen != e->reset_generation) {
+        nmo_engine_block_clear_messages(block);
         reset_entry(e, reset_gen);
+    }
 
     drain_messages(block, e);
 
@@ -834,6 +855,7 @@ static int libnmo_block_execute(nmo_engine_block_t *block)
         .cell = libnmo_cell,
         .call = libnmo_call,
         .position = libnmo_position,
+        .identity = libnmo_identity,
         .emit_output = libnmo_emit_output,
         .wall_clock_ns = libnmo_wall_clock,
     };

@@ -1,4 +1,5 @@
 #include "nmf/core.h"
+#include "nmf/runtime.h"
 #include "libraries.h"
 #include "../src/behavior/runtime.h"
 
@@ -109,6 +110,102 @@ static void tickets(nmf_interpreter_t *in)
     CHECK(strstr(nmf_interpreter_trace(in, NULL), "emit New"));
 }
 
+typedef struct target {
+    nmf_runtime_identity_t id;
+    unsigned writes;
+    bool replace;
+} target_t;
+
+static bool resolve(void *user, nmf_runtime_resource_t kind, const char *name, nmf_runtime_identity_t *out)
+{
+    CHECK(kind == NMF_RUNTIME_ENTITY && !strcmp(name, "Ball"));
+    *out = ((target_t *)user)->id;
+    return true;
+}
+
+static bool position(void *user, const char *name, float xyz[3])
+{
+    (void)user;
+    CHECK(!strcmp(name, "Ball"));
+    xyz[0] = 1;
+    xyz[1] = xyz[2] = 0;
+    return true;
+}
+
+static bool call(void *user, const char *node, nmf_runtime_action_t kind, const char *name,
+                 const float *v, const int32_t *args)
+{
+    target_t *t = user;
+    (void)node;
+    (void)args;
+    if (kind == NMF_RUNTIME_NOP) {
+        if (t->replace)
+            ++t->id.generation;
+    } else {
+        CHECK(kind == NMF_RUNTIME_SET_POSITION && !strcmp(name, "Ball") && v[0] == 1);
+        ++t->writes;
+    }
+    return true;
+}
+
+static void lifetime(nmf_interpreter_t *in)
+{
+    float xyz[3] = {1, 0, 0};
+    CHECK(nmf_world_entity(in->world, "ball", true, xyz) == NMF_OK);
+    visit(in, 5, 1, false, 0);
+    CHECK(nmf_world_entity(in->world, "ball", false, NULL) == NMF_OK);
+    CHECK(nmf_world_replace_entity(in->world, "ball", (float[]){9, 8, 7}) == NMF_OK);
+    visit(in, 0, 2, true, 0);
+    CHECK(nmf_world_position(in->world, 0, xyz) && xyz[0] == 9);
+    CHECK(nmf_word_float(nmf_interpreter_register(in, "saved")[0]) == 1);
+    nmf_interpreter_t *fresh = NULL;
+    CHECK(nmf_interpreter_create(in->b, in->world, &fresh) == NMF_OK);
+    visit(fresh, 5, 1, false, 0);
+    visit(fresh, 0, 2, false, 1);
+    nmf_interpreter_destroy(fresh);
+
+    nmf_runtime_library_t *lib = NULL;
+    CHECK(nmf_runtime_compile_behavior(in->b, "S", (nmf_guid_t){1, 2}, 1, &lib, NULL) == NMF_OK);
+    nmf_runtime_instance_t *instance = NULL;
+    CHECK(nmf_runtime_instance_create(nmf_runtime_library_block(lib, 0), &instance) == NMF_OK);
+    for (int mode = 0; mode < 7; ++mode) {
+        nmf_runtime_instance_reset(instance);
+        target_t t = {.id = {7, 42, 1}, .replace = mode == 2};
+        nmf_runtime_env_t env = {.user = &t, .position = position, .call = call,
+                                 .identity = mode < 4 ? resolve : NULL,
+                                 .stable_lifetime = mode == 6 ? 0 : 7};
+        nmf_runtime_visit_result_t r;
+        CHECK(nmf_runtime_visit(instance, 5, 1, 0, &env, &r) == NMF_OK);
+        CHECK(r.fault == (mode == 6));
+        if (mode == 6)
+            continue;
+        if (mode == 1) ++t.id.generation;
+        if (mode == 3) ++t.id.context;
+        if (mode == 5) ++env.stable_lifetime;
+        CHECK(nmf_runtime_visit(instance, 0, 2, 0, &env, &r) == NMF_OK);
+        bool success = mode == 0 || mode == 4;
+        CHECK(r.fault != success && r.pulses == success && t.writes == success);
+    }
+    nmf_runtime_instance_destroy(instance);
+    nmf_runtime_library_destroy(lib);
+}
+
+static void rows(nmf_interpreter_t *in)
+{
+    nmf_world_t *w = in->world;
+    CHECK(nmf_world_array_rows(w, "A", 2) == NMF_OK);
+    visit(in, 5, 1, false, 1);
+    CHECK(nmf_world_array_rows(w, "A", SIZE_MAX) == NMF_OUT_OF_MEMORY);
+    visit(in, 4, 2, false, 1);
+    CHECK(nmf_world_array_rows(w, "A", 1) == NMF_OK);
+    visit(in, 4, 3, false, 0);
+    CHECK(nmf_world_replace_array(w, "A") == NMF_OK);
+    CHECK(nmf_world_array_rows(w, "A", 2) == NMF_OK);
+    visit(in, 4, 4, true, 0);
+    int32_t word;
+    CHECK(nmf_world_read(w, 0, 1, &word) == NMF_CELL_OK && !word);
+}
+
 static void ranges(void)
 {
     const int32_t cases[][6] = {
@@ -151,6 +248,12 @@ static void reject(const char *body, const char *why)
 
 int main(void)
 {
+    run("extern object ball:Entity3D=object(\"Ball\");script S{" PORTS
+        "out Done;reg saved:vec3;node probe:Nop;node restore:\"Set Position\";"
+        "on Go as arm{let pos=position(ball);saved=pos;after back(1);}"
+        "timer back:frames{call probe();call restore(target:ball,Position:saved);emit Done;}}", NULL, lifetime);
+    run("extern array A=object(\"Data\"){column X:int;}script S{" PORTS
+        "out Done;on Go as put{if let Ok(_) = write(A[1].X,42){emit Done;}}}", NULL, rows);
     ranges();
     reject("for i in 0..=100 {}", "64 iterations");
     reject("for i in 0..1 step 0 {}", "provably positive");

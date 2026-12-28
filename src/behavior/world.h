@@ -11,6 +11,9 @@
 
 /* ---- For interpreters -------------------------------------------------- */
 
+uint64_t nmf_world_epoch(const nmf_world_t *);
+bool nmf_world_live(const nmf_world_t *, uint64_t epoch, bool entity, unsigned index);
+
 /* Read the clock. False when it is unavailable or ran backwards. */
 bool nmf_world_sample_wall(nmf_world_t *, uint64_t *nanoseconds);
 /* The word of a parameter's current value: an int, a bool, or the bits of a

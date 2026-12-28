@@ -57,6 +57,12 @@ nmf_status_t nmf_world_cell(nmf_world_t *world, const char *array, const char *c
 nmf_status_t nmf_world_entity(nmf_world_t *world, const char *name, bool exists,
                               const float position[3]);
 
+/* Recreate a resource under the same name and storage ID. Existing
+ * interpreters keep weak references to the previous incarnation. Toggling
+ * availability with entity/array_exists alone does not change identity. */
+nmf_status_t nmf_world_replace_entity(nmf_world_t *, const char *name, const float position[3]);
+nmf_status_t nmf_world_replace_array(nmf_world_t *, const char *name);
+
 /* ---- The interpreter --------------------------------------------------- */
 
 typedef struct nmf_interpreter nmf_interpreter_t;

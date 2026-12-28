@@ -76,6 +76,7 @@ typedef struct nmf_runtime_hooks {
     /* Write a data output or a local; a local is then read back from the host. */
     void (*publish_parameter)(void *, unsigned, int32_t);
     bool (*cell)(void *, unsigned, int32_t, const int32_t *, int32_t *, bool *);
+    bool (*live_entity)(void *, unsigned);
     bool (*position)(void *, unsigned, float[3]);
     bool (*call)(void *, unsigned, unsigned, const int32_t *, const int32_t *);
 } nmf_runtime_hooks_t;
@@ -85,6 +86,7 @@ struct nmf_interpreter {
     const nmf_engine_t *engine;
     const nmf_steps_t *steps; /* For the step engine. */
     nmf_world_t *world;
+    uint64_t binding_epoch;
     const nmf_runtime_hooks_t *hooks;
     void *hook_user;
     bool quiet_trace;
