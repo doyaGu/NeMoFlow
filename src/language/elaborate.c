@@ -2534,70 +2534,7 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
     append(e, output, node);
 }
 
-/* Empty generators introduce scopes but no values. Bind the heads of
- * static expressions without inventing an index, selecting a list element,
- * instantiating a block or evaluating an unreachable arithmetic fault. */
-typedef struct capture_scope {
-    elaboration_t *e;
-    size_t scope;
-} capture_scope_t;
-
-static bool invalid_capture(const nmf_ast_expr_t *expr, void *user)
-{
-    if (expr->kind != NMF_EXPR_PATH || expr->as.path.base || nmf_ast_callee(expr).data)
-        return false;
-    capture_scope_t *c = user;
-    const nmf_scopes_t *scopes = &c->e->blocks.scopes;
-    nmf_ast_name_t name = expr->as.path.name;
-    if (nmf_scopes_find_value(scopes, c->scope, name.text) != NMF_NO_SCOPE ||
-        nmf_scopes_find_extern(scopes, c->scope, name.text) ||
-        (!expr->as.path.count && nmf_text_is(name.text, "self")))
-        return false;
-    nmf_ast_type_ref_t type = {.name = name};
-    if (expr->as.path.count == 1 && expr->as.path.postfix[0].kind == NMF_POSTFIX_MEMBER) {
-        type.qualifier = name;
-        type.name = expr->as.path.postfix[0].as.member;
-    }
-    if (nmf_scopes_resolve_type(scopes, c->scope, type) != NMF_NO_TYPE)
-        return false;
-    fail(c->e, name.span, "'%s' is not a constant", name.text.data);
-    return true;
-}
-
-static void empty_captures(elaboration_t *e, nmf_ast_items_t items, size_t around)
-{
-    size_t scope = nmf_scopes_locate(&e->blocks.scopes, items);
-    capture_scope_t c = {e, scope == NMF_NO_SCOPE ? around : scope};
-    nmf_ast_search_t search = {.expression = invalid_capture, .user = &c, .values_only = true};
-    for (size_t i = 0; i < items.count && !e->st.failed; ++i) {
-        const nmf_ast_item_t *v = items.data[i];
-        switch (v->kind) {
-        case NMF_ITEM_PORT:
-            nmf_ast_search_expr(&search, v->as.port.override_index);
-            nmf_ast_search_expr(&search, v->as.port.value);
-            break;
-        case NMF_ITEM_REG:
-        case NMF_ITEM_CONST:
-            nmf_ast_search_expr(&search, v->as.variable.value);
-            break;
-        case NMF_ITEM_GENERATE:
-            nmf_ast_search_expr(&search, v->as.generate.range.start);
-            nmf_ast_search_expr(&search, v->as.generate.range.end);
-            nmf_ast_search_expr(&search, v->as.generate.range.step);
-            break;
-        case NMF_ITEM_NODE:
-            if (!v->as.node.positional)
-                for (size_t j = 0; j < v->as.node.arguments.count; ++j)
-                    nmf_ast_search_expr(&search, v->as.node.arguments.items[j].value);
-            break;
-        default:
-            break;
-        }
-        nmf_ast_items_t children;
-        if (nmf_ast_item_children(v, &children))
-            empty_captures(e, children, c.scope);
-    }
-}
+#include "empty_checks.inc"
 
 static void generate(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms,
                      const nmf_ast_item_t *v, item_list_t *output, nmf_text_t prefix,
@@ -2649,7 +2586,7 @@ static void generate(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms,
             return;
     }
     if (!count)
-        empty_captures(e, v->as.generate.items, e->active->scope);
+        empty_captures(e, env, v->as.generate.items, e->active->scope);
 }
 
 /* Elaborate the items of one graph into `output`. `outer` holds the
