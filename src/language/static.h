@@ -42,7 +42,16 @@ typedef struct nmf_static_scope {
     const nmf_static_types_t *types;
 } nmf_static_scope_t;
 
+typedef struct nmf_host_conflict {
+    unsigned precision;
+    /* Prefer a concrete slot conflict to a less precise host obligation. */
+    const nmf_source_t *host_origin;
+    nmf_span_t host_span;
+    const char *host_source, *left, *right, *resource;
+} nmf_host_conflict_t;
+
 typedef struct nmf_static {
+    nmf_host_conflict_t host_conflict;
     struct nmf_fact_list *facts;
     const struct nmf_catalog *native_catalog;
     nmf_arena_t *arena; /* Owns computed values and scope tables. */
@@ -86,6 +95,7 @@ const nmf_ast_expr_t *nmf_static_argument(nmf_static_t *, nmf_static_scope_t *,
                                            const nmf_ast_expr_t *, unsigned depth, bool floating);
 
 /* One graph after expansion, including all generated scopes. */
+void nmf_static_check_host_conflicts(nmf_static_t *);
 void nmf_static_connections(nmf_static_t *, nmf_ast_items_t, bool overlay);
 void nmf_static_assertions(nmf_static_t *, nmf_ast_items_t, bool partial);
 /* Refuse `loops` where no loop is. `returns` says that something outside

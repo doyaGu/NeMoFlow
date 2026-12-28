@@ -2452,6 +2452,7 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
     nmf_ast_item_t *node = clone(e, v);
     if (!node)
         return;
+    node->as.node.private_behavior = block && !block->info.external && !body;
     node->as.node.name = scoped(e, prefix, v->as.node.name);
     /* An extern block is the host's prototype of its guid, found by its name
      * where a host cannot look a guid up. */
@@ -4917,6 +4918,7 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_che
                 ast->roots[i] = elaborate_root(&e, ast->roots[i]);
         ast->warnings = e.warnings;
     }
+    nmf_static_check_host_conflicts(&e.st);
     if (e.st.failed || arena.failed) {
         if (!e.st.failed)
             nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_MEMORY, NULL, (nmf_span_t){0},
@@ -4959,6 +4961,7 @@ nmf_ast_t *nmf_elaborate_blocks(const nmf_sources_t *sources, nmf_blocks_t *bloc
         if (!e.st.failed)
             nmf_static_loops(&e.st, items[i], true);
     }
+    nmf_static_check_host_conflicts(&e.st);
     if (e.st.failed || arena.failed) {
         if (!e.st.failed)
             nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_MEMORY, NULL, (nmf_span_t){0},

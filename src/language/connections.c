@@ -50,6 +50,7 @@ struct binding {
     dependency_t *publishes, *fires;
     size_t epoch;
     binding_t *work;
+    const struct shared_slot *shared;
     bool complete[2];
     binding_t *ports;
     const nmf_ast_expr_t *selector;

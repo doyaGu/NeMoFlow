@@ -710,6 +710,42 @@ static void checks_operation_bodies(void)
 /* Handlers that can meet in a frame and use one resource with a write. */
 static void checks_conflicts(void)
 {
+#define ARRAYS(name) "extern array A=object(\"Storage\"){column Points:int;}" \
+                     "extern array B=object(\"" name "\"){column Points:int;}"
+#define FORK "script S{in Go;graph left{" LIFECYCLE "in Go;" \
+             "on Go as put{let _=write(A[0].Points,7);}}" \
+             "graph right{" LIFECYCLE "in Go;on Go as get{let _=read(B[1].Points);}}" \
+             "flow Go -> [left.in[2],right.in[2]];}"
+    rejects(ARRAYS("Storage") FORK, NMF_INVALID_SOURCE, "Pulse conflict");
+    accepts(ARRAYS("Other") FORK);
+#undef ARRAYS
+#undef FORK
+    rejects("extern object a:Entity3D=object(\"Ball\");extern object b:Entity3D=object(\"Ball\");"
+            "script S{in Go;graph left{" LIFECYCLE "in Go;node move:Translate;"
+            "on Go as put{call move(target:a,\"Translate Vector\":vec3(1,0,0));}}"
+            "graph right{" LIFECYCLE "in Go;on Go as get{let pos=position(b);}}"
+            "flow Go -> [left.in[2],right.in[2]];}", NMF_INVALID_SOURCE, "access 'Ball'");
+#define NATIVE_FORK "flow Go -> [a.in[0],b.in[0]];}"
+    rejects("import Logics as L;script S{in Go;node a:L.Random;@[priority:1] node b:L.Random;"
+            NATIVE_FORK, NMF_INVALID_SOURCE, "random source");
+    rejects("import Logics as L;script S{in Go;node a:L.\"Send Message\";node b:L.\"Broadcast Message\";"
+            NATIVE_FORK, NMF_INVALID_SOURCE, "message queue");
+    accepts("import Logics as L;script S{in Go;node a:L.\"Get Cell\";node b:L.\"Get Cell\";"
+            NATIVE_FORK);
+    rejects("import Logics as L;script S{in Go;node a:L.\"Set Cell\";node b:L.\"Get Cell\";"
+            NATIVE_FORK, NMF_INVALID_SOURCE, "array storage");
+    accepts("import Sounds as Snd;import physics_RT as P;script S{in Go;"
+            "node a:Snd.\"Wave Player\";node b:P.\"Set Physics Hinge\";" NATIVE_FORK);
+    rejects("script S{in Go;node a:CustomA {in X;}node b:CustomB {in X;}"
+            NATIVE_FORK, NMF_INVALID_SOURCE, "unknown host resource");
+    accepts("import Logics as L;script S{in Go;node a:L.Random;node b:L.Random;"
+            "flow Go -> a.in[0];flow a.out[0] -> b.in[0];}");
+#undef NATIVE_FORK
+#define LATCH "in Go; node relay:Nop;reg x:int;on Go as start{x=1;emit relay.in[0];}" \
+              "on relay.out[0] as resume{let old=x;}"
+    rejects(SCRIPT(LATCH), NMF_INVALID_SOURCE, "without ordering");
+    accepts(SCRIPT(LATCH "order start < resume;"));
+#undef LATCH
     /* A column is one resource whatever the row; reads are shared. */
     rejects("extern array Energy = object(\"Energy\") { column Points: int; column Bonus: int; }\n"
             SCRIPT(" in A; in B; out Done;\n"

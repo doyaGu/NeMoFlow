@@ -537,8 +537,8 @@ struct nmf_ast_item {
             nmf_ast_priority_t priority;
             /* `Op<Name>`: the parameter operation an Op node computes. */
             nmf_ast_name_t operation;
-            /* Internal flag for nodes whose slot types lowering adapted. */
-            bool synthesized;
+            bool private_behavior; /* Registered definition checked as a pure behavior. */
+            bool synthesized;      /* Lowering adapted the slot types. */
         } node;
         struct {
             nmf_ast_name_t name;
