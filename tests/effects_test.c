@@ -49,6 +49,44 @@ static void write_word(void *user, const nmf_runtime_parameter_t *p, int32_t v)
     else CHECK(false);
 }
 
+typedef struct log {
+    nmf_effect_t items[256];
+    size_t n;
+    nmf_effect_kind_t reject;
+} log_t;
+
+static void record(void *user, const nmf_effect_t *e)
+{
+    log_t *log = user;
+    CHECK(log->n < 256);
+    log->items[log->n++] = *e;
+}
+
+static bool accept(void *user, const nmf_effect_t *e)
+{
+    return ((log_t *)user)->reject != e->kind;
+}
+
+static size_t occurrences(const log_t *log, nmf_effect_kind_t kind)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < log->n; ++i)
+        if (log->items[i].kind == kind)
+            ++count;
+    return count;
+}
+
+static void compare(const nmf_behavior_t *b, const log_t *ref, const log_t *actual, const char *error)
+{
+    nmf_diagnostic_t d = {0};
+    nmf_status_t status = nmf_effects_verify(nmf_behavior_effect_bounds(b), ref->items, ref->n,
+                                             actual->items, actual->n, &d);
+    if (!error && status != NMF_OK)
+        fprintf(stderr, "%s\\n", d.detail);
+    CHECK(error ? status == NMF_INVALID_SOURCE && strstr(d.detail, error) : status == NMF_OK);
+    nmf_diagnostic_release(&d);
+}
+
 static void publication(const char *body, const char *order, int final, bool fault)
 {
     char text[1024];
@@ -62,6 +100,7 @@ static void publication(const char *body, const char *order, int final, bool fau
     nmf_steps_t *steps = NULL;
     CHECK(nmf_steps_build(b, &steps) == NMF_OK);
     CHECK(nmf_steps_fold(steps) == NMF_OK);
+    log_t ref = {0}, actual = {0};
     for (int lowered = 0; lowered < 2; ++lowered) {
         nmf_world_t *w = NULL;
         nmf_interpreter_t *in = NULL;
@@ -69,6 +108,7 @@ static void publication(const char *body, const char *order, int final, bool fau
         CHECK(nmf_world_create(b, &w) == NMF_OK);
         CHECK((lowered ? nmf_interpreter_create_steps(steps, w, &in)
                        : nmf_interpreter_create(b, w, &in)) == NMF_OK);
+        nmf_interpreter_observe(in, &(nmf_observer_t){lowered ? &actual : &ref, record, accept});
         CHECK(nmf_interpreter_visit(in, 1, 1, 1, &r) == NMF_OK && !r.fault);
         CHECK(nmf_interpreter_visit(in, 4, 2, 1, &r) == NMF_OK && r.fault == fault);
         CHECK(*nmf_interpreter_register(in, "Amount") == 1);
@@ -81,25 +121,90 @@ static void publication(const char *body, const char *order, int final, bool fau
         nmf_interpreter_destroy(in);
         nmf_world_destroy(w);
     }
+    compare(b, &ref, &actual, NULL);
     nmf_runtime_library_t *lib = NULL;
     nmf_runtime_instance_t *instance = NULL;
     CHECK(nmf_runtime_compile_behavior(b, "S", (nmf_guid_t){1,2}, 1, &lib, NULL) == NMF_OK);
     CHECK(nmf_runtime_instance_create(nmf_runtime_library_block(lib, 0), &instance) == NMF_OK);
-    host_t host = {.l = 9, .x = 9, .y = 9};
-    nmf_runtime_env_t env = {.user = &host, .publish_parameter = write_word, .read_parameter = read_word};
-    nmf_runtime_visit_result_t r;
-    CHECK(nmf_runtime_visit(instance, 1, 1, 1, &env, &r) == NMF_OK && !r.fault);
-    CHECK(nmf_runtime_visit(instance, 4, 2, 1, &env, &r) == NMF_OK && r.fault == fault);
-    CHECK(!strcmp(host.order, order) && host.l == final);
-    CHECK(host.x == (fault ? 9 : 1) && host.y == host.x);
+    for (int drop = 0; drop <= !fault; ++drop) {
+        actual = (log_t){0};
+        nmf_runtime_observe(instance, &(nmf_observer_t){&actual, record, accept});
+        host_t host = {.l = 9, .x = 9, .y = 9};
+        host.drop = drop;
+        nmf_runtime_env_t env = {.user = &host, .publish_parameter = write_word, .read_parameter = read_word};
+        nmf_runtime_visit_result_t r;
+        CHECK(nmf_runtime_visit(instance, 1, 1, 1, &env, &r) == NMF_OK && !r.fault);
+        CHECK(nmf_runtime_visit(instance, 4, 2, 1, &env, &r) == NMF_OK && r.fault == fault);
+        CHECK(!strcmp(host.order, order) && host.l == (drop ? 9 : final));
+        CHECK(host.x == (fault || drop ? 9 : 1) && host.y == host.x);
+        CHECK(nmf_runtime_visit(instance, 8, 3, 1, &env, &r) == NMF_OK && !r.fault);
+        CHECK(nmf_runtime_visit(instance, 1, 4, 1, &env, &r) == NMF_OK && !r.fault);
+        CHECK(nmf_runtime_visit(instance, 8, 5, 1, &env, &r) == NMF_OK && !r.fault);
+        compare(b, &ref, &actual, drop ? "E_FLOW_TRACE" : NULL);
+    }
     nmf_runtime_instance_destroy(instance);
     nmf_runtime_library_destroy(lib);
     nmf_steps_destroy(steps);
     nmf_program_destroy(p);
 }
 
+static void failures(nmf_effect_kind_t deny)
+{
+    nmf_program_t *p = analyze(
+        "script S {in Start; in Stop; in Go; in Test; lifecycle(start:Start,stop:Stop);"
+        "pin A:bool=true; pin B:bool=false; pin D:int=0; pout X:bool=false;"
+        "reg saved:int; reg n:int; on Go as go {n+=1; let previous=n;"
+        "after later(2,v:previous); n+=10;} timer later(v:int):frames {saved=v;}"
+        "on Test as check {let value=A || B; X=A == (1/D==1);} }");
+    const nmf_behavior_t *b = nmf_program_behavior(p, 0);
+    nmf_steps_t *steps = NULL;
+    CHECK(nmf_steps_build(b, &steps) == NMF_OK);
+    CHECK(nmf_steps_fold(steps) == NMF_OK);
+    log_t ref = {0}, actual = {0};
+    for (int lowered = 0; lowered < 2; ++lowered) {
+        nmf_world_t *w = NULL;
+        nmf_interpreter_t *in = NULL;
+        nmf_visit_result_t r;
+        CHECK(nmf_world_create(b, &w) == NMF_OK);
+        CHECK((lowered ? nmf_interpreter_create_steps(steps, w, &in)
+                       : nmf_interpreter_create(b, w, &in)) == NMF_OK);
+        log_t *log = lowered ? &actual : &ref;
+        nmf_interpreter_observe(in, &(nmf_observer_t){log, record, accept});
+        CHECK(nmf_interpreter_visit(in, 1, 1, 1, &r) == NMF_OK && !r.fault);
+        CHECK(nmf_interpreter_visit(in, 4, 2, 1, &r) == NMF_OK && !r.fault);
+        log->reject = NMF_FX_TIMER_ARGUMENT;
+        CHECK(nmf_interpreter_visit(in, 4, 3, 1, &r) == NMF_OK && r.fault);
+        CHECK(*nmf_interpreter_register(in, "n") == 12);
+        CHECK(nmf_interpreter_visit(in, 0, 4, 1, &r) == NMF_OK && !r.fault);
+        CHECK(*nmf_interpreter_register(in, "saved") == 1);
+        CHECK(occurrences(log, NMF_FX_ARM) == 1);
+        log->reject = deny;
+        CHECK(nmf_interpreter_visit(in, 8, 5, 1, &r) == NMF_OK && r.fault);
+        CHECK(occurrences(log, NMF_FX_PARAMETER) == (deny ? 1 : 3));
+        CHECK(occurrences(log, NMF_FX_LET) == (deny == NMF_FX_PARAMETER ? 2 : 3));
+        CHECK(occurrences(log, NMF_FX_WRITE) == 0);
+        CHECK(log->items[log->n-2].failure == (deny == NMF_FX_PARAMETER ? NMF_FAILURE_READ :
+              deny == NMF_FX_LET ? NMF_FAILURE_COPY : NMF_FAILURE_ARITHMETIC));
+        nmf_interpreter_destroy(in);
+        nmf_world_destroy(w);
+    }
+    compare(b, &ref, &actual, NULL);
+    actual.n--;
+    compare(b, &ref, &actual, "E_FLOW_TRACE");
+    actual.items[0].kind = NMF_FX_POSITION;
+    compare(b, &ref, &actual, "E_FLOW_EFFECT");
+    actual.items[0] = ref.items[0];
+    actual.items[0].failure = NMF_FAILURE_RESOURCE;
+    compare(b, &ref, &actual, "E_FLOW_FAILURE");
+    nmf_steps_destroy(steps);
+    nmf_program_destroy(p);
+}
+
 int main(void)
 {
+    failures(NMF_FX_VISIT);
+    failures(NMF_FX_PARAMETER);
+    failures(NMF_FX_LET);
     publication("L=2; X=1;", "LXYL", 1, false);
     publication("X=1; L=2;", "XYLL", 2, false);
     publication("X=3; L=2; if L==9 {X=1;}", "LXYL", 1, false);

@@ -120,10 +120,28 @@ static size_t emitted(const char *trace, size_t size, const char *outputs[WORDS]
 
 /* Run one scenario. The whole trace goes to `out`; false with a message on
  * stderr when a command is malformed or an expectation does not hold. */
-static bool run_scenario(const char *path, nmf_buffer_t *out, form_t form)
+typedef struct observations {
+    nmf_effect_t *items;
+    size_t count, capacity;
+} observations_t;
+
+static void observe(void *user, const nmf_effect_t *event)
+{
+    observations_t *a = user;
+    if (a->count == a->capacity) {
+        a->capacity = a->capacity ? 2 * a->capacity : 128;
+        a->items = realloc(a->items, a->capacity * sizeof(*a->items));
+        if (!a->items)
+            abort();
+    }
+    a->items[a->count++] = *event;
+}
+
+static bool run_scenario(const char *path, nmf_buffer_t *out, form_t form, observations_t *reference)
 {
     char *script = NULL, *source_path = sibling(path, ".nmf");
     size_t script_size = 0, line_number = 0;
+    observations_t actual = {0};
     scenario_t s = {0};
     bool ok = source_path && read_file(path, &script, &script_size), opened = false;
     nmf_buffer_t visit = {0};
@@ -156,6 +174,7 @@ static bool run_scenario(const char *path, nmf_buffer_t *out, form_t form)
             REQUIRE(opened);
         }
         nmf_interpreter_t *in = s.interpreter;
+        nmf_interpreter_observe(in, &(nmf_observer_t){&actual, observe, NULL});
         nmf_world_t *world = s.world;
         if (strcmp(w[0], "expect"))
             nmf_printf(out, "# %s\n", echo);
@@ -260,6 +279,18 @@ static bool run_scenario(const char *path, nmf_buffer_t *out, form_t form)
 #undef REQUIRE
     }
     ok = ok && opened && !out->failed;
+    if (ok && form == MODEL)
+        *reference = actual;
+    else {
+        nmf_diagnostic_t d = {0};
+        if (ok && nmf_effects_verify(nmf_behavior_effect_bounds(s.behavior), reference->items,
+                                     reference->count, actual.items, actual.count, &d) != NMF_OK) {
+            fprintf(stderr, "%s: %s\n", path, d.detail);
+            ok = false;
+        }
+        nmf_diagnostic_release(&d);
+        free(actual.items);
+    }
     close_scenario(&s);
     free(visit.data);
     free(script);
@@ -283,16 +314,17 @@ static int run_list(const char *list_path, bool update)
         char *golden = sibling(line, ".trace"), *expected = NULL;
         size_t expected_size = 0;
         total++;
-        if (!golden || !run_scenario(line, &actual, MODEL))
+        observations_t reference = {0};
+        if (!golden || !run_scenario(line, &actual, MODEL, &reference))
             failed++;
-        else if (!run_scenario(line, &lowered, STEPS) || lowered.size != actual.size ||
+        else if (!run_scenario(line, &lowered, STEPS, &reference) || lowered.size != actual.size ||
                  memcmp(lowered.data, actual.data, actual.size)) {
             /* The step form of every body has to mean what the body means. */
             fprintf(stderr, "%s: the step form runs differently\n--- model\n%.*s--- steps\n%.*s",
                     line, (int)actual.size, actual.data, (int)lowered.size,
                     lowered.data ? lowered.data : "");
             failed++;
-        } else if (!run_scenario(line, &simplified, SIMPLIFIED) ||
+        } else if (!run_scenario(line, &simplified, SIMPLIFIED, &reference) ||
                    simplified.size != actual.size ||
                    memcmp(simplified.data, actual.data, actual.size)) {
             /* And folding must not change what the step form does. */
@@ -317,6 +349,7 @@ static int run_list(const char *list_path, bool update)
                     (int)actual.size, actual.data);
             failed++;
         }
+        free(reference.items);
         free(expected);
         free(golden);
         free(actual.data);
