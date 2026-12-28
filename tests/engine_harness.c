@@ -102,7 +102,7 @@ const struct nmf_test_wire_number nmf_test_wire_numbers[8] = {
 };
 
 const char nmf_test_node_priority_source[] =
-    "script NodePriority on none {\n"
+    "script NodePriority {\n"
     "    in Run; pout Result: float;\n"
     "    @[priority: 9] node High: Identity with { pin \"pIn 0\" = 2.0; }\n"
     "    @[priority: -4] node Low: Identity;\n"
@@ -113,27 +113,22 @@ const char nmf_test_node_priority_source[] =
 /* Each of A to D appends its digit to Trace, A's the x written before it. */
 const char nmf_test_statement_order_source[] =
     "import operations as O;\n"
-    "script StatementOrder on none {\n"
+    "script StatementOrder {\n"
     "    in Run; pout Trace: int = 0;\n"
     "    local tenth: int = 10; local x: int = 1;\n"
     "    wire next: int = O.Multiplication(Trace, tenth);\n"
-    "    node Go: Nop; node copy: Identity; node test: Test;\n"
-    "    node A: Op<Addition> with { pin p1: int = next; pin p2: int = x; pout res: int -> Trace; }\n"
-    "    node B: Op<Addition> with { pin p1: int = next; pin p2: int = 2; pout res: int -> Trace; }\n"
-    "    node C: Op<Addition> with { pin p1: int = next; pin p2: int = 3; pout res: int -> Trace; }\n"
-    "    node D: Op<Addition> with { pin p1: int = next; pin p2: int = 4; pout res: int -> Trace; }\n"
+    "    node Go: Nop; node copy: Identity(7) writes x; node test: Test(x == 7);\n"
+    "    node A: Op<Addition> with { pin p1: int = next; pin p2: int = x; pout res: int writes Trace; }\n"
+    "    node B: Op<Addition> with { pin p1: int = next; pin p2: int = 2; pout res: int writes Trace; }\n"
+    "    node C: Op<Addition> with { pin p1: int = next; pin p2: int = 3; pout res: int writes Trace; }\n"
+    "    node D: Op<Addition> with { pin p1: int = next; pin p2: int = 4; pout res: int writes Trace; }\n"
     "    link Run -> Go.in[0];\n"
-    "    flow (Go.out[0]) {\n"
-    "        x = 7 via copy then {\n"
-    "            emit A.in[0] then B.in[0];\n"
-    "            if x == 7 via test { emit C.in[0]; }\n"
-    "        }\n"
-    "    }\n"
-    "    flow (Go.out[\"Out 0\"]) { emit D.in[0]; }\n"
+    "    flow Go -> copy -> A -> B -> test;\n"
+    "    flow test.out[0] -> C -> D;\n"
     "}\n";
 
 const char nmf_test_fixed_pulse_budget_source[] =
-    "script FixedPulseBudget on none {\n"
+    "script FixedPulseBudget {\n"
     "    in Start; out Done; local Published: float = 0.0;\n"
     "    node Tally: Counter with { pin Count = 2; }\n"
     "    node Gate: \"Binary Switch\" with { pin Condition = false; }\n"
@@ -145,7 +140,7 @@ const char nmf_test_fixed_pulse_budget_source[] =
     "}\n";
 
 const char nmf_test_timed_budget_source[] =
-    "script TimedBudget on none {\n"
+    "script TimedBudget {\n"
     "    in Start; out Done; local Elapsed: time = 0ms;\n"
     "    node Wait: Delayer with { pin \"Time to Wait\" = 2ms; }\n"
     "    node Relay: Nop; node Tally: Counter with { pin Count = 2; }\n"
@@ -157,7 +152,7 @@ const char nmf_test_timed_budget_source[] =
 /* Loading the file runs three children of equal priority in the order
  * Inner, Relay, Outer. */
 const char nmf_test_shared_waits_source[] =
-    "script SharedWaits on none {\n"
+    "script SharedWaits {\n"
     "    in Start; out Done;\n"
     "    node Outer: Delayer with { pin \"Time to Wait\" = 2ms; }\n"
     "    node Inner: Delayer with { pin \"Time to Wait\" = 2ms; }\n"
@@ -169,7 +164,7 @@ const char nmf_test_shared_waits_source[] =
     "}\n";
 
 const char nmf_test_shared_feedback_source[] =
-    "script SharedFrameFeedback on none {\n"
+    "script SharedFrameFeedback {\n"
     "    in Start; out Done;\n"
     "    node Wait: Delayer with { pin \"Time to Wait\" = 2ms; }\n"
     "    node Gate: Timer with { pin Duration = 2ms; }\n"
@@ -178,7 +173,7 @@ const char nmf_test_shared_feedback_source[] =
     "}\n";
 
 const char nmf_test_message_feedback_source[] =
-    "script MessageFeedback on none {\n"
+    "script MessageFeedback {\n"
     "    in Start; out Seen;\n"
     "    node Wait: \"Wait Message\" { in In; in Stop; out Out; pin Message: Message = message(\"Feedback pulse\"); }\n"
     "    node Relay: Nop; node Tail: Nop; node Last: Nop;\n"
@@ -199,7 +194,7 @@ bool nmf_test_message_recipients_source(char *out, size_t size, uint32_t resume,
                  "target Target: \"Behavioral Object\" = object(file_id: %lu); ", (unsigned long)receivers[i]);
     }
     const int count = snprintf(out, size,
-        "script MessageRecipients on none {\n"
+        "script MessageRecipients {\n"
         "    in Start; out Done;\n"
         "    node Resume: \"Wait Message\" { in In; in Stop; out Out; %spin Message: Message = message(\"Shared delivery\"); }\n"
         "    node Restart: \"Wait Message\" { in In; in Stop; out Out; %spin Message: Message = message(\"Shared delivery\"); }\n"
@@ -215,7 +210,7 @@ bool nmf_test_message_recipients_source(char *out, size_t size, uint32_t resume,
 }
 
 const char nmf_test_timer_budget_source[] =
-    "script TimerBudget on none {\n"
+    "script TimerBudget {\n"
     "    in Start; out Done; out Finished;\n"
     "    node First: Timer with { pin Duration = 1ms; }\n"
     "    node Second: Timer with { pin Duration = 2ms; }\n"
@@ -226,7 +221,7 @@ const char nmf_test_timer_budget_source[] =
     "}\n";
 
 const char nmf_test_timer_resume_source[] =
-    "script TimerResume on none {\n"
+    "script TimerResume {\n"
     "    in Start; out Done;\n"
     "    node Gate: Timer with { pin Duration = 1ms; }\n"
     "    node Clock: Timer with { pin Duration = 2ms; pout[0]: time = 2ms; }\n"
@@ -237,7 +232,7 @@ const char nmf_test_timer_resume_source[] =
     "}\n";
 
 const char nmf_test_legacy_timer_budget_source[] =
-    "script LegacyTimerBudget on none {\n"
+    "script LegacyTimerBudget {\n"
     "    in Start; out Finished;\n"
     "    node Lower: Timer with { pin Duration = 0.5ms; }\n"
     "    node Upper: Timer with { pin Duration = 1ms; }\n"
@@ -281,7 +276,7 @@ bool nmf_test_legacy_counter_source(char *out, size_t size, const nmf_test_legac
     if (!probe->count_unconnected)
         snprintf(count_value, sizeof(count_value), " = %d", probe->count);
     int length = snprintf(out, size,
-        "script OldCounter on none {\n"
+        "script OldCounter {\n"
         "    in Start; out Done;\n"
         "    node Tally: Counter {\n"
         "        in In; in \"Loop In\"; out Out; out \"Loop Out\";\n"
@@ -297,7 +292,7 @@ bool nmf_test_legacy_counter_source(char *out, size_t size, const nmf_test_legac
 bool nmf_test_reentered_delay_source(char *out, size_t size, bool child_input)
 {
     int length = snprintf(out, size,
-        "script RecalledDelay on none {\n"
+        "script RecalledDelay {\n"
         "  in Start;\n"
         "  graph Child {\n"
         "    in Begin; in Tick; out Wake; out Done;\n"
@@ -316,7 +311,7 @@ bool nmf_test_reentered_delay_source(char *out, size_t size, bool child_input)
 bool nmf_test_held_budget_source(char *out, size_t size, bool one_at_time)
 {
     int length = snprintf(out, size,
-        "script HeldBudget on none {\n"
+        "script HeldBudget {\n"
         "    in Start; out Done; out Cleared;\n"
         "    node Hold: \"Keep Active\" with { setting \"One at a time ?\" = %s; }\n"
         "    node Relay: Nop; node Tally: Counter with { pin Count = 2; }\n"
@@ -518,11 +513,18 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b, cons
     size_t outputs = own_ports(b->outputs, b->output_count);
     if (inputs) {
         nmf_printf(&out, "block FlowDrivers {\n in Go;\n");
-        for (size_t i = 0; i < inputs; i++)
-            nmf_printf(&out, " out Pulse%zu;\n node drive_%zu: Sequencer;\n"
-                             " link Go -> drive_%zu.in[1];\n"
-                             " link drive_%zu.out[1] -> Pulse%zu;\n",
-                       i, i, i, i, i);
+        /* Peer readers must be driven independently of register writers.
+         * A common Go fork would describe an unordered access in the graph,
+         * even when the host sends only one of the pulses in a given frame. */
+        bool peers = false;
+        for (size_t i = 0; i < b->register_count; ++i)
+            peers |= b->registers[i].feeds_peer;
+        for (size_t i = 0; i < inputs; i++) {
+            nmf_printf(&out, " out Pulse%zu;\n node drive_%zu: Sequencer;\n", i, i);
+            if (!peers || !i)
+                nmf_printf(&out, " link Go -> drive_%zu.in[1];\n", i);
+            nmf_printf(&out, " link drive_%zu.out[1] -> Pulse%zu;\n", i, i);
+        }
         nmf_printf(&out, "}\n");
     }
     nmf_printf(&out, "script Harness {\n in Go;\n"
@@ -648,7 +650,7 @@ static bool instantiate_block(scenario_storage_t *storage, size_t size)
             continue;
         nmf_buffer_t input = {0};
         nmf_append(&input, storage->text, size);
-        nmf_printf(&input, "\nscript CorpusInstance on none = ");
+        nmf_printf(&input, "\nscript CorpusInstance = ");
         nmf_append(&input, storage->text + root->name.span.begin, root->name.span.end - root->name.span.begin);
         nmf_printf(&input, ";\n");
         if (input.failed) {

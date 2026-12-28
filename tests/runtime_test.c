@@ -105,13 +105,13 @@ static void test_eligibility_and_metadata(void)
         "    local active_flag: bool = false;\n"
         "    reg acc: int = 0;\n"
         "    lifecycle(start: Start, stop: Stop);\n"
-        "    on step(Step) {\n"
+        "    on Step as step {\n"
         "        if enabled && !active_flag {\n"
         "            acc = acc + double_it(count) + BASE;\n"
         "            if acc >= limit { emit Done; }\n"
         "        }\n"
         "    }\n"
-        "    on ping(message(\"Ping\")) {\n"
+        "    on message(\"Ping\") as ping {\n"
         "        emit Done;\n"
         "    }\n"
         "}\n"
@@ -124,14 +124,14 @@ static void test_eligibility_and_metadata(void)
         "}\n"
         "block NonIdentityHelper {\n"
         "    in Go; out Done;\n"
-        "    on go(Go) { emit Done; }\n"
+        "    on Go as go { emit Done; }\n"
         "}\n"
-        "script Demo on none {\n"
+        "script Demo {\n"
         "    in Start; in Stop; in Step; out Done;\n"
         "    @[guid: guid\"4E4D4610-00000003\", version: 2]\n"
         "    block InPlaceBehavior {\n"
         "        in Go; out Out;\n"
-        "        on go(Go) { emit Out; }\n"
+        "        on Go as go { emit Out; }\n"
         "    }\n"
         "    node g: Gate;\n"
         "    node p: InPlaceBehavior;\n"
@@ -274,7 +274,7 @@ static void test_step_only_features_and_isolation(void)
         "    timer alarm: wall {\n"
         "        emit WallFired;\n"
         "    }\n"
-        "    on run(Run) {\n"
+        "    on Run as run {\n"
         "        for i in 1..=8 {\n"
         "            if i <= n { total = total + i; }\n"
         "        }\n"
@@ -282,12 +282,12 @@ static void test_step_only_features_and_isolation(void)
         "        after alarm(10ms);\n"
         "        emit Ready;\n"
         "    }\n"
-        "    on ovf(Overflow) {\n"
+        "    on Overflow as ovf {\n"
         "        total = 2147483647 + 1;\n"
         "        emit Ready;\n"
         "    }\n"
-        "    on msg_b(message(\"Go\")) { emit Second; }\n"
-        "    on msg_a(message(\"Go\")) { emit First; }\n"
+        "    on message(\"Go\") as msg_b { emit Second; }\n"
+        "    on message(\"Go\") as msg_a { emit First; }\n"
         "    order run < ovf;\n"
         "    order msg_a < msg_b;\n"
         "}\n";
@@ -532,7 +532,7 @@ static void test_build_realization_modes(void)
         "    setting fast: bool = false;\n"
         "    reg count: int = 0;\n"
         "    lifecycle(start: Start, stop: Stop);\n"
-        "    on go(Go) {\n"
+        "    on Go as go {\n"
         "        count = count + 1;\n"
         "        if fast || count >= limit { emit Done; }\n"
         "    }\n"
@@ -543,7 +543,7 @@ static void test_build_realization_modes(void)
         "    link In -> n.in[0];\n"
         "    link n.out[0] -> Out;\n"
         "}\n"
-        "script Demo on none {\n"
+        "script Demo {\n"
         "    in Start; in Stop; in Go; out Out;\n"
         "    node p: PassThrough;\n"
         "    node g: Gate with { pin limit = 5; setting fast = true; }\n"
@@ -640,7 +640,7 @@ static void test_build_realization_modes(void)
         "    link Go -> n.in[0];\n"
         "    link n.out[0] -> Done;\n"
         "}\n"
-        "script Demo on none {\n"
+        "script Demo {\n"
         "    in Go; out Done;\n"
         "    node h: HasNode;\n"
         "    link Go -> h.in[0];\n"
@@ -690,7 +690,7 @@ static void test_shared_local(void)
     const char src[] =
         "@[guid: guid\"4E4D4610-0000000A\", version: 1]\n"
         "block Share { in Go; out Done; setting Step: int = 2; local Total: int = 5;\n"
-        "    on run(Go) { Total += Step; Total *= 2; if Total == 14 { emit Done; } }\n"
+        "    on Go as run { Total += Step; Total *= 2; if Total == 14 { emit Done; } }\n"
         "}\n";
     const nmf_source_t source = {"share.nmf", src, sizeof(src) - 1};
     nmf_diagnostic_t d = {0};
@@ -735,7 +735,7 @@ static void test_output_publication(void)
         "@[guid: guid\"4E4D4610-00000009\", version: 1]\n"
         "block Publish { in Go; out Done; pout Count: int = 5;\n"
         "    pin divisor: int = 2;\n"
-        "    on run(Go) { Count += 1; Count /= divisor; emit Done; }\n"
+        "    on Go as run { Count += 1; Count /= divisor; emit Done; }\n"
         "}\n";
     const nmf_source_t source = {"publish.nmf", src, sizeof(src) - 1};
     nmf_diagnostic_t d = {0};
@@ -777,11 +777,11 @@ static void test_output_publication(void)
 static void test_message_targets(void)
 {
     const char source[] =
-        "script Listeners on none { in Start; in Stop; out Owner; out Named; out Third;"
+        "script Listeners { in Start; in Stop; out Owner; out Named; out Third;"
         " lifecycle(start: Start, stop: Stop);"
-        " on here(message(\"Ping\")) { emit Owner; }"
-        " on there(message(\"Ping\", target: object(\"Other\"))) { emit Named; }"
-        " on last(message(\"Ping\", target: object(\"Another\"))) { emit Third; } }";
+        " on message(\"Ping\") as here { emit Owner; }"
+        " on message(\"Ping\", target: object(\"Other\")) as there { emit Named; }"
+        " on message(\"Ping\", target: object(\"Another\")) as last { emit Third; } }";
     const nmf_source_t entry = {"targets.nmf", source, sizeof(source) - 1};
     nmf_program_t *program = NULL;
     nmf_runtime_library_t *lib = NULL;

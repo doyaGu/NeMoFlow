@@ -326,7 +326,7 @@ static bool trace_control_frame(nmo_document_t *doc, int32_t budget, float delta
 static bool check_native_exposure(nmo_context_t *ctx, const char *scratch)
 {
     static const char input[] =
-        "script DirectExposure on none {\n"
+        "script DirectExposure {\n"
         "    in Start; out Done; local Initial: int = 7; local Sink: int = 0;\n"
         "    node Tally: Counter with { pin Count = 10; }\n"
         "    expose Tally.pin[1] as pin Begin; expose Tally.pout[0] as pout Result;\n"
@@ -412,7 +412,7 @@ done:
 static bool check_exposed_target(nmo_context_t *ctx, const char *scratch)
 {
     static const char input[] =
-        "script ExposedTarget on none {\n"
+        "script ExposedTarget {\n"
         "    in Start; local Actor: CK3dObject = none; local Backup: CK3dObject = none;\n"
         "    graph Port { pin Receiver: CK3dObject; local \"$flow.retained\": int = 0; }\n"
         "    node Move: \"Set Position\" with { pin Position = vec3(2, 3, 4); }\n"
@@ -491,10 +491,10 @@ static bool check_document_code(nmo_context_t *ctx, const char *scratch, bool bo
     nmf_buffer_t text = {0};
     nmf_printf(&text,
                "object host: Group { id: 1; name: \"Host\"; scripts: []; members: []; }\n"
-               "script Compute on host {\n"
+               "script Compute for host {\n"
                "  in Run; pin Ready:bool; pout Sample:int = 12; pout Result:int = 0;\n"
                "  wire Check:bool = Sample > 10; link Check -> Ready;\n"
-               "  on calculate(Run) { let value = Sample + 1; if Ready { update { Result = value; } } }\n"
+               "  on Run as calculate { let value = Sample + 1; if Ready { update { Result = value; } } }\n"
                "}\n"
                "document { format:8; engine:318906370; mode:8; max_id:10; product:3; build:33619982;"
                " compression:[5,2,6,2]; managers:[]; plugins:[]; files:[]; %s }\n",
@@ -841,35 +841,35 @@ static bool run_event_publication(nmo_context_t *ctx, const char *path, event_fi
 static bool check_event_lift(nmo_context_t *ctx, const char *scratch, event_fixture_t fixture)
 {
     static const char source[] =
-        "script Subscription on none {\n"
+        "script Subscription {\n"
         "    in Close; in Open; out Heard; out Echo; out Tick;\n"
         "    lifecycle(start: Open, stop: Close);\n"
-        "    on each(frame) { emit Tick; }\n"
-        "    on heard(message(\"Ping\")) { emit Heard; }\n"
-        "    on echo(message(\"Ping\")) { emit Echo; }\n"
+        "    on frame as each { emit Tick; }\n"
+        "    on message(\"Ping\") as heard { emit Heard; }\n"
+        "    on message(\"Ping\") as echo { emit Echo; }\n"
         "}\n";
     static const char data_source[] =
-        "script Subscription on none {\n"
+        "script Subscription {\n"
         "    in Open; in Close; out Heard; out Echo; out Tick;\n"
         "    pin Number: int = -42; pin Flag: bool = true;\n"
         "    pout Sample: int = 9; pout Prior: int; pout Active: bool;\n"
         "    reg Stored: int = 2; reg Enabled: bool = true;\n"
         "    lifecycle(start: Open, stop: Close);\n"
-        "    on each(frame) { Prior = Sample; Sample = Stored; emit Tick; }\n"
-        "    on heard(message(\"Ping\")) {\n"
+        "    on frame as each { Prior = Sample; Sample = Stored; emit Tick; }\n"
+        "    on message(\"Ping\") as heard {\n"
         "        Stored = Number; Sample = -2147483648; Enabled = Flag;\n"
         "        emit Heard; Active = Enabled; emit Echo;\n"
         "    }\n"
         "    order heard < each;\n"
         "}\n";
     static const char branch_source[] =
-        "script Subscription on none {\n"
+        "script Subscription {\n"
         "    in Open; in Close; out Heard; out Echo; out Tick;\n"
         "    pin Flag: bool = true; pin Number: int = 16777217; pin Limit: int = 16777217;\n"
         "    pout Sample: int; pout Active: bool;\n"
         "    lifecycle(start: Open, stop: Close);\n"
-        "    on each(frame) { if Flag { emit Tick; } }\n"
-        "    on heard(message(\"Ping\")) {\n"
+        "    on frame as each { if Flag { emit Tick; } }\n"
+        "    on message(\"Ping\") as heard {\n"
         "        Active = false;\n"
         "        if Flag {\n"
         "            if Number == Limit { Sample = -2147483648; } else { Sample = 2; }\n"
@@ -880,14 +880,14 @@ static bool check_event_lift(nmo_context_t *ctx, const char *scratch, event_fixt
         "    }\n"
         "}\n";
     static const char compound_source[] =
-        "script Subscription on none {\n"
+        "script Subscription {\n"
         "    in Open; in Close; out Heard; out Echo; out Tick;\n"
         "    pin Flag: bool = true; pin Bypass: bool = false;\n"
         "    pin Number: int = 16777217; pin Limit: int = 16777217;\n"
         "    pout Sample: int; pout Active: bool;\n"
         "    lifecycle(start: Open, stop: Close);\n"
-        "    on each(frame) { if Flag { emit Tick; } }\n"
-        "    on heard(message(\"Ping\")) {\n"
+        "    on frame as each { if Flag { emit Tick; } }\n"
+        "    on message(\"Ping\") as heard {\n"
         "        Active = false;\n"
         "        if Flag && (Bypass || Number == Limit) { Sample = -2147483648; } else { Sample = 2; }\n"
         "        emit Heard;\n"
@@ -930,9 +930,9 @@ static bool check_event_lift(nmo_context_t *ctx, const char *scratch, event_fixt
         !roundtrip_graph(ctx, base.data, exported.data, replayed.data, true, &report) ||
         !nmf_test_read_file(exported.data, &view, &size))
         goto done;
-    const char *semantic = strstr(view, "script Subscription on none {");
+    const char *semantic = strstr(view, "script Subscription {");
     char *binding = strstr(view, "lifecycle(start: Open, stop: Close);");
-    if (!semantic || !binding || !strstr(view, "on received(message(\"Ping\")) {") || !strstr(view, "on tick(frame) {"))
+    if (!semantic || !binding || !strstr(view, "on message(\"Ping\") as received {") || !strstr(view, "on frame as tick {"))
         goto done;
     char *initial = strstr(view, "reg Stored: int = 2;");
     char *condition = strstr(view, "if Number == Limit {");
@@ -1138,12 +1138,12 @@ static bool run_event_math(nmo_context_t *ctx, const char *path)
 static bool check_event_computation(nmo_context_t *ctx, const char *scratch, bool math)
 {
     static const char update_source[] =
-        "script EventUpdate on none {\n"
+        "script EventUpdate {\n"
         "    in Start; in Stop; out Done;\n"
         "    pin Divide: bool = true; pin Divisor: int = 1;\n"
         "    pout Left: int = 7; pout Right: int = 5; pout Ready: bool = false;\n"
         "    lifecycle(start: Start, stop: Stop);\n"
-        "    on listen(message(\"Ping\")) {\n"
+        "    on message(\"Ping\") as listen {\n"
         "        update {\n"
         "            Left = Right;\n"
         "            Ready = true;\n"
@@ -1154,12 +1154,12 @@ static bool check_event_computation(nmo_context_t *ctx, const char *scratch, boo
         "    }\n"
         "}\n";
     static const char math_source[] =
-        "script EventMath on none {\n"
+        "script EventMath {\n"
         "    in Start; in Stop; out Done;\n"
         "    pin Gate: bool = true; pin Divisor: int = 1;\n"
         "    pout Count: int = 7; pout Ready: bool = true;\n"
         "    lifecycle(start: Start, stop: Stop);\n"
-        "    on listen(message(\"Ping\")) {\n"
+        "    on message(\"Ping\") as listen {\n"
         "        Ready = Gate && Count % Divisor == 1;\n"
         "        if Gate && Count / Divisor >= 3 { Count = Count + 1; }\n"
         "        emit Done;\n"
@@ -1167,7 +1167,7 @@ static bool check_event_computation(nmo_context_t *ctx, const char *scratch, boo
         "}\n";
     const char *stem = math ? "event-math" : "event-update";
     const char *name = math ? "EventMath" : "EventUpdate";
-    const char *root = math ? "script EventMath on none {" : "script EventUpdate on none {";
+    const char *root = math ? "script EventMath {" : "script EventUpdate {";
     const char *expression = math ? "Ready = Gate && Count % Divisor == 1;" : "            Ready = true;";
     const char *branch = math ? "if Gate && Count / Divisor >= 3 {" : "Right = Left % Divisor;";
     bool (*run)(nmo_context_t *, const char *) = math ? run_event_math : run_event_update;
@@ -2327,22 +2327,22 @@ done:
 static bool check_array_cells(nmo_context_t *ctx, const char *scratch)
 {
     static const char base_source[] =
-        "script ArrayMain on none {\n"
+        "script ArrayMain {\n"
         "    in Start; node ArraySource: Nop;\n"
         "    graph ArraySink { in In; out Out; node ArraySinkMarker: Nop;\n"
         "        link In -> ArraySinkMarker.in[0]; link ArraySinkMarker.out[0] -> Out; }\n"
         "    link Start -> ArraySource.in[0]; link ArraySource.out[0] -> ArraySink.in[0];\n"
         "}\n";
     static const char prefix[] =
-        "overlay InsertArray on script(\"ArrayMain\") {\n"
+        "overlay InsertArray for script(\"ArrayMain\") {\n"
         "    ref src: node<Nop> = path(\"ArraySource\"); ref dst: graph = path(\"ArraySink\");\n"
-        "    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;\n"
+        "    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;\n"
         "    graph bridge {\n"
         "        extern array Energy = object(\"Energy\") {";
     static const char suffix[] =
         " column Points: int; column \"Bonus Points\": int; }\n"
         "        in SpareIn; in Go; out SpareOut; out Done;\n"
-        "        on run(Go) {\n"
+        "        on Go as run {\n"
         "            if let Ok(points) = read(Energy[0].\"Bonus Points\") {\n"
         "                let _ = write(Energy[0].Points, points - 50);\n"
         "            } else { emit Done; return; }\n"
@@ -2529,7 +2529,7 @@ done:
 static bool check_sync_calls(const char *data_dir, const char *scratch)
 {
     static const char prefix[] =
-        "script SyncCallGraph on none {\n"
+        "script SyncCallGraph {\n"
         "    in Run; node DoneMarker: Nop;\n"
         "    local ExpectedArgument: bool; local ActualArgument: bool; local Denominator: int;\n"
         "    pin Expect: bool; pin Got: bool; pin Divisor: int;\n"
@@ -2541,7 +2541,7 @@ static bool check_sync_calls(const char *data_dir, const char *scratch)
     /* The checked target now follows 17 distinct private instances. */
     for (unsigned i = 0; i < 16; ++i)
         nmf_printf(&input, "    node helper%u: Nop;\n", i);
-    nmf_printf(&input, "    node check: \"NeMoFlow Check Int v1\";\n    on run(Run) {\n        call ready();\n");
+    nmf_printf(&input, "    node check: \"NeMoFlow Check Int v1\";\n    on Run as run {\n        call ready();\n");
     for (unsigned i = 0; i < 16; ++i)
         nmf_printf(&input, "        call helper%u();\n", i);
     nmf_printf(&input,
@@ -2678,7 +2678,7 @@ done:
 static bool check_entity_actions(const char *data_dir, const char *scratch)
 {
     static const char base_source[] =
-        "script EntityMain on none {\n"
+        "script EntityMain {\n"
         "    in Start; node Source: Nop;\n"
         "    node SeedMessage: \"Wait Message\" { in In; in Stop; out Out;"
         "        pin Message: Message = message(\"PlayerHit\"); }\n"
@@ -2687,9 +2687,9 @@ static bool check_entity_actions(const char *data_dir, const char *scratch)
         "    link Start -> Source.in[0]; link Source.out[0] -> Return.in[0];\n"
         "}\n";
     static const char overlay[] =
-        "overlay MoveEntity on script(\"EntityMain\") {\n"
+        "overlay MoveEntity for script(\"EntityMain\") {\n"
         "    ref src: node<Nop> = path(\"Source\"); ref dst: graph = path(\"Return\");\n"
-        "    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;\n"
+        "    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;\n"
         "    graph bridge {\n"
         "        in Go; out Done;\n"
         "        graph Shaker {\n"
@@ -2697,8 +2697,8 @@ static bool check_entity_actions(const char *data_dir, const char *scratch)
         "            in Start; in Stop; out Done;\n"
         "            lifecycle(start: Start, stop: Stop); reg origin: vec3;\n"
         "            node shake: Translate; node restore: \"Set Position\";\n"
-        "            on init(lifecycle.start) { let home = position(piece); origin = home; }\n"
-        "            on rattle(message(\"PlayerHit\", target: piece)) {\n"
+        "            on lifecycle.start as init { let home = position(piece); origin = home; }\n"
+        "            on message(\"PlayerHit\", target: piece) as rattle {\n"
         "                call shake(target: piece, \"Translate Vector\": vec3(0.25, -0.5, -1));\n"
         "                after back(2ms, saved: origin);\n"
         "            }\n"
@@ -2839,11 +2839,11 @@ done:
 static bool check_wall_pause(nmo_context_t *ctx, const char *scratch)
 {
     static const char input[] =
-        "script WallPause on none {\n"
+        "script WallPause {\n"
         "    in Start; in Stop;\n"
         "    pout FirstValue: int; pout SecondValue: int;\n"
         "    lifecycle(start: Start, stop: Stop);\n"
-        "    on init(lifecycle.start) {\n"
+        "    on lifecycle.start as init {\n"
         "        after primary(0.0000015ms, captured: 31);\n"
         "        after secondary(0.0000015ms);\n"
         "    }\n"
@@ -2878,7 +2878,7 @@ static bool check_wall_pause(nmo_context_t *ctx, const char *scratch)
 static bool check_control_feedback(nmo_context_t *ctx, const char *scratch)
 {
     static const char input[] =
-        "script PulseTiming on none {\n"
+        "script PulseTiming {\n"
         "    in Start;\n"
         "    graph Child {\n"
         "        in Enter; out Return; node TimingRelay: Nop;\n"
@@ -2982,7 +2982,7 @@ done:
 static bool check_delayer_feedback(nmo_context_t *ctx, const char *scratch)
 {
     static const char input[] =
-        "script DelayerTiming on none {\n"
+        "script DelayerTiming {\n"
         "    in Start;\n"
         "    node Wait: Delayer with { pin \"Time to Wait\" = 2ms; }\n"
         "    link Start -> Wait.in[0];\n"
@@ -3048,7 +3048,7 @@ done:
 static bool check_switch_feedback(nmo_context_t *ctx, const char *scratch)
 {
     static const char input[] =
-        "script SwitchTiming on none {\n"
+        "script SwitchTiming {\n"
         "    in Start; node Gate: \"Binary Switch\" with { pin Condition = true; }\n"
         "    link Start -> Gate.in[0];\n"
         "    link repeat = Gate.out[0] -> Gate.in[0] { current_delay: 0, initial_delay: 1 };\n"
@@ -3117,7 +3117,7 @@ done:
 static bool check_identity_feedback(nmo_context_t *ctx, const char *scratch)
 {
     static const char input[] =
-        "script IdentityTiming on none {\n"
+        "script IdentityTiming {\n"
         "    in Start; local Published: float = 0.0;\n"
         "    node Copy: Identity with { pin \"pIn 0\" = 7.25; }\n"
         "    link Start -> Copy.in[0]; link Copy.pout[0] -> Published;\n"
@@ -3246,7 +3246,7 @@ done:
 static bool check_identity_lift(nmo_context_t *ctx, const char *scratch)
 {
     static const char input[] =
-        "script Transfer on none {\n"
+        "script Transfer {\n"
         "    in Run; out Done;\n"
         "    pout First: float = 5.0; pout Second: float = 19.0;\n"
         "    node Save: Identity { in In; out Out; pin \"pIn 0\": float; pout \"pOut 0\": float; }\n"
@@ -3275,7 +3275,7 @@ static bool check_identity_lift(nmo_context_t *ctx, const char *scratch)
     if (!doc || graph.failed || source.failed || rebuilt.failed || standalone.failed || lowered.failed ||
         float_path.failed || delayed.failed ||
         nmf_libnmo_decompile_path(ctx, float_path.data, source.data, &options, NULL, NULL, &report) != NMO_OK ||
-        !nmf_test_read_file(source.data, &view, &size) || strstr(view, "on copy_values"))
+        !nmf_test_read_file(source.data, &view, &size) || strstr(view, "as copy_values"))
         goto done;
 
     /* A native Identity's saved scalar ports can have a different type from
@@ -3303,14 +3303,14 @@ static bool check_identity_lift(nmo_context_t *ctx, const char *scratch)
         goto done;
     free(view);
     view = NULL;
-    if (!nmf_test_read_file(source.data, &view, &size) || !strstr(view, "    on copy_values(Run) {\n"
-                                                           "        Second = First;\n"
-                                                           "        First = Second;\n"
-                                                           "        emit Done;\n"
-                                                           "    }\n") ||
+    /* An exact native rebuild has priority over the behavioral projection. */
+    if (!nmf_test_read_file(source.data, &view, &size) ||
+        !strstr(view, "node Save: Identity") || !strstr(view, "writes Second;") ||
+        !strstr(view, "node Recall: Identity") || !strstr(view, "writes First;") ||
+        !strstr(view, "link Save.out[0] -> Recall.in[0];") ||
         !run_identity_lift(ctx, rebuilt.data, false, false))
         goto done;
-    const char *semantic = strstr(view, "script Transfer on none {");
+    const char *semantic = strstr(view, "script Transfer {");
     if (!semantic || !nmf_test_write_file(standalone.data, semantic) ||
         nmf_libnmo_compile_new(ctx, standalone.data, lowered.data,
                                &(nmf_compile_options_t){.libraries = libraries}, &report) != NMO_OK ||
@@ -3318,8 +3318,10 @@ static bool check_identity_lift(nmo_context_t *ctx, const char *scratch)
         goto done;
 
     /* Editing the asserted action must not silently replay the original. */
-    char *first_read = strstr(view, "Second = First;");
-    memcpy(first_read, "Second = Other;", sizeof("Second = Other;") - 1);
+    char *first_read = strstr(view, "int = First;");
+    if (!first_read)
+        goto done;
+    memcpy(first_read, "int = Other;", sizeof("int = Other;") - 1);
     if (!nmf_test_write_file(source.data, view) ||
         nmf_libnmo_compile(ctx, source.data, graph.data, rebuilt.data, false, libraries, &report) == NMO_OK ||
         !report.detail || !strstr(report.detail, "E_FLOW_PRECONDITION"))
@@ -3341,7 +3343,7 @@ static bool check_identity_lift(nmo_context_t *ctx, const char *scratch)
     view = NULL;
     if (committed != NMO_OK || nmo_document_save_file(doc, delayed.data, NULL) != NMO_OK ||
         nmf_libnmo_decompile_path(ctx, delayed.data, source.data, &options, NULL, NULL, &report) != NMO_OK ||
-        !nmf_test_read_file(source.data, &view, &size) || strstr(view, "on copy_values"))
+        !nmf_test_read_file(source.data, &view, &size) || strstr(view, "as copy_values"))
         goto done;
     puts("Identity sequence: ordered writes before Done matched in native, replayed and independently lowered graphs");
     ok = true;
@@ -3474,8 +3476,8 @@ static bool check_identity_update(nmo_context_t *ctx, const char *scratch, ident
     };
     const char *name = names[shape];
     const char *shell = boolean
-        ? "script Transfer on none { in Run; out Done; pout First: bool = false; pout Second: bool = true; }\n"
-        : "script Transfer on none { in Run; out Done; pout First: int = 5; pout Second: int = 19; }\n";
+        ? "script Transfer { in Run; out Done; pout First: bool = false; pout Second: bool = true; }\n"
+        : "script Transfer { in Run; out Done; pout First: int = 5; pout Second: int = 19; }\n";
     nmf_report_t report = {0};
     nmo_document_t *doc = compile_timing_graph(ctx, scratch, name, shell, &report);
     nmf_buffer_t graph = {0}, source = {0}, rebuilt = {0}, standalone = {0}, lowered = {0};
@@ -3492,14 +3494,14 @@ static bool check_identity_update(nmo_context_t *ctx, const char *scratch, ident
         !roundtrip_graph(ctx, graph.data, source.data, rebuilt.data, true, &report) ||
         !nmf_test_read_file(source.data, &view, &size))
         goto done;
-    if ((strstr(view, "on copy_values(Run)") != NULL) != lifted ||
+    if ((strstr(view, "on Run as copy_values") != NULL) != lifted ||
         (strstr(view, "update {") != NULL) != update)
         goto done;
     if (!lifted) {
         ok = true;
         goto done;
     }
-    const char *semantic = strstr(view, "script Transfer on none {");
+    const char *semantic = strstr(view, "script Transfer {");
     const nmf_libraries_t *libraries = nmf_test_libraries();
     if (!semantic || !strstr(view, "Second = First;") || !strstr(view, "First = Second;") ||
         !nmf_test_write_file(standalone.data, semantic) ||
@@ -3757,7 +3759,7 @@ done:
 static bool check_branch_lift(nmo_context_t *ctx, const char *scratch, branch_fixture_t shape)
 {
     static const char input[] =
-        "script Diamond on none {\n"
+        "script Diamond {\n"
         "    in Run; out Done;\n"
         "    pout Gate: bool = false; pout Other: bool = false;\n"
         "    pout First: int = 50; pout Second: int = 99; pout Saved: int = 0;\n"
@@ -3798,13 +3800,13 @@ static bool check_branch_lift(nmo_context_t *ctx, const char *scratch, branch_fi
     if (status != NMO_OK || nmo_document_save_file(doc, native.data, NULL) != NMO_OK ||
         !roundtrip_graph(ctx, native.data, source.data, replay.data, true, &report) ||
         !nmf_test_read_file(source.data, &view, &size) ||
-        (strstr(view, "on branch_values(Run)") != NULL) != eligible)
+        (strstr(view, "on Run as branch_values") != NULL) != eligible)
         goto done;
     if (!eligible) {
         ok = true;
         goto done;
     }
-    const char *body = strstr(view, "script Diamond on none {");
+    const char *body = strstr(view, "script Diamond {");
     const nmf_libraries_t *libraries = nmf_test_libraries();
     if (!body || !strstr(body, "Saved = First;") || !strstr(body, "Published = Chosen;") ||
         !strstr(body, "if ") || !strstr(body, "else") ||
@@ -3851,7 +3853,7 @@ done:
 static bool check_keep_active_feedback(nmo_context_t *ctx, const char *scratch)
 {
     static const char input[] =
-        "script KeepActiveTiming on none {\n"
+        "script KeepActiveTiming {\n"
         "    in Start; node Hold: \"Keep Active\";\n"
         "    link Start -> Hold.in[0];\n"
         "    link repeat = Hold.out[0] -> Hold.in[0] { current_delay: 0, initial_delay: 1 };\n"
@@ -3912,7 +3914,7 @@ done:
 static bool check_timer_feedback(nmo_context_t *ctx, const char *scratch)
 {
     static const char input[] =
-        "script TimerTiming on none {\n"
+        "script TimerTiming {\n"
         "    in Start; node Clock: Timer with { pin Duration = 2ms; }\n"
         "    link Start -> Clock.in[0];\n"
         "    link Repeat = Clock.out[1] -> Clock.in[1] { current_delay: 0, initial_delay: 1 };\n"
@@ -3987,7 +3989,7 @@ done:
 static bool check_relay_budget(nmo_context_t *ctx, const char *scratch)
 {
     static const char input[] =
-        "script RelayCost on none {\n"
+        "script RelayCost {\n"
         " in Start; node Fan: Nop; node Left: Nop; node Right: Nop; node Join: Nop;\n"
         " link Start -> Fan.in[0];\n"
         " link Fan.out[0] -> Left.in[0]; link Fan.out[0] -> Right.in[0];\n"
@@ -4092,7 +4094,7 @@ done:
 static bool check_held_lanes(nmo_context_t *ctx, const char *scratch)
 {
     static const char input[] =
-        "script HeldLanes on none {\n"
+        "script HeldLanes {\n"
         "    in Start; node Relay: Nop;\n"
         "    node Hold: \"Keep Active\" with { setting \"One at a time ?\" = true; }\n"
         "    link Start -> Hold.in[1];\n"
@@ -4652,7 +4654,7 @@ done:
 static bool check_legacy_timer_wrap(nmo_context_t *ctx, const char *scratch)
 {
     static const char input[] =
-        "script LegacyTimerWrap on none {\n"
+        "script LegacyTimerWrap {\n"
         "    in Start; node Gate: Timer with { pin Duration = 2ms; }\n"
         "    node Clock: Timer with { pin Duration = 2ms; } node Tail: Nop;\n"
         "    link Start -> Gate.in[0]; link Gate.out[1] -> Clock.in[1];\n"
@@ -4710,7 +4712,7 @@ done:
 static bool check_counter_budget(nmo_context_t *ctx, const char *scratch, bool crosses_graphs)
 {
     static const char input[] =
-        "script CounterCost on none {\n"
+        "script CounterCost {\n"
         "    in Start; out Done;\n"
         "    node Tally: Counter with { pin Count = 2; pin \"Start Index\" = 7; pin Step = -2; }\n"
         "    node Relay: Nop; node Exit: Nop;\n"
@@ -4719,7 +4721,7 @@ static bool check_counter_budget(nmo_context_t *ctx, const char *scratch, bool c
         "    link Tally.out[0] -> Exit.in[0]; link Exit.out[0] -> Done;\n"
         "}\n";
     static const char boundary[] =
-        "script CounterCost on none {\n"
+        "script CounterCost {\n"
         "    in Start; node Tally: Counter with { pin Count = 1; } node Relay: Nop;\n"
         "    graph Bridge { in In; out Out; node Hop: Nop; link In -> Hop.in[0]; link Hop.out[0] -> Out; }\n"
         "    graph Target { in In; out Out; link In -> Out; }\n"

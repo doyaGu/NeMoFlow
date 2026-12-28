@@ -1478,7 +1478,7 @@ bool run_legacy_timer_budget(CKBehavior &script)
 
 bool check_direct_budget()
 {
-    static constexpr char chain[] = R"nmf(script Outer on none {
+    static constexpr char chain[] = R"nmf(script Outer {
     in Start;
     graph Inner {
         in Start;
@@ -1488,15 +1488,15 @@ bool check_direct_budget()
     link Start -> Inner.in[0];
 }
 )nmf";
-    static constexpr char reception[] = R"nmf(script Reception on none {
+    static constexpr char reception[] = R"nmf(script Reception {
     in Start; in Stop; out Heard;
     lifecycle(start: Start, stop: Stop);
-    on hear(message("Budget preflight probe")) { emit Heard; }
+    on message("Budget preflight probe") as hear { emit Heard; }
 }
 )nmf";
-    static constexpr char for_loop[] = R"nmf(script LoopBudget on none {
+    static constexpr char for_loop[] = R"nmf(script LoopBudget {
     in Run; out Step;
-    on run(Run) { for i in 0..4 { emit Step; } }
+    on Run as run { for i in 0..4 { emit Step; } }
 }
 )nmf";
     CKContext *ctx = nullptr;
@@ -1557,7 +1557,7 @@ bool check_direct_budget()
 bool check_switch_fallback()
 {
     static constexpr char input[] = R"nmf(
-script SwitchFallback on none {
+script SwitchFallback {
     in Start;
     out Done;
     node Gate: "Binary Switch" { in In; out True; out False; pin Condition: bool; }

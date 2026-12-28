@@ -67,7 +67,7 @@ int main(int argc, char **argv)
         "block Sample { local Value: int = 2; }\n";
     static const char source[] =
         "import fixtures as F;\n"
-        "script S on none {\n"
+        "script S {\n"
         "  node plain: F.Sample;\n"
         "  node overridden: F.Sample with { local Value = 5; }\n"
         "  node native: Counter with { pin Step = 3; }\n"

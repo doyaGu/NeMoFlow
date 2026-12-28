@@ -230,7 +230,7 @@ static nmo_status_t resource_graph(nmo_context_t *ctx, const nmf_behavior_t *b,
                                    const nmf_compile_options_t *options, nmf_report_t *report)
 {
     static const char base[] =
-        "script Harness on none { in Start; out End; node Source: Nop;\n"
+        "script Harness { in Start; out End; node Source: Nop;\n"
         " graph Target { in In; out Out; link In -> Out; }\n"
         " link Start -> Source.in[0]; link Source.out[0] -> Target.in[0];\n"
         " link Target.out[0] -> End;\n";
@@ -291,16 +291,16 @@ static nmo_status_t resource_graph(nmo_context_t *ctx, const nmf_behavior_t *b,
         status = nmo_document_save_file(doc, options->registered ? graph : origin.data, NULL);
     if (status != NMO_OK || options->registered)
         goto done;
-    const char *header = "script Harness on none {";
+    const char *header = "script Harness {";
     const char *body = strstr(source, header);
     if (!body) {
         status = NMO_ERR_INVALID_ARGUMENT;
         goto done;
     }
     nmf_append(&overlay, source, (size_t)(body - source));
-    nmf_printf(&overlay, "overlay Run on script(\"Harness\") {\n"
+    nmf_printf(&overlay, "overlay Run for script(\"Harness\") {\n"
                          " ref src: node<Nop> = path(\"Source\"); ref dst: graph = path(\"Target\");\n"
-                         " ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0);\n"
+                         " ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);\n"
                          " delete old; graph Worker { out Done; %s\n"
                          " link src.out[0] -> Worker.in[0]; link Worker.out[0] -> dst.in[0];\n}\n",
                          body + strlen(header));
@@ -598,6 +598,17 @@ outcome_t nmf_test_run_libnmo(nmo_context_t *ctx, const char *scratch, const cha
     if (!in || nmo_engine_start(r.engine, NMO_ENGINE_START_ALL) != NMO_OK) {
         nmf_printf(summary, "%s: cannot start\n", stem);
         goto done;
+    }
+
+    for (size_t i = 0; i < b->register_count; ++i) {
+        if (!b->registers[i].feeds_peer)
+            continue;
+        for (size_t j = 1; j < scenario.own_inputs; ++j)
+            if (!nmo_engine_behavior_activate_input(r.engine, r.drivers[j], 1)) {
+                nmf_printf(summary, "%s: cannot start driver %zu\n", stem, j);
+                goto done;
+            }
+        break;
     }
 
     resources_t host = {.engine = r.engine, .repo = repo, .world = world, .b = b};

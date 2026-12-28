@@ -569,7 +569,7 @@ void check_build_script_and_mid_failure_rollback(CKContext &ctx, const char *lib
     // 1. Build a valid NMF script into CK2 and execute it.
     const std::string valid_src =
         "import Logics as L;\n"
-        "script Pipe on none {\n"
+        "script Pipe {\n"
         "    in Start;\n"
         "    out Done;\n"
         "    in Sample;\n"
@@ -635,7 +635,7 @@ void check_build_script_and_mid_failure_rollback(CKContext &ctx, const char *lib
     const std::string bad_src =
         "import types as T;\n"
         "import Logics as L;\n"
-        "script Broken on none {\n"
+        "script Broken {\n"
         "    in Start;\n"
         "    out Done;\n"
         "    node a: L.Nop;\n"

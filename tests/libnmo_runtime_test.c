@@ -234,7 +234,7 @@ static bool test_multi_instance_with_and_reset(nmo_context_t *ctx, const char *s
         "    setting goal: int = 3;\n"
         "    reg acc: int = 0;\n"
         "    lifecycle(start: Start, stop: Stop);\n"
-        "    on tick(Tick) {\n"
+        "    on Tick as tick {\n"
         "        acc = acc + step;\n"
         "        if acc >= goal { emit Hit; }\n"
         "    }\n"
@@ -247,7 +247,7 @@ static bool test_multi_instance_with_and_reset(nmo_context_t *ctx, const char *s
         "    link Go -> d_a.in[1]; link d_a.out[1] -> TA;\n"
         "    link Go -> d_b.in[1]; link d_b.out[1] -> TB;\n"
         "}\n"
-        "script Harness on none {\n"
+        "script Harness {\n"
         "    in Go;\n"
         "    node drv: Drivers;\n"
         "    node a: Thresh with { pin step = 2; setting goal = 4; }\n"
@@ -391,18 +391,18 @@ static bool test_node_shares_data_with_behavior(nmo_context_t *ctx, const char *
         "    local n: int = 0;\n"
         "    reg base: int = 0;\n"
         "    lifecycle(start: Start, stop: Stop);\n"
-        "    on go(Go) { base = 1; n += 1; if n == 2 { emit Hit; } }\n"
-        "    node set: Identity with { pin \"pIn 0\": int = base; pout \"pOut 0\": int -> n; }\n"
+        "    on Go as go { base = 1; n += 1; if n == 2 { emit Hit; } }\n"
+        "    node set: Identity with { pin \"pIn 0\": int = base; pout \"pOut 0\": int writes n; }\n"
         "    link Set -> set.in[0];\n"
         "}\n"
-        "script Harness on none {\n"
+        "script Harness {\n"
         "    in Go;\n"
         "    node d_s: Sequencer; node d_a: Sequencer; node d_b: Sequencer;\n"
         "    node unit: Shares;\n"
         "    node sink_a: Nop;\n"
         "    link Go -> d_s.in[1]; link d_s.out[1] -> unit.in[\"Start\"];\n"
         "    link Go -> d_a.in[1]; link d_a.out[1] -> unit.in[\"Go\"];\n"
-        "    link Go -> d_b.in[1]; link d_b.out[1] -> unit.in[\"Set\"];\n"
+        "    link d_b.out[1] -> unit.in[\"Set\"];\n"
         "    link unit.out[\"Hit\"] -> sink_a.in[0];\n"
         "}\n";
     /* n: 0, 1, 2 (Hit), 3, set to base = 1, 2 (Hit). */
@@ -448,6 +448,8 @@ static bool test_node_shares_data_with_behavior(nmo_context_t *ctx, const char *
         nmo_engine_set_trace(engine, multi_observe, &mr);
         ok = nmo_engine_start(engine, NMO_ENGINE_START_ALL) == NMO_OK;
     }
+    if (ok)
+        ok = nmo_engine_behavior_activate_input(engine, mr.drive_tick_b, 1);
     for (int f = 0; ok && f < 6; f++) {
         mr.pulses = pulses[f];
         mr.emitted = 0;
@@ -475,7 +477,7 @@ static bool test_wall_timer_on_libnmo(nmo_context_t *ctx, const char *scratch)
         "    in Start; in Stop; in Arm; out Fired;\n"
         "    lifecycle(start: Start, stop: Stop);\n"
         "    timer alarm: wall { emit Fired; }\n"
-        "    on arm(Arm) { after alarm(5ms); }\n"
+        "    on Arm as arm { after alarm(5ms); }\n"
         "}\n"
         "block Drivers {\n"
         "    in Go; out S; out A;\n"
@@ -483,7 +485,7 @@ static bool test_wall_timer_on_libnmo(nmo_context_t *ctx, const char *scratch)
         "    link Go -> d_s.in[1]; link d_s.out[1] -> S;\n"
         "    link Go -> d_a.in[1]; link d_a.out[1] -> A;\n"
         "}\n"
-        "script Harness on none {\n"
+        "script Harness {\n"
         "    in Go;\n"
         "    node drv: Drivers;\n"
         "    node u: WallUnit;\n"

@@ -45,16 +45,16 @@ static bool compare(const char *kind, const observation_t *o)
                        !strcmp(kind, "quiet") ? "if false { emit Done; }" : NULL;
     char oracle[256];
     if (message)
-        snprintf(oracle, sizeof(oracle), "script Expected on none { in Start; in Stop; out Done;"
+        snprintf(oracle, sizeof(oracle), "script Expected { in Start; in Stop; out Done;"
                  " lifecycle(start: Start, stop: Stop);"
-                 " on heard(message(\"Custom Ping\", target: object(\"Receiver\"))) { emit Done; } }");
+                 " on message(\"Custom Ping\", target: object(\"Receiver\")) as heard { emit Done; } }");
     else if (counter)
-        snprintf(oracle, sizeof(oracle), "script Expected on none { in Start; in Stop; out Done;"
+        snprintf(oracle, sizeof(oracle), "script Expected { in Start; in Stop; out Done;"
                  " reg latest: int = 0; lifecycle(start: Start, stop: Stop);"
-                 " on count(lifecycle.start) { latest += 1; if latest > 4 { emit Done; } } }");
+                 " on lifecycle.start as count { latest += 1; if latest > 4 { emit Done; } } }");
     else if (body)
-        snprintf(oracle, sizeof(oracle), "script Expected on none { in Go; out Done; out Other;"
-                 " on run(Go) { %s } }", body);
+        snprintf(oracle, sizeof(oracle), "script Expected { in Go; out Done; out Other;"
+                 " on Go as run { %s } }", body);
     else
         return false;
     behavior_set_t set = {0};
