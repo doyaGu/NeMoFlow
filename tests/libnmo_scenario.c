@@ -149,6 +149,27 @@ static void append_effect(void *user, const nmf_effect_t *effect)
     nmf_append(user, effect, sizeof(*effect));
 }
 
+/* Two different source programs do not share handler ordinals, temporary
+ * cells or update staging plans. Keep their host observations ordered, and
+ * check the complete private trace separately against the recovered AST. */
+static void append_boundary(void *user, const nmf_effect_t *effect)
+{
+    nmf_effect_t copy = *effect;
+    switch (effect->kind) {
+    case NMF_FX_HANDLER: case NMF_FX_LET: case NMF_FX_ARGUMENT:
+    case NMF_FX_CALL_ARGUMENT: /* Lift may spell out a default. CALL retains both actual values. */
+    case NMF_FX_PENDING_REGISTER: case NMF_FX_PENDING_PARAMETER:
+        if (effect->failure == NMF_FAILURE_NONE)
+            return;
+        break;
+    case NMF_FX_TIMER_ARGUMENT:
+        copy.index = 0; /* A staging cell address, not a pin. */
+        break;
+    default: break;
+    }
+    append_effect(user, &copy);
+}
+
 static void observe(const nmo_engine_event_t *event, void *user)
 {
     run_t *r = user;
@@ -446,6 +467,8 @@ outcome_t nmf_test_run_libnmo(nmo_context_t *ctx, const char *scratch, const cha
     nmf_world_t *world = NULL;
     nmf_interpreter_t *in = NULL;
     nmf_buffer_t expected = {0}, observed_effects = {0};
+    void (*observer)(void *, const nmf_effect_t *) = scenario.oracle && !scenario.recovered
+        ? append_boundary : append_effect;
     run_t r = {0};
     nmf_report_t report = {0};
     nmf_buffer_t harness_path = {0}, graph_path = {0}, trace = {0};
@@ -597,14 +620,28 @@ outcome_t nmf_test_run_libnmo(nmo_context_t *ctx, const char *scratch, const cha
         }
         r.runtime = runtime;
         nmf_libnmo_runtime_observe(runtime, r.engine, r.unit,
-                                  &(nmf_observer_t){&observed_effects, append_effect, NULL});
+                                  &(nmf_observer_t){&observed_effects, observer, NULL});
     }
     nmo_engine_set_trace(r.engine, observe, &r);
-    const nmf_behavior_t *oracle = scenario.oracle ? scenario.oracle : b;
+    const nmf_behavior_t *oracle = scenario.oracle && !scenario.recovered ? scenario.oracle : b;
     if (nmf_world_create(oracle, &world) == NMF_OK)
         nmf_interpreter_create(oracle, world, &in);
+    /* Linked inputs have no saved default. In a reference world their
+     * test values come from the scenario, not from a native operation. */
+    if (world && scenario.recovered)
+        for (size_t i = 0; i < b->parameter_count; ++i) {
+            const nmf_parameter_t *pin = &b->parameters[i];
+            if (pin->lane != NMF_PORT_IN)
+                continue;
+            for (size_t j = 0; j < scenario.oracle->parameter_count; ++j) {
+                const nmf_parameter_t *fixture = &scenario.oracle->parameters[j];
+                if (fixture->lane == pin->lane && fixture->type == pin->type &&
+                    !strcmp(pin->name.data, fixture->name.data))
+                    nmf_world_set_parameter_word(world, (unsigned)i, fixture->initial);
+            }
+        }
     if (registered)
-        nmf_interpreter_observe(in, &(nmf_observer_t){&expected, append_effect, NULL});
+        nmf_interpreter_observe(in, &(nmf_observer_t){&expected, observer, NULL});
     nmf_effect_bounds_t bounds = nmf_behavior_effect_bounds(oracle);
     if (!in || nmo_engine_start(r.engine, NMO_ENGINE_START_ALL) != NMO_OK) {
         nmf_printf(summary, "%s: cannot start\n", stem);

@@ -170,6 +170,15 @@ static bool test_list(nmo_context_t *ctx, const char *scratch, const char *list_
                 printf("%s%s: registered and inline agreed with interpreter\n", written ? "" : "corpus/", stem);
             }
         }
+        if (reference) {
+            scenario.recovered = true;
+            err.size = 0;
+            if (nmf_test_run_libnmo(ctx, scratch, reg_name, &scenario, wrapped, rt_lib,
+                                    NULL, &err) != AGREED) {
+                fprintf(stderr, "FAIL %s (recovered trace):\n%s", stem, err.data ? err.data : "");
+                failures++;
+            }
+        }
         nmf_libnmo_unregister_runtime_library(ctx, rt_lib);
 done:
         nmf_diagnostic_release(&diag);

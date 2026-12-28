@@ -74,6 +74,7 @@ typedef struct nmf_test_scenario {
     size_t output_count;
     size_t data_outputs;
     size_t register_count;
+    bool recovered; /* Check recovered AST internals with the original fixture inputs. */
     bool written; /* True when opened from a .scn file, false for .nmf corpus. */
     bool beside;  /* True when behavior has sibling ports beside structure. */
     bool timed;   /* True when any timer uses activity clock. */
