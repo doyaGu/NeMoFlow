@@ -463,6 +463,13 @@ static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *o
     nmf_native_needs_t needs;
     if (nmf_native_assess_bound(b, &bindings, &needs) != NMF_OK)
         return NMF_OUT_OF_MEMORY;
+    if (needs.loop_budget_exceeded)
+        return nmf_core_error(report, NMF_UNSUPPORTED,
+                              "E_FLOW_BUDGET: native loop expansion exceeds 65536 steps");
+    if (needs.duration_off_lattice)
+        return nmf_core_error(report, NMF_UNSUPPORTED,
+                          "E_FLOW_CAPABILITY: native activity-time literals must be "
+                          "in [0, 262144] ms on the 2^-28 ms lattice");
     if (!needs.supported)
         return nmf_core_error(report, NMF_UNSUPPORTED,
                           "E_FLOW_CAPABILITY: native scalar graphs support int/bool/time storage, "
@@ -509,10 +516,6 @@ static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *o
                               b->uses.edges ? "behavior.native-edge.v1" : "native activity time",
                               said(why));
     }
-    if (needs.duration_off_lattice)
-        return nmf_core_error(report, NMF_UNSUPPORTED,
-                          "E_FLOW_CAPABILITY: native activity-time literals must be "
-                          "within 262144 ms on the 2^-28 ms lattice");
     if ((b->timer_count || needs.frame) && !agree(prototypes, why, "Keep Active", NULL))
         return nmf_core_error(report, NMF_UNSUPPORTED,
                           "E_FLOW_CAPABILITY: active frame sampling and timers require the exact "

@@ -373,6 +373,22 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${labels}.nms" "${l
 # stock blocks. Different unordered keys must preserve arrival order.
 set(messages "${CMAKE_CURRENT_LIST_DIR}/messages")
 set(catalog --data-dir "${DATA_DIR}" --library "${CMAKE_CURRENT_LIST_DIR}/../library")
+# Target preflight is distinct from the source range and host dequeue budgets.
+foreach(duration IN ITEMS 262144ms 262145ms 0.000000001ms -1ms)
+    file(WRITE "${SCRATCH}/duration.nmf"
+        "script S {in Start; in Stop; lifecycle(start:Start,stop:Stop); out Done;"
+        "on lifecycle.start as init {after t(${duration});} timer t:time{emit Done;} }")
+    if(duration STREQUAL "262144ms")
+        run_cli(0 "" ${catalog} compile --dry-run --new "${SCRATCH}/duration.nmf")
+    else()
+        run_cli(2 "E_FLOW_CAPABILITY.*lattice" ${catalog} compile --dry-run --new "${SCRATCH}/duration.nmf")
+    endif()
+endforeach()
+file(WRITE "${SCRATCH}/expansion.nmf"
+    "script S {in Start;in Stop;out Done;lifecycle(start:Start,stop:Stop);"
+    "on lifecycle.start as init{for i in 0..64{for j in 0..64{for k in 0..64{emit Done;}}}}}")
+run_cli(2 "E_FLOW_BUDGET.*65536 steps" ${catalog} compile --dry-run --new "${SCRATCH}/expansion.nmf")
+
 set(inbox ${catalog} --target nmo-ext --profile libnmo-message-v1)
 foreach(case IN ITEMS ordered-waits shared-waits)
     run_cli(0 "" ${catalog} compile --new "${messages}/${case}.nmf" -o "${SCRATCH}/${case}.nms")

@@ -19,7 +19,7 @@ static bool off_lattice(const nmf_operand_t *duration)
     float value;
     memcpy(&value, &duration->words[0], sizeof(value));
     double quanta = (double)value * NMF_NATIVE_TIME_QUANTA_PER_MS;
-    return value >= 0 && (value > NMF_NATIVE_TIME_LIMIT_MS || floor(quanta) != quanta);
+    return !isfinite(value) || value < 0 || value > NMF_NATIVE_TIME_LIMIT_MS || floor(quanta) != quanta;
 }
 
 static void step_needs(const nmf_behavior_t *b, const nmf_step_t *s, nmf_native_needs_t *out)
@@ -116,8 +116,10 @@ nmf_status_t nmf_native_assess_bound(const nmf_behavior_t *b, const nmf_native_b
     out->timed = (out->features & (NMF_NATIVE_TIMERS | NMF_NATIVE_FRAME)) != 0;
     nmf_steps_t *steps = NULL;
     nmf_status_t status = nmf_steps_build_native(b, &steps);
-    if (status == NMF_UNSUPPORTED)
+    if (status == NMF_UNSUPPORTED) {
+        out->loop_budget_exceeded = true;
         return NMF_OK;
+    }
     bool ok = status == NMF_OK;
     bool *reachable = ok ? malloc((steps->count + 1) * sizeof(*reachable)) : NULL;
     int *stack = ok ? malloc((steps->count + 1) * sizeof(*stack)) : NULL;
@@ -133,6 +135,8 @@ nmf_status_t nmf_native_assess_bound(const nmf_behavior_t *b, const nmf_native_b
             if (reachable[i])
                 step_needs(b, &steps->items[i], out);
     }
+    if (out->duration_off_lattice)
+        out->supported = false;
     free(reachable);
     free(stack);
     nmf_steps_destroy(steps);
