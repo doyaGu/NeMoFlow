@@ -1,11 +1,11 @@
-script TimerClock on none {
+script TimerClock {
     in Start; in Stop; in Go;
     out Phase; out Immediate; out Counted; out Began;
     lifecycle(start: Start, stop: Stop);
-    on start(lifecycle.start) {
+    on lifecycle.start as start {
         after boot(0);
     }
-    on go(Go) {
+    on Go as go {
         after parent(0);
     }
     timer boot: frames { emit Began; }

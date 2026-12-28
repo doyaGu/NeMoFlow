@@ -1,4 +1,4 @@
-script Publish on none {
+script Publish {
     in Start;
     in Stop;
     in Go;
@@ -10,7 +10,7 @@ script Publish on none {
     reg count: int = 0;
     reg saved: int = 10;
     lifecycle(start: Start, stop: Stop);
-    on run(Go) {
+    on Go as run {
         count += 1;
         if count == 1 {
             update {
@@ -34,7 +34,7 @@ script Publish on none {
         }
         if Valid && Result == 12 && saved == 5 { emit Done; }
     }
-    on stopped(lifecycle.stop) {
+    on lifecycle.stop as stopped {
         if Valid && Result == 12 && saved == 5 { emit Retained; }
     }
 }

@@ -17,7 +17,7 @@ operation Guarded {
     (x: int, divisor: int) -> int = divisor != 0 ? x / divisor : x;
 }
 
-script OperationDemo on none {
+script OperationDemo {
     in Start; in Stop;
     in Calculate; in Zero; in Overflow; in Unused; in Skip; in Guard; in Atomic; in BodyFault;
     out Done; out Skipped;
@@ -35,23 +35,23 @@ script OperationDemo on none {
     order guard < atomic;
     order atomic < body_fault;
 
-    on calculate(Calculate) {
+    on Calculate as calculate {
         let left_value: int = Measure(left);
         let Bias: int = 100;
         result = Mix(Square(left_value), right, 5);
         if Measure(left) { emit Done; }
     }
-    on zero(Zero) { right = 0; }
-    on overflow(Overflow) { left = 46341; right = 2; }
-    on unused(Unused) { result = Keep(99, 1 / right); emit Done; }
-    on skip(Skip) {
+    on Zero as zero { right = 0; }
+    on Overflow as overflow { left = 46341; right = 2; }
+    on Unused as unused { result = Keep(99, 1 / right); emit Done; }
+    on Skip as skip {
         if right != 0 && Measure(1 / right) { emit Done; }
         else { emit Skipped; }
     }
-    on guard(Guard) { result = Guarded(left, right); emit Done; }
-    on atomic(Atomic) {
+    on Guard as guard { result = Guarded(left, right); emit Done; }
+    on Atomic as atomic {
         update { stamp = 42; result = Keep(99, 1 / right); }
         emit Done;
     }
-    on body_fault(BodyFault) { result = Square(left); emit Done; }
+    on BodyFault as body_fault { result = Square(left); emit Done; }
 }

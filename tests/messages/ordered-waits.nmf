@@ -1,14 +1,14 @@
-script OrderedWaits on none {
+script OrderedWaits {
     in Start; in Stop; out Left; out Right; out Echo;
     lifecycle(start: Start, stop: Stop);
     fsm Mode(initial: Idle) {
         state Idle {
-            on first(message("Ping")) { emit Left; goto Next; }
-            on second(message("Knock")) { emit Right; goto Next; }
+            on message("Ping") as first { emit Left; goto Next; }
+            on message("Knock") as second { emit Right; goto Next; }
         }
-        state Next { on restart(message("Knock")) { goto Idle; } }
+        state Next { on message("Knock") as restart { goto Idle; } }
     }
-    on echo(message("Ping")) { emit Echo; }
+    on message("Ping") as echo { emit Echo; }
     order Mode.Idle.second < echo;
     order echo < Mode.Idle.first;
 }

@@ -1,4 +1,4 @@
-script SyncCalls on none {
+script SyncCalls {
     in Run;
     out Done;
     pin Expected: int;
@@ -7,7 +7,7 @@ script SyncCalls on none {
     node ready: Nop;
     node check: "NeMoFlow Check Int v1";
 
-    on verify(Run) {
+    on Run as verify {
         call ready();
         call check(expected: Expected, actual: Actual / Divisor);
         call check(actual: 0);

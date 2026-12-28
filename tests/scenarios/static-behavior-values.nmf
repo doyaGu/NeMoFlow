@@ -12,14 +12,14 @@ block Accumulator(seed: int = Base + 2, enabled: bool = seed > Base, topic: str 
     lifecycle(start: Start, stop: Stop);
     order add < report;
 
-    on add(Go) {
+    on Go as add {
         update { total = total + Increment; hits = hits + 1; }
         Published = total;
         if enabled && hits == 1 { emit Done; }
     }
-    on report(message(topic)) {
+    on message(topic) as report {
         if Published == Initial * 2 + 1 && hits == 1 { emit Reported; }
     }
 }
 
-script StaticValues on none = Accumulator("seed": Base + 4);
+script StaticValues = Accumulator("seed": Base + 4);

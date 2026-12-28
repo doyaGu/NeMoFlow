@@ -1,6 +1,6 @@
-script Calc on none {
+script Calc {
  in Start; in Stop; in Run; out Done;
  reg n: int = 0; reg top: int = 2147483647; reg low: int = -2147483647;
  lifecycle(start: Start, stop: Stop);
- on run(Run) { n += 1; low -= 1; top += 1; n += 10; emit Done; }
+ on Run as run { n += 1; low -= 1; top += 1; n += 10; emit Done; }
 }

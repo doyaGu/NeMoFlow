@@ -1,22 +1,22 @@
-script AnyWitness on none {
+script AnyWitness {
  in Start; in Stop; in A; in B; in C;
  lifecycle(start: Start, stop: Stop);
  out InFirst; out InSecond; out Moved; out FirstOnly;
  out SecondOnly; out Peer; out Stopped;
- on stopped(lifecycle.stop) { emit Stopped; }
+ on lifecycle.stop as stopped { emit Stopped; }
  fsm Mode(initial: First) {
    state First {
      enter { emit InFirst; }
-     on moved(any(A,B)) { emit Moved; goto Second; }
-     on first(any(A,C)) { emit FirstOnly; }
+     on any(A,B) as moved { emit Moved; goto Second; }
+     on any(A,C) as first { emit FirstOnly; }
    }
    state Second {
      enter { emit InSecond; }
-     on same(any(A,B)) { emit Moved; goto Second; }
-     on second(any(B,C)) { emit SecondOnly; }
+     on any(A,B) as same { emit Moved; goto Second; }
+     on any(B,C) as second { emit SecondOnly; }
    }
  }
  fsm Other(initial: Active) {
-   state Active { on peer(any(B,C)) { emit Peer; } }
+   state Active { on any(B,C) as peer { emit Peer; } }
  }
 }

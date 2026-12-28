@@ -1,8 +1,8 @@
-script UpdateRepeats on none {
+script UpdateRepeats {
     in Start; in Stop; in Run;
     reg a: bool = false; reg b: bool = true; reg n: int = 1; reg m: int = 2;
     lifecycle(start: Start, stop: Stop);
-    on run(Run) {
+    on Run as run {
         update {
             a = true;
             a = b;

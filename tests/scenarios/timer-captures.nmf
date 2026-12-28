@@ -1,8 +1,8 @@
-script TimerCaptures on none {
+script TimerCaptures {
     in Start; in Stop; in Tick; out Seen; out Missed;
     reg flag: bool = false; reg armed: bool = false; reg kept: bool = false;
     lifecycle(start: Start, stop: Stop);
-    on tick(Tick) {
+    on Tick as tick {
         let v = flag;
         if armed {
             after later(2, v: v);

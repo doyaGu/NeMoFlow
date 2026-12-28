@@ -1,4 +1,4 @@
-script Order on none {
+script Order {
  in Start; in Stop; in Swap; in Guard; in Twice; in Bad; in Dup;
  reg a:int = 1; reg b:int = 2; reg c:int = 3; reg on_:bool = false;
  lifecycle(start: Start, stop: Stop);
@@ -6,9 +6,9 @@ script Order on none {
  order guard < twice;
  order twice < bad;
  order bad < dup;
- on swap(Swap) { update { a = b; b = c; c = a; } }
- on guard(Guard) { update { if on_ { a = 100; } } on_ = !on_; }
- on twice(Twice) { update { c = a; a = b; c = a + b; if on_ { b = c; a = c; } } }
- on bad(Bad) { update { a = 7; b = 1 / (a - a); c = 9; } }
- on dup(Dup) { update { a = 5; b = a; a = b; } }
+ on Swap as swap { update { a = b; b = c; c = a; } }
+ on Guard as guard { update { if on_ { a = 100; } } on_ = !on_; }
+ on Twice as twice { update { c = a; a = b; c = a + b; if on_ { b = c; a = c; } } }
+ on Bad as bad { update { a = 7; b = 1 / (a - a); c = 9; } }
+ on Dup as dup { update { a = 5; b = a; a = b; } }
 }

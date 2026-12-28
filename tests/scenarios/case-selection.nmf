@@ -1,8 +1,8 @@
-script Pick on none {
+script Pick {
  in Start; in Stop; in Pick; out Low; out Three; out Other;
  reg sel: int = 0;
  lifecycle(start: Start, stop: Stop);
- on pick(Pick) {
+ on Pick as pick {
    sel += 1;
    case sel { 1, 2: { emit Low; } 3: { emit Three; } default: { emit Other; } }
    case sel == 3 { true: { emit Three; } }

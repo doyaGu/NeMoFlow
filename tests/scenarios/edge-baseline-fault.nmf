@@ -1,6 +1,6 @@
-script EdgeWitness on none {
+script EdgeWitness {
  in Start; in Stop; in Work;
  lifecycle(start: Start, stop: Stop);
- out Changed; on toggle(Work) { emit Changed; }
- on checked(change(1 / 0)) { emit Changed; }
+ out Changed; on Work as toggle { emit Changed; }
+ on change(1 / 0) as checked { emit Changed; }
 }

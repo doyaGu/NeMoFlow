@@ -1,12 +1,12 @@
 extern array Energy = object("Energy") { column Points: int; }
-script Exits on none {
+script Exits {
  in Start; in Stop; in Scan; in Pick; in Flip; in Go;
  out Seen; out Late; out Armed; out Heard; out Rose;
  out In; out Due;
  reg n:int = 0; reg quiet:bool = false; reg level:bool = false; reg exits:int = 0;
  lifecycle(start: Start, stop: Stop);
  order scan < pick;
- on scan(Scan) {
+ on Scan as scan {
    for i in 0..5 {
      n += 1;
      if i == 2 { return; }
@@ -14,7 +14,7 @@ script Exits on none {
    }
    emit Late;
  }
- on pick(Pick) {
+ on Pick as pick {
    case n % 7 { 3: { if let Ok(points) = read(Energy[0].Points) { n = points; return; } emit Late; }
               default: { return; } }
    emit Seen;
@@ -24,10 +24,10 @@ script Exits on none {
    state Shut {
      enter { emit In; if quiet { return; } emit Armed; }
      exit { exits += 1; if quiet { return; } quiet = true; }
-     on flip(Flip) { level = !level; }
-     on rose(rise(level)) { emit Rose; }
-     on heard(message("Knock")) { emit Heard; }
-     on go(Go) {
+     on Flip as flip { level = !level; }
+     on rise(level) as rose { emit Rose; }
+     on message("Knock") as heard { emit Heard; }
+     on Go as go {
        for i in 0..4 { if i == 1 { goto Shut; } emit Seen; }
        emit Late;
      }

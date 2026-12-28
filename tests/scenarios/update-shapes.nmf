@@ -1,8 +1,8 @@
-script UpdateShapes on none {
+script UpdateShapes {
     in Start; in Stop; in Run; out Done;
     reg a: int = 1; reg b: int = 2; reg p: bool = false; reg q: bool = true;
     lifecycle(start: Start, stop: Stop);
-    on run(Run) {
+    on Run as run {
         update {
             a = b;
             if p {

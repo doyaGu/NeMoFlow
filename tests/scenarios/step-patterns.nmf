@@ -1,4 +1,4 @@
-script StepPatterns on none {
+script StepPatterns {
     in Start; in Stop; in Pick; in Flip; in Wait;
     in Const; in Over; in Under;
     out Zero; out One; out Other; out Same; out Differ;
@@ -9,20 +9,20 @@ script StepPatterns on none {
     reg count: int = 0; reg both: bool = false; reg either: bool = false;
     reg up: time = 3e38ms; reg down: time = -3e38ms;
     lifecycle(start: Start, stop: Stop);
-    on pick(Pick) {
+    on Pick as pick {
         case sel {
             0: { sel = 1; emit Zero; }
             1, 2: { sel = 5; emit One; }
             default: { sel = 0; emit Other; }
         }
     }
-    on flip(Flip) {
+    on Flip as flip {
         case p { true: { emit Same; } }
         same = p == q;
         if p != q { emit Differ; }
         update { p = q; q = !p; }
     }
-    on constants(Const) {
+    on Const as constants {
         if true && x { emit First; }
         if false || y { emit Second; }
         let five = 2 + 3;
@@ -32,9 +32,9 @@ script StepPatterns on none {
         either = x || y;
         update { z = 1 < 2 ? x : y; w = 2ms > 1ms; x = !x; y = x != y; }
     }
-    on over(Over) { up = up + up; emit Never; }
-    on under(Under) { down = down + down; emit Never; }
-    on wait(Wait) {
+    on Over as over { up = up + up; emit Never; }
+    on Under as under { down = down + down; emit Never; }
+    on Wait as wait {
         total = total + 5ms;
         total = total - 1ms;
         if total >= 8ms { emit Long; total = -total; }

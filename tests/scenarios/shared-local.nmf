@@ -1,6 +1,6 @@
 // Handlers write a local as they write an output, and it keeps its value over
 // a restart; a register starts over.
-script SharedLocal on none {
+script SharedLocal {
     in Start; in Stop; in Go; in Check;
     out Kept; out Fresh; out Late;
     local total: int = 5;
@@ -11,7 +11,7 @@ script SharedLocal on none {
     reg old: int = 0;
     reg waited: time = 0ms;
     lifecycle(start: Start, stop: Stop);
-    on go(Go) {
+    on Go as go {
         runs += 1;
         total += Step;
         update {
@@ -21,7 +21,7 @@ script SharedLocal on none {
         }
         if armed { wait = 30ms; }
     }
-    on check(Check) {
+    on Check as check {
         if total == 14 && armed && old == 0 { emit Kept; }
         if runs == 0 { emit Fresh; }
         waited = wait;

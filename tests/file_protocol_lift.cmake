@@ -73,8 +73,8 @@ function(check_standalone case source scenario patterns)
             set(expected_ops "&&;||;!")
         endif()
     elseif(case MATCHES "^(renamed-)?step-patterns$")
-        string(REGEX REPLACE ".*on action_4[(]Const[)]" "" inspected "${program}")
-        string(REGEX REPLACE "on action_5[(]Over[)].*" "" inspected "${inspected}")
+        string(REGEX REPLACE ".*on Const as action_4" "" inspected "${program}")
+        string(REGEX REPLACE "on Over as action_5.*" "" inspected "${inspected}")
         set(expected_ops "&&;||;&&;||;!;!=")
     endif()
     if(expected_ops)
@@ -125,7 +125,7 @@ foreach(scenario IN LISTS cases)
                 message(FATAL_ERROR "Missing managed ${pattern} in ${case}")
             endif()
         endforeach()
-        queue_script("${case}-managed" "script Worker on none ${body}\n}\n" "${scenario}")
+        queue_script("${case}-managed" "script Worker ${body}\n}\n" "${scenario}")
         math(EXPR regions "${regions}+1")
     endif()
     # These harnesses bind a host array or an entity. No standalone
@@ -266,7 +266,7 @@ check_standalone("joined-message" "${SCRATCH}/joined-message.nmf" "${SCRATCH}/jo
 # interpreter runs the changed source, including the opposite Boolean value.
 foreach(example IN ITEMS step-patterns for-loops source-operations)
     file(READ "${CMAKE_CURRENT_LIST_DIR}/scenarios/${example}.nmf" changed)
-    string(REGEX REPLACE "script [A-Za-z]+ on none" "script Anonymous on none" changed "${changed}")
+    string(REGEX REPLACE "script [A-Za-z]+" "script Anonymous" changed "${changed}")
     if(example STREQUAL "step-patterns")
         string(REPLACE "2 + 3;" "8 + 3;" changed "${changed}")
         string(REPLACE "five == 5" "five == 11" changed "${changed}")
@@ -294,7 +294,7 @@ endforeach()
 
 function(check_variant name body patterns)
     set(path "${SCRATCH}/${name}")
-    file(WRITE "${path}.nmf" "script Variant on none {
+    file(WRITE "${path}.nmf" "script Variant {
         in Begin; in End; in Next; out Fire;
         lifecycle(start: Begin, stop: End);
         reg n: int = 0; reg val: int = 4; reg b: bool = false;
@@ -310,15 +310,15 @@ endfunction()
 # Different placements distinguish the lexical slot prefix from
 # temporaries allocated in reverse statement order.
 check_variant("folded-locals"
-    "on work(Next) { if true && b { emit Fire; }
+    "on Next as work { if true && b { emit Fire; }
         let c = 1; let d = 2; if c == d { n = 3; } b = !b; }"
     "let condition = true && b;if condition;let inverted = !b;b = inverted")
 check_variant("folded-between"
-    "on work(Next) { case b { true: { n = 5; } }
+    "on Next as work { case b { true: { n = 5; } }
         if true && b { emit Fire; } if 3 * 4 == 12 { n = 4; } b = !b; }"
     "case b;let condition = true && b;if condition;n = 4;b = !b")
 check_variant("folded-guards"
-    "on work(Next) { if true && b { emit Fire; } if 1 < 2 { n = 1; }
+    "on Next as work { if true && b { emit Fire; } if 1 < 2 { n = 1; }
         if false || b { n = 4; } if 10 / 2 == 5 { n = 3; } b = !b; }"
     "let condition = true && b;let any_match = false [|][|] b;n = 1;n = 4;n = 3;b = !b")
 foreach(name IN ITEMS folded-locals folded-between folded-guards)
@@ -351,33 +351,33 @@ check_names(guard_11 negate_3)
 
 # Keep both signed endpoints verbatim, without a new fault path.
 check_variant("folded-upper-bound"
-    "on work(Next) { case b { true: { n = 2147483647; } }
+    "on Next as work { case b { true: { n = 2147483647; } }
         if true && b { emit Fire; } if 3 * 4 == 12 { n = 2147483646; } b = !b; }"
     "n = 2147483647;n = 2147483646;b = !b")
 check_variant("folded-lower-bound"
-    "on work(Next) { case b { true: { n = -2147483648; } }
+    "on Next as work { case b { true: { n = -2147483648; } }
         if true && b { emit Fire; } if 3 * 4 == 12 { n = -2147483647; } b = !b; }"
     "n = -2147483648;n = -2147483647;b = !b")
 check_variant("descending-edge"
-    "on ready(Next) { for i in 4..1 step -1 { n += i; emit Fire; } }
-     on changed(change(n % 5)) { emit Fire; }" "step -1;change\\(")
+    "on Next as ready { for i in 4..1 step -1 { n += i; emit Fire; } }
+     on change(n % 5) as changed { emit Fire; }" "step -1;change\\(")
 check_variant("sampled-bound"
-    "on ready(Next) { for i in 0..(val % 7) { n += 1; emit Fire; } }" "for ;val % 7")
+    "on Next as ready { for i in 0..(val % 7) { n += 1; emit Fire; } }" "for ;val % 7")
 check_variant("state-range"
-    "fsm Mode(initial: Idle) { state Idle { on ready(Next) {
+    "fsm Mode(initial: Idle) { state Idle { on Next as ready {
          for i in 1..4 { n += i; emit Fire; }
      } } }" "fsm ;for ")
 check_variant("timer-range"
-    "on ready(Next) { after cb(0); }
+    "on Next as ready { after cb(0); }
      timer cb: frames { for i in 0..3 { n += 1; emit Fire; } }" "timer ;for ")
 
 # Two inputs also match older frame/message projections. They must not
 # erase an early exit or claim a format that cannot read it back.
-file(WRITE "${SCRATCH}/frame-exit.nmf" "script Guard on none {
+file(WRITE "${SCRATCH}/frame-exit.nmf" "script Guard {
     in Begin; in End; out Fire;
     lifecycle(start: Begin, stop: End);
     reg b: bool = false;
-    on tick(frame) { if b { return; } b = true; emit Fire; }
+    on frame as tick { if b { return; } b = true; emit Fire; }
 }\n")
 file(WRITE "${SCRATCH}/frame-exit.scn" "visit 1 0 Begin\nvisit 2 0\nvisit 3 0\n")
 check_standalone("frame-exit" "${SCRATCH}/frame-exit.nmf" "${SCRATCH}/frame-exit.scn" "return")
@@ -386,56 +386,56 @@ run(0 "" check "${SCRATCH}/frame-exit.inline.nmf" "${SCRATCH}/frame-exit.nms")
 reject_edit("${SCRATCH}/frame-exit.inline.nmf" "${SCRATCH}/frame-exit.nms" "return;" "emit Fire;")
 
 check_variant("case-remainder"
-    "on pick(Next) { case n % 3 { 0, 2: { n += 1; } default: { n += 2; } } emit Fire; }"
+    "on Next as pick { case n % 3 { 0, 2: { n += 1; } default: { n += 2; } } emit Fire; }"
     "case n % 3;0, 2:;default:")
 check_variant("case-nested"
-    "on choose(Next) { case n {
+    "on Next as choose { case n {
         0: { case b { false: { b = true; emit Fire; } true: { n += 1; } } }
         default: { b = false; }
     } }" "case n;case b;false:;true:" "visit 6 0 Next\n")
 check_variant("case-negation"
-    "on pick(Next) { case !b { true: { emit Fire; b = true; } false: { n += 1; } } }"
+    "on Next as pick { case !b { true: { emit Fire; b = true; } false: { n += 1; } } }"
     "case !b;false:;true:")
 check_variant("case-shared-tail"
-    "on pick(Next) { case n {
+    "on Next as pick { case n {
         0: { emit Fire; n = 1; return; }
         1: { n += 1; }
         default: { n = 0; }
     } b = true; }"
     "case n;return;default:" "visit 6 0 Next\n")
 check_variant("case-guard"
-    "on pick(Next) { case n {
+    "on Next as pick { case n {
         0: { if b { return; } n = 1; }
         default: { n = 0; }
     } b = true; emit Fire; }"
     "case n;if b;return" "visit 6 0 Next\n")
 check_variant("case-exit"
-    "on select(Next) { n += 1; case n { 1: { return; } default: { n += 2; } } emit Fire; }"
+    "on Next as select { n += 1; case n { 1: { return; } default: { n += 2; } } emit Fire; }"
     "case n;return")
 check_variant("return-after-store"
-    "on stepper(Next) { if b { n = 2; return; } b = true; emit Fire; }" "n = 2;return")
+    "on Next as stepper { if b { n = 2; return; } b = true; emit Fire; }" "n = 2;return")
 check_variant("return-nested"
-    "on nested(Next) { if b { if n == 1 { return; } n = 1; } b = true; emit Fire; }"
+    "on Next as nested { if b { if n == 1 { return; } n = 1; } b = true; emit Fire; }"
     "if n == 1;return" "visit 6 0 Next\n")
 check_variant("guard-call"
     "node check: \"NeMoFlow Check Int v1\";
-     on verify(Next) { if b { return; } call check(actual: val + 1, expected: 5); emit Fire; b = true; }"
+     on Next as verify { if b { return; } call check(actual: val + 1, expected: 5); emit Fire; b = true; }"
     "return;call ;actual: val [+] 1")
 check_variant("case-call"
     "node check: \"NeMoFlow Check Int v1\";
-     on select(Next) { case n {
+     on Next as select { case n {
          0: { call check(actual: val, expected: 4); n = 1; }
          default: { call check(actual: n, expected: 0); }
      } emit Fire; }" "case n;call ;actual: val;actual: n")
 check_variant("pulse-chain"
     "pulse Hop; pulse Reply; link Next -> Hop; link Hop -> Reply;
-     on receive(Reply) { n += 1; emit Fire; }"
+     on Reply as receive { n += 1; emit Fire; }"
     "pulse Hop;pulse Reply;link Hop -> Reply" "visit 6 0 Reply\n")
 check_variant("pulse-delays"
     "pulse Hop;
      link Primary = Next -> Hop { current_delay: 2, initial_delay: 3 };
      link Also = Next -> Hop { current_delay: 0, initial_delay: 0 };
-     on receive(Hop) { emit Fire; }"
+     on Hop as receive { emit Fire; }"
     "pulse Hop;current_delay: 2, initial_delay: 3;current_delay: 0, initial_delay: 0" "visit 6 0 Hop\n")
 decompile_inline("${SCRATCH}/pulse-delays.nms" "${SCRATCH}/delays.inline.nmf")
 reject_edit("${SCRATCH}/delays.inline.nmf" "${SCRATCH}/pulse-delays.nms" "initial_delay: 3" "initial_delay: 4")
@@ -450,40 +450,40 @@ function(check_program name source patterns)
 endfunction()
 
 check_program("folded-argument" [=[
-script Strict on none {
+script Strict {
     in Begin; in End; in Next; out Fire;
     lifecycle(start: Begin, stop: End);
     reg n: int = 0; reg val: int = 2; reg stamp: int = 0;
-    on work(Next) { update { stamp = 17; n = First(-9, 10 / val); } val = 0; emit Fire; }
+    on Next as work { update { stamp = 17; n = First(-9, 10 / val); } val = 0; emit Fire; }
 }
 operation First { (x: int, y: int) -> int = x; }
 ]=] "operation ;update ;[-]9, 10 / val")
 check_program("strict-guard" [=[
-script Guard on none {
+script Guard {
     in Begin; in End; in Next; out Fire;
     lifecycle(start: Begin, stop: End);
     reg val: int = 2;
-    on work(Next) { if val == 0 || Check(10 / val) { emit Fire; } val = 0; }
+    on Next as work { if val == 0 || Check(10 / val) { emit Fire; } val = 0; }
 }
 operation Check { (x: int) -> bool = x > 2; }
 ]=] "operation ;val == 0 [|][|] .*10 / val")
 check_program("guarded-fault" [=[
-script Guard on none {
+script Guard {
     in Begin; in End; in Next; out Fire;
     lifecycle(start: Begin, stop: End);
     reg val: int = 2; reg good: bool = true;
-    on work(Next) { if good || val != 10 / 0 { emit Fire; } good = false; }
+    on Next as work { if good || val != 10 / 0 { emit Fire; } good = false; }
 }
 ]=] "good [|][|] val == 1 / 0")
 check_program("lazy-choice" [=[
-script Choice on none {
+script Choice {
     in Begin; in End; in Next; out Fire;
     lifecycle(start: Begin, stop: End);
     pin match: bool = true; pout number: int = 1;
     wire Selected: int = number > 0 ? number : 1;
     wire Which: bool = Selected == 1;
     link Which -> match;
-    on work(Next) { if match { emit Fire; } number = -number; }
+    on Next as work { if match { emit Fire; } number = -number; }
 }
 ]=] "wire ;[?] number : 1;-> match;if match")
 

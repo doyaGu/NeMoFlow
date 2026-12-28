@@ -1,8 +1,8 @@
-script LetShapes on none {
+script LetShapes {
     in Start; in Stop; in Run; out Done; out Late;
     reg a: int = 1; reg flag: bool = false; reg wait: time = 5ms;
     lifecycle(start: Start, stop: Stop);
-    on run(Run) {
+    on Run as run {
         let before = a;
         if flag {
             let x = a;

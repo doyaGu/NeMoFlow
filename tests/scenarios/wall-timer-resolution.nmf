@@ -1,14 +1,14 @@
-script WallWitness on none {
+script WallWitness {
  in Start; in Stop; in Run; in Abort;
  out Done; out Stale; out Stopped; out Deferred;
  lifecycle(start: Start, stop: Stop);
- on arm(Run) {
+ on Run as arm {
    let captured = true;
    after task(0.0000015ms, captured: captured);
    after backup(0.0000015ms);
  }
- on abort(Abort) { cancel task; cancel backup; }
- on stop(lifecycle.stop) { emit Stopped; }
+ on Abort as abort { cancel task; cancel backup; }
+ on lifecycle.stop as stop { emit Stopped; }
  timer task(captured: bool): wall {
      if captured { emit Done; } cancel backup;
      after deferred(0ms);

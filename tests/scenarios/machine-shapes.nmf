@@ -1,4 +1,4 @@
-script MachineShapes on none {
+script MachineShapes {
     in Start; in Stop; in Go; out A; out B;
     reg n: int = 0; reg limit: time = 20ms; reg armed: bool = false;
     lifecycle(start: Start, stop: Stop);
@@ -8,7 +8,7 @@ script MachineShapes on none {
                 after hop(1);
             }
             exit { let last = n; if last == 0 { n = 2; } }
-            on go(Go) { emit A; }
+            on Go as go { emit A; }
             timer hop: frames {
                 if armed {
                     if limit > 10ms { goto Two; }
@@ -24,7 +24,7 @@ script MachineShapes on none {
                 n = 1;
                 after back(limit - 5ms);
             }
-            on tick(frame) { emit B; }
+            on frame as tick { emit B; }
             timer back: time { goto One; }
         }
     }

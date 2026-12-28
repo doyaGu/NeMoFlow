@@ -1,22 +1,22 @@
-script StateWitness on none {
+script StateWitness {
  in Start; in Stop; in Move; in One; in Two;
  out EnterIdle; out EnterBusy; out Heard; out Joined;
  out Due; out ReturnIdle; out BusyInput; out Stopped;
  reg left:bool = false; lifecycle(start: Start, stop: Stop);
- on stopped(lifecycle.stop) { if left { emit Stopped; } }
+ on lifecycle.stop as stopped { if left { emit Stopped; } }
  fsm Mode(initial: Idle) {
    state Idle {
      enter { emit EnterIdle; after timeout(1); }
      exit { left = true; }
-     on moved(Move) { goto Busy; }
-     on heard(message(" FSM Ping ")) { emit Heard; }
-     on joined(all(One,Two)) { emit Joined; }
+     on Move as moved { goto Busy; }
+     on message(" FSM Ping ") as heard { emit Heard; }
+     on all(One,Two) as joined { emit Joined; }
      timer timeout: frames { emit Due; }
    }
    state Busy {
      enter { if left { emit EnterBusy; }
              after finish(0); }
-     on busy(Two) { emit BusyInput; }
+     on Two as busy { emit BusyInput; }
      timer finish: frames { emit ReturnIdle; goto Idle; }
    }
  }

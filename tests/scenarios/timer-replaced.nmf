@@ -1,7 +1,7 @@
-script TimerReplaced on none {
+script TimerReplaced {
     in Start; in Stop; in Go; out Outer; out Inner;
     lifecycle(start: Start, stop: Stop);
-    on go(Go) {
+    on Go as go {
         after outer(2);
     }
     timer outer: frames {

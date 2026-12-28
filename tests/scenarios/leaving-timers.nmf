@@ -1,18 +1,18 @@
-script LeavingTimers on none {
+script LeavingTimers {
     in Start; in Stop; in Go; in Back;
     out Late; out Arrived; out Stopped;
     reg fired: bool = false;
     lifecycle(start: Start, stop: Stop);
-    on halt(lifecycle.stop) { emit Stopped; }
+    on lifecycle.stop as halt { emit Stopped; }
     fsm Mode(initial: Slow) {
         state Slow {
             enter { after slow(3); }
-            on go(Go) { goto Fast; }
+            on Go as go { goto Fast; }
             timer slow: frames { fired = true; emit Late; }
         }
         state Fast {
             enter { emit Arrived; }
-            on back(Back) { goto Slow; }
+            on Back as back { goto Slow; }
         }
     }
 }

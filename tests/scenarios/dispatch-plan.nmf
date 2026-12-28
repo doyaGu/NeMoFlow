@@ -1,20 +1,20 @@
-script DispatchPlan on none {
+script DispatchPlan {
     in Start; in Stop; in A; in B;
     out ModuleA; out ModuleB; out StateA; out StateB;
     out Both; out Either; out Heard; out Tick; out Edge; out First; out Second;
     lifecycle(start: Start, stop: Stop);
     reg changed: bool = false;
-    on handle_b(B) { emit ModuleB; after first(0); }
-    on handle_a(A) { emit ModuleA; after second(0); changed = true; }
-    on all_inputs(all(A, B)) { emit Both; }
-    on either_input(any(A, B)) { emit Either; }
-    on heard(message("Ping")) { emit Heard; }
-    on tick(frame) { emit Tick; }
-    on rising(rise(changed)) { emit Edge; }
+    on B as handle_b { emit ModuleB; after first(0); }
+    on A as handle_a { emit ModuleA; after second(0); changed = true; }
+    on all(A, B) as all_inputs { emit Both; }
+    on any(A, B) as either_input { emit Either; }
+    on message("Ping") as heard { emit Heard; }
+    on frame as tick { emit Tick; }
+    on rise(changed) as rising { emit Edge; }
     fsm Mode(initial: Running) {
         state Running {
-            on state_b(B) { emit StateB; }
-            on state_a(A) { emit StateA; }
+            on B as state_b { emit StateB; }
+            on A as state_a { emit StateA; }
         }
     }
     timer first: frames { emit First; }

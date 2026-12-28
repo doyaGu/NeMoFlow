@@ -1,4 +1,4 @@
-script Compare on none {
+script Compare {
     in Start; in Stop; in Run;
     in Swap; in AdjacentHigh; in AdjacentLow; in Extremes; in MakeEqual;
     in Fail;
@@ -13,13 +13,13 @@ script Compare on none {
     order extremes < same;
     order same < fail;
     order fail < run;
-    on swap(Swap) { update { left = right; right = left; } }
-    on high(AdjacentHigh) { left = 2147483646; right = 2147483647; }
-    on low(AdjacentLow) { left = -2147483648; right = -2147483647; }
-    on extremes(Extremes) { left = -2147483648; right = 2147483647; }
-    on same(MakeEqual) { right = left; }
-    on fail(Fail) { equal = left == 1 / 0; emit Eq; }
-    on run(Run) {
+    on Swap as swap { update { left = right; right = left; } }
+    on AdjacentHigh as high { left = 2147483646; right = 2147483647; }
+    on AdjacentLow as low { left = -2147483648; right = -2147483647; }
+    on Extremes as extremes { left = -2147483648; right = 2147483647; }
+    on MakeEqual as same { right = left; }
+    on Fail as fail { equal = left == 1 / 0; emit Eq; }
+    on Run as run {
         update { equal = left == right; }
         if equal { emit Eq; }
         else { if equal && left == 1 / 0 { emit Eq; } }

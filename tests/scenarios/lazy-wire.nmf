@@ -1,4 +1,4 @@
-script Demand on none {
+script Demand {
     in Start;
     in Stop;
     in Go;
@@ -31,11 +31,11 @@ script Demand on none {
     link CheckBoth -> BothNegative;
     link CheckMin -> MinDivisor;
     lifecycle(start: Start, stop: Stop);
-    on start(lifecycle.start) {
+    on lifecycle.start as start {
         Sample = 16777216;
         if !Before { emit Initially; }
     }
-    on changeValue(Go) {
+    on Go as changeValue {
         Sample = Goal;
         if After && Arithmetic && NegativeDividend && NegativeDivisor && BothNegative && MinDivisor {
             emit Changed;
