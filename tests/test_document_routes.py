@@ -9,6 +9,9 @@ import tempfile
 import behavior_graphs
 from document_standalone import execution, unbound
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from nmf_unbind import standalone  # noqa: E402
+
 
 def fixture():
     source = (Path(__file__).resolve().parents[1] / 'examples/native-document.nmf').read_text()
@@ -72,8 +75,37 @@ object host: Group { id: 80; name: "Host"; members: []; }
     assert graph.fields(graph.scripts[0][1])['name'] == 'Level Controller'
     assert compile_new(dense_view, 'indexed').read_bytes() == dense.read_bytes()
 
+    # Lift cannot depend on the old script's IDs to authorize the fork.
+    source = """document { format: 8; engine: 318906370; mode: 0; max_id: 120; product: 0; build: 0;
+    compression: [0,0,0,0]; managers: []; plugins: []; files: []; }
+object host: Group { id: 120; name: "Host"; members: []; }
+@[name: "Controller_Init"] script controller for host {
+    in go;
+    local x: int = 7;
+    local y: int = 0;
+    node copy: Identity(2) writes x;
+    node read: Identity(x) writes y;
+    enqueue go -> copy.in[0];
+    dispatch go -> read.in[0];
+}
+"""
+    serial = compile_new(source, 'serial')
+    lifted = export(serial, '--lift')
+    compile_new(unbound(lifted), 'conflict', error='Pulse conflict')
+    portable = standalone(lifted)
+    assert 'enqueue ' in portable and 'dispatch ' in portable and 'Controller_Init' in portable
+    replay = compile_new(portable, 'serial-replay')
+    assert behavior_graphs.compare(export(serial), export(replay)) == ([], [])
+    assert execution([dispatch, data], serial, export(serial)) == execution([dispatch, data], replay, export(replay))
+
     original = compile_new(fixture(), 'original')
     baseline = export(original)
+    free_source = standalone(export(original, '--lift'))
+    assert not re.search(r'^    (script_bindings|object_order|layout):', free_source, re.M)
+    free = compile_new(free_source, 'portable')
+    assert behavior_graphs.compare(baseline, export(free)) == ([], [])
+    assert execution([dispatch, data], original, baseline) == execution([dispatch, data], free, export(free))
+
     text = export(original, '--compact', '--lift').replace('immediate_3', 'finishNow')
     assert re.findall(r'"id": (\d+)', text.split('"routes":', 1)[1].split('object_order:')[0]) == ['40', '31', '39']
     assert '"width": 2' in text

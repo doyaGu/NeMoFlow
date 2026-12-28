@@ -596,6 +596,29 @@ The document's `script_bindings` store object identities, port
 and route order, layout and parameter state. When renaming a script, graph
 or node, update its `instance` reference too.
 
+For a standalone source file with fresh script identities, use the
+default, readable output of the lift as input to the converter.
+
+```sh
+"$cli" decompile --objects --lift Menu.nmo -o lifted.nmf
+python3 tools/nmf_unbind.py lifted.nmf -o Menu.nmf
+"$cli" compile --new Menu.nmf -o rebuilt.nmo
+```
+
+Only `Menu.nmf`, the library and the host catalog are needed for the last
+step. The converter reads the canonical export before any hand edits.
+It removes `script_bindings`, `object_order`, editor layout and unused
+binding parameters. It spells out immediate forks with `enqueue` and
+`dispatch` in physical link order, keeps delayed links, and declares
+shared storage in the owning graph. Public names such as
+`@[name: "Gameplay_Init"] script gameplayInit for allGameplay` survive
+source renaming. Particle emitters also use their public names for seeds.
+
+This mode targets execution equivalence. New scripts receive fresh IDs.
+In dense v8 documents the compiler retains public object IDs and emits
+script dependencies before their consumers. Keep the bound export to
+reproduce the original file bytes, including the editor layout.
+
 By default, the exporter starts with the graph inputs and follows pulse
 connections to the next nodes. The physical order of outgoing links stays
 intact. Short port lists and single relays fit on one line where possible.
