@@ -113,3 +113,38 @@ equivalent(labels "${sw}" "${slots}")
 reject(duplicate [=[node n: "Switch On Parameter"(x, [0, -0]);]=] "Duplicate switch label")
 reject(empty [=[node n: "Switch On Parameter"(x, []);]=] "nonempty")
 reject(outside [=[node n: "Switch On Parameter"(x, [2147483648]);]=] "int32|integer")
+
+set(pre "in Go; out Hit; out Miss; local x: int;")
+set(table "flow sw {case 9 -> Hit; case -2 -> _; default -> Miss;}")
+set(edges "link sw.out[1] -> Hit; link sw.out[0] -> Miss;")
+equivalent(table "${sw} link Go -> sw.in[0]; ${table}" "${slots} link Go -> sw.in[0]; ${edges}")
+equivalent(fullTable "${slots} ${table}" "${slots} ${edges}")
+equivalent(generated "generate bank for i in 0..1 { ${sw} }
+    flow bank[0].sw {case 9 -> _; case -2 -> [Hit, Miss]; default -> _;}"
+    "generate bank for i in 0..1 { ${slots} } link bank[0].sw.out[2] -> Hit; link bank[0].sw.out[2] -> Miss;")
+equivalent(limits [=[node sw: "Switch On Parameter"(x, [-2147483648, 2147483647]);
+    flow sw {case -2147483648 -> _; case 2147483647 -> Hit; default -> _;}]=]
+    [=[node sw: "Switch On Parameter" with {pin Test: int = x; pin "Pin 1": int = -2147483648;
+       add pin "Pin 2": int = 2147483647; add out "Out 2";} link sw.out[2] -> Hit;]=])
+equivalent(actual [=[node sw: "Switch On Parameter" with {pin Test: int = x; pin "Pin 1": int = 9;
+    add pin "Pin 80": int = -2; add out "Out 70";} flow sw {case 9 -> _; case -2 -> Hit; default -> _;}]=]
+    [=[node sw: "Switch On Parameter" with {pin Test: int = x; pin "Pin 1": int = 9;
+    add pin "Pin 80": int = -2; add out "Out 70";} link sw.out[2] -> Hit;]=])
+reject(notSwitch "node sw: Nop; ${table}" "Switch On Parameter child")
+reject(swapped "${sw} flow sw {case -2 -> _; case 9 -> _; default -> _;}" "Expected case 9")
+reject(missing "${sw} flow sw {case 9 -> _; default -> _;}" "one arm per label")
+reject(extra "${sw} flow sw {case 9 -> _; case -2 -> _; case 2 -> _; default -> _;}" "one arm per label")
+reject(twice "${sw} ${table} ${table}" "Only one choice")
+reject(reader "${sw} link sw.out[2] -> Hit; ${table}" "outside the choice")
+reject(namedReader "${sw} ${table} link sw.out[\"None\"] -> Miss;" "outside the choice")
+reject(subscriber "${sw} ${table} on sw.out[0] as listener { emit Hit; }" "outside the choice")
+reject(successor "${sw} ${table} on Go as start {emit sw.in[0] then out[1] {emit Hit;}}" "outside the choice")
+reject(exposed "${sw} expose sw.pin[2] as pin shared; ${table}" "cannot be exposed")
+string(REPLACE "int = 9" "int = x" shared "${slots}")
+string(REPLACE "int = x" "int" linked "${shared}")
+equivalent(shared "${shared} ${edges}" "${linked} ${edges} link x -> sw.pin[0]; link x -> sw.pin[1];")
+reject(shared "${shared} ${table}" "independent int32")
+string(REPLACE "add out \"Out 2\";" "" unbalanced "${slots}")
+reject(unbalanced "${unbalanced} ${table}" "one arm per label")
+string(REPLACE "pin Test: int = x" "pin Test: float = 1.0" floating "${slots}")
+reject(float "${floating} ${table}" "int test and label")

@@ -3890,6 +3890,8 @@ static bool reads_followed(const slots_t *o, const nmf_ast_expr_t *e, nmf_text_t
     if (port_path(e, "out")) {
         if (!nmf_text_equal(e->as.path.name.text, node))
             return false;
+        if (!o) /* A choice table owns every outlet. */
+            return true;
         for (size_t i = 0; i < count; i++)
             if (same_output(o, e, follows[i]))
                 return true;
@@ -4013,6 +4015,8 @@ static const nmf_ast_item_t *flow_target(nmf_ast_items_t items, const nmf_ast_ex
     return NULL;
 }
 
+#include "choice_links.inc"
+
 static bool single_nop(elaboration_t *e, const nmf_ast_item_t *node)
 {
     const nmf_frontend_catalog_t *c = e->catalog;
@@ -4072,8 +4076,8 @@ static nmf_ast_items_t forwarding_links(elaboration_t *e, nmf_ast_items_t input)
         }
         nmf_ast_expr_t *from = v->as.flow.source;
         if (v->as.flow.count) {
-            fail(e, from->span, "Flow choice tables cannot be lowered yet");
-            return input;
+            append(e, &out, v);
+            continue;
         }
         const nmf_ast_item_t *start = flow_target(input, from);
         if (v->as.flow.loops || !start || start->kind != NMF_ITEM_PORT ||
@@ -4143,7 +4147,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
             fail(e, v->span, "A block is declared in a graph of the overlay, not at its top level");
             return;
         }
-        if (v->kind == NMF_ITEM_CONNECT || v->kind == NMF_ITEM_DELETE ||
+        if (v->kind == NMF_ITEM_FLOW || v->kind == NMF_ITEM_CONNECT || v->kind == NMF_ITEM_DELETE ||
             v->kind == NMF_ITEM_DELETE_REGION || v->kind == NMF_ITEM_DECLARATION)
             continue;
         const nmf_ast_name_t *name = nmf_ast_item_name(v);
@@ -4242,6 +4246,9 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
                 append(e, output, o);
             break;
         }
+        case NMF_ITEM_FLOW:
+            expand_choice(e, env, &syms, v, output);
+            break;
         case NMF_ITEM_CONNECT:
             if ((o = clone(e, v))) {
                 if (v->as.connect.name.text.data)
@@ -4329,6 +4336,8 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
             break;
         }
     }
+    if (!prefix.size && !e->st.failed)
+        choice_links(e, output);
     /* Resolve slot_path endpoints against expanded nodes/graphs so labels are
      * applied and duplicate saved names use unambiguous numeric indices. */
     for (size_t i = 0; !e->st.failed && i < output->count; i++) {
