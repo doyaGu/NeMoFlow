@@ -1627,6 +1627,8 @@ void nmf_ast_write_root(nmf_buffer_t *b, const nmf_ast_root_t *r)
 static nmf_status_t print(const nmf_ast_t *ast, char **out, size_t *size, bool trivia,
                           nmf_ast_call_name_fn call_name, void *user, detached_t *detached)
 {
+    if (!ast || !out)
+        return NMF_INVALID_ARGUMENT;
     nmf_buffer_t b = {0};
     nmf_trivia_layout_t layout = {0};
     bool keep = trivia && ast->trivia;

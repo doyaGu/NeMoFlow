@@ -18,63 +18,63 @@ static int failures;
 
 static const char penalty[] =
     "extern array Energy = object(\"Energy\") { column Points: int; column \"Bonus Points\": int; }\n"
-    "script Penalty on none {\n"
+    "script Penalty {\n"
     " in Hit; in Probe; out Done; out Missing;\n"
-    " on hit(Hit) {\n"
+    " on Hit as hit {\n"
     "   if let Ok(points) = read(Energy[0].Points) {\n"
     "     let _ = write(Energy[0].Points, points - 200);\n"
     "   }\n"
     "   emit Done;\n"
     " }\n"
-    " on probe(Probe) { let _ = read(Energy[3].\"Bonus Points\"); emit Done; }\n"
+    " on Probe as probe { let _ = read(Energy[3].\"Bonus Points\"); emit Done; }\n"
     "}\n";
 
-static const char beside[] = "script Beside on none {\n"
+static const char beside[] = "script Beside {\n"
                              " in Start; in Stop; in Go; out Done;\n"
                              " lifecycle(start: Start, stop: Stop);\n"
                              " reg lit: bool = false;\n"
                              " node relay: Nop; node back: Nop;\n"
                              " link Go -> relay.in[0]; link back.out[0] -> Done;\n"
-                             " on toggled(relay.out[0]) { lit = !lit; emit back.in[0]; }\n"
+                             " on relay.out[0] as toggled { lit = !lit; emit back.in[0]; }\n"
                              "}\n";
 static const char shaker[] =
     "extern object trap: Entity3D = object(\"Trap_01\");\n"
-    "script Shaker on none {\n"
+    "script Shaker {\n"
     " in Start; in Stop; pin ShakeTime: time = 1.5s; out Done;\n"
     " lifecycle(start: Start, stop: Stop);\n"
     " reg origin: vec3;\n"
-    " on init(lifecycle.start) { let position = position(trap); origin = position; }\n"
+    " on lifecycle.start as init { let position = position(trap); origin = position; }\n"
     "}\n";
 
 static const char witness[] =
-    "script Witness on none {\n"
+    "script Witness {\n"
     " in Start; in Stop; in Move; out Heard; out Due;\n"
     " lifecycle(start: Start, stop: Stop);\n"
     " fsm Mode(initial: Idle) {\n"
     "   state Idle {\n"
     "     enter { after timeout(1); }\n"
     "     timer timeout: frames { emit Due; }\n"
-    "     on moved(Move) { goto Busy; }\n"
-    "     on heard(message(\"Ping\", target: object(\"Bell\"))) { emit Heard; }\n"
+    "     on Move as moved { goto Busy; }\n"
+    "     on message(\"Ping\", target: object(\"Bell\")) as heard { emit Heard; }\n"
     "   }\n"
-    "   state Busy { on back(Move) { goto Idle; } }\n"
+    "   state Busy { on Move as back { goto Idle; } }\n"
     " }\n"
     "}\n";
 
 static const char bell[] =
     "extern object ringer: Entity3D = object(\"Bell_01\");\n"
-    "script Bell on none {\n"
+    "script Bell {\n"
     " in Start; in Stop; out Rang;\n"
     " lifecycle(start: Start, stop: Stop);\n"
-    " on rang(message(\"Ring\", target: ringer)) { emit Rang; }\n"
+    " on message(\"Ring\", target: ringer) as rang { emit Rang; }\n"
     "}\n";
 
 static const char clock[] =
-    "script Clock on none {\n"
+    "script Clock {\n"
     " in Start; in Stop; in Run; out Tick; out Done;\n"
     " lifecycle(start: Start, stop: Stop);\n"
-    " on observed(frame) { emit Tick; }\n"
-    " on arm(Run) { after task(2); }\n"
+    " on frame as observed { emit Tick; }\n"
+    " on Run as arm { after task(2); }\n"
     " timer task: frames { emit Done; }\n"
     "}\n";
 
@@ -302,7 +302,7 @@ static void synthesis(void)
     size_t size = 0, again_size = 0;
     nmf_diagnostic_t d = {0};
     CHECK(nmf_native_graph(b, NULL, &text, &size, &d) == NMF_OK && size == strlen(text));
-    CHECK(text && strstr(text, "script Clock on none {\n") &&
+    CHECK(text && strstr(text, "script Clock {\n") &&
           strstr(text, "\"$flow.fault\": bool = false;"));
     const uint32_t owners[1] = {0};
     CHECK(nmf_native_graph(b, owners, &again, &again_size, &d) == NMF_OK);
@@ -336,14 +336,14 @@ static const char game[] =
     " in Start; in Stop; in Hit; out Third;\n"
     " reg hits: int = 0;\n"
     " lifecycle(start: Start, stop: Stop);\n"
-    " on hit(Hit) { hits += 1; if hits == 3 { emit Third; hits = 0; } }\n"
-    " on heard(message(\"Reset\")) { hits = 0; }\n"
+    " on Hit as hit { hits += 1; if hits == 3 { emit Third; hits = 0; } }\n"
+    " on message(\"Reset\") as heard { hits = 0; }\n"
     "}\n"
     "@[guid: guid\"4587FFEE-4587FFDD\", version: 0x00010000, messages: [\"receive\"]]\n"
     "extern block \"Wait Message\" {\n"
     " in In; in Stop; out Out; pin Message: Message; target Target: \"Behavioral Object\";\n"
     "}\n"
-    "script Demo on none {\n"
+    "script Demo {\n"
     " in Start; out Done;\n"
     " node wait: \"Wait Message\";\n"
     " node pick: parts.Picker;\n"
@@ -491,7 +491,7 @@ static void blocks(void)
     free(many);
 
     /* A library holds no scripts. */
-    static const char script[] = "script S on none { in In; }\n";
+    static const char script[] = "script S { in In; }\n";
     const nmf_source_t scripted[] = {sources[0], {"game/parts.nmf", script, strlen(script)}};
     CHECK(nmf_program_analyze(scripted, 2, test_libraries(), &program, &d) == NMF_INVALID_SOURCE &&
           d.detail && strstr(d.detail, "only imports, constants, blocks, classes, types and operations"));
@@ -502,9 +502,9 @@ static void blocks(void)
     static const char relay[] = "import Logics as L;\n"
                                 "block Relay { in In; out Out; node n: L.Nop;\n"
                                 "  link In -> n.in[0]; link n.out[0] -> Out; }\n";
-    static const char uses[] = "import \"parts.nmf\" as parts;\nscript Main on none = parts.Relay;\n";
+    static const char uses[] = "import \"parts.nmf\" as parts;\nscript Main = parts.Relay;\n";
     static const char borrows[] = "import \"parts.nmf\" as parts;\n"
-                                  "script Main on none { in Start; node n: L.Nop; link Start -> n.in[0]; }\n";
+                                  "script Main { in Start; node n: L.Nop; link Start -> n.in[0]; }\n";
     const nmf_source_t through[] = {{"game/main.nmf", uses, strlen(uses)},
                                     {"game/parts.nmf", relay, strlen(relay)}};
     CHECK(nmf_program_analyze(through, 2, test_libraries(), &program, &d) == NMF_OK &&
@@ -523,7 +523,7 @@ static void blocks(void)
      * its alias. */
     static const char levels[] = "@[guid: guid\"4E4D4603-00000009\", size: 4] extern type Level;\n";
     static const char leveled[] = "import \"levels.nmf\" as L;\n"
-                                  "script Main on none { local x: L.Level = 1; }\n";
+                                  "script Main { local x: L.Level = 1; }\n";
     const nmf_source_t typed[] = {{"game/main.nmf", leveled, strlen(leveled)},
                                   {"game/levels.nmf", levels, strlen(levels)}};
     CHECK(nmf_program_analyze(typed, 2, test_libraries(), &program, &d) == NMF_OK &&
@@ -541,7 +541,7 @@ static void blocks_in_place(void)
         " block Cell { in In; local index: int = count; }\n"
         " generate cells for i in 0..count { node c: Cell; }\n"
         "}\n"
-        "script Demo on none {\n"
+        "script Demo {\n"
         " in Start;\n"
         " graph inner { in X; block Lane { in In; } node l: Lane; }\n"
         " node row: Row(count: 2);\n"
@@ -573,11 +573,13 @@ static void syntax(void)
     char *text = NULL;
     size_t size = 0;
     CHECK(nmf_ast_parse(clock, strlen(clock), &tree, &d) == NMF_OK && tree);
+    CHECK(nmf_ast_print(tree, NULL, &size) == NMF_INVALID_ARGUMENT);
     CHECK(nmf_ast_print(tree, &text, &size) == NMF_OK && size == strlen(text));
     nmf_free(text);
     nmf_ast_destroy(tree);
     CHECK(nmf_ast_parse("script", sizeof("script") - 1, &tree, &d) == NMF_INVALID_SOURCE &&
           !tree && d.status == NMF_INVALID_SOURCE && d.line == 1);
+    CHECK(nmf_ast_print(tree, &text, &size) == NMF_INVALID_ARGUMENT);
     CHECK(nmf_ast_parse(clock, strlen(clock), NULL, &d) == NMF_INVALID_ARGUMENT);
     CHECK(!d.path && !d.line && !d.column && !d.end_line && !d.end_column);
 
@@ -814,14 +816,14 @@ static void identity_instances(void)
     " pin Open: bool = true; setting Limit: int = 2;\n"                                          \
     " lifecycle(start: Start, stop: Stop);\n"                                                    \
     " reg mode: int = 0;\n"                                                                      \
-    " on go(Go) { if Open && mode == Limit { mode = 0; emit Done; }\n"                           \
+    " on Go as go { if Open && mode == Limit { mode = 0; emit Done; }\n"                           \
     "             else { mode = 2; emit Skipped; } }\n"
 #define GATE "@[guid: guid\"4E4D4601-00000002\", version: 1]\nblock Gate {\n" GATE_BODY "}\n"
     static const char *const sources[] = {
-        GATE "script Demo on none { in Start; in Stop; in Go; node g: Gate;\n"
+        GATE "script Demo { in Start; in Stop; in Go; node g: Gate;\n"
              " link Start -> g.in[0]; link Stop -> g.in[1]; link Go -> g.in[2]; }\n",
-        GATE "script Demo on none = Gate;\n",
-        "script Demo on none {\n" GATE_BODY
+        GATE "script Demo = Gate;\n",
+        "script Demo {\n" GATE_BODY
         " local \"$flow.block\": str = \"4E4D4601-00000002 1\";\n}\n",
     };
 #undef GATE
