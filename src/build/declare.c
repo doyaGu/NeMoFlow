@@ -47,6 +47,7 @@ typedef struct declaring {
     nmf_status_t role_status;      /* Status of the last attempted role. */
     nmf_diagnostic_t *d;
     written_t at;
+    bool bound; /* Physical bindings in an indexed document. */
     pending_remote_t *remotes;
     size_t remote_count, remote_capacity;
 } declaring_t;
@@ -494,6 +495,23 @@ static int data_endpoint(const nmf_structure_t *s, int owner, const nmf_ast_expr
     return -1;
 }
 
+static bool target_accepts(const nmf_catalog_t *catalog, nmf_guid_t source, nmf_guid_t target)
+{
+    nmf_type_info_t a, b;
+    if (!catalog->type_info || !catalog->type_info(catalog->user, source, &a) ||
+        !catalog->type_info(catalog->user, target, &b) || !a.object_class || !b.object_class)
+        return false;
+    return a.object_class == b.object_class ||
+           (catalog->class_derives &&
+            catalog->class_derives(catalog->user, a.object_class, b.object_class));
+}
+
+static bool graph_parameter(const nmf_structure_t *s, const nmf_role_t *p)
+{
+    return p->parent >= 0 && s->roles[p->parent].kind == NMF_ROLE_GRAPH &&
+           !s->roles[p->parent].native_rtl;
+}
+
 static nmf_status_t wire(declaring_t *c, int owner, int from, int to)
 {
     nmf_structure_t *s = c->s;
@@ -502,10 +520,15 @@ static nmf_status_t wire(declaring_t *c, int owner, int from, int to)
     const nmf_role_t *a = &s->roles[from], *b = &s->roles[to];
     if (!nmf_guid_equal(a->type, b->type)) {
         const nmf_catalog_t *catalog = &s->prototypes.catalog;
-        /* As CK connects parameters: one type derives from the other. */
         if (!catalog->compatible || !catalog->compatible(catalog->user, a->type, b->type))
             return fail(c, "data connection requires a parameter of the same type or of a "
                            "type derived from it");
+        /* Preserve native slot contracts. Authored graph parameters do not
+         * acquire a conversion from CK's symmetric compatibility test. */
+        if (!c->bound && b->kind != NMF_ROLE_TARGET && graph_parameter(s, a) && graph_parameter(s, b))
+            return fail(c, "data connection requires graph parameters of the same type");
+        if (!c->bound && b->kind == NMF_ROLE_TARGET && !target_accepts(catalog, a->type, b->type))
+            return fail(c, "target requires a source of its class or a derived class");
     }
     if (!(((b->kind == NMF_ROLE_PIN || b->kind == NMF_ROLE_TARGET) &&
            (a->kind == NMF_ROLE_PIN || a->kind == NMF_ROLE_POUT || a->kind == NMF_ROLE_LOCAL ||
@@ -1828,6 +1851,7 @@ nmf_status_t nmf_structure_declare_script(nmf_structure_t *s, const nmf_ast_root
     /* The host may already own message targets or checked resources. */
     declaring_t c = begun(s, objects, d);
     s->standalone = true;
+    c.bound = script->as.script.native_binding != NULL;
     c.at = (written_t){script->origin, script->span};
     s->root = role(&c, "graph", NMF_ROLE_GRAPH, script->name.text.data, -1, -1, -1);
     if (s->root < 0)

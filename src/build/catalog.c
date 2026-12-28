@@ -122,6 +122,11 @@ static bool compatible(void *user, nmf_guid_t a, nmf_guid_t b)
 {
     return types_of(user)->compatible(types_of(user)->user, a, b);
 }
+static bool class_derives(void *user, int child, int parent)
+{
+    const nmf_catalog_t *types = types_of(user);
+    return types->class_derives(types->user, child, parent);
+}
 static bool member(void *user, nmf_guid_t guid, size_t index, nmf_type_member_t *out)
 {
     return nmf_type_member(types_of(user), guid, index, out);
@@ -321,6 +326,7 @@ static nmf_status_t create(const void *blocks, size_t total,
                                .class_type = class_type,
                                .type_info = type_info,
                                .compatible = compatible,
+                               .class_derives = types->class_derives ? class_derives : NULL,
                                .lookup = lookup,
                                .member = member,
                                .operation = nmf_catalog_lists_operations(types) ? operation : NULL,

@@ -183,6 +183,9 @@ typedef struct nmf_catalog {
     /* The name the original gives a key's scan code, which `key` reads
      * back; NULL for a code that is no key, or when the host has no names. */
     const char *(*key_name)(void *user, uint32_t code);
+    /* Optional directional proof for connecting different object classes.
+     * compatible() alone does not distinguish a base from a derived class. */
+    bool (*class_derives)(void *user, int child, int parent);
 } nmf_catalog_t;
 
 /* ---- Objects ------------------------------------------------------------- */

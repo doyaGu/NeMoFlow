@@ -308,6 +308,12 @@ static bool compatible(void *user, nmf_guid_t a, nmf_guid_t b)
                                      NMO_GUID(b.d1, b.d2));
 }
 
+static bool class_derives(void *user, int child, int parent)
+{
+    return nmo_type_query_class_is_derived_from(nmo_context_get_type_registry(user),
+                                               (nmo_class_id_t)child, (nmo_class_id_t)parent);
+}
+
 static uint32_t key(void *user, const char *name)
 {
     (void)user;
@@ -332,6 +338,7 @@ nmf_catalog_t nmf_libnmo_catalog(nmo_context_t *ctx)
                            .class_type = class_type,
                            .type_info = type_info,
                            .compatible = compatible,
+                           .class_derives = class_derives,
                            .lookup = lookup,
                            .member = member,
                            .operation = operation,
