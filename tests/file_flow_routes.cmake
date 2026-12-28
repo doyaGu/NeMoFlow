@@ -72,3 +72,15 @@ set(exclusive "on Go as run {if x == 2 {emit copy.in[0];} else {emit peek.in[0];
 equivalent(arms "${exclusive}")
 set(early "on Go as run {if x == 2 {emit copy.in[0]; return;} let q = x;}")
 equivalent(exit "${early}")
+
+foreach(stem IN ITEMS ordered-dispatch timer-slots-cycle)
+    run(compile --new "${CMAKE_CURRENT_LIST_DIR}/scenarios/${stem}.nmf" -o short.nms)
+    lift("${stem}")
+    file(READ "${SCRATCH}/detached.nmf" restored)
+    # A timer order already implied by declaration order leaves no distinct edge.
+    if(NOT restored MATCHES "timer " OR
+       (stem STREQUAL "ordered-dispatch" AND NOT restored MATCHES "order ") OR
+       (stem STREQUAL "timer-slots-cycle" AND NOT restored MATCHES "on relay.out"))
+        message(FATAL_ERROR "${stem}: dispatch did not lift back to source")
+    endif()
+endforeach()

@@ -25,7 +25,7 @@ void nmf_test_wall_set(nmf_test_wall_clock_t *clock, const char *value)
 }
 
 const char nmf_test_wire_short_circuit_source[] =
-    "script WireShortCircuit on none {\n"
+    "script WireShortCircuit {\n"
     "    in Run;\n"
     "    local AndArgument: bool;\n"
     "    local OrArgument: bool;\n"
@@ -76,7 +76,7 @@ const char nmf_test_wire_short_circuit_source[] =
     "    link Repeated -> RepeatedInput;\n"
     "    link Product -> NumberInput;\n"
     "    link Remainder -> RemainderInput;\n"
-    "    on evaluate(Run) {\n"
+    "    on Run as evaluate {\n"
     "        AndResult = AndInput;\n"
     "        OrResult = OrInput;\n"
     "        MixedResult = MixedInput;\n"
@@ -525,7 +525,7 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b, cons
                        i, i, i, i, i);
         nmf_printf(&out, "}\n");
     }
-    nmf_printf(&out, "script Harness on none {\n in Go;\n"
+    nmf_printf(&out, "script Harness {\n in Go;\n"
                      " node unit: FlowUnit;\n");
     given_pins(&out, b, script_text);
     if (inputs)

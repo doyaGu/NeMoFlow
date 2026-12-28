@@ -331,6 +331,19 @@ if(TARGET nmf_libnmo_engine AND TARGET nmo::bb_virtools)
     target_compile_features(test_nmf_engine PRIVATE c_std_17)
     include(libnmo_controls.cmake)
     file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/engine")
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/dispatch")
+    set(dispatch_cases ordered-dispatch timer-slots-cycle)
+    set(dispatch_list "")
+    foreach(stem IN LISTS dispatch_cases)
+        string(APPEND dispatch_list "${CMAKE_CURRENT_SOURCE_DIR}/scenarios/${stem}.scn\n")
+    endforeach()
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/dispatch/cases.list" "${dispatch_list}")
+    list(JOIN dispatch_cases "\n" dispatch_required)
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/dispatch/required" "${dispatch_required}\n")
+    add_test(NAME nmf_file_dispatch_engine
+        COMMAND test_nmf_engine "${libnmo_DATA_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/dispatch"
+            "${CMAKE_CURRENT_BINARY_DIR}/dispatch/cases.list"
+            "${CMAKE_CURRENT_BINARY_DIR}/dispatch/required" --dispatch)
     add_test(NAME nmf_file_engine
         COMMAND test_nmf_engine "${libnmo_DATA_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/engine"
             "${CMAKE_CURRENT_BINARY_DIR}/scenarios.list"

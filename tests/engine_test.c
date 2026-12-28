@@ -525,13 +525,13 @@ static bool check_document_code(nmo_context_t *ctx, const char *scratch, bool bo
 static bool check_wire_operand_fault(nmo_context_t *ctx, const char *scratch)
 {
     static const char source[] =
-        "script WireOperandFault on none {\n"
+        "script WireOperandFault {\n"
         "    in Run; local ChooseAnd: bool; local Gate: bool; local RightArgument: int;\n"
         "    pin AndInput: bool; pin OrInput: bool; pout Result: bool;\n"
         "    wire Right: bool = RightArgument < 1;\n"
         "    wire Both: bool = Gate && Right; wire Either: bool = Gate || Right;\n"
         "    link Both -> AndInput; link Either -> OrInput;\n"
-        "    on run(Run) { if ChooseAnd { Result = AndInput; } else { Result = OrInput; } }\n"
+        "    on Run as run { if ChooseAnd { Result = AndInput; } else { Result = OrInput; } }\n"
         "}\n";
     nmf_report_t report = {0};
     nmo_document_t *doc = compile_timing_graph(ctx, scratch, "wire-operand-fault", source, &report);
@@ -4862,8 +4862,10 @@ int main(int argc, char **argv)
         free(required);
         return EXIT_FAILURE;
     }
-    bool wire_ok = argc != 5 || (check_document_code(ctx,argv[2],false) && check_document_code(ctx,argv[2],true) &&
-                                   check_wire_short_circuit(ctx, argv[2]) && check_wire_operand_fault(ctx, argv[2]));
+    bool dispatch = argc == 6 && !strcmp(argv[5], "--dispatch");
+    bool wire_ok = argc != 5 || (check_document_code(ctx, argv[2], false) && check_document_code(ctx, argv[2], true));
+    if (wire_ok && (dispatch || argc == 5))
+        wire_ok = check_wire_short_circuit(ctx, argv[2]) && check_wire_operand_fault(ctx, argv[2]);
 #ifdef NMO_OP_GUID_LAZY_SELECT
     wire_ok = wire_ok && (argc != 5 || check_wire_selection(argv[1], argv[2]));
 #endif
@@ -4941,7 +4943,7 @@ int main(int argc, char **argv)
         snprintf(stem, sizeof(stem), "%.*s", (int)strcspn(base, "."), base);
         nmf_buffer_t summary = {0};
         outcome_t outcome =
-            run_scenario(ctx, argv[2], line, stem, argc >= 6 ? argv[5] : "", &summary);
+            run_scenario(ctx, argv[2], line, stem, argc >= 6 && !dispatch ? argv[5] : "", &summary);
         if (manifest) {
             char *row = nmf_test_next_line(&rows);
             if (!expected_result(row, stem, outcome, summary.data)) {
@@ -4979,7 +4981,7 @@ int main(int argc, char **argv)
     free(agreed.data);
     free(required);
     free(list);
-    bool incomplete = argc == 5 && (!counts[AGREED] || counts[NOT_DRIVEN] || counts[NOT_LOWERED]);
+    bool incomplete = (argc == 5 || dispatch) && (!counts[AGREED] || counts[NOT_DRIVEN] || counts[NOT_LOWERED]);
     return counts[FAILED] || incomplete || missing || !wire_ok || !event_lift_ok ||
                    !array_ok || !call_ok || !entity_ok || !wall_ok ||
                    !target_ok || !feedback_ok || !delayer_ok || !switch_ok ||
