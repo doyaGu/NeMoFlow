@@ -88,10 +88,10 @@ endforeach()
 # Run the same probes on the creation graph and the two reloaded exports.
 function(exercise name source)
     equivalent("${name}" "${source}")
-    run(decompile --lift short.nms -o readable.nmf)
-    run(compile readable.nmf short.nms -o readable.nms)
+    lift("${name}")
+    run(compile lift.nmf short.nms -o readable.nms)
     file(SHA256 "${SCRATCH}/short.nms" original)
-    foreach(form IN ITEMS short back readable)
+    foreach(form IN ITEMS short back readable detached)
         file(SHA256 "${SCRATCH}/${form}.nms" rebuilt)
         if(NOT rebuilt STREQUAL original)
             message(FATAL_ERROR "${name}: ${form} changed the graph")
@@ -145,3 +145,13 @@ exercise(failure [=[
     node work: Identity {in In; out Out; pin "pIn 0": int; pout "pOut 0": int = 9 writes total;}
     flow Go -> work -> Done;
 ]=])
+
+# In a base-backed lift the reconstructed node body is part of the proof.
+file(READ "${SCRATCH}/lift.nmf" failure)
+string(REPLACE "int = 9 writes" "int = 8 writes" changed "${failure}")
+file(WRITE "${SCRATCH}/lift.nmf" "${changed}")
+execute_process(COMMAND ${tool} compile lift.nmf short.nms -o modified.nms
+    WORKING_DIRECTORY "${SCRATCH}" RESULT_VARIABLE status ERROR_VARIABLE error)
+if(status EQUAL 0 OR NOT error MATCHES "E_FLOW_PRECONDITION.*node work")
+    message(FATAL_ERROR "Modified Identity output escaped the slot proof: ${error}")
+endif()

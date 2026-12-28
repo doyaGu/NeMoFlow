@@ -3246,8 +3246,8 @@ static bool records(parser_t *p, unsigned depth, bool document, bool lifted, con
         if (!structural_name(p, &record.symbol) || !need(p, ':'))
             return false;
         record.type = type_name(p);
-        /* The event proof already covers a relay's complete object and
-         * connections. It is a declaration in the reconstructed program. */
+        /* A verified standalone lift covers the whole node, including
+         * its saved slot shape, priority and connections. */
         if (events && !record.file_id) {
             record.item = allocate(p, sizeof(*record.item));
             if (!record.item)
@@ -3255,11 +3255,19 @@ static bool records(parser_t *p, unsigned depth, bool document, bool lifted, con
             record.item->kind = NMF_ITEM_NODE;
             record.item->as.node.name = record.symbol;
             record.item->as.node.type = record.type;
+            record.item->as.node.priority = record.priority;
+            record.priority = (nmf_ast_priority_t){0};
             record.type = (nmf_ast_type_name_t){0};
         }
         if (p->failed)
             return false;
-        if (record.file_id && !record.item && word(p, "with")) {
+        if (record.item && p->lex.kind == '{') {
+            record.item->as.node.exact = true;
+            record.item->as.node.body = items(p, depth + 1, BODY_GRAPH);
+            slots_only(p, record.item->as.node.body, "A lifted node's body lists");
+            if (p->failed)
+                return false;
+        } else if (record.file_id && !record.item && word(p, "with")) {
             if (!pin_values(p, &record))
                 return false;
         } else if (!need(p, ';'))

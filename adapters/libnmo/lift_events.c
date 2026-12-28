@@ -84,7 +84,7 @@ typedef struct events {
     bool internal_relays, prefer_if, inline_tests;
     unsigned arm_depth;
     nmo_object_id_t routine_exit;
-    bool no_lifecycle;
+    bool no_lifecycle, ordinary;
 } events_t;
 
 static const nmo_object_t *event_object(const events_t *e, nmo_object_id_t id, nmo_class_id_t type)
@@ -2284,6 +2284,8 @@ static bool verify_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate, nmf
     return false;
 }
 
+#include "lift_ordinary.inc"
+
 static nmo_status_t project_events(nmo_document_t *doc, const events_t *e, const nmf_libraries_t *libraries,
                                    nmf_arena_t *arena, nmf_event_projection_t *out)
 {
@@ -2342,6 +2344,8 @@ static nmo_status_t project_events(nmo_document_t *doc, const events_t *e, const
                          .after = {.segments = &names[1], .count = 1}}};
         items[at] = order;
     }
+    if (e->ordinary)
+        ordinary_order(e, items);
     const nmf_ast_name_t name = event_name(arena, e->root->name);
     if (arena->failed)
         return NMO_ERR_NOMEM;
@@ -2481,6 +2485,11 @@ nmo_status_t nmf_lift_events(nmo_document_t *doc, const nmo_script_model_t *mode
             if (capture_protocol(doc, &candidate, scratch, arena))
                 status = project_events(doc, &candidate, libraries, arena, out);
         }
+    }
+    if (!out->count && status == NMO_OK && !arena->failed && !detached_ids && graph->sub_behaviors.count) {
+        events_t candidate = e;
+        if (ordinary_graph(&candidate, arena))
+            status = project_events(doc, &candidate, libraries, arena, out);
     }
     nmo_arena_destroy(scratch);
     return arena->failed ? NMO_ERR_NOMEM : status;

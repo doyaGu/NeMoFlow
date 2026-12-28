@@ -1056,8 +1056,15 @@ static nmf_ast_expr_t *protocol_endpoint(const events_t *e, nmf_arena_t *a, nmo_
     if (io->node_id == e->root->id)
         return io->is_output != source && identifier(io->name) ? event_path(a, io->name) : NULL;
     const nmo_object_t *n = node_at(e, id);
-    if (!n || io->is_output != source || !identifier(n->name) ||
-        !prototype(n, NMF_BLOCK_NOP, NMF_BLOCK_NOP_VERSION))
+    if (!n || io->is_output != source || !identifier(n->name))
+        return NULL;
+    if (e->ordinary) {
+        nmf_ast_expr_t *port = relay_port(a, n->name, source ? "out" : "in");
+        if (port && !a->failed)
+            port->as.path.postfix->as.port.index->as.value->as.unsigned_integer = io->index;
+        return port;
+    }
+    if (!prototype(n, NMF_BLOCK_NOP, NMF_BLOCK_NOP_VERSION))
         return NULL;
     return e->internal_relays ? event_path(a, n->name) : relay_port(a, n->name, source ? "out" : "in");
 }

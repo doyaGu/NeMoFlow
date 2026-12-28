@@ -703,6 +703,10 @@ static bool same_item(comparison_t *c, const nmf_ast_item_t *a, const nmf_ast_it
     if (a->kind == NMF_ITEM_NODE)
         return same_declared(c, a->as.node.name, b->as.node.name) &&
                nmf_ast_type_name_equal(a->as.node.type, b->as.node.type) &&
+               a->as.node.priority.present == b->as.node.priority.present &&
+               a->as.node.priority.value == b->as.node.priority.value &&
+               a->as.node.exact == b->as.node.exact &&
+               (!a->as.node.exact || same_declarations(a->as.node.body, b->as.node.body)) &&
                a->as.node.positional == b->as.node.positional &&
                same_arguments(a->as.node.arguments, b->as.node.arguments) &&
                same_name(a->as.node.alias, b->as.node.alias) &&
