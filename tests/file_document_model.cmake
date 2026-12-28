@@ -2019,7 +2019,9 @@ string(REPLACE [=[message("Go")]=] [=[message("Nowhere")]=] invalid "${talk_text
 reject("${invalid}" "expected a constant or an object's name")
 # An Op names its operation; the two locals keeping its guid leave their
 # values out, and compiling finds the guid by that name.
-require_text("${v8}.visibility.readable.nmf" "Op<\"Get Object By Name\"> with {")
+require_text("${v8}.visibility.readable.nmf" "import operations as O;")
+require_text("${v8}.visibility.readable.nmf" [=[Op(O."Get Object By Name"("SkyLayer")) as targetOutput with {
+        pout res: CK3dObject;]=])
 file(READ "${v8}.visibility.readable.nmf" op_text)
 if(op_text MATCHES "value: (1502741494|598761622)")
     message(FATAL_ERROR "An Op naming its operation should leave its guid out:\n${op_text}")
