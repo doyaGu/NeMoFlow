@@ -696,7 +696,10 @@ Use [the standalone check](tests/document_standalone.py) with
 `--root DIR --cli PATH --data-dir DIR --library library --dispatch PATH` to
 compare the unbound graphs, physical link order and script execution.
 For the retail Ballance corpus, add `--retail` to require the specific
-diagnostics for unordered pulse accesses and fixed native slots. Run
+diagnostics when the native tables are simply dropped. Add `--project`
+to replay menu settings and gameplay with all documents rebuilt. It
+compares activation, execution, immediate and delayed links in sequence,
+messages and player data across the two builds. Run
 [the cutover check](tests/syntax_cutover.py) with the frozen M0 toolchain
 directory, M0 build, current build and libnmo data directory after both
 file test suites. It checks both sets of managed publications in isolation.

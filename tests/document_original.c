@@ -1503,6 +1503,12 @@ static bool replay_input(nmo_engine_t **engines, replay_event *event, unsigned f
 bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **paths)
 {
     observation observations[2];
+    /* An unbound build has fresh IDs. Emit the complete execution stream
+     * for a join by script, child path and link ordinal in the driver.
+     * The regular paired audit also checks probes at fixed saved IDs. */
+    bool portable = !strncmp(mode, "portable-", 9);
+    if (portable)
+        mode += 9;
     bool locked_score = !strcmp(mode, "locked-score");
     bool deny_write = !strcmp(mode, "readonly") || locked_score;
     bool evaluation = !strcmp(mode, "evaluation"), trial = !strcmp(mode, "trial");
@@ -1586,7 +1592,10 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
             nmo_engine_set_player_render_size(engines[i], 800, 600) != NMO_OK)
             goto done;
         observations[i] = (observation){engines[i], &logs[i], &map, i, 0};
-        nmo_engine_set_trace(engines[i], project_event, &observations[i]);
+        if (portable)
+            nmo_engine_set_trace(engines[i], record, &logs[i]);
+        else
+            nmo_engine_set_trace(engines[i], project_event, &observations[i]);
         if (nmo_engine_start(engines[i], boot ? NMO_ENGINE_START_SCENE_DEFAULT : NMO_ENGINE_START_NONE) !=
             NMO_OK)
             goto done;
@@ -1692,6 +1701,14 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
         files[0].requests.count = files[1].requests.count = 0;
         for (size_t j = 0; j < logs[0].count; ++j) {
             const nmo_engine_event_t *e = &logs[0].events[j];
+            if (portable && (e->kind == NMO_ENGINE_EVENT_LINK || e->kind == NMO_ENGINE_EVENT_EXECUTE ||
+                             e->kind == NMO_ENGINE_EVENT_LINK_DELAYED || e->kind == NMO_ENGINE_EVENT_LINK_ARRIVED)) {
+                bool edge = e->kind != NMO_ENGINE_EVENT_EXECUTE;
+                nmo_object_id_t target = edge ? e->object_id : e->behavior_id;
+                const live_object *saved = live(&map, target);
+                printf("step %u %u %d %u %d %u\n", frame, e->kind, saved ? saved->file : -1,
+                       saved ? saved->object->file_id : target, e->result, e->depth);
+            }
             if (replay && e->kind == NMO_ENGINE_EVENT_MESSAGE_SENT) {
                 const char *name = nmo_engine_message_type_name(engines[0], e->result);
                 const char *other = nmo_engine_message_type_name(engines[1], e->result);

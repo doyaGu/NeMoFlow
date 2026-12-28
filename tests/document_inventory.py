@@ -502,12 +502,17 @@ def level_returns(number, trace, docs, groups, placeholders, successes, replay=N
     return observed
 
 
-def run_project(dispatch, root, rebuilt, mode, docs, points, replay=None, saved=None):
-    """Run paired engines with private player data and the same host inputs."""
+def run_project(dispatch, root, rebuilt, mode, docs, points, replay=None, saved=None, portable=False):
+    """Run paired engines with private player data and the same host inputs.
+
+    For fresh IDs the caller runs each build separately and joins the
+    resulting traces by path. The pair still checks determinism and saves
+    within a build, where raw IDs can be compared directly.
+    """
     data = None
     args = [*dispatch, 'project', mode]
     for path in docs:
-        args.extend((path.relative_to(root), path, rebuilt[path]))
+        args.extend((path.relative_to(root), rebuilt[path] if portable else path, rebuilt[path]))
     if mode != 'hosted':
         # Only non-document assets are shared. Map the relative paths
         # used by the player and the texture search directory explicitly.
