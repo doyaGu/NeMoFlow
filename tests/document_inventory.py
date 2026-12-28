@@ -50,12 +50,46 @@ def rename(text, path):
 
 
 COUNTER = Path(__file__).resolve().with_name('document_counter.nmf')
-PIN = r'\.pin\[(?:\d+|"(?:[^"\\]|\\.)*")\]'
+
+
+def rename_visibility(lifted):
+    """Rename Show/Hide nodes in their owning graph, including binding paths."""
+    aliases, stack, lines = {}, [], []
+    for line in lifted.splitlines(keepends=True):
+        m = re.match(r'^( *)(script|graph|node|flow|link) (\w+)', line)
+        if m:
+            spaces, kind, name = m.groups()
+            depth = len(spaces) // 4
+            if kind in ('script', 'graph'):
+                stack[depth:] = [name]
+            elif kind == 'node' and re.match(r': (Show|Hide)\b', line[m.end():]):
+                aliases[(*stack[:depth], name)] = f'visibilityTest{len(aliases)}'
+        # Case destinations are indented one level into a switch. Named
+        # links may likewise continue on the next line after the equals.
+        indent = (len(line) - len(line.lstrip())) // 4
+        if re.match(r' *(case |default )', line) or (lines and lines[-1][1].endswith(' =\n')):
+            indent -= 1
+        lines.append((tuple(stack[:indent]), line))
+
+    token = re.compile(r'"(?:[^"\\]|\\.)*"|instance: &(?:\w+\.)*\w+|\bnode \w+|\b\w+(?=\.(?:in|out)\[)')
+
+    def rename_token(match, scope):
+        text = match[0]
+        if text.startswith('"'):
+            return text
+        name = re.search(r'\w+$', text)[0]
+        key = tuple(text.removeprefix('instance: &').split('.')) if text.startswith('instance: &') else (*scope, name)
+        return text[:-len(name)] + aliases.get(key, name)
+
+    changed = ''.join(token.sub(lambda m: rename_token(m, scope), line) for scope, line in lines)
+    if any(f'node {name}:' not in changed for name in aliases.values()):
+        raise ValueError('visibility nodes not renamed')
+    return changed
 
 
 def handler_routes(typed, lifted, trace, counts):
-    # Routes in each graph are emitted in source order. Width covers all
-    # immediate edges of one handler, including nested arms and any() inputs.
+    # Binding order groups immediate dispatches. The order field maps each
+    # member back to its physical position in the source.
     immediate = {int(m[1]) for m in re.finditer(
         r'^object \w+: BehaviorLink \{\s*id: (\d+);[^}]*?connection: \{\s*current_delay: 0,\s*initial_delay: 0,',
         typed, re.M)}
@@ -80,8 +114,10 @@ def handler_routes(typed, lifted, trace, counts):
                     raise ValueError('delayed edge in handler')
                 groups.append(group)
             i += n
-    if len(groups) != counts['on'] or len(routes) != len(immediate) + counts['link'] or not fired <= routes:
-        raise ValueError(f'handler bindings disagree: {len(groups)}/{counts["on"]}, {len(routes)} routes')
+    counts['groups'] = len(groups)
+    if len(routes) != counts['routes'] or not immediate <= routes or not fired <= routes:
+        raise ValueError(f'handler bindings disagree: {len(groups)} groups, {len(routes)} routes, '
+                         f'source {counts["routes"]}, missing {immediate-routes}, extra {fired-routes}')
     return groups, routes, fired
 
 
@@ -113,7 +149,7 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
             if out.read_bytes() != reference.read_bytes():
                 raise ValueError(f'{path}: {lane} first build differs')
 
-        run('decompile', '--objects', path, '-o', 'typed.nmf')
+        run('decompile', '--objects', '--compact', path, '-o', 'typed.nmf')
         typed = (directory / 'typed.nmf').read_text(encoding='utf-8')
         if len(list(directory.iterdir())) != 1:
             raise ValueError(f'{path}: unexpected companion for --objects')
@@ -126,51 +162,21 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
         run('decompile', '--objects', '--lift', path, '-o', 'lifted.nmf', cwd=export)
         lifted = (export / 'lifted.nmf').read_text(encoding='utf-8')
         if len(list(export.iterdir())) != 1 or re.search(
-                r'base_sha256|file_id:|records:|chunk:|raw sidecar|^import |^object \w+: Behavior(?:Link|IO)? ',
+                r'base_sha256|file_id:|records:|chunk:|raw sidecar|^object \w+: Behavior(?:Link|IO)? ',
                 lifted, re.M):
             raise ValueError(f'{path}: lifted document has anchors, companions or unlifted behavior objects')
-        counts = Counter(re.findall(r'^ *(script|graph|node|in|out|on|emit|link|if|case|wire) ', lifted, re.M))
-        # Count short node declarations and relays as well as expanded blocks.
-        for ports in re.findall(r'^ *node \w+: .* \{ ((?:(?:in|out) \w+; )+)\}$', lifted, re.M):
-            counts.update(re.findall(r'(in|out) \w+;', ports))
-        counts['emit'] += len(re.findall(r'^ *on \w+\([^\n]+\) \{ emit [^\n;]+; \}$', lifted, re.M))
-        counts['copy'] = len(re.findall(rf'^ *\w+ =\s+\w+{PIN};', lifted, re.M))
-        outputs = {name for name, cls in DECL.findall(lifted) if cls == 'ParameterOut'}
-        counts['selector'] = sum(name in outputs for name in re.findall(rf'^ *(\w+) =\s+\w+{PIN};', lifted, re.M))
-        counts['copy'] -= counts['selector']
-        counts['op'] = sum(name in outputs for name in re.findall(r'^ *(\w+) =\s+.+;', lifted, re.M)) - counts['selector']
-        counts['array'] = len(re.findall(r'^ *if \w+\.(?:found|accepted|removed|matches)\(\)', lifted, re.M))
-        counts['other_results'] = len(re.findall(r'^ *if \w+\.(?:ok|member|present)\(\)', lifted, re.M))
-        groups = re.findall(r'^ *on \w+\(any\((.*?)\)\)', lifted, re.M | re.S)
-        counts['any'] = len(groups)
-        counts['extra'] = sum(group.count(',') for group in groups)
-        counts['named'] = len(re.findall(r'^ *node \w+: virtools\.', lifted, re.M))
-        counts['test'] = len(re.findall(rf'^ *if \w+{PIN} (?:==|!=|<|>|<=|>=) ', lifted, re.M))
         script_text = lifted.split('\nobject ', 1)[0]
-        selectors = re.findall(PIN, script_text)
-        counts['named_pins'] = sum('.pin["' in selector for selector in selectors)
-        counts['numbered_pins'] = len(selectors) - counts['named_pins']
+        counts = Counter(re.findall(r'^ *(script|graph|node|flow|link|case|wire) ', script_text, re.M))
+        counts['ports'] = len(re.findall(r'symbol: &BehaviorIO_\d+,', lifted))
+        counts['routes'] = counts['link'] + len(re.findall(r'^ *(?:(?:flow|case) .+|default) -> (?!_;)', script_text, re.M))
+        counts['choices'] = len(re.findall(r'^ *flow \w+ \{', script_text, re.M))
         rebuild('lifted', lifted)
-        visibility = re.findall(r'^ *node (\w+): virtools\.(Show|Hide) ', script_text, re.M)
+        visibility = re.findall(r'^ *node (\w+): (Show|Hide)\b', script_text, re.M)
         counts['visibility'] = len(visibility)
         counts['visibility_named'] = sum(bool(re.match(verb.lower() + r'[A-Z_]', name))
                                          for name, verb in visibility)
         if visibility:
-            # Preserve strings (including saved node names). Change only
-            # declarations, pulse endpoints and binding instance references.
-            aliases = {name: f'visibilityTest{i}' for i, (name, _) in enumerate(visibility)}
-            token = re.compile(r'"(?:[^"\\]|\\.)*"|(?:\bnode |instance: &)\w+|\b\w+(?=\.(?:in|out)\[)')
-
-            def rename_node(match):
-                text = match[0]
-                if text.startswith('"'):
-                    return text
-                name = re.search(r'\w+$', text)[0]
-                return text[:-len(name)] + aliases.get(name, name)
-
-            changed = token.sub(rename_node, lifted)
-            if any(f'node {name}:' not in changed for name in aliases.values()):
-                raise ValueError(f'{path}: visibility nodes not renamed')
+            changed = rename_visibility(lifted)
             rebuild('renamed-visibility', changed)
             counts['visibility_files'] = 1
         rebuilt = directory / 'lifted' / ('result' + path.suffix)
@@ -183,7 +189,9 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
                 coverage['level_groups'] = set(re.findall(
                     r'^object \w+: Group \{\s*id: \d+;\s*name: "([^"]+)";', typed, re.M))
         if counts['script']:
-            if dispatch:
+            if not dispatch:
+                handler_routes(typed, lifted, '', counts)
+            else:
                 result = subprocess.run([*dispatch, path, 'original', rebuilt],
                                         cwd=directory,
                                         capture_output=True, text=True, errors='replace', timeout=300)
@@ -205,15 +213,15 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
                                     failures=failures, project=set(), success=set())
                 counts['tt'] = ' terratools' in result.stdout
                 counts['physics'] = ' physics' in result.stdout
-            # Modify an existing handler and attach an ordinary script to a
-            # real host. Rebuild the edited document in a second empty directory.
-            host = re.search(r'^script \w+ on (\w+) \{', lifted, re.M)
-            handler = re.search(r'^ *on \w+\([^\n]+\) \{\s+(emit [^\n;]+;)\s+\}', lifted, re.M)
-            if not host or not handler:
-                raise ValueError(f'{path}: no editable handler or script host')
-            counter = COUNTER.read_text(encoding='utf-8').replace('on none', f'on {host[1]}')
-            changed = (lifted[:handler.start(1)] + 'let limit = 4; if limit > 1 { ' +
-                       handler[1] + ' }' + lifted[handler.end(1):] + '\n' + counter)
+            # Attach a conditional handler alongside an existing physical
+            # route. The bound route keeps its identity and its destination.
+            route = re.search(r'^ *flow (.+?) -> (.+?);$', lifted, re.M)
+            host = re.search(r'^script \w+ for (\w+) \{', lifted, re.M)
+            if not host or not route:
+                raise ValueError(f'{path}: no editable route or script host')
+            counter = COUNTER.read_text(encoding='utf-8').replace('script AuditCounter {', f'script AuditCounter for {host[1]} {{')
+            handler = f'on {route[1]} as auditBranch {{ let limit = 4; if limit > 1 {{ emit {route[2]}; }} }}\n'
+            changed = lifted[:route.start()] + handler + lifted[route.start():] + '\n' + counter
             edited = directory / 'edited'
             edited.mkdir()
             (edited / 'edit.nmf').write_text(changed, encoding='utf-8')
@@ -222,7 +230,7 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
             again = (edited / 'again.nmf').read_text(encoding='utf-8')
             # Both bodies contain a condition. A gate in the new counter
             # alone would mask silently dropping the edit in the old graph.
-            scripts = re.findall(r'^script (\w+) on \w+ \{\n(.*?)^\}', again, re.M | re.S)
+            scripts = re.findall(r'^script (\w+) for \w+ \{\n(.*?)^\}', again, re.M | re.S)
             counters = [body for name, body in scripts if name.startswith('auditCounter')]
             previous = [body for name, body in scripts if not name.startswith('auditCounter')]
             if (len(previous) != counts['script'] or len(counters) != 1 or
@@ -260,12 +268,8 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
         expected = {CLASSES[k]: n for k, n in classes.items()}
         if expected != Counter(cls for _, cls in DECL.findall(typed)):
             raise ValueError(f'{path}: declaration count or class mismatch')
-        immediate = sum(counts[k] for k in ('emit', 'if', 'case', 'op', 'selector', 'copy', 'extra'))
         if (counts['script'] + counts['graph'] + counts['node'] != classes[8] or
-                counts['in'] + counts['out'] != classes[9] or
-                counts['link'] + immediate != classes[6] or
-                immediate != len(re.findall(r'connection: \{\s*current_delay: 0,\s*initial_delay: 0,', typed)) or
-                bool(immediate) != bool(counts['on']) or
+                counts['ports'] != classes[9] or counts['routes'] != classes[6] or
                 counts['script'] != sum(line.count('&') for line in
                                         re.findall(r'^    scripts: (\[[^]]*\])', typed, re.M))):
             raise ValueError(f'{path}: lifted pulse graph disagrees with native inventory {counts}')
@@ -292,7 +296,7 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
             if not target or len(declarations) < 2:
                 continue
             patch = directory / 'delete.nmf'
-            patch.write_text(f'@[base_sha256: "{digest}"] overlay Drop on object(file_id: {target[3]}) '
+            patch.write_text(f'@[base_sha256: "{digest}"] overlay Drop for object(file_id: {target[3]}) '
                              '{delete;}', encoding='utf-8')
             if live:
                 proc = subprocess.run([*cli, 'check', patch, path], cwd=directory,
@@ -322,7 +326,7 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
 
         def apply_names(base, index, output):
             sha = hashlib.sha256(base.read_bytes()).hexdigest()
-            ops = ''.join(f'@[base_sha256: "{sha}"] overlay Edit{i} on object(file_id: {row[0]}) '
+            ops = ''.join(f'@[base_sha256: "{sha}"] overlay Edit{i} for object(file_id: {row[0]}) '
                           f'{{ set name = {row[index]}; }}\n' for i, row in enumerate(changes))
             patch = directory / 'names.nmf'
             patch.write_text(ops, encoding='utf-8')
@@ -350,7 +354,7 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
 
             def material_edit(match, color, power):
                 rgba = ', '.join(str(((color >> shift) & 255) / 255) for shift in (16, 8, 0, 24))
-                return (f'overlay Material{match[1]} on object(file_id: {match[1]}) '
+                return (f'overlay Material{match[1]} for object(file_id: {match[1]}) '
                         f'{{ set diffuse = [{rgba}]; set specular_power = {power}; }}\n')
 
             for i, match in enumerate(reversed(surfaces)):
@@ -377,7 +381,7 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
         edit = directory / 'manager.nmf'
         updated = directory / 'updated.nmo'
         for guid, chunk in managers:
-            edit.write_text(f'@[base_sha256: "{digest}"] overlay Update on manager(guid"{guid}") '
+            edit.write_text(f'@[base_sha256: "{digest}"] overlay Update for manager(guid"{guid}") '
                             f'{{ set chunk = bytes"{chunk}"; }}', encoding='utf-8')
             run('compile', edit, path, '-o', updated)
             if updated.read_bytes() != original:
@@ -774,17 +778,12 @@ def main():
         f'。其中 {sum(r[2] for r in results)} 份使用压缩，共 {sum(totals.values())} 条对象声明。',
         f'`--objects` 普通源码、全部符号改名后的源码、`--objects --lift` 和 `--records` 分别通过 {len(paths)} 份。',
         f'其中 {sum(bool(r[7]["script"]) for r in results)} 份包含脚本，共 {lifted["script"]} 个脚本、'
-        f'{lifted["graph"]} 个子图、{lifted["node"]} 个原生节点、{lifted["on"]} 个处理器、'
-        f'{lifted["emit"]} 条 `emit` 和 {lifted["link"]} 条具名延迟连线。',
-        f'{lifted["named"]} 个节点按宿主目录名称解析。还原 {lifted["if"]} 个 `if`，其中 '
-        f'{lifted["test"]} 个使用比较表达式。还原 {lifted["copy"]} 条标量赋值和 {lifted["wire"]} 条 `wire`。'
-        f'另有 {lifted["case"]} 个整数 `case`、{lifted["op"]} 条原生运算赋值，'
-        f'{lifted["any"]} 个 `any` 处理器合并了 {lifted["extra"]} 条额外激活连线。', '',
+        f'{lifted["graph"]} 个子图、{lifted["node"]} 个原生节点、{lifted["groups"]} 个处理器、'
+        f'{lifted["flow"]} 条 flow、{lifted["link"]} 条 link、{lifted["wire"]} 条 wire。'
+        f'{lifted["choices"]} 张选择表含 {lifted["case"]} 个整数分支。所有图共覆盖 {lifted["routes"]} 条原生边。', '',
         f'共 {lifted["visibility"]} 个 Show / Hide 节点，其中 {lifted["visibility_named"]} 个名称含目标或角色。'
         f'在 {lifted["visibility_files"]} 份文档中重命名这些节点并更新引用，独立首编仍逐字节一致。', '',
-        f'其中 {lifted["array"]} 个条件来自数据表操作，{lifted["other_results"]} 个来自数据库、属性或组查询，另有 {lifted["selector"]} 条赋值来自参数选择器。', '',
-        f'原生参数读取中，{lifted["named_pins"]} 处使用唯一名称，{lifted["numbered_pins"]} 处保留数字下标。', '',
-        f'含脚本的 {lifted["edited"]} 份还分别改写一个处理器并为原宿主增加一个有状态脚本。'
+        f'含脚本的 {lifted["edited"]} 份还分别在原有脉冲上增加一个处理器并为原宿主增加一个有状态脚本。'
         '编辑结果再次导出后，均可在空目录首次重建，快照和字节与编辑结果一致。', '',
         '先用 `--objects` 独立导出，确认没有侧车和原件锚点。普通源码、改名版与脚本提升版分别在空目录内仅用 '
         '`compile --new` 首编，重载比较快照并逐字节比较原件。三次通过后才生成原生记录版，'
@@ -806,14 +805,14 @@ def main():
         lines.append(f'| `{path.relative_to(root).as_posix()}` | {digest} | {sum(classes.values())} | '
                      f'{classes[8]}/{classes[6]} | {classes[3]} | {classes[32]}/{classes[23]} | '
                      f'{managers} | {groups}/{deps} | 一致 | 一致 | '
-                     f'{stats["script"]}/{stats["on"]} | 一致 | 一致 |')
+                     f'{stats["script"]}/{stats["groups"]} | 一致 | 一致 |')
     if opts.dispatch:
         lines += ['', '## 原有脚本执行对照', '',
                   f'分别从原件和独立提升首编产物创建引擎，逐个激活 {lifted["scripts"]} 个原有脚本。'
                   f'每个入口运行 4 帧，每帧 16 毫秒，第二帧按下空格，第三帧松开。{lifted["active"]} 个入口均有连线触发。'
                   f'{lifted["frames"]} 对帧内共观察到 {lifted["executions"]} 次执行和 {lifted["links"]} 次即时或到达的连线。'
                   '逐事件顺序、返回值、行为标志、参数值和数据表内容全部一致。', '',
-                  f'按原生连线身份和绑定宽度去重，实际触发 {lifted["hits"]}/{lifted["on"]} 个原有处理器。'
+                  f'按原生连线身份和绑定宽度去重，实际触发 {lifted["hits"]}/{lifted["groups"]} 个原有处理器。'
                   f'启用 Terratools 的文档有 {lifted["tt"]} 份，启用 Physics 的有 {lifted["physics"]} 份。'
                   f'{lifted["clean"]} 个脚本入口未遇到未注册积木或执行错误。', '',
                   f'单文件环境下，两侧各记录 {lifted["unknown"]} 次未注册积木事件、'
@@ -824,7 +823,7 @@ def main():
         for path, result in zip(paths, results):
             stats = result[7]
             if stats['script']:
-                lines.append(f'| `{path.relative_to(root).as_posix()}` | {stats["hits"]}/{stats["on"]} | '
+                lines.append(f'| `{path.relative_to(root).as_posix()}` | {stats["hits"]}/{stats["groups"]} | '
                              f'{stats["clean"]}/{stats["script"]} | {stats["owner"]} | '
                              f'{stats["parameter"]} | {stats["unknown"]} |')
         lines += project_lines

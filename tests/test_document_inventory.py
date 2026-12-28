@@ -13,7 +13,7 @@ from document_project import missing_condition, project_report, unwired_inputs
 from document_replay import (CHAPTER_KEYS, EDITOR, INSTALLED, LOCKED_SCORE, NO_WRITE, ODD_VOLUME,
                              PROJECT_CASES, PROJECT_LINKS, SCORE_WAIT, SOUND_EVENTS)
 from document_route_hosts import CASES, CONTROLS, SITES, verify_returns
-from document_inventory import COPY_PATH, LEVEL_STEPS, level_returns
+from document_inventory import COPY_PATH, LEVEL_STEPS, level_returns, rename_visibility
 from document_replay import (ADVANCE, CAMERA, CLOUDS, DEBUG, EXIT, EXTENDED, FALL, FINISH, GAMEPLAY, PAUSED,
                              HOST_CASES, HOST_LINKS, LEGACY, PARTIAL, READONLY, RELOAD, SETTINGS, TRIAL,
                              WOOD, ZONE, check_database, check_links, check_profile, database_tables,
@@ -116,27 +116,50 @@ class SkyLifecycle(unittest.TestCase):
 
 
 class HandlerLedger(unittest.TestCase):
-    def test_binding_order_and_fanout(self):
-        source = """script game {
-    graph rotate {
-        node turn: virtools."Key Event" { out pressed; out released; }
-        on afterTurn(any(
-            turn.out[pressed], turn.out[released]
-        )) { emit output; }
+    def test_visibility_node_can_share_an_enclosing_graph_name(self):
+        before = """script game for host {
+    graph showVersion {
+        node showVersion: Show with {}
+        flow input -> showVersion.in[0];
     }
-    on whenStart(start) { emit rotate.in[start]; }
+    flow start -> showVersion.in[0];
+}
+            instance: &game.showVersion,
+            instance: &game.showVersion.showVersion,
+"""
+        after = rename_visibility(before)
+        self.assertIn('node visibilityTest0: Show', after)
+        self.assertIn('flow input -> visibilityTest0.in[0]', after)
+        self.assertIn('flow start -> showVersion.in[0]', after)
+        self.assertIn('instance: &game.showVersion,', after)
+        self.assertIn('instance: &game.showVersion.visibilityTest0,', after)
+
+    def test_binding_order_and_fanout(self):
+        source = """script game for host {
+    graph rotate {
+        node turn: "Key Event" with {}
+        flow turn {
+            case 1 -> _;
+            case 2 -> output;
+            default -> done;
+        }
+    }
+    flow start -> rotate.in[0];
+    link later =
+        start -> rotate.in[0] { current_delay: 1, initial_delay: 1 };
 }
     script_bindings: [
             instance: &game,
-            routes: [{id: 91}, {id: 11}]
-            instance: &rotate,
-            routes: [{id: 12}, {id: 13}]
+            routes: [{id: 91, order: 1}, {id: 11, order: 0}]
+            instance: &game.rotate,
+            routes: [{id: 12, order: 1}, {id: 13, order: 0}]
 """
         first, second = handler_sources(source, [{11}, {12, 13}])
-        self.assertEqual((first.path, first.line, first.trigger), ('game', 8, 'start'))
-        self.assertEqual((second.path, second.line, second.producers), ('game/rotate', 4, 'Key Event'))
-        self.assertIn('turn.out[released]', second.trigger)
-        for invalid in (source.replace('&rotate', '&missing'), source.replace('on afterTurn', 'missing')):
+        self.assertEqual((first.path, first.line, first.trigger), ('game', 10, 'start'))
+        self.assertEqual((second.path, second.line, second.producers), ('game/rotate', 7, 'Key Event'))
+        self.assertEqual(second.trigger, 'turn.out[0]')
+        for invalid in (source.replace('&game.rotate', '&missing'), source.replace('order: 0', 'order: 1'),
+                        source.replace('case 1 -> _;', 'case 1 -> done;')):
             with self.assertRaises(ValueError):
                 handler_sources(invalid, [{11}, {12, 13}])
 

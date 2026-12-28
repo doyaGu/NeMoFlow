@@ -1,4 +1,4 @@
-"""Identify generated on-handlers by their saved graph and immediate link IDs."""
+"""Identify native dispatch groups by their saved graph and immediate link IDs."""
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -22,38 +22,43 @@ class Handler:
 
 
 def handler_sources(lifted, groups):
-    """Match within each binding. Child graphs precede parent handlers in
-    the source, while parent bindings precede child bindings on disk."""
+    """Join readable physical edges to saved dispatch groups using route
+    order, never the spelling of a graph or the traversal order of bindings."""
     source, sep, bindings = lifted.partition('    script_bindings: [')
     if not sep:
         raise ValueError('missing script bindings')
-    stack = []
-    handlers = defaultdict(list)
-    nodes = {}
+    stack, nodes, physical = [], {}, defaultdict(list)
     lines = source.splitlines()
     for line, text in enumerate(lines, 1):
-        m = re.match(r'^( *)(script|graph|node|on) (\w+)(.*)', text)
+        m = re.match(r'^( *)(script|graph|node|flow|link|case|default) (.*)', text)
         if not m:
             continue
-        space, kind, name, tail = m.groups()
+        space, kind, tail = m.groups()
+        depth = len(space) // 4
+        scope = stack[:depth]
         if kind in ('script', 'graph'):
-            stack[len(space) // 4:] = [name]
-            nodes[name] = kind
-        elif kind == 'node':
-            nodes[name] = tail.split('virtools.', 1)[-1].split(' {')[0].strip('"')
+            stack[depth:] = [tail.split()[0]]
+            nodes[tuple(stack)] = kind
+            continue
+        if kind == 'node':
+            name, proto = tail.split(': ', 1)
+            nodes[(*scope, name)] = re.split(r' with | \{|;|\(', proto)[0].strip('"')
+            continue
+        if kind == 'flow' and tail.endswith(' {'):
+            switch, slot = tail.split()[0], 0
+            continue
+        if kind in ('case', 'default'):
+            scope = stack[:depth - 1]
+            slot += 1
+            if tail.endswith('-> _;'):
+                continue
+            trigger = f'{switch}.out[{slot if kind == "case" else 0}]'
         else:
-            start = line
-            while ') {' not in tail:
-                tail += ' ' + lines[line].strip()
-                line += 1
-            trigger = tail[1:tail.index(') {')].strip()
-            senders = re.findall(r'(\w+)\.out\[', trigger)
-            producers = ', '.join(dict.fromkeys(nodes[k] for k in senders)) or 'input'
-            scope = stack[:len(space) // 4]
-            handlers[scope[-1]].append(Handler('/'.join(scope), start, name, trigger, producers))
+            if tail.endswith(' ='):
+                tail = lines[line].strip()
+            trigger = tail.split(' -> ')[0].split(' = ')[-1]
+        physical['.'.join(scope)].append((line, trigger))
 
-    # The first link identifies a route group. A delayed link is a link
-    # declaration, with no corresponding handler.
     by_edge = {edge: i for i, group in enumerate(groups) for edge in group}
     result = [None] * len(groups)
     for record in re.split(r'^            instance: &', bindings, flags=re.M)[1:]:
@@ -61,17 +66,27 @@ def handler_sources(lifted, groups):
         routes = re.search(r'^            routes: \[(.*?)\]', record, re.M | re.S)
         if not routes:
             continue
-        ids = [int(i) for i in re.findall(r'\bid: (\d+)', routes[1])]
-        indices = list(dict.fromkeys(by_edge[i] for i in ids if i in by_edge))
-        declarations = handlers.pop(key, [])
-        if len(indices) != len(declarations):
-            raise ValueError(f'{key}: {len(indices)} routes for {len(declarations)} handlers')
-        for idx, handler in zip(indices, declarations):
-            if result[idx]:
-                raise ValueError(f'duplicate handler route: {key}')
-            result[idx] = handler
-    if handlers or None in result:
-        raise ValueError(f'unmapped handlers: {list(handlers)[:5]}, {result.count(None)}')
+        rows = re.findall(r'\{([^{}]+)\}', routes[1])
+        declarations = physical.pop(key, [])
+        if len(rows) != len(declarations):
+            raise ValueError(f'{key}: {len(rows)} routes for {len(declarations)} edges')
+        orders = set()
+        for pos, row in enumerate(rows):
+            order = re.search(r'\border: (\d+)', row)
+            index = int(order[1]) if order else pos
+            if index >= len(rows) or index in orders:
+                raise ValueError(f'{key}: invalid physical order {index}')
+            orders.add(index)
+            edge = int(re.search(r'\bid: (\d+)', row)[1])
+            idx = by_edge.get(edge)
+            if idx is None or result[idx]:
+                continue  # delayed link or continuation of an existing group
+            line, trigger = declarations[index]
+            sender = trigger.partition('.out[')
+            producer = nodes[(*key.split('.'), sender[0])] if sender[1] else 'input'
+            result[idx] = Handler(key.replace('.', '/'), line, f'edge{edge}', trigger, producer)
+    if physical or None in result:
+        raise ValueError(f'unmapped routes: {list(physical)[:5]}, {result.count(None)}')
     return result
 
 
@@ -163,7 +178,7 @@ def trigger_edges(typed, lifted):
         for io in re.findall(r'symbol: &BehaviorIO_\d+,\s*index: \d+,\s*id: (\d+)', record):
             if io in owners:
                 raise ValueError(f'duplicate saved IO {io}')
-            owners[io] = owner
+            owners[io] = owner.split('.')[-1]
     return {int(edge): owners[ios[pin]] for edge, pin in edges}
 
 

@@ -15,7 +15,7 @@ def unwired_inputs(typed, lifted):
     result = {}
     for record in re.split(r'^            instance: &', lifted.partition('    script_bindings: [')[2],
                            flags=re.M)[1:]:
-        name = record.split(',', 1)[0]
+        name = record.split(',', 1)[0].split('.')[-1]
         # Layout contains inward_inputs / outward_inputs before the actual ports.
         inputs = record.partition('\n            inputs: [')[2].partition(']')[0]
         for pin in re.findall(r'symbol: &BehaviorIO_\d+,\s*index: \d+,\s*id: (\d+)', inputs):
@@ -45,7 +45,7 @@ def missing_condition(doc, h, edge, unwired):
         key = 'Q' if graph == 'key3' else '回车'
         if edge in (7668, 9304, 9486, 9985, 10125, 10388):
             return '教程输入', f'需在暂停返回分支仍按住{key}，切到第二个监听器后才松开'
-        if 'released' in h.trigger:
+        if 'released' in h.trigger.lower():
             return '教程输入', f'{key}松开前首个监听器必须保持开启，按下分支会关闭它'
         return '教程输入', f'本章收到{key}时需保留 Was In Pause Menu 标志'
     if doc == 'Gameplay' and graph in ('extraLife', 'steinTrafo', 'extrapoint', 'checkpoint'):
