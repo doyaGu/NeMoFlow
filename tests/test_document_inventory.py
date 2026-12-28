@@ -481,14 +481,14 @@ class ProjectReplay(unittest.TestCase):
 
     def test_require_actual_menu_and_game_events(self):
         trace = ('active 1301 8 4158 1\nactive 2052 8 5084 1\nactive 3493 8 5719 1\n'
-                 'message 2341 Ball Off\nmessage 2341 Ball Off\nmessage 2412 Ball_Lightning\n'
-                 'message 2600 BallNav activate\nmessage 2680 Ball Off\nmessage 2751 Ball_Lightning\n'
-                 'message 2939 BallNav activate\nmessage 3023 Ball Off\nmessage 3094 Ball_Lightning\n'
-                 'message 3282 BallNav activate\nmessage 3362 Ball Off\nmessage 3364 Game Over\n'
-                 'message 3491 Dead\n')
+                 'message 2342 Ball Off\nmessage 2342 Ball Off\nmessage 2413 Ball_Lightning\n'
+                 'message 2601 BallNav activate\nmessage 2681 Ball Off\nmessage 2752 Ball_Lightning\n'
+                 'message 2940 BallNav activate\nmessage 3020 Ball Off\nmessage 3091 Ball_Lightning\n'
+                 'message 3279 BallNav activate\nmessage 3363 Ball Off\nmessage 3365 Game Over\n'
+                 'message 3492 Dead\n')
         FALL.check(trace, 8)
         for bad in (trace.replace('8 5719', '9 5719'), trace.replace('5084 1', '5084 0'),
-                    trace.replace('message 3023 Ball Off\n', ''), trace.replace('3094', '3200'),
+                    trace.replace('message 3020 Ball Off\n', ''), trace.replace('3091', '3092'),
                     trace + 'message 3520 Checkpoint reached\n', trace + 'save 3560 1\n'):
             with self.subTest(trace=bad), self.assertRaises(ValueError):
                 FALL.check(bad, 8)

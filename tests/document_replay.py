@@ -93,6 +93,8 @@ PAUSED = Replay('暂停、关闭云层、取消重开和退出、恢复', 3170, 
     (START, PAUSE, RANKING, PAUSE, OPTIONS, GRAPHICS, OPTIONS, PAUSE, CONFIRM, PAUSE, CONFIRM, PAUSE),
     (2520,), ((3021, 'BallNav activate'), (3022, 'Refresh')))
 
+# The M0 host (libnmo c7115b7) schedules owners by activation bucket and
+# priority. Keep exact delivery frames, including repeat hits and respawns.
 FINISH = Replay('加命、加分、变身、四个检查点、结算与录入成绩', 4670, (
     (2050, ESC), (2200, ESC), (2320, ('P_Extra_Life_04', 0)), (2400, ('P_Extra_Point_01', 0)),
     (2480, ('PC_TwoFlames_01', 2)), (2590, ('P_Trafo_Stone_02', 1)), (2750, ('PC_TwoFlames_02', 2)),
@@ -100,17 +102,17 @@ FINISH = Replay('加命、加分、变身、四个检查点、结算与录入成
     (3610, ENTER), (3680, ENTER), (3760, ENTER), (3910, 49), (3920, 50), (3930, 33), (3980, ENTER),
     (4100, 'M_Highscore_But_Back'), (4250, 'M_End_But_2'), (4350, ESC), (4500, 'M_End_But_3'), (4570, ESC)),
     (START, PAUSE, SCORE, ENTRY, RANKING, END, RANKING, END, OPTIONS, END), (3981,), (
-        (2321, 'Life_Up'), (2403, 'Extrapoint_Hit'), (2403, 'Extrapoint'), (2485, 'Checkpoint reached'),
-        (2590, 'Trafo'), (2748, 'BallNav activate'), (2748, 'Refresh'), (2780, 'Checkpoint reached'), (2901, 'Checkpoint reached'),
-        (3122, 'Checkpoint reached'), (3131, 'last Checkpoint reached'), (3238, 'Level_Finish'),
+        (2322, 'Life_Up'), (2404, 'Extrapoint_Hit'), (2404, 'Extrapoint'), (2486, 'Checkpoint reached'),
+        (2590, 'Trafo'), (2748, 'BallNav activate'), (2748, 'Refresh'), (2781, 'Checkpoint reached'), (2902, 'Checkpoint reached'),
+        (3123, 'Checkpoint reached'), (3132, 'last Checkpoint reached'), (3239, 'Level_Finish'),
         (3610, 'End Level')))
 
 FALL = Replay('四次坠落、三次复活与游戏结束', 3650, (
     (2050, ESC), (2200, ESC), *((frame, ('Quader01', 0)) for frame in (2340, 2680, 3020, 3360))),
     (START, PAUSE, DEAD), (), (
-        (2341, 'Ball Off'), (2412, 'Ball_Lightning'), (2600, 'BallNav activate'),
-        (2680, 'Ball Off'), (2751, 'Ball_Lightning'), (2939, 'BallNav activate'),
-        (3023, 'Ball Off'), (3094, 'Ball_Lightning'), (3282, 'BallNav activate'), (3362, 'Ball Off'), (3364, 'Game Over'), (3491, 'Dead')))
+        (2342, 'Ball Off'), (2413, 'Ball_Lightning'), (2601, 'BallNav activate'),
+        (2681, 'Ball Off'), (2752, 'Ball_Lightning'), (2940, 'BallNav activate'),
+        (3020, 'Ball Off'), (3091, 'Ball_Lightning'), (3279, 'BallNav activate'), (3363, 'Ball Off'), (3365, 'Game Over'), (3492, 'Dead')))
 
 # Reference returns are scoped to one saved site, frame and observed input.
 # The menu lookup runs before level objects exist. The two reset graphs use
@@ -155,8 +157,8 @@ EXIT = Replay('结算后按 Esc 回到主菜单', 5200, RANKED + ((4570, ESC),),
                                  (4624, 'Start Menu')), teardown(4604, 4610, 2741))
 ADVANCE = Replay('结算后进入第三关', 5500, RANKED + ((4570, 'M_End_But_5'),), RESULT, FINISH.saves,
                  FINISH.messages + ((4570, 'Next Level'), (4602, 'Exit Level'), (4623, 'Deleted_LoadID'),
-                                    (4726, 'Start Level'), (4727, 'Start Level'), (4731, 'Refresh'),
-                                    (4736, 'Ball_Lightning'), (4924, 'BallNav activate')),
+                                    (4727, 'Start Level'), (4728, 'Start Level'), (4732, 'Refresh'),
+                                    (4737, 'Ball_Lightning'), (4925, 'BallNav activate')),
                  teardown(4604, 4610, 2741))
 
 GAMEPLAY = (PAUSED, FINISH, FALL, RETRY, RESTART, QUIT, EXIT, ADVANCE)
@@ -183,10 +185,10 @@ TUTORIAL = Replay('教程逐章操作、两次变身、加分与检查点', 9200
     (5250, ENTER), (5500, ('Tut_HolzTrafo', 0)), (5800, ENTER), (6200, ('Tut_ExtraPoint', 0)),
     (6500, ENTER), (6900, ('Tut_Checkpoint', 0)), (7300, ENTER), (7890, ENTER), (8470, ENTER)),
     (START, PAUSE), messages=READY + (
-        (3840, 'Life_Up'), (4430, 'Trafo'), (4588, 'BallNav activate'), (4588, 'Refresh'),
-        (5500, 'Trafo'), (5658, 'BallNav activate'), (5658, 'Refresh'), (6222, 'Extrapoint_Hit'),
-        *((f, 'Extrapoint') for f in (6222, 6331, 6333, 6335, 6339, 6345, 6348)),
-        (6964, 'Checkpoint reached')),
+        (3841, 'Life_Up'), (4430, 'Trafo'), (4588, 'BallNav activate'), (4588, 'Refresh'),
+        (5500, 'Trafo'), (5658, 'BallNav activate'), (5658, 'Refresh'), (6223, 'Extrapoint_Hit'),
+        *((f, 'Extrapoint') for f in (6223, 6332, 6334, 6336, 6340, 6346, 6349)),
+        (6965, 'Checkpoint reached')),
     chapters=FIRST_CHAPTERS + ((3087, 4), (3872, 5), (4467, 6), (5532, 7), (6237, 8), (6942, 9), (7332, 10)))
 CAMERA = Replay('教程按住修饰键并向左右旋转', 4050, INTRO + (
     (2830, 'down 42'), (2850, LEFT), (2930, RIGHT), (3000, 'up 42'),
@@ -196,7 +198,7 @@ CAMERA = Replay('教程按住修饰键并向左右旋转', 4050, INTRO + (
 SKIP = Replay('按 Q 退出教程', 3150, RESUME + ((2370, 16),), (START, PAUSE),
               messages=READY, chapters=((570, 0),))
 TIMEOUT = Replay('等待教程超时', 6700, RESUME, (START, PAUSE),
-                 messages=((3282, 'Tutorial Ready'), (3283, 'Ball_Lightning'), (3471, 'BallNav activate')),
+                 messages=((3283, 'Tutorial Ready'), (3284, 'Ball_Lightning'), (3472, 'BallNav activate')),
                  chapters=((570, 0),))
 
 NAV = Replay('键盘选关、图像设置与退出确认', 4650, (
@@ -250,12 +252,12 @@ TRANSFORM = Replay('第二关纸球变身', 4250, RESUME + (
     (START, PAUSE), messages=((3800, 'Trafo'), (3958, 'BallNav activate'), (3958, 'Refresh')))
 
 BALLOON = FINISH.inputs[:10]
-AUTO_FINISH = FINISH.messages[:-1] + ((3865, 'End Level'),)
+AUTO_FINISH = FINISH.messages[:-1] + ((3866, 'End Level'),)
 SLOW = Replay('完整计分动画、存档并进入第三关', 6150, BALLOON + (
     (4800, ESC), (4900, ENTER), (5100, ESC), *taps(5300, DOWN, UP, ENTER, LEFT, RIGHT, ENTER)),
     RESULT, (4901,), AUTO_FINISH + ((5360, 'Next Level'), (5392, 'Exit Level'), (5413, 'Deleted_LoadID'),
-                                   (5516, 'Start Level'), (5517, 'Start Level'), (5521, 'Refresh'),
-                                   (5526, 'Ball_Lightning'), (5714, 'BallNav activate')),
+                                   (5517, 'Start Level'), (5518, 'Start Level'), (5522, 'Refresh'),
+                                   (5527, 'Ball_Lightning'), (5715, 'BallNav activate')),
     teardown(5394, 5400, 2741))
 END_EXIT = Replay('结算后取消重开并点击退出', 4900, RANKED[:-1] + (
     (4140, 'M_Highscore_But_Back'), (4260, 'M_End_But_1'), (4370, 'M_YesNo_But_No'), (4480, 'M_End_But_4')),
@@ -358,8 +360,8 @@ RAMP = Replay('教程先变回木球再到坡道', 7350, tuple(e for e in TUTORI
     (5200, ('Tut_HolzTrafo', 0)), (5490, ('Tut_Rampe', 0)), (5750, ENTER),
     (6040, ('Tut_Checkpoint', 0)), (6240, ('Tut_ExtraPoint', 0)), (6480, ENTER),
     (6730, ('Tut_Checkpoint', 0)), (7000, ENTER)), (START, PAUSE),
-    messages=READY + ((3840, 'Life_Up'), (4650, 'Trafo'), (4808, 'BallNav activate'), (4808, 'Refresh'),
-                      (5200, 'Trafo'), (5358, 'BallNav activate'), (5358, 'Refresh'), (6064, 'Checkpoint reached')),
+    messages=READY + ((3841, 'Life_Up'), (4650, 'Trafo'), (4808, 'BallNav activate'), (4808, 'Refresh'),
+                      (5200, 'Trafo'), (5358, 'BallNav activate'), (5358, 'Refresh'), (6065, 'Checkpoint reached')),
     chapters=FIRST_CHAPTERS + ((3087, 4), (3872, 5), (4687, 6), (5498, 7), (6282, 8), (6767, 9)))
 
 
@@ -377,14 +379,14 @@ PAPER = Replay('纸球接触、碰撞和分离', 3480, PAPER_START + contacts(27
 RESPAWN = Replay('纸球坠落复活、变石球再变木球', 4000, PAPER_START + (
     (2710, ('Quader01', 0)), (3210, ('P_Trafo_Stone_01', 1)), (3610, ('P_Trafo_Wood_01', 1))),
     (START, PAUSE), messages=PAPER.messages + (
-        (2713, 'Ball Off'), (2784, 'Ball_Lightning'), (2972, 'BallNav activate'),
+        (2710, 'Ball Off'), (2781, 'Ball_Lightning'), (2969, 'BallNav activate'),
         (3210, 'Trafo'), (3368, 'BallNav activate'), (3368, 'Refresh'),
         (3610, 'Trafo'), (3768, 'BallNav activate'), (3768, 'Refresh')))
 FINALE = Replay('第十二关七个检查点、终点动画和结算', 8250, RESUME + (
     *((2350 + 200 * i, (f'PC_TwoFlames_{i+1:02}', 2)) for i in range(7)),
     (3750, ('PE_Balloon_01', 0.35))), (START, PAUSE, SCORE, END),
-    messages=(*((f, 'Checkpoint reached') for f in (2402, 2614, 2835, 2956, 3177, 3398, 3619)),
-              (3628, 'last Checkpoint reached'), (3782, 'Level_Finish'), (5222, 'End Level')))
+    messages=(*((f, 'Checkpoint reached') for f in (2403, 2615, 2836, 2957, 3178, 3399, 3620)),
+              (3629, 'last Checkpoint reached'), (3783, 'Level_Finish'), (5223, 'End Level')))
 
 HOST_CASES = {
     'menu': (HOLD_NAV, HOLD_RANK, HOLD_KEYS, LEGACY, PARTIAL),
@@ -490,7 +492,7 @@ PIECES = Replay('两次变身后碎片撞地、两次拾取加分和连续撞击
     (START, PAUSE), messages=(
         (2350, 'Trafo'), (2508, 'BallNav activate'), (2508, 'Refresh'),
         (2850, 'Trafo'), (3008, 'BallNav activate'), (3008, 'Refresh'),
-        (3423, 'Extrapoint_Hit'), *((f, 'Extrapoint') for f in (3423, 3532, 3534, 3535, 3540, 3545, 3549)),
+        (3424, 'Extrapoint_Hit'), *((f, 'Extrapoint') for f in (3424, 3533, 3535, 3536, 3541, 3546, 3550)),
         (3900, 'Extrapoint_Hit'), *((f, 'Extrapoint') for f in (3900, 4009, 4011, 4013, 4016, 4022, 4026))))
 
 PAPER_FLAP = Replay('挡板碰撞、纸球换回木球并等待碎片淡出', 5050, RESUME + (
@@ -513,23 +515,25 @@ DOME = Replay('第三关木球与穹顶连续碰撞', 3040, RESUME + (
     (START, PAUSE))
 SWING = Replay('第八关依次进入四个区段，等待摆锤往复', 6200, RESUME + tuple(
     (2450 + 600 * i, (f'PC_TwoFlames_{i+1:02}', 2)) for i in range(4)), (START, PAUSE),
-    messages=(*((f, 'Checkpoint reached') for f in (2470, 3082, 3703, 4324)),
-              (4333, 'last Checkpoint reached')))
+    messages=(*((f, 'Checkpoint reached') for f in (2471, 3083, 3704, 4325)),
+              (4334, 'last Checkpoint reached')))
 HINGE = Replay('第二关变石球后逐段经过吊桥', 4360, BALLOON[:6] + tuple(
     event for i in range(4) for event in ((2730 + i * 355, (f'PC_TwoFlames_{i+1:02}', 2)),
                                           (2880 + i * 355, ('P_Modul_29_01', 0)))),
     (START, PAUSE), messages=FINISH.messages[:7] + (
-        (3116, 'Checkpoint reached'), (3537, 'Checkpoint reached'),
-        (3858, 'Checkpoint reached'), (3867, 'last Checkpoint reached')))
+        (3117, 'Checkpoint reached'), (3538, 'Checkpoint reached'),
+        (3859, 'Checkpoint reached'), (3868, 'last Checkpoint reached')))
 FANS = Replay('末检查点后经过风扇并移出声音范围', 5340, BALLOON[:9] + (
     *((3250 + 170 * i, (f'P_Modul_18_{i+3:02}', 0)) for i in range(9)),
     (4870, ('PC_TwoFlames_04', 2))), (START, PAUSE), messages=FINISH.messages[:-2])
 OBSTACLES = Replay('障碍球跌出场景，过首个检查点后拾取加分', 3350, RESUME + (
     (2320, 'drop P_Ball_Paper_MF'), (2460, 'drop P_Ball_Wood_MF'),
     (2600, ('PC_TwoFlames_01', 2)), (2740, ('P_Extra_Point_06', 0))),
-    (START, PAUSE), messages=((2665, 'Checkpoint reached'), (2762, 'Extrapoint_Hit'),
+    (START, PAUSE), messages=((2666, 'Checkpoint reached'),
+                             (2758, 'Extrapoint_Hit'), (2758, 'Extrapoint'),
+                             (2761, 'Extrapoint_Hit'), (2761, 'Extrapoint'),
                              *((f, 'Extrapoint') for f in
-                               (2762, 2869, 2870, 2871, 2873, 2874, 2876, 2879, 2882, 2884, 2888))))
+                               (2865, 2866, 2867, 2870, 2872, 2873, 2878, 2880, 2883, 2887))))
 
 
 PROJECT_CASES = {
