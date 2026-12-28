@@ -25,7 +25,18 @@ typedef struct {
     const char *source, *code, *reason;
 } sample_t;
 
+#define OVERLOADS "operation F { ()->int=1; ()->bool=true; }" \
+                  "operation Pick { (a:int,b:int)->int=a; (a:bool,b:bool)->bool=b; }"
 static const sample_t standalone[] = {
+    OK(OVERLOADS SCRIPT "in A; on A as go{let r=Pick(1,F()); let b:bool=F();}}"),
+    RTL(OVERLOADS SCRIPT "in A; on A as go{let r=\vF();}}", "ambiguous"),
+    RTL(OVERLOADS SCRIPT "in A; on A as go{let r=Pick(\vF(),1);}}", "ambiguous"),
+    OK(SCRIPT "generate empty for i in 0..0 {const t=i; local v:int=[1][i+2]; local x:int=1/t;}}"),
+    BAD(SCRIPT "generate empty for i in 0..0 {local x:int=\vmissing;}}", "not a constant"),
+    BAD(SCRIPT "reg r:int=0; generate empty for i in 0..0 {generate row for j in i..\vr {}}}",
+        "not a constant"),
+    BAD("block T(k:int){} " SCRIPT "pin p:int; generate empty for i in 1..0 {node n:T(k:\vp);}}",
+        "not a constant"),
     OK("operation GetPosition {(x:int)->int=x;} "
        SCRIPT "in A; pout v:int; on A as go{v=GetPosition(3);}}"),
     RTL(SCRIPT "in A; on A as go{let p=\vGetPosition(3);}}", "Unknown operation 'GetPosition'"),
@@ -130,6 +141,7 @@ static const sample_t standalone[] = {
 };
 
 static const sample_t managed[] = {
+    BAD(EDIT "generate empty for i in 0..0 {graph G{pin x:int=\vunknown;}}}", "not a constant"),
     RTL(EDIT "graph G {in A; on A as go{let p=\vGetPosition(3);}}}", "Unknown operation 'GetPosition'"),
     OK(BASE EDIT "ref p:parameter<int>=parameter(\"file_id\":2); graph G {local v:int=p;}}"),
     OK(EDIT REFS "ref old:link=edge(a.out[0],b.in[0],current_delay:-32768,initial_delay:32767);"

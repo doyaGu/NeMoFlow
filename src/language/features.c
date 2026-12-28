@@ -206,7 +206,7 @@ static bool search_value(const nmf_ast_search_t *s, const nmf_ast_value_t *v)
 static bool search_arguments(const nmf_ast_search_t *s, nmf_ast_arguments_t list)
 {
     for (size_t i = 0; i < list.count; i++)
-        if (nmf_ast_search_expr(s, list.items[i].key) ||
+        if ((!s->values_only && nmf_ast_search_expr(s, list.items[i].key)) ||
             nmf_ast_search_expr(s, list.items[i].value))
             return true;
     return false;

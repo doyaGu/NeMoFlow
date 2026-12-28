@@ -1007,6 +1007,7 @@ typedef struct nmf_ast_search {
     void (*scope)(bool open, void *user);
     void (*local)(const nmf_ast_name_t *, void *user);
     void *user;
+    bool values_only; /* Skip keys of named arguments when binding values. */
     bool shallow; /* Leave out the declarations nested in a declaration. */
 } nmf_ast_search_t;
 bool nmf_ast_search_items(const nmf_ast_search_t *, nmf_ast_items_t);
