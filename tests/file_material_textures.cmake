@@ -39,7 +39,7 @@ set(polished [=[object Polished: Material {
         }],
 }
 ]=])
-set(script [=[script Motion on object(file_id: 5) {
+set(script [=[script Motion for object(file_id: 5) {
     in Start;
     out Done;
     link Start -> Done;

@@ -35,7 +35,7 @@ foreach(mode IN ITEMS implicit explicit)
         set(default " = 73")
     endif()
     set(stem "${SCRATCH}/default-${mode}")
-    file(WRITE "${stem}.nmf" "script Defaults on none { local v:int=2; pin x:int${default}; link v->x; }")
+    file(WRITE "${stem}.nmf" "script Defaults { local v:int=2; pin x:int${default}; link v->x; }")
     run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nms")
 endforeach()
 execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
@@ -51,7 +51,7 @@ set(base "${SCRATCH}/wires.nms")
 set(exported "${SCRATCH}/wires.back.nmf")
 set(rebuilt "${SCRATCH}/wires.again.nms")
 set(ordinary [=[
-script "Saved wires" on none {
+script "Saved wires" {
     in Start;
     out Done;
     pin Direct: int;
@@ -132,7 +132,7 @@ set(base "${SCRATCH}/shared.nms")
 set(rebuilt "${SCRATCH}/shared.again.nms")
 set(exported "${SCRATCH}/shared.back.nmf")
 set(shared [=[
-script SharedPins on none {
+script SharedPins {
     pin Source: int = 7;
     pin Tap: int;
     pin FromChild: int;
@@ -176,7 +176,7 @@ set(exported "${SCRATCH}/stored-feedback.back.nmf")
 set(rebuilt "${SCRATCH}/stored-feedback.again.nms")
 set(feedback [=[
 import operations as O;
-script StoredFeedback on none {
+script StoredFeedback {
     local Total: int = 0;
     local Increment: int = 1;
     pout Snapshot: int = 0;
@@ -212,7 +212,7 @@ run_cli(2 "cyclic parameter reference:.*(accumulate.*Relay.*publish|Relay.*publi
     compile --new "${source}" -o "${base}")
 
 file(WRITE "${source}" [=[
-script OutputCycle on none {
+script OutputCycle {
     pout Result: int;
     graph Stage { pout Result: int; }
     link Result -> Stage.pout[0];
@@ -233,7 +233,7 @@ set(exported "${SCRATCH}/saved-cycles.back.nmf")
 set(rebuilt "${SCRATCH}/saved-cycles.again.nms")
 file(WRITE "${source}" [=[
 import operations as O;
-script SavedCycles on none {
+script SavedCycles {
     in Start;
     out Done;
     pin Signal: int;
@@ -325,7 +325,7 @@ file(MAKE_DIRECTORY "${overlay_dir}")
 set(overlay "${overlay_dir}/edit.nmf")
 set(bridge [=[
     ref src: node<Nop> = path("Source"); ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], delay: 0, current_delay: 0); delete old;
+    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;
     graph bridge {
         in Activate; out Done;
         node hop: Nop { in In; out Out; }
@@ -335,7 +335,7 @@ set(bridge [=[
 ]=])
 set(bridge2 [=[
     ref src2: node<Nop> = path("Source2"); ref dst2: graph = path("Target2");
-    ref old2: link = edge(src2.out[0], dst2.in[0], delay: 0, current_delay: 0); delete old2;
+    ref old2: link = edge(src2.out[0], dst2.in[0], initial_delay: 0, current_delay: 0); delete old2;
     graph bridge2 {
         in Activate; out Done;
         node hop: Nop { in In; out Out; }
@@ -348,7 +348,7 @@ foreach(version IN ITEMS single set)
     if(version STREQUAL "set")
         string(APPEND bridge "${bridge2}")
     endif()
-    file(WRITE "${overlay}" "overlay Probe on script(\"SavedCycles\") {\n${bridge}}\n")
+    file(WRITE "${overlay}" "overlay Probe for script(\"SavedCycles\") {\n${bridge}}\n")
     set(edited "${overlay_dir}/${version}.nms")
     run_cli(0 "${cycle_warning}" compile "${overlay}" "${base}" --managed -o "${edited}")
     run_cli(0 "${cycle_warning}" check "${overlay}" "${edited}" --managed)
@@ -369,7 +369,7 @@ set(base "${SCRATCH}/expose.nms")
 set(exported "${SCRATCH}/expose.back.nmf")
 set(rebuilt "${SCRATCH}/expose.again.nms")
 set(exposing [=[
-script Exposed on none {
+script Exposed {
     pin Own: int;
     local Bus: int = 7;
     local Sink: int = 0;
@@ -438,7 +438,7 @@ set(base "${SCRATCH}/expose-graphs.nms")
 set(exported "${SCRATCH}/expose-graphs.back.nmf")
 set(rebuilt "${SCRATCH}/expose-graphs.again.nms")
 file(WRITE "${source}" [=[
-script ExposedGraphs on none {
+script ExposedGraphs {
     local Bus: int = 7;
     local Sink: int = 0;
     graph Stage {
@@ -535,7 +535,7 @@ set(base "${SCRATCH}/expose-native.nms")
 set(exported "${SCRATCH}/expose-native.back.nmf")
 set(rebuilt "${SCRATCH}/expose-native.again.nms")
 file(WRITE "${source}" [=[
-script NativeExposure on none {
+script NativeExposure {
     in Start; out Done;
     local Bus: int = 2;
     local Sink: int = 0;
@@ -597,15 +597,15 @@ set(base "${SCRATCH}/published.nms")
 set(exported "${SCRATCH}/published.back.nmf")
 set(rebuilt "${SCRATCH}/published.again.nms")
 set(publishing [=[
-script Publish on none {
+script Publish {
     in Publish;
     in Reset;
     out Done;
     pout Value: int = 42;
     local Sink: int;
     link Value -> Sink;
-    on write(Publish) { update { Value = 19; } Value += 1; emit Done; }
-    on clear(Reset) { Value = 0; }
+    on Publish as write { update { Value = 19; } Value += 1; emit Done; }
+    on Reset as clear { Value = 0; }
     order write < clear;
 }
 ]=])
@@ -623,21 +623,21 @@ file(WRITE "${source}" "${grouped}")
 run_cli(2 "An update block takes plain assignments" compile --new "${source}" -o "${rebuilt}")
 
 file(WRITE "${source}" [=[
-script BooleanUpdate on none {
+script BooleanUpdate {
     in Go;
     pout Flag: bool;
-    on set(Go) { Flag += true; }
+    on Go as set { Flag += true; }
 }
 ]=])
 run_cli(2 "needs an int data output" compile --new "${source}" -o "${rebuilt}")
 
 file(WRITE "${source}" [=[
-script ExternalWriter on none {
+script ExternalWriter {
     graph Values { pout External: int = 27; }
     graph Child {
         in Go;
         pout Result: int;
-        on publish(Go) { Result = 1; }
+        on Go as publish { Result = 1; }
     }
     link Values.pout[0] -> Child.pout[0];
 }
@@ -649,7 +649,7 @@ set(base "${SCRATCH}/lazy.nms")
 set(exported "${SCRATCH}/lazy.back.nmf")
 set(rebuilt "${SCRATCH}/lazy.again.nms")
 set(lazy [=[
-script Lazy on none {
+script Lazy {
     local Value: int = 2;
     wire Half: int = Value / 2;
     wire VariableDivisor: int = Value / (Value / 2147483647 + 2);
@@ -688,7 +688,7 @@ file(WRITE "${source}" "${unbound}")
 run_cli(2 "wire reads an input without a bound source" compile --new "${source}" -o "${rebuilt}")
 
 file(WRITE "${source}" [=[
-script Lazy on none {
+script Lazy {
     pin Input: bool;
     wire Reply: bool = !Input;
     link Reply -> Input;
@@ -697,7 +697,7 @@ script Lazy on none {
 run_cli(2 "cyclic wire dependency" compile --new "${source}" -o "${rebuilt}")
 
 file(WRITE "${source}" [=[
-script Lazy on none {
+script Lazy {
     pin Input: int;
     wire Reply: int = Input % 3;
     link Reply -> Input;
@@ -706,7 +706,7 @@ script Lazy on none {
 run_cli(2 "cyclic wire dependency" compile --new "${source}" -o "${rebuilt}")
 
 file(WRITE "${source}" [=[
-script Lazy on none {
+script Lazy {
     wire First: bool = Second;
     wire Second: bool = !First;
 }
@@ -715,7 +715,7 @@ run_cli(2 "cyclic wire dependency" compile --new "${source}" -o "${rebuilt}")
 
 file(WRITE "${source}" [=[
 import operations as O;
-script Lazy on none {
+script Lazy {
     pin Input: bool;
     operation random: O.Random() -> bool;
     link random.pout[0] -> Input;
@@ -725,7 +725,7 @@ script Lazy on none {
 run_cli(2 "operation whose lazy evaluation is not verified" compile --new "${source}" -o "${rebuilt}")
 
 file(WRITE "${source}" [=[
-script Lazy on none {
+script Lazy {
     local Value: int = 8;
     wire Alias: int = Value;
     link Value -> Alias;
@@ -737,22 +737,22 @@ file(SHA256 "${base}" base_sha)
 foreach(expression IN ITEMS "Value + 1" "Value - 1" "Value * 2" "Value / -1" "-Value"
                             "2147483647 + 1" "(Value % 3) + 2147483647" "(Value + 1) % 3")
     file(WRITE "${source}"
-        "script Lazy on none { local Value: int = 8; wire Unsafe: int = ${expression}; }\n")
+        "script Lazy { local Value: int = 8; wire Unsafe: int = ${expression}; }\n")
     run_cli(2 "wire arithmetic can overflow int32" compile --new "${source}" -o "${base}")
 endforeach()
 foreach(divisor IN ITEMS Value 0 "Value / 2")
     file(WRITE "${source}"
-        "script Lazy on none { local Value: int = 8; wire Unsafe: int = 7 / (${divisor}); }\n")
+        "script Lazy { local Value: int = 8; wire Unsafe: int = 7 / (${divisor}); }\n")
     run_cli(2 "wire division can divide by zero" compile --new "${source}" -o "${base}")
 endforeach()
 foreach(divisor IN ITEMS Value 0 "Value / 2")
     file(WRITE "${source}"
-        "script Lazy on none { local Value: int = 8; wire Unsafe: int = 7 % (${divisor}); }\n")
+        "script Lazy { local Value: int = 8; wire Unsafe: int = 7 % (${divisor}); }\n")
     run_cli(2 "wire remainder divisor can be zero" compile --new "${source}" -o "${base}")
 endforeach()
 foreach(dividend IN ITEMS Value -2147483648)
     file(WRITE "${source}"
-        "script Lazy on none { local Value: int = 8; wire Unsafe: int = ${dividend} % -1; }\n")
+        "script Lazy { local Value: int = 8; wire Unsafe: int = ${dividend} % -1; }\n")
     run_cli(2 "wire remainder quotient can overflow int32" compile --new "${source}" -o "${base}")
 endforeach()
 file(SHA256 "${base}" after)
@@ -765,7 +765,7 @@ set(base "${SCRATCH}/short-circuit.nms")
 set(exported "${SCRATCH}/short-circuit.back.nmf")
 set(rebuilt "${SCRATCH}/short-circuit.again.nms")
 file(WRITE "${source}" [=[
-script ShortCircuit on none {
+script ShortCircuit {
     local Gate: bool = true;
     local Value: int = 10;
     graph Sink { pin Match: bool; pin Either: bool; }
@@ -820,12 +820,12 @@ endif()
 
 file(SHA256 "${rebuilt}" short_circuit_sha)
 foreach(operator IN ITEMS "&&" "||")
-    file(WRITE "${source}" "script S on none { wire Bad: bool = 1 ${operator} 2; }\n")
+    file(WRITE "${source}" "script S { wire Bad: bool = 1 ${operator} 2; }\n")
     run_cli(2 "wire logical operators take bool operands" compile --new "${source}" -o "${rebuilt}")
 endforeach()
-file(WRITE "${source}" "script S on none { pin Input: bool; wire Bad: bool = false && Input; }\n")
+file(WRITE "${source}" "script S { pin Input: bool; wire Bad: bool = false && Input; }\n")
 run_cli(2 "wire reads an input without a bound source" compile --new "${source}" -o "${rebuilt}")
-file(WRITE "${source}" "script S on none { wire Bad: bool = true || (1 % 0 == 0); }\n")
+file(WRITE "${source}" "script S { wire Bad: bool = true || (1 % 0 == 0); }\n")
 run_cli(2 "wire remainder divisor can be zero" compile --new "${source}" -o "${rebuilt}")
 file(SHA256 "${rebuilt}" after)
 if(NOT after STREQUAL short_circuit_sha)
@@ -835,7 +835,7 @@ endif()
 set(stem "${SCRATCH}/lift-shared-inputs")
 file(WRITE "${stem}.nmf" [=[
 import operations as operations;
-script SharedInputs on none {
+script SharedInputs {
     local Value: int = 12;
     pin Source: int;
     pin Alias: int;
@@ -899,7 +899,7 @@ endif()
 set(stem "${SCRATCH}/lift-effects")
 file(WRITE "${stem}.nmf" [=[
 import operations as O;
-script LiftEffects on none {
+script LiftEffects {
     local Gate: bool = true;
     local Value: int = 5;
     local Divisor: int = 1;
@@ -946,7 +946,7 @@ check_roundtrip("${stem}.nms" "${stem}.back.nmf" "${stem}.again.nms" "${stem}.ag
 set(stem "${SCRATCH}/lift-arithmetic")
 file(WRITE "${stem}.nmf" [=[
 import operations as O;
-script Arithmetic on none {
+script Arithmetic {
     local Input: int = 2147483647;
     wire Half: int = Input / -2;
     wire Bias: int = Half + 1;
@@ -1016,7 +1016,7 @@ check_roundtrip("${stem}.nms" "${stem}.back.nmf" "${stem}.again.nms" "${stem}.ag
 
 set(native_remainder [=[
 import operations as O;
-script Remainder on none {
+script Remainder {
     local Value: int = -7;
     local Other: int = -7;
     local "$wire.literal": int = -3;
@@ -1055,7 +1055,7 @@ foreach(case IN ITEMS share_quotient share_product share_input bounded_product d
     elseif(case STREQUAL legacy_modulo)
         set(fixture [=[
 import operations as O;
-script Remainder on none {
+script Remainder {
     local Value: int = -7;
     local "$wire.literal": int = -3;
     operation legacy: O.Modulo(int, int) -> int;

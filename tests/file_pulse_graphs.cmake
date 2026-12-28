@@ -18,7 +18,7 @@ foreach(shape IN ITEMS ports node)
         string(APPEND body "    node spare: Nop;\n")
     endif()
     set(stem "${SCRATCH}/idle-${shape}")
-    set(text "script Idle on none {\n${body}}\n")
+    set(text "script Idle {\n${body}}\n")
     file(WRITE "${stem}.nmf" "${text}")
     run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nms")
     file(SHA256 "${stem}.nms" digest)
@@ -47,7 +47,7 @@ set(base "${SCRATCH}/nested.nms")
 set(exported "${SCRATCH}/nested.back.nmf")
 set(rebuilt "${SCRATCH}/nested.again.nms")
 set(ordinary [=[
-script "Nested relay" on none {
+script "Nested relay" {
     in Start;
     out Done;
     graph "Outer hub" {
@@ -148,7 +148,7 @@ run_cli(0 "" compare "${SCRATCH}/data.nms" "${SCRATCH}/data.again.nms")
 # Catalogued native nodes write the saved priority beside their file ID.
 set(native "${SCRATCH}/native-priority")
 file(WRITE "${native}.nmf" [=[
-script NativePriority on none {
+script NativePriority {
     in Run;
     @[priority: 2147483647] node Copy: Identity;
     link Run -> Copy.in[0];
@@ -166,14 +166,14 @@ run_cli(0 "" compare "${native}.nms" "${native}.again.nms")
 
 file(WRITE "${SCRATCH}/inline-priority.nmf" [=[
 block Inner {}
-script S on none { @[priority: 1] node InnerGraph: file.Inner; }
+script S { @[priority: 1] node InnerGraph: file.Inner; }
 ]=])
 run_cli(2 "inlined as a graph" compile --new "${SCRATCH}/inline-priority.nmf" -o "${rebuilt}")
 file(WRITE "${SCRATCH}/call-priority.nmf" [=[
-script S on none {
+script S {
     in Run;
     @[priority: 1] node Private: Nop;
-    on fire(Run) { call Private(); }
+    on Run as fire { call Private(); }
 }
 ]=])
 run_cli(2 "node is called synchronously" compile --new "${SCRATCH}/call-priority.nmf" -o "${rebuilt}")
@@ -185,7 +185,7 @@ endif()
 set(geometry "${SCRATCH}/geometry")
 file(WRITE "${geometry}.nmf" [=[
 block Body { node Inner: Nop; }
-script Geometry on none {
+script Geometry {
     @[layout: {x: -12.5, y: 128.25, width: 32, height: 24, expanded_width: 256, expanded_height: 96}]
     graph Frame {
         @[priority: 7] @[layout: {x: 1.5, y: -0.0, width: 64}] node Shown: Nop;
@@ -249,7 +249,7 @@ endif()
 
 set(geometry "${SCRATCH}/topology-layout")
 file(WRITE "${geometry}.nmf" [=[
-script Geometry on none {
+script Geometry {
     in Run; out Done;
     node Final: Nop;
     graph Branch {
@@ -303,7 +303,7 @@ expect_rectangle(CycleTail "240;40;60;32;60;32")
 
 set(saved "${SCRATCH}/behavior-state")
 file(WRITE "${saved}.nmf" [=[
-script Started on none {
+script Started {
     in Run; out Done;
     graph Child {
         in Begin; out Finish;
@@ -347,7 +347,7 @@ foreach(mode IN ITEMS inline detached lifted)
 endforeach()
 
 file(READ "${saved}.inline.nmf" saved_view)
-if(NOT saved_view MATCHES "script Started on none" OR NOT saved_view MATCHES "graph Child [{]" OR
+if(NOT saved_view MATCHES "script Started" OR NOT saved_view MATCHES "graph Child [{]" OR
    NOT saved_view MATCHES "link Run -> Child.in\\[0\\];" OR saved_view MATCHES "raw self")
     message(FATAL_ERROR "Saved execution state should allow a readable graph and pulse links")
 endif()

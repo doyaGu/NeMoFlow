@@ -26,7 +26,7 @@ seed("${base}" activate)
 seed("${expected}" deactivate)
 file(SHA256 "${base}" base_sha)
 
-set(body [=[overlay Startup on object(file_id: 2) {
+set(body [=[overlay Startup for object(file_id: 2) {
     set member(file_id: 1).startup = deactivate;
 }
 ]=])
@@ -87,13 +87,13 @@ set(result "${SCRATCH}/batch.cmo")
 set(reference "${SCRATCH}/direct.cmo")
 seed("${reference}" batch)
 file(WRITE "${batch}" "${assertion}" [=[
-overlay Play on object("Gameplay") {
+overlay Play for object("Gameplay") {
     set member(file_id: 1).active = true;
     set member("Moving Platform").reset = false;
     set member("Moving Platform").initial_position = vec3(9, 0, 0);
 }
-overlay Start on object("Gameplay") { set member("Moving Platform").startup = deactivate; }
-overlay Other on object("Preview") { set member("Moving Platform").initial_position = vec3(-10, 0, 0); }
+overlay Start for object("Gameplay") { set member("Moving Platform").startup = deactivate; }
+overlay Other for object("Preview") { set member("Moving Platform").initial_position = vec3(-10, 0, 0); }
 ]=])
 run_cli(0 "Delta: 2 changed" check "${batch}" "${base}")
 run_cli(0 "Delta: 2 changed" compile "${batch}" "${base}" -o "${result}")
@@ -113,13 +113,13 @@ if(NOT replay_sha STREQUAL result_sha)
     message(FATAL_ERROR "Idempotent scene batch rewrote saved bytes")
 endif()
 file(WRITE "${inverse}" [=[
-overlay Restore on object("Gameplay") {
+overlay Restore for object("Gameplay") {
     set member("Moving Platform").startup = activate;
     set member("Moving Platform").reset = true;
     set member("Moving Platform").active = false;
     set member("Moving Platform").initial_position = vec3(2,0,0);
 }
-overlay Other on object("Preview") {set member("Moving Platform").initial_position = vec3(4,0,0);}
+overlay Other for object("Preview") {set member("Moving Platform").initial_position = vec3(4,0,0);}
 ]=])
 run_cli(0 "Delta: 2 changed" compile "${inverse}" "${result}" -o "${restored}")
 file(SHA256 "${restored}" restored_sha)
@@ -127,17 +127,17 @@ if(NOT restored_sha STREQUAL base_sha)
     message(FATAL_ERROR "Undo lost the opaque scene section or modified its sibling scene")
 endif()
 refuse("${operations}${assertion}${body}" "overlapping")
-refuse("${operations}overlay Bad on object(\"Preview\") { set member(\"Moving Platform\").active = 1; }" "E_FLOW_OBJECT")
-refuse([=[overlay Init on object("Gameplay") {set member(file_id: 1).reset = false;}]=] "E_FLOW_PRECONDITION")
-refuse([=[overlay Bad on object("Gameplay") {set member("Moving Platform").initial_position = [1,2];}]=] "E_FLOW_OBJECT")
+refuse("${operations}overlay Bad for object(\"Preview\") { set member(\"Moving Platform\").active = 1; }" "E_FLOW_OBJECT")
+refuse([=[overlay Init for object("Gameplay") {set member(file_id: 1).reset = false;}]=] "E_FLOW_PRECONDITION")
+refuse([=[overlay Bad for object("Gameplay") {set member("Moving Platform").initial_position = [1,2];}]=] "E_FLOW_OBJECT")
 
 # Table-only changes are also independent of the unknown scene section.
 file(WRITE "${batch}" "${assertion}" [=[
-overlay Files on document() {
+overlay Files for document() {
     set files = [{name:"note.bin", data:bytes"abc123"}];
     set plugins = [{category:3,guids:[guid"99770000-12345678"]}];
 }
-overlay Rename on object("Gameplay") {set name = "New Scene";}
+overlay Rename for object("Gameplay") {set name = "New Scene";}
 ]=])
 run_cli(0 "Delta: 1 changed" compile "${batch}" "${base}" -o "${result}")
 run_cli(0 "" decompile --records "${result}" -o "${SCRATCH}/table.nmf")
@@ -149,8 +149,8 @@ foreach(token IN ITEMS "4e6577205363656e65" "6e6f74652e62696e" "abc123" "9977000
 endforeach()
 file(SHA256 "${result}" result_sha)
 file(WRITE "${inverse}" "@[base_sha256: \"${result_sha}\"]" [=[
-overlay Files on document() {set files = []; set plugins = [];}
-overlay Original on object("New Scene") {set name = "Gameplay";}
+overlay Files for document() {set files = []; set plugins = [];}
+overlay Original for object("New Scene") {set name = "Gameplay";}
 ]=])
 run_cli(0 "Delta: 1 changed" compile "${inverse}" "${result}" -o "${restored}")
 file(SHA256 "${restored}" restored_sha)

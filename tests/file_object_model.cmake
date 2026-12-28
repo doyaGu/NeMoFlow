@@ -22,7 +22,7 @@ run_cli(0 "" decompile "${base}" -o "${source}")
 file(READ "${source}" actual)
 file(SHA256 "${base}" base_sha)
 set(entity "@[file_id: 1, base_sha256: \"${base_sha}\"]\nobject \"Moving Platform\": Entity3D {\n}\n")
-set(script [=[script Motion on object(file_id: 1) {
+set(script [=[script Motion for object(file_id: 1) {
     in Start;
     out Done;
     link Start -> Done;
@@ -94,5 +94,5 @@ refuse_change(class "\\.type" "Entity3D {" "Scene {")
 refuse_change(member "\\.file_id" "\"file_id\": 1," "\"file_id\": 3,")
 refuse_change(flags "\\.flags" "\"flags\": 65," "\"flags\": 72,")
 refuse_change(initial_condition "\\.initial_condition" "1073741824" "1082130432")
-refuse_change(host "\\.owner" "on object(file_id: 1)" "on object(file_id: 2)")
+refuse_change(host "\\.owner" "for object(file_id: 1)" "for object(file_id: 2)")
 refuse_change(missing "source\\[2\\]" "${preview}" "")

@@ -27,7 +27,7 @@ set(exported "${SCRATCH}/names.back.nmf")
 set(rebuilt "${SCRATCH}/names.again.nms")
 file(WRITE "${source}" [=[
 import names as names;
-script PulseNames on none {
+script PulseNames {
     in First;
     in Second;
     in Third;
@@ -69,7 +69,7 @@ file(SHA256 "${base}" base_sha)
 string(CONCAT expected
     "import names as names;\n"
     "@[file_id: ${script}, base_sha256: \"${base_sha}\", raw_name: bytes\"526f6f74e080af\"]\n"
-    "script script_${script} on none {\n"
+    "script script_${script} {\n"
     "    @[file_id: ${first}, raw_name: \"Shared\"] in in_${first}_1;\n"
     "    @[file_id: ${second}, raw_name: \"Shared\"] in in_${second};\n"
     "    @[file_id: ${third}, raw_name: bytes\"41fe\"] in in_${third};\n"

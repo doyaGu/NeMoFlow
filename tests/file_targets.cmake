@@ -11,7 +11,7 @@ function(run_cli expected diagnostic)
 endfunction()
 
 set(body [=[
-script "Saved targets" on none {
+script "Saved targets" {
     in Start;
     out Done;
     pin SharedActor: CK3dEntity;
@@ -55,7 +55,7 @@ run_cli(0 "" compare "${SCRATCH}/authored.nms" "${SCRATCH}/authored-again.nms")
 execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
     "${SCRATCH}/authored.nms" "${SCRATCH}/authored-again.nms" COMMAND_ERROR_IS_FATAL ANY)
 foreach(invalid IN ITEMS "target A: int;" "target A: CKBeObject; target B: CKBeObject;")
-    file(WRITE "${SCRATCH}/bad-target.nmf" "script S on none { ${invalid} }")
+    file(WRITE "${SCRATCH}/bad-target.nmf" "script S { ${invalid} }")
     run_cli(2 "target" compile --new "${SCRATCH}/bad-target.nmf" -o "${SCRATCH}/invalid.nms")
 endforeach()
 
@@ -146,7 +146,7 @@ endforeach()
 # catalog, or declare the same contract in an exact node body.
 set(native_body [=[
 import _3DTransfo as Transform;
-script "Standalone targets" on none {
+script "Standalone targets" {
     in Start;
     out Done;
     pin SharedActor: CK3dEntity;
@@ -196,7 +196,7 @@ endif()
 # The target consumes an object through an exposed child input. The sibling
 # target consumes a direct local of the same compatible type.
 set(exposed_target [=[
-script ExposedTarget on none {
+script ExposedTarget {
     in Start; out Done;
     local Actor: CK3dObject = none;
     local Backup: CK3dObject = none;
@@ -304,7 +304,7 @@ endforeach()
 
 # Empty native labels are addressed by ordinal, including after serialization.
 file(WRITE "${SCRATCH}/empty-labels.nmf" [=[
-script Labels on none {
+script Labels {
     in Start; out Done;
     node Relay: Nop { in ""; out ""; }
     link Start -> Relay.in[0]; link Relay.out[0] -> Done;

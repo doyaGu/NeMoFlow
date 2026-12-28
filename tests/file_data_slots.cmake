@@ -11,7 +11,7 @@ function(run_cli expected diagnostic)
 endfunction()
 
 set(ordinary [=[
-script "Saved slots" on none {
+script "Saved slots" {
     in Start;
     out Done;
     pin "Threshold level": int = -2147483648;
@@ -66,7 +66,7 @@ endfunction()
 
 roundtrip(slots "${ordinary}")
 roundtrip(data-only [=[
-script Values on none {
+script Values {
     pin Initial: int;
     pout Result: bool = false;
     local MessageText: str = "ready";
@@ -105,7 +105,7 @@ refuse_change(order
 # The saved local lane interleaves settings, locals and hidden pin defaults.
 # .local[2] counts the holder and skips the settings in the child.
 roundtrip(settings [=[
-script "Saved settings" on none {
+script "Saved settings" {
     pin FromSetting: int;
     setting "Saved mask": int = -7;
     pin Default: int = 19;
@@ -139,7 +139,7 @@ refuse_change(setting-order
 
 # A nonfinite float cannot be asserted by an ordinary numeric literal.
 file(WRITE "${SCRATCH}/nonfinite.nmf" [=[
-script Nonfinite on none {
+script Nonfinite {
     local Saved: float = bytes"0100c07f";
 }
 ]=])
