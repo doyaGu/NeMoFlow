@@ -363,6 +363,11 @@ def check_detached_update(graph, scenario):
             run.write_text(scenario.read_text())
             cases.append(run)
         assert cases[0].with_suffix(".nms").read_bytes() == cases[1].with_suffix(".nms").read_bytes()
+        # A second lift must also work after folded lanes have disappeared.
+        again = isolated / "again.nmf"
+        cli("decompile", "--lift", cases[0].with_suffix(".nms"), "-o", again)
+        second = again.read_text().split("\n", 1)[1]
+        assert "on Run as " in second and "$flow" not in second and "raw " not in second, second
         manifest = isolated / "update.list"
         manifest.write_text("".join(f"{run}\n" for run in cases))
         subprocess.run([SCENARIOS, "update", manifest], check=True)
@@ -467,6 +472,7 @@ def check_update_values(folder):
                         "expect fault no\nvisit 3 0 Fail\nexpect fault yes\nexpect reg x 2\nexpect reg y 5\n"
                         "visit 4 0 Skip\nexpect fault no\nexpect reg x 2\nexpect reg y 6\n")
     recovered = check_detached_update(graph, scenario)
+    assert not re.search(r"let (\w+) = (\w+);\s+let \w+ = \1;", recovered), recovered
     assert recovered.count("update {") == 3 and recovered.count(" / divisor") == 1, recovered
     manifest = folder / "update.list"
     manifest.write_text(str(scenario)+"\n")

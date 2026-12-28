@@ -1,6 +1,7 @@
 /* Recover the compiler's event protocol. Saved names suggest a
- * source candidate; a fresh build must reproduce every native object record
- * before any of that candidate is used as an assertion. */
+ * source candidate. Verify every native record with a scratch rebuild.
+ * For staged updates, check private cell and commit position renamings
+ * before simplifying redundant immutable copies in the printed program. */
 #include "lift.h"
 #include "src/decompile/flow.h"
 #include "internal.h"
@@ -2282,9 +2283,10 @@ static bool build_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate, nmf_
         slot_plan_t slots = {0};
         if (!folded_slots(nmo_document_get_repository(doc), objects, count, &slots))
             goto done;
+        e->protocol->renamed_cells = slots.count && p->sampled_update;
         if (!align_commit_ranks(p, e->repo, objects, count))
             goto done;
-        if (slots.count && p->sampled_update) {
+        if (p->renamed_cells) {
             /* A folded constructor tag is absent from both control flow and
              * data flow. Compare modulo the proven increasing renaming of
              * private cells, never by fabricating an unused source binding. */
@@ -2438,7 +2440,7 @@ static nmo_status_t project_events(nmo_document_t *doc, const events_t *e, const
     if (!valid)
         return status == NMO_ERR_NOMEM ? status : NMO_OK;
 
-    if (e->protocol && e->protocol->sampled_update)
+    if (e->protocol && (e->staged || e->protocol->renamed_cells))
         simplify_samples(candidate.as.script.items);
     items = candidate.as.script.items.data;
     const size_t total = candidate.as.script.items.count;
