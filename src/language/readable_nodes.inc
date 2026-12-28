@@ -156,8 +156,6 @@ static bool positional_node(writer *w, nmf_buffer_t *out, const readable_item *n
             if (!p[1]->as.port.typeless)
                 infix = nmf_text_is(operation, "Addition") ? "+" : nmf_text_is(operation, "Subtraction") ? "-" :
                         nmf_text_is(operation, "Multiplication") ? "*" : nmf_text_is(operation, "Division") ? "/" : NULL;
-            if (!infix && !w->operations)
-                return false;
         } else if (!nmf_text_equal(p[0]->as.port.type.name.text, result->as.port.type.name.text))
             return false;
     } else if (!nmf_text_is(type, "Binary Switch") || body.count != 1 || !input_is(p[0], "Condition", "bool"))
@@ -166,6 +164,7 @@ static bool positional_node(writer *w, nmf_buffer_t *out, const readable_item *n
     nmf_literal_write_name(out, type);
     nmf_printf(out, "(");
     if (op && !infix) {
+        w->calls_operation = true;
         nmf_printf(out, "O.");
         nmf_literal_write_name(out, operation);
         nmf_printf(out, "(");

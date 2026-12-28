@@ -2653,7 +2653,9 @@ static bool fold_pin(projection *p, const val *b, symbol *pin, size_t i, int dep
         const val *pf = pin->object->as.object.fields, *name = get(pf, "name");
         const val *source = get(get(pf, "direct"), "source");
         symbol *local = is(source, REF) ? lookup(p, source) : NULL;
-        if (!local || !type(local->object, "ParameterLocal") || local->written || local->folded ||
+        /* A previously rendered graph can own this pin's only source.
+         * Its declaration already carries the value and must stay live. */
+        if (!local || !type(local->object, "ParameterLocal") || local->declared || local->written || local->folded ||
             local->readers != 1 || !is(name, STRING) ||
             (i != SIZE_MAX && !pin_named(p, pins, pin, name->as.text, i)))
             return link_pin(p, b, pin, i, depth);

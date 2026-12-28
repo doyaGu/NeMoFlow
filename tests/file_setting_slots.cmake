@@ -112,6 +112,31 @@ foreach(slot IN ITEMS "pin \"Minimum Speed\"" "pin \"Maximum Speed\"" "pout \"Re
     endif()
 endforeach()
 
+# No wire imports O here. The only consumer of the sibling's local is
+# a native node, which must still reference the declaration in other.
+string(REPLACE "wire label: str = O.Convert(other.total);" [=[local label: string = "";
+        node buildLabel: Op<Convert> with {
+            pin p1: int = other.total;
+            pin p2: none;
+            pout res: string writes label;
+        }]=] calls "${source}")
+string(REPLACE "import operations as O;" "" calls "${calls}")
+foreach(version IN ITEMS 8 9)
+    string(REPLACE "format: 9;" "format: ${version};" input "${calls}")
+    set(prefix "${SCRATCH}/calls-${version}")
+    file(WRITE "${prefix}.nmf" "${input}")
+    run_cli(0 "" compile --new "${prefix}.nmf" -o "${prefix}.nmo")
+    run_cli(0 "" decompile --objects --lift "${prefix}.nmo" -o "${prefix}.lift.nmf")
+    file(READ "${prefix}.lift.nmf" result)
+    string(FIND "${result}" "node buildLabel: Op(O.Convert(other.total))" at)
+    if(NOT result MATCHES "^import operations as O;" OR at LESS 0)
+        message(FATAL_ERROR "Lost the named operation or its cross-graph input in ${prefix}.lift.nmf")
+    endif()
+    run_cli(0 "" compile --new "${prefix}.lift.nmf" -o "${prefix}.again.nmo")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${prefix}.nmo" "${prefix}.again.nmo"
+        COMMAND_ERROR_IS_FATAL ANY)
+endforeach()
+
 # A bound switch must validate labels even before its saved choice routes are checked.
 string(REPLACE "(count, [0, 1])" "(count, [0, 0])" duplicate "${lifted}")
 file(WRITE "${stem}.duplicate.nmf" "${duplicate}")

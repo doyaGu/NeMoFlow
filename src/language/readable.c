@@ -104,7 +104,7 @@ typedef struct {
 
 typedef struct {
     const char *source;
-    bool indexed, lifted, positional, operations;
+    bool indexed, lifted, positional, operations, calls_operation;
     nmf_set_t aliases, classes;
     nmf_set_t *visible; /* Names scripts use, and objects they name. */
     const nmf_readable_kept_t *kept;
@@ -260,6 +260,18 @@ static bool script(writer *w, const nmf_ast_root_t *r, nmf_set_t *reserve_only, 
         free(rendered.data);
         if (rendered.failed || !body.data)
             return false;
+        /* A document without wires may first need O in a later script.
+         * Insert its import once, before all previously rendered roots. */
+        if (w->calls_operation && !w->operations) {
+            static const char header[] = "import operations as O;\n\n";
+            size_t previous = w->out->size;
+            nmf_append(w->out, header, sizeof(header) - 1);
+            if (w->out->failed)
+                return false;
+            memmove(w->out->data + sizeof(header) - 1, w->out->data, previous);
+            memcpy(w->out->data, header, sizeof(header) - 1);
+            w->operations = true;
+        }
     }
     nmf_lexer_t lex;
     nmf_lexer_start(&lex, (nmf_source_t){"script", body.data, body.size});
