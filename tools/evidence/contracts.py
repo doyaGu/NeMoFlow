@@ -59,3 +59,30 @@ def inline_time(duration_ms, delta_ms, *, dynamic=False, guard=None):
                                       None if guard is None else guard == required),)
     rules["Timer"] = (Rule("checked-domain", edges, dict(dynamic=dynamic)),)
     return rules
+
+
+def structure_capture(members, inputs, observed, retained, observer):
+    """Finite host witness for a Structure copier, including member publications.
+
+    members is the locally resolved ordered list of (member, destinations).
+    retained is read after the source buffer has been overwritten. None of
+    these inputs are recovered from a certificate or inferred from byte size.
+    """
+    require(members and len(members) == len(inputs) and type(observer) is bytes
+            and len(observer) == 32, "Structure capture domain")
+    expected = []
+    layout = []
+    for (member, outputs), value in zip(members, inputs):
+        layout.append(dict(member=member, destinations=outputs))
+        expected.append(["copy", member, value])
+        for output in outputs:
+            expected.append(["publish", member, output, value])
+    valid = None if observed is None else encode(expected) == encode(observed)
+    stable = None if retained is None else encode(inputs) == encode(retained)
+    return {
+        "Capture": (Rule("memberwise", (("copy", "Copy"), ("snapshot", "ReadBack")),
+                         dict(scope="finite", observer=observer, inputs=inputs)),),
+        "Copy": (Rule("structure", (("effects", "Publication"),), dict(layout=layout)),),
+        "Publication": (checked("ordered", dict(expected=expected, actual=observed or []), valid),),
+        "ReadBack": (checked("after-overwrite", dict(expected=inputs, actual=retained or []), stable),),
+    }

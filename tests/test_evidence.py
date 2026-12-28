@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from evidence.codec import encode, decode, Decimal, Set, Float32, LIMIT, digest, key
-from evidence.contracts import live_at, inline_time
+from evidence.contracts import live_at, inline_time, structure_capture
 from evidence.proof import Policy, Rule, Store, produce, verify, authorize, Rejected
 
 
@@ -151,6 +151,39 @@ class Verification(unittest.TestCase):
         (self.store.path / "witnesses" / blob.hex()).unlink()
         with self.assertRaisesRegex(Rejected, "Capture -> LiveAt: missing witness"):
             authorize(self.store, policy)
+
+    def test_structure_effects(self):
+        # A copier publishes member 7 before copying the second member.
+        # The destination is visited twice, so a set check cannot catch loss.
+        source = [10, 20]
+        members = [(7, [42]), (8, [42])]
+        events = []
+        captured = []
+        for (member, outputs), value in zip(members, source):
+            captured.append(value)
+            events.append(["copy", member, value])
+            for output in outputs:
+                events.append(["publish", member, output, value])
+        source[:] = [0, 0]
+
+        def actual(trace, result):
+            rules = structure_capture(members, [10, 20], trace, result, digest(b"test-observer"))
+            return replace(self.policy, roots=("Capture",), rules=rules)
+
+        policy = actual(events, captured)
+        roots = produce(self.store, policy)
+        verify(self.store, policy, roots)
+        for trace in (events[:-1], events[::-1], events + [events[-1]], None):
+            with self.assertRaisesRegex(Rejected, "Capture -> Copy -> Publication"):
+                verify(self.store, actual(trace, captured), roots)
+        with self.assertRaisesRegex(Rejected, "Capture -> ReadBack"):
+            verify(self.store, actual(events, source), roots)
+        # Retain the counterexample even when an unknown result occurs
+        # on another path, and prefer the confirmed failure.
+        with self.assertRaises(Rejected) as err:
+            verify(self.store, actual(None, source), roots)
+        self.assertEqual(err.exception.failures[0][0], "unsupported")
+        self.assertIn("unverified", [f[0] for f in err.exception.failures])
 
     def test_time(self):
         for duration, delta, expected in [(262144, 1e9, None), (262145, 1, "unsupported"),
