@@ -109,8 +109,53 @@ static void tickets(nmf_interpreter_t *in)
     CHECK(strstr(nmf_interpreter_trace(in, NULL), "emit New"));
 }
 
+static void ranges(void)
+{
+    const int32_t cases[][6] = {
+        /* first, last, step, inclusive, min, max */
+        {0, 100, 2, 1, 0, 100}, {100, 0, -2, 1, 0, 100},
+        {0, 101, 2, 0, 0, 100}, {100, -1, -2, 0, 0, 100},
+        {0, 101, 2, 1, 0, 100}, {100, -1, -2, 1, 0, 100},
+        {INT32_MAX - 100, INT32_MAX, 2, 1, INT32_MAX - 100, INT32_MAX},
+        {INT32_MIN + 100, INT32_MIN, -2, 1, INT32_MIN, INT32_MIN + 100}
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        const int32_t *v = cases[i];
+        nmf_value_t first = {.bounds = {v[0], v[0], true}}, last = {.bounds = {v[1], v[1], true}},
+                    step = {.bounds = {v[2], v[2], true}};
+        unsigned trips;
+        nmf_interval_t index;
+        CHECK(!nmf_loop_bounds(&first, &last, &step, v[3], &trips, &index));
+        CHECK(trips == 51 && index.low == v[4] && index.high == v[5]);
+    }
+    nmf_value_t a = {.bounds = {INT32_MIN, INT32_MIN, true}}, b = {.bounds = {-1, -1, true}};
+    nmf_value_t overflow = {.form = NMF_FORM_BINARY, .type = NMF_TYPE_INT,
+                            .op = NMF_OP_MOD, .a = &a, .b = &b};
+    CHECK(!nmf_value_bounds(&overflow).constant);
+}
+
+static void reject(const char *body, const char *why)
+{
+    char text[512];
+    snprintf(text, sizeof(text), "script S{" PORTS "local n:int=2;on Go as go{%s}}", body);
+    nmf_source_t file = {"range.nmf", text, strlen(text)};
+    nmf_program_t *p = NULL;
+    nmf_diagnostic_t d = {0};
+    CHECK(nmf_program_analyze(&file, 1, test_libraries(), &p, &d) == NMF_INVALID_SOURCE);
+    if (!d.detail || !strstr(d.detail, why))
+        fprintf(stderr, "%s\n", d.detail);
+    CHECK(d.detail && strstr(d.detail, why) && d.line == 1);
+    nmf_diagnostic_release(&d);
+    nmf_program_destroy(p);
+}
+
 int main(void)
 {
+    ranges();
+    reject("for i in 0..=100 {}", "64 iterations");
+    reject("for i in 0..1 step 0 {}", "provably positive");
+    reject("for i in 0..n {}", "64 iterations");
+    reject("for i in 0..0 {let bad:bool=42;}", "bool");
 #define BODY "block B(k:int) {" PORTS "out Nested;out Outer;out Early;out Late;" \
     "fsm Mode(initial:A){state A{on frame as stateTick{emit Nested;after early(0);}" \
     "timer early:frames{emit Early;}}} on frame as tick{emit Outer;after late(0);}" \

@@ -35,7 +35,7 @@ static nmf_interval_t fold(nmf_operator_t op, int64_t a, int64_t b)
             return exact(a / b);
         break;
     case NMF_OP_MOD:
-        if (b)
+        if (b && !(a == INT32_MIN && b == -1))
             return exact(a % b);
         break;
     case NMF_OP_EQ:
@@ -163,6 +163,13 @@ const char *nmf_loop_bounds(const nmf_value_t *first, const nmf_value_t *last,
     if (trips > NMF_LOOP_ITERATIONS)
         return "The range of a for loop must be provably at most 64 iterations";
     *iterations = (unsigned)trips;
+    /* A fixed start and stride determine the residue class. The last
+     * reachable index can be strictly inside even an inclusive endpoint. */
+    if (trips && start.low == start.high && step.low == step.high) {
+        int64_t final = start.low + (trips - 1) * step.low;
+        *index = up ? interval(start.low, final) : interval(final, start.low);
+        return NULL;
+    }
     int exclude = !inclusive;
     *index = trips == 0 ? interval(0, 0)
              : up       ? interval(start.low, (int64_t)end.high - exclude)
