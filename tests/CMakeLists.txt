@@ -152,6 +152,11 @@ target_link_libraries(test_nmf_public PRIVATE nmf::core)
 target_compile_features(test_nmf_public PRIVATE c_std_17)
 add_test(NAME nmf_core_public COMMAND test_nmf_public)
 
+add_executable(test_nmf_effects effects_test.c)
+target_link_libraries(test_nmf_effects PRIVATE nmf::runtime)
+target_compile_features(test_nmf_effects PRIVATE c_std_17)
+add_test(NAME nmf_effects COMMAND test_nmf_effects)
+
 add_executable(test_nmf_runtime runtime_test.c)
 target_link_libraries(test_nmf_runtime PRIVATE nmf::runtime nmf::build)
 target_compile_features(test_nmf_runtime PRIVATE c_std_17)

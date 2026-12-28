@@ -90,7 +90,7 @@ int32_t nmf_runtime_parameter(const nmf_interpreter_t *in, unsigned index)
     return in->data ? in->data[index] : p->initial;
 }
 
-void nmf_runtime_publish(nmf_interpreter_t *in, unsigned output, int32_t word)
+static void publish_one(nmf_interpreter_t *in, unsigned output, int32_t word)
 {
     const nmf_parameter_t *p = &in->b->parameters[output];
     char text[96];
@@ -100,6 +100,20 @@ void nmf_runtime_publish(nmf_interpreter_t *in, unsigned output, int32_t word)
     if (in->hooks && in->hooks->publish_parameter)
         in->hooks->publish_parameter(in->hook_user, output, word);
     note(in, "publish %s = %s", p->name.data, shown(p->type, &word, text));
+}
+
+void nmf_runtime_publish(nmf_interpreter_t *in, unsigned output, int32_t word)
+{
+    /* Only the direct destinations are coalesced by update. A publication
+     * happens after each surviving store, even if a later store replaces it.
+     * Connections to child nodes and external ports remain host-owned. */
+    publish_one(in, output, word);
+    if (in->b->parameters[output].lane == NMF_PORT_OUT)
+        for (size_t i = 0; i < in->b->publication_count; ++i) {
+            const nmf_publication_t *edge = &in->b->publications[i];
+            if (edge->output == output)
+                publish_one(in, (unsigned)edge->local, word);
+        }
 }
 
 void nmf_runtime_emit(nmf_interpreter_t *in, unsigned output)

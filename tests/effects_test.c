@@ -1,0 +1,108 @@
+#include "nmf/core.h"
+#include "nmf/runtime.h"
+#include "libraries.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(x) do { if (!(x)) { fprintf(stderr, "%d: %s\n", __LINE__, #x); exit(1); } } while (0)
+
+static nmf_program_t *analyze(const char *text)
+{
+    nmf_source_t source = {"effects.nmf", text, strlen(text)};
+    nmf_program_t *program = NULL;
+    nmf_diagnostic_t d = {0};
+    if (nmf_program_analyze(&source, 1, test_libraries(), &program, &d) != NMF_OK) {
+        fprintf(stderr, "%s\n", d.detail ? d.detail : text);
+        exit(1);
+    }
+    nmf_diagnostic_release(&d);
+    return program;
+}
+
+typedef struct host {
+    int32_t l, x, y;
+    unsigned count;
+    char order[32];
+    bool drop;
+} host_t;
+
+static bool read_word(void *user, const nmf_runtime_parameter_t *p, int32_t *out)
+{
+    host_t *h = user;
+    if (!strcmp(p->name, "L")) *out = h->l;
+    else if (!strcmp(p->name, "Y")) *out = h->y;
+    else return false;
+    return true;
+}
+
+static void write_word(void *user, const nmf_runtime_parameter_t *p, int32_t v)
+{
+    host_t *h = user;
+    CHECK(h->count + 1 < sizeof(h->order));
+    h->order[h->count++] = p->name[0];
+    if (h->drop) return;
+    if (!strcmp(p->name, "L")) h->l = v;
+    else if (!strcmp(p->name, "Y")) h->y = v;
+    else if (!strcmp(p->name, "X")) h->x = v;
+    else CHECK(false);
+}
+
+static void publication(const char *body, const char *order, int final, bool fault)
+{
+    char text[1024];
+    snprintf(text, sizeof(text),
+             "script S {in Start; in Stop; in Go; in Check; lifecycle(start:Start,stop:Stop);"
+             "pin divisor:int=0; local L:int=9; local Y:int=9; pout X:int=9; reg Amount:int;"
+             "reg seen:int; link X->Y; link X->L;"
+             "on Go as go{Amount+=1; update{%s}} on Check as verify{seen=L;} order go < verify;}", body);
+    nmf_program_t *p = analyze(text);
+    const nmf_behavior_t *b = nmf_program_behavior(p, 0);
+    nmf_steps_t *steps = NULL;
+    CHECK(nmf_steps_build(b, &steps) == NMF_OK);
+    CHECK(nmf_steps_fold(steps) == NMF_OK);
+    for (int lowered = 0; lowered < 2; ++lowered) {
+        nmf_world_t *w = NULL;
+        nmf_interpreter_t *in = NULL;
+        nmf_visit_result_t r;
+        CHECK(nmf_world_create(b, &w) == NMF_OK);
+        CHECK((lowered ? nmf_interpreter_create_steps(steps, w, &in)
+                       : nmf_interpreter_create(b, w, &in)) == NMF_OK);
+        CHECK(nmf_interpreter_visit(in, 1, 1, 1, &r) == NMF_OK && !r.fault);
+        CHECK(nmf_interpreter_visit(in, 4, 2, 1, &r) == NMF_OK && r.fault == fault);
+        CHECK(*nmf_interpreter_register(in, "Amount") == 1);
+        CHECK(nmf_interpreter_visit(in, 8, 3, 1, &r) == NMF_OK && !r.fault);
+        CHECK(*nmf_interpreter_register(in, "seen") == final);
+        CHECK(nmf_interpreter_visit(in, 1, 4, 1, &r) == NMF_OK && !r.fault);
+        CHECK(*nmf_interpreter_register(in, "Amount") == 0);
+        CHECK(nmf_interpreter_visit(in, 8, 5, 1, &r) == NMF_OK && !r.fault);
+        CHECK(*nmf_interpreter_register(in, "seen") == final);
+        nmf_interpreter_destroy(in);
+        nmf_world_destroy(w);
+    }
+    nmf_runtime_library_t *lib = NULL;
+    nmf_runtime_instance_t *instance = NULL;
+    CHECK(nmf_runtime_compile_behavior(b, "S", (nmf_guid_t){1,2}, 1, &lib, NULL) == NMF_OK);
+    CHECK(nmf_runtime_instance_create(nmf_runtime_library_block(lib, 0), &instance) == NMF_OK);
+    host_t host = {.l = 9, .x = 9, .y = 9};
+    nmf_runtime_env_t env = {.user = &host, .publish_parameter = write_word, .read_parameter = read_word};
+    nmf_runtime_visit_result_t r;
+    CHECK(nmf_runtime_visit(instance, 1, 1, 1, &env, &r) == NMF_OK && !r.fault);
+    CHECK(nmf_runtime_visit(instance, 4, 2, 1, &env, &r) == NMF_OK && r.fault == fault);
+    CHECK(!strcmp(host.order, order) && host.l == final);
+    CHECK(host.x == (fault ? 9 : 1) && host.y == host.x);
+    nmf_runtime_instance_destroy(instance);
+    nmf_runtime_library_destroy(lib);
+    nmf_steps_destroy(steps);
+    nmf_program_destroy(p);
+}
+
+int main(void)
+{
+    publication("L=2; X=1;", "LXYL", 1, false);
+    publication("X=1; L=2;", "XYLL", 2, false);
+    publication("X=3; L=2; if L==9 {X=1;}", "LXYL", 1, false);
+    publication("L=2; X=1/divisor;", "", 9, true);
+    return 0;
+}
