@@ -136,6 +136,8 @@ static const fake_type_t types[] = {
     {"Angle", {0x11111111, 0x22222222}, {.size = 4}},
     {"Integer", {0x5a5716fd, 0x44e276d7}, {.size = 4}},
     {"Boolean", {0x1ad52a8e, 0x5e741920}, {.size = 4, .derived_from = {0x5a5716fd, 0x44e276d7}}},
+    {"Share", {0x4e4d4607, 1}, {.size = 4, .derived_from = {0x47884c3f, 0x432c2c20}}},
+    {"WideShare", {0x4e4d4607, 2}, {.size = 8, .derived_from = {0x47884c3f, 0x432c2c20}}},
     {"Float", {0x47884c3f, 0x432c2c20}, {.size = 4}},
     {"String",
      {0x6bd010e2, 0x115617ea},
@@ -399,6 +401,7 @@ static void test_values(void)
         " local b_true: bool = true; local b_number: bool = 1; local d_bool: bool;\n"
         " local f_real: float = -1.25e-2; local f_whole: float = 3; local f_text: float = \"2.5\";\n"
         " local f_bad: float = \"abc\"; local f_bool: float = true; local d_float: float;\n"
+        " local share: Share = 2.0; local d_share: Share; local wide_share: WideShare = 2.0;\n"
         " local f_huge: float = 1e60;\n"
         " local p_written: Percentage = 0.5; local d_percentage: Percentage;\n"
         " local a_written: Turn = 2; local a_time: Time = 250; local a_other: Angle = 2;\n"
@@ -571,6 +574,8 @@ static void test_values(void)
     CHECK(refused("b_number", NULL, "E_FLOW_NATIVE", "true/false"));
     CHECK(refused("d_bool", "maybe", "E_FLOW_NATIVE", "bool default"));
 
+    CHECK(real_is("share", NULL, 2.0f) && real_is("d_share", "3.5", 3.5f));
+    CHECK(refused("wide_share", NULL, "E_FLOW_NATIVE", "exact bytes literal"));
     CHECK(real_is("f_real", NULL, -1.25e-2f) && real_is("f_whole", NULL, 3.0f));
     CHECK(real_is("f_text", NULL, 2.5f) && real_is("d_float", NULL, 0.0f));
     CHECK(real_is("d_float", "1.5f", 1.5f) && real_is("d_float", "-2", -2.0f));

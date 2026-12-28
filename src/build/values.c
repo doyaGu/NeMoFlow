@@ -531,9 +531,16 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
             return NATIVE("buffer literal does not match the exact type width");
         return decode(hex, v->bytes, t.size) ? NMF_OK : NATIVE("invalid buffer literal");
     }
-    if (!value && nmf_original_numbers(v->type, t.flags)) {
+    /* A plain scalar declared with derives: float has the same numeric
+     * encoding. Retain its nominal GUID for links and operation lookup. */
+    bool derived_float = t.size == sizeof(float) && !t.flags && !t.members &&
+                         nmf_guid_equal(t.saved_by, (nmf_guid_t){0}) &&
+                         nmf_guid_equal(t.derived_from, NMF_GUID_FLOAT);
+    bool original = nmf_original_numbers(v->type, t.flags);
+    if (!value && (original || derived_float)) {
         const char *why;
-        return nmf_original_default_numbers(c, v->type, &t, def ? def : "", v->bytes, &why) ? NMF_OK : NATIVE(why);
+        nmf_guid_t codec = original ? v->type : NMF_GUID_FLOAT;
+        return nmf_original_default_numbers(c, codec, &t, def ? def : "", v->bytes, &why) ? NMF_OK : NATIVE(why);
     }
     if (nmf_guid_equal(v->type, NMF_GUID_BOOL)) {
         uint32_t x = 0;
@@ -585,8 +592,10 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
         memcpy(v->bytes, &n, 4);
         return NMF_OK;
     }
-    if (nmf_guid_equal(v->type, NMF_GUID_FLOAT) || nmf_guid_equal(v->type, NMF_GUID_TIME) ||
+    if (derived_float || nmf_guid_equal(v->type, NMF_GUID_FLOAT) || nmf_guid_equal(v->type, NMF_GUID_TIME) ||
         nmf_guid_equal(v->type, NMF_GUID_ANGLE) || nmf_guid_equal(v->type, NMF_GUID_PERCENTAGE)) {
+        if (t.size != sizeof(float))
+            return NATIVE("a float has four bytes");
         double x = 0;
         if (nmf_literal_number(value, &x))
             ;
