@@ -16,7 +16,7 @@ accept-block-declarations	lower	E_FLOW_RTL_CONFLICT	not-lowered	reject	hit and h
 accept-block-identity-declaration-hides-extern	open	E_FLOW_RTL	not-driven	reject	A behavior with registers needs 'lifecycle(start: ..., stop: ...);'
 accept-block-identity-exact-body	run	agreed	agreed	existing	Direct behavior
 accept-block-identity-gate	run	agreed	agreed	existing	Direct behavior
-accept-block-identity-in-place	open	no-model	not-driven	host	External prototype 4E4D4601-00000001 is not registered
+accept-block-identity-in-place	open	no-model	not-driven	plugin	Register A and activate both generated instances separately; each receives the declared default 3
 accept-block-identity-instance	open	no-model	not-driven	structure	Empty block consumes its input without producing output
 accept-block-identity-let	open	no-model	not-driven	passive	Nested block declared inside generate, never instantiated
 accept-block-identity-own-constant	open	no-model	not-driven	declaration	Declarations only, no connected behavior or pulse path
@@ -43,7 +43,7 @@ accept-lifecycle-order	open	E_FLOW_RTL	not-driven	reject	A lifecycle names two d
 accept-node-body	open	no-model	not-driven	reject	The Nop instance body does not match its native ports
 accept-operation-beside-behavior	run	agreed	agreed	catalog	Test host registers unary bool Not under the declared 6DF3B5E2-4EE45A4B
 accept-operation-declarations	open	no-model	not-driven	passive	Declarations only, no connected behavior or pulse path
-accept-operation-items	open	no-model	not-driven	host	Requires the declared custom operation and type GUIDs
+accept-operation-items	open	no-model	not-driven	plugin	Register Share and four operation families; demand five results in an instrumented copy
 accept-overlay-attributes	open	no-model	not-driven	host-base	Anchored IDs and base digest require the matching saved document
 accept-parameter-type-value	open	no-model	not-driven	passive	Type or constant storage only, no event or data consumer
 accept-pin-link-block-default	run	agreed	agreed	existing	Direct behavior
@@ -56,7 +56,7 @@ accept-statements	open	E_FLOW_STATIC	not-driven	reject	'n' is not declared in th
 accept-then-forwarding	open	no-model	not-driven	structure	Two graph inputs forward to the same chain of Nop nodes
 accept-type-components	open	no-model	not-driven	structure	Drive the structural script and observe its output
 accept-type-declarations	open	E_FLOW_STATIC	not-driven	reject	Types 'time' and 'Delay' have the same guid but differ in their names
-accept-type-empty-member	open	no-model	not-driven	host	Unregistered Effect enum GUID
+accept-type-empty-member	open	no-model	not-driven	plugin	Register Effect and Marks with empty member names and read back both locals
 accept-type-member-twice	open	no-model	not-driven	passive	Type or constant storage only, no event or data consumer
 accept-type-mixed-loop	open	no-model	not-driven	passive	Type or constant storage only, no event or data consumer
 accept-type-struct-value	open	no-model	not-driven	declaration	Type or constant storage only, no event or data consumer
@@ -154,7 +154,7 @@ frame-cases-000	open	E_FLOW_SYNTAX	not-driven	completed	Header only; exercise th
 frame-cases-001	run	agreed	agreed	existing	Direct behavior
 fsm-cases-000	open	E_FLOW_SYNTAX	not-driven	completed	Header only; exercise the companion body from state-machine
 layout-000	open	no-model	not-driven	structure	Gameplay_Energy route via Delayer and sub Life
-level0-merge-000	open	no-model	not-driven	host-base	Anchored IDs and base digest require the matching saved document
+level0-merge-000	open	no-model	not-driven	host-base	Requires the 374e9d9f4208 MergePulses document, not the graph produced by the current compiler
 native-sync-000	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
 native-sync-001	run	agreed	agreed	companion	Instantiate with declarations from native-sync-000
 native-sync-002	run	agreed	agreed	instance	Instantiate root behavior using declared defaults
@@ -497,7 +497,7 @@ scratch-012	run	agreed	agreed	existing	Direct behavior
 scratch-013	run	agreed	agreed	existing	Direct behavior
 scratch-015	open	no-model	not-driven	structure	Drive the structural script and observe its output
 scratch-016	run	agreed	agreed	existing	Direct behavior
-scratch-017	open	E_FLOW_SYNTAX	not-driven	fragment	Only the Invalid script header; missing body and closing brace
+scratch-017	open	E_FLOW_SYNTAX	not-driven	fragment	Only the Invalid header; core_test.c has two negative bodies (bad assignment and loop bound)
 scratch-018	run	agreed	agreed	existing	Direct behavior
 scratch-019	run	agreed	agreed	existing	Direct behavior
 scratch-022	run	agreed	agreed	existing	Direct behavior

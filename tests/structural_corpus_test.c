@@ -8,6 +8,7 @@
 #include "document/nmo_document_load.h"
 #include "object/nmo_context.h"
 #include "engine_objects.h"
+#include "corpus_plugins.h"
 #include "document/nmo_document_save.h"
 #include "edit/nmo_script_edit.h"
 #include "object/builtin/nmo_behavior_schemas.h"
@@ -18,6 +19,8 @@ typedef struct observation {
     nmo_object_id_t worker;
     unsigned visits, hits, other, work;
     int32_t latest;
+    corpus_samples_t samples;
+    unsigned operations, children;
     bool fault;
 } observation_t;
 
@@ -26,7 +29,12 @@ static void observe(const nmo_engine_event_t *event, void *user)
     observation_t *o = user;
     if (event->kind == NMO_ENGINE_EVENT_INFINITE_LOOP)
         o->fault = true;
+    if (event->kind == NMO_ENGINE_EVENT_OPERATION) {
+        ++o->operations;
+        o->fault |= event->result != NMO_OK;
+    }
     if (event->kind == NMO_ENGINE_EVENT_EXECUTE) {
+        o->children += event->behavior_id != o->entry;
         o->visits += event->behavior_id == o->entry;
         o->work += o->worker && event->behavior_id == o->worker;
         o->hits += event->behavior_id == o->sink;
@@ -43,8 +51,16 @@ static bool compare(const char *kind, const observation_t *o)
                        !strcmp(kind, "both") ? "emit Done; emit Other;" :
                        !strcmp(kind, "second") ? "emit Other;" :
                        !strcmp(kind, "quiet") ? "if false { emit Done; }" : NULL;
-    char oracle[256];
-    if (message)
+    char oracle[512];
+    /* These inputs and their exact binary32 results are all multiples of
+     * 1/4. Express the independent scalar oracle in units of a quarter. */
+    if (!strcmp(kind, "operations"))
+        snprintf(oracle, sizeof(oracle), "script Expected { in Start; in Stop;"
+                 " lifecycle(start: Start, stop: Stop);"
+                 " reg sum:int; reg negative:int; reg draw:int; reg scaled:int; reg doubled:int;"
+                 " on lifecycle.start as run { let a = 6; let b = 8; let n = 3;"
+                 " sum = a+b; negative = -a; draw = 1; scaled = n*a; doubled = n+n; } }");
+    else if (message)
         snprintf(oracle, sizeof(oracle), "script Expected { in Start; in Stop; out Done;"
                  " lifecycle(start: Start, stop: Stop);"
                  " on message(\"Custom Ping\", target: object(\"Receiver\")) as heard { emit Done; } }");
@@ -65,6 +81,16 @@ static bool compare(const char *kind, const observation_t *o)
               nmf_world_create(set.items[0].model, &world) == NMF_OK &&
               nmf_interpreter_create(set.items[0].model, world, &in) == NMF_OK &&
               nmf_interpreter_visit(in, 1, 1, 16.0, &result) == NMF_OK && !result.fault;
+    if (ok && !strcmp(kind, "operations")) {
+        const char *names[] = {"sum", "negative", "draw", "scaled", "doubled"};
+        ok = o->samples.calls == 1 && o->operations == 5;
+        for (size_t i = 0; ok && i < 5; ++i) {
+            const int32_t *expected = nmf_interpreter_register(in, names[i]);
+            float actual;
+            memcpy(&actual, &o->samples.values[i], sizeof(actual));
+            ok = expected && (i == 4 ? o->samples.values[i] == *expected : actual == *expected / 4.0f);
+        }
+    }
     if (ok && counter) {
         const int32_t *expected = nmf_interpreter_register(in, "latest");
         ok = expected && *expected == o->latest && o->work == 1;
@@ -299,11 +325,67 @@ static bool check_refusals(nmo_context_t *ctx)
 
 /* A document can be valid without exposing an event path. Verify its
  * storage independently, but never count a successful load as a visit. */
-static bool check_passive(nmo_context_t *ctx)
+/* Start each saved script, including the roots with no pulse paths.
+ * Call the two disconnected A instances individually, without adding a
+ * broadcast edge that would impose a new conflict on the original. */
+static bool visit_document(nmo_document_t *doc, const char *name)
 {
-    char *list;
+    bool stored = !strcmp(name, "accept-type-empty-member");
+    bool generated = !strcmp(name, "accept-block-identity-in-place");
+    bool probe = !strcmp(name, "operations");
+    nmo_engine_t *engine = NULL;
+    observation_t o = {0};
+    bool ok = false;
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_object_id_t root = behavior_named(repo, stored ? "Main" : "S");
+    if (!bind_control_script(doc, root) || nmo_engine_create(doc, NULL, &engine) != NMO_OK ||
+        nmo_bb_virtools_register(engine) != NMO_OK ||
+        ((generated || probe) && !corpus_bind_samples(engine, &o.samples)) ||
+        nmo_engine_start(engine, NMO_ENGINE_START_NONE) != NMO_OK)
+        goto done;
+    if (stored) {
+        int32_t e, m;
+        if (!word(engine, local_named(repo, "e"), &e) || e != 7 ||
+            !word(engine, local_named(repo, "m"), &m) || m != 3)
+            goto done;
+    }
+    o.entry = root;
+    nmo_engine_set_trace(engine, observe, &o);
+    if (nmo_engine_activate_script(engine, root, true, true) != NMO_OK)
+        goto done;
+    if (generated) {
+        for (size_t i = 0; i < nmo_object_repository_get_count(repo); ++i) {
+            const nmo_object_t *object = nmo_object_repository_get_by_index(repo, i);
+            if (object->class_id != NMO_CID_BEHAVIOR)
+                continue;
+            const nmo_behavior_state_t *state = object->state;
+            if (nmo_guid_equals(state->block_guid, NMO_GUID(0x4e4d4601, 1))) {
+                if (!nmo_engine_behavior_activate_input(engine, object->id, 0))
+                    goto done;
+                nmo_engine_call_behavior(engine, object->id, false);
+            }
+        }
+    }
+    if (nmo_engine_step(engine, 16.0f) != NMO_OK || o.samples.failed)
+        goto done;
+    ok = (probe || (generated ? o.samples.calls == 2 : !o.children && !o.operations)) &&
+         compare(probe ? "operations" : "quiet", &o);
+done:
+    if (!ok)
+        fprintf(stderr, "%s: visits=%u children=%u calls=%u operations=%u values=%x %x %x %x %d\n",
+                name, o.visits, o.children, o.samples.calls, o.operations,
+                (unsigned)o.samples.values[0], (unsigned)o.samples.values[1], (unsigned)o.samples.values[2],
+                (unsigned)o.samples.values[3], (int)o.samples.values[4]);
+    if (engine)
+        nmo_engine_destroy(engine);
+    return ok;
+}
+
+static bool check_documents(nmo_context_t *ctx, const char *path)
+{
     size_t size, count = 0;
-    if (!nmf_test_read_file("passive.list", &list, &size))
+    char *list;
+    if (!nmf_test_read_file(path, &list, &size))
         return false;
     bool ok = true;
     char *cursor = list;
@@ -313,18 +395,18 @@ static bool check_passive(nmo_context_t *ctx)
         nmf_report_t report = {0};
         nmo_document_t *doc = NULL;
         if (!compile(ctx, name, NULL, graph, &report) ||
-            nmo_document_load_file(ctx, graph, NULL, &doc) != NMO_OK) {
-            fprintf(stderr, "%s: passive document failed: %s\n", name, report.detail ? report.detail : "load");
+            nmo_document_load_file(ctx, graph, NULL, &doc) != NMO_OK || !visit_document(doc, name)) {
+            fprintf(stderr, "%s: document failed: %s\n", name, report.detail ? report.detail : "load or visit");
             ok = false;
         } else {
-            printf("%s: passive document reloaded\n", name);
+            printf("%s: document visit agreed\n", name);
             count++;
         }
         nmo_document_release(doc);
         nmf_report_release(&report);
     }
     free(list);
-    printf("passive documents: %zu reloaded\n", count);
+    printf("%s: %zu documents reloaded and visited\n", path, count);
     return ok && count;
 }
 
@@ -340,7 +422,7 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
     bool contracts = check_refusals(ctx);
-    contracts &= check_passive(ctx);
+    contracts &= check_documents(ctx, "passive.list");
     char *cursor = list;
     for (char *line = nmf_test_next_line(&cursor); line; line = nmf_test_next_line(&cursor)) {
         char *fields[NMF_TEST_WORDS];
@@ -359,6 +441,11 @@ int main(int argc, char **argv)
         }
     }
     free(list);
+    nmo_context_release(ctx);
+    ctx = corpus_plugin_host(argv[1]);
+    if (!ctx)
+        return EXIT_FAILURE;
+    contracts &= check_documents(ctx, "plugins.list");
     nmo_context_release(ctx);
     printf("structural corpus: %zu/%zu agreed, %zu extra variants\n", matched, total, variants);
     return contracts && total && matched == total ? EXIT_SUCCESS : EXIT_FAILURE;

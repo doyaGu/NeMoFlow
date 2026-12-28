@@ -279,7 +279,34 @@ foreach(key IN LISTS passive)
     string(APPEND no_events "${key}\n")
 endforeach()
 file(WRITE "${dir}/passive.list" "${no_events}")
-add_executable(test_nmf_structural_corpus structural_corpus_test.c engine_harness.c)
+# Compile the unmodified inputs against their own catalog first. Only the
+# operation probe adds consumers for otherwise idle inputs.
+set(plugin_cases "")
+foreach(key IN LISTS plugin_inputs)
+    string(APPEND plugin_cases "${key}\n")
+endforeach()
+file(WRITE "${dir}/plugins.list" "${plugin_cases}operations\n")
+read_sample(accept-operation-items operations)
+# Parameter operations publish only on demand. Force the nested result
+# before sampling the parent graph's output.
+string(REPLACE "block Twice {" [=[block Twice {
+    in Run; out Ready;
+    node read: Counter with { pin Count = 1; }
+    link Run -> read.in[0]; link double.pout[0] -> read.pin[1];
+    link read.out[1] -> Ready;]=] operations "${operations}")
+string(REGEX REPLACE "\\}[ \n]*$" [=[
+    in Go;
+    node observe: prototype<guid"4E4D46AA-00000001">;
+    link Go -> twice.in[0]; link twice.out[0] -> observe.in[0];
+    link sum.pout[0] -> observe.pin[0];
+    link negative.pout[0] -> observe.pin[1];
+    link pick.pout[0] -> observe.pin[2];
+    link scaled.pout[0] -> observe.pin[3];
+    link twice.pout[0] -> observe.pin[4];
+}
+]=] operations "${operations}")
+file(WRITE "${dir}/operations.nmf" "${operations}")
+add_executable(test_nmf_structural_corpus structural_corpus_test.c engine_harness.c corpus_plugins.c)
 target_link_libraries(test_nmf_structural_corpus PRIVATE nmf::libnmo_engine nmo::bb_virtools)
 target_compile_features(test_nmf_structural_corpus PRIVATE c_std_17)
 add_test(NAME nmf_file_structural_corpus

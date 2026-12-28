@@ -16,9 +16,9 @@ def graph(row):
         return "engine-corpus"
     if row["stage"] == "lower" or row["category"] == "completed":
         return "corpus-hosts/controls/first"
-    if row["category"] in ("structure", "structural-fragment", "passive"):
+    if row["category"] in ("structure", "structural-fragment", "passive", "plugin"):
         return "structural-corpus"
-    if row["category"] not in ("reject", "import-reject", "host", "host-base",
+    if row["category"] not in ("reject", "import-reject", "host-base",
                                "declaration", "fragment"):
         raise ValueError(f"Unclassified source: {row['source']}")
     return None
