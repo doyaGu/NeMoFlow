@@ -60,6 +60,7 @@ struct nmf_extern_operation;
 struct nmf_operation_function;
 typedef struct nmf_frontend_catalog {
     const struct nmf_catalog *native_catalog;
+    bool collect_facts;
     void *user;
     const void *(*find)(void *, const char *);
     /* Lookup without comparing slots. A NULL name requires an exact GUID
@@ -129,6 +130,15 @@ nmf_status_t nmf_core_load_imports(nmf_sources_t *, nmf_read_source_fn, void *,
  * are borrowed for the call; the units own what they parsed. */
 nmf_status_t nmf_sources_load(const nmf_source_t *, size_t count, const nmf_libraries_t *,
                               nmf_sources_t *, nmf_diagnostic_t *);
+/* Analyze the actual host expansion for observations, without retaining
+ * catalog pointers. Block reflection is only populated by core analysis. */
+struct nmf_program;
+struct nmf_catalog;
+typedef nmf_status_t (*nmf_expand_fn)(const struct nmf_catalog *, const nmf_sources_t *,
+                                      nmf_ast_t **, nmf_diagnostic_t *);
+nmf_status_t nmf_analyze_expansion(const nmf_source_t *, size_t, const nmf_libraries_t *,
+                                   nmf_expand_fn, const struct nmf_catalog *,
+                                   struct nmf_program **, nmf_diagnostic_t *);
 /* Whether a set imports files as well as libraries. */
 bool nmf_sources_has_file_imports(const nmf_sources_t *);
 

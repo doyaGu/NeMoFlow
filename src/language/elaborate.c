@@ -4861,7 +4861,7 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_che
      * Host expansion for exact replay leaves them to field-by-field base
      * verification, whether or not the file also contains imports. */
     nmf_fact_list_t facts = {.tree = ast};
-    if (!catalog && !e.st.failed) {
+    if ((!catalog || catalog->collect_facts) && !e.st.failed) {
         ast->source = entry->source;
         e.st.facts = &facts;
         check_anchors(&e, entry);

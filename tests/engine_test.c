@@ -6,6 +6,9 @@
 #include "../src/model/parameter_types.h"
 #include "../adapters/libnmo/internal.h"
 #include "engine_harness.h"
+#include "nmf/effects.h"
+#include "../src/build/script.h"
+#include "../adapters/libnmo/structure.h"
 #include "object/builtin/nmo_behaviorio_schemas.h"
 #include "object/builtin/nmo_parameterout_schemas.h"
 #include "timing_fixture.h"
@@ -223,6 +226,114 @@ static bool roundtrip_graph(nmo_context_t *ctx, const char *original, const char
         return false;
     }
     return true;
+}
+
+/* Two uses of the same active output consume two draws, in flow order.
+ * Observe the two writes at the exits of their Identity nodes. */
+typedef struct draws {
+    nmo_engine_t *engine;
+    nmo_object_id_t operation, nodes[2], locals[2];
+    nmf_effect_t events[5];
+    size_t count;
+} draws_t;
+
+static void draw_event(const nmo_engine_event_t *event, void *user)
+{
+    draws_t *d = user;
+    if (d->count >= 5)
+        return;
+    if (event->kind == NMO_ENGINE_EVENT_OPERATION && event->object_id == d->operation)
+        d->events[d->count++] = (nmf_effect_t){.kind = NMF_FX_PULL, .detail = event->result};
+    if (event->kind == NMO_ENGINE_EVENT_EXECUTE)
+        for (unsigned i = 0; i < 2; ++i)
+            if (event->behavior_id == d->nodes[i]) {
+                nmf_effect_t write = {.kind = NMF_FX_PUBLISH, .index = i, .type = NMF_TYPE_INT};
+                if (!word(d->engine, d->locals[i], write.words))
+                    write.failure = NMF_FAILURE_READ;
+                d->events[d->count++] = write;
+                break;
+            }
+}
+
+static bool check_draws(nmo_context_t *ctx, const char *scratch)
+{
+    static const char text[] =
+        "import operations as O; script Pull { in Go; out Done;"
+        "local Lo:int=0; local Hi:int=99; local First:int=-1; local Second:int=-1;"
+        "wire pick:int=O.Random(Lo,Hi); node a:Identity(pick) writes First;"
+        "node b:Identity(pick) writes Second; flow Go -> a -> b -> Done; }";
+    nmf_buffer_t source = {0}, graph = {0};
+    nmf_printf(&source, "%s/draws.nmf", scratch);
+    nmf_printf(&graph, "%s/draws.nms", scratch);
+    nmf_source_t unit = {"draws.nmf", text, sizeof(text) - 1};
+    const nmf_libraries_t *libs = nmf_test_libraries();
+    nmf_catalog_t catalog = nmf_libnmo_catalog(ctx);
+    nmf_program_t *program = NULL;
+    nmf_report_t report = {0};
+    nmf_diagnostic_t diag = {0};
+    nmo_document_t *doc = NULL;
+    nmo_document_edit_t *edit = NULL;
+    draws_t draws = {0};
+    bool ok = false;
+    if (source.failed || graph.failed ||
+        nmf_analyze_expansion(&unit, 1, libs, nmf_build_expand_facts, &catalog, &program, &diag) ||
+        !nmf_test_write_file(source.data, text) ||
+        nmf_libnmo_compile_new(ctx, source.data, graph.data,
+                               &(nmf_compile_options_t){.libraries = libs}, &report) != NMO_OK ||
+        nmo_document_load_file(ctx, graph.data, NULL, &doc) != NMO_OK)
+        goto done;
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_object_id_t script = behavior_named(repo, "Pull"), owner = 0;
+    draws.operation = wire_probe(repo, local_named(repo, "Lo"));
+    draws.nodes[0] = behavior_named(repo, "a");
+    draws.nodes[1] = behavior_named(repo, "b");
+    draws.locals[0] = local_named(repo, "First");
+    draws.locals[1] = local_named(repo, "Second");
+    nmo_object_create_desc_t desc = {.class_id = NMO_CID_BEOBJECT, .name = "Draw owner"};
+    if (!draws.operation || !draws.nodes[0] || !draws.nodes[1] ||
+        nmo_document_edit_begin(doc, "attach", &edit) != NMO_OK ||
+        nmo_object_edit_create(edit, &desc, &owner) != NMO_OK ||
+        nmo_object_edit_bind_script(edit, owner, script) != NMO_OK)
+        goto done;
+    nmo_status_t bound = nmo_document_edit_commit(edit);
+    edit = NULL;
+    nmo_engine_options_t options = nmo_engine_options_default();
+    uint32_t seed = options.random_seed = 42;
+    if (bound != NMO_OK || nmo_engine_create(doc, &options, &draws.engine) != NMO_OK ||
+        nmo_bb_virtools_register(draws.engine) != NMO_OK)
+        goto done;
+    nmo_engine_set_trace(draws.engine, draw_event, &draws);
+    if (nmo_engine_start(draws.engine, NMO_ENGINE_START_NONE) != NMO_OK ||
+        nmo_engine_activate_script(draws.engine, script, true, true) != NMO_OK ||
+        nmo_engine_step(draws.engine, 0) != NMO_OK)
+        goto done;
+    nmf_effect_bounds_t bounds = nmf_program_effect_bounds(program);
+    nmf_effect_t ref[4] = {0};
+    for (unsigned i = 0; i < 2; ++i) {
+        seed = seed * 214013u + 2531011u;
+        ref[i*2].kind = NMF_FX_PULL;
+        ref[i*2+1] = (nmf_effect_t){.kind = NMF_FX_PUBLISH, .index = i, .type = NMF_TYPE_INT,
+                                    .words = {((seed >> 16) & 32767) % 100}};
+    }
+    if (!(bounds.effects & (UINT64_C(1) << NMF_FX_UNKNOWN)) ||
+        nmf_effects_verify(bounds, ref, 4, draws.events, draws.count, &diag) != NMF_OK)
+        goto done;
+    nmf_effect_t merged[] = {ref[0], ref[1], ref[3]};
+    ok = nmf_effects_verify(bounds, ref, 4, merged, 3, NULL) == NMF_INVALID_SOURCE &&
+         nmf_effects_verify(bounds, ref, 4, draws.events, 3, NULL) == NMF_INVALID_SOURCE;
+done:
+    if (!ok)
+        fprintf(stderr, "Random reads and ordered writes (%zu events): %s\n", draws.count,
+                diag.detail ? diag.detail : report.detail ? report.detail : "setup failed");
+    if (edit) nmo_document_edit_rollback(edit);
+    if (draws.engine) nmo_engine_destroy(draws.engine);
+    if (doc) nmo_document_release(doc);
+    nmf_diagnostic_release(&diag);
+    nmf_report_release(&report);
+    nmf_program_destroy(program);
+    free(source.data);
+    free(graph.data);
+    return ok;
 }
 
 static bool check_wire_short_circuit(nmo_context_t *ctx, const char *scratch)
@@ -4867,7 +4978,7 @@ int main(int argc, char **argv)
     bool dispatch = argc == 6 && !strcmp(argv[5], "--dispatch");
     bool wire_ok = argc != 5 || (check_document_code(ctx, argv[2], false) && check_document_code(ctx, argv[2], true));
     if (wire_ok && (dispatch || argc == 5))
-        wire_ok = check_wire_short_circuit(ctx, argv[2]) && check_wire_operand_fault(ctx, argv[2]);
+        wire_ok = check_draws(ctx, argv[2]) && check_wire_short_circuit(ctx, argv[2]) && check_wire_operand_fault(ctx, argv[2]);
 #ifdef NMO_OP_GUID_LAZY_SELECT
     wire_ok = wire_ok && (argc != 5 || check_wire_selection(argv[1], argv[2]));
 #endif

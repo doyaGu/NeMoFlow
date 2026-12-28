@@ -132,6 +132,14 @@ nmf_status_t nmf_program_analyze(const nmf_source_t *sources, size_t count,
                                  const nmf_libraries_t *libraries, nmf_program_t **out,
                                  nmf_diagnostic_t *diagnostic)
 {
+    return nmf_analyze_expansion(sources, count, libraries, NULL, NULL, out, diagnostic);
+}
+
+nmf_status_t nmf_analyze_expansion(const nmf_source_t *sources, size_t count,
+                                   const nmf_libraries_t *libraries, nmf_expand_fn expand,
+                                   const struct nmf_catalog *host, nmf_program_t **out,
+                                   nmf_diagnostic_t *diagnostic)
+{
     nmf_diagnostic_release(diagnostic);
     if (out)
         *out = NULL;
@@ -143,7 +151,9 @@ nmf_status_t nmf_program_analyze(const nmf_source_t *sources, size_t count,
     if (!program)
         return nmf_core_error(diagnostic, NMF_OUT_OF_MEMORY, "E_FLOW_SOURCE: allocation failed");
     nmf_status_t status = nmf_sources_load(sources, count, libraries, &program->sources, diagnostic);
-    if (status == NMF_OK) {
+    if (status == NMF_OK && expand)
+        status = expand(host, &program->sources, &program->tree, diagnostic);
+    else if (status == NMF_OK) {
         nmf_diagnostics_t diagnostics = {.quiet = !diagnostic};
         program->tree = nmf_elaborate(NULL, nmf_behavior_check_items, &nmf_document_hooks, &program->sources, &program->blocks,
                                       &diagnostics);

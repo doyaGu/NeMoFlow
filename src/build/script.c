@@ -149,7 +149,7 @@ static uint32_t native_flags(void *user, const void *prototype)
     return prototype ? ((const nmf_prototype_t *)prototype)->flags : 0;
 }
 
-nmf_status_t nmf_build_expand_ex(const nmf_catalog_t *host, const nmf_sources_t *sources,
+static nmf_status_t expand(const nmf_catalog_t *host, const nmf_sources_t *sources, bool facts,
                                  nmf_realization_t realization, nmf_ast_t **out,
                                  nmf_diagnostic_t *d)
 {
@@ -159,6 +159,7 @@ nmf_status_t nmf_build_expand_ex(const nmf_catalog_t *host, const nmf_sources_t 
                        .agreed = {.same = nmf_set_same_pointer}};
     nmf_prototypes_init(&asking.prototypes, host, NULL);
     const nmf_frontend_catalog_t catalog = {.native_catalog = host,
+                                            .collect_facts = facts,
                                             .user = &asking,
                                             .find = find_native,
                                             .find_declared = find_declared,
@@ -189,6 +190,19 @@ nmf_status_t nmf_build_expand_ex(const nmf_catalog_t *host, const nmf_sources_t 
         *out = NULL;
     }
     return status;
+}
+
+nmf_status_t nmf_build_expand_ex(const nmf_catalog_t *host, const nmf_sources_t *sources,
+                                 nmf_realization_t realization, nmf_ast_t **out,
+                                 nmf_diagnostic_t *d)
+{
+    return expand(host, sources, false, realization, out, d);
+}
+
+nmf_status_t nmf_build_expand_facts(const nmf_catalog_t *host, const nmf_sources_t *sources,
+                                    nmf_ast_t **out, nmf_diagnostic_t *d)
+{
+    return expand(host, sources, true, NMF_REALIZE_INLINE, out, d);
 }
 
 nmf_status_t nmf_build_expand(const nmf_catalog_t *host, const nmf_sources_t *sources,

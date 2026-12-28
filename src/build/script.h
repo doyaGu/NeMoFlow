@@ -12,6 +12,8 @@
  * prototypes resolve, and every native node written without a body gets
  * the ports of its prototype, so that what is built says all of its
  * structure. */
+nmf_status_t nmf_build_expand_facts(const nmf_catalog_t *, const nmf_sources_t *,
+                                    nmf_ast_t **out, nmf_diagnostic_t *);
 nmf_status_t nmf_build_expand(const nmf_catalog_t *, const nmf_sources_t *, nmf_ast_t **out,
                               nmf_diagnostic_t *);
 nmf_status_t nmf_build_expand_ex(const nmf_catalog_t *, const nmf_sources_t *,

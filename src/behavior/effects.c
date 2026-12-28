@@ -1,4 +1,5 @@
 #include "runtime.h"
+#include "nmf/semantics.h"
 #include "../model/common.h"
 
 void nmf_interpreter_observe(nmf_interpreter_t *in, const nmf_observer_t *observer)
@@ -178,6 +179,40 @@ bounds_t nmf_behavior_effect_bounds(const nmf_behavior_t *model)
     return b;
 }
 
+bounds_t nmf_program_effect_bounds(const nmf_program_t *program)
+{
+    bounds_t b = {0};
+    if (!program)
+        return b;
+    for (size_t i = 0; i < nmf_program_behavior_count(program); ++i) {
+        bounds_t graph = nmf_behavior_effect_bounds(nmf_program_behavior(program, i));
+        b.effects |= graph.effects;
+        b.failures |= graph.failures;
+    }
+    for (const nmf_static_fact_t *f = nmf_program_facts(program); f; f = f->next) {
+        switch (f->kind) {
+        case NMF_FACT_OPERATION: case NMF_FACT_WIRE:
+            b.effects |= BIT(NMF_FX_PULL);
+            /* A resolved signature alone says nothing about purity. */
+            /* fall through */
+        case NMF_FACT_NODE: case NMF_FACT_OPAQUE: case NMF_FACT_UNRESOLVED:
+            b.effects |= BIT(NMF_FX_NATIVE) | BIT(NMF_FX_UNKNOWN) | BIT(NMF_FX_PUBLISH);
+            b.failures |= BIT(NMF_FAILURE_CALL);
+            break;
+        case NMF_FACT_PUBLISH: b.effects |= BIT(NMF_FX_PUBLISH); break;
+        case NMF_FACT_FORWARD: b.effects |= BIT(NMF_FX_FORWARD); break;
+        case NMF_FACT_READ:
+            b.effects |= BIT(NMF_FX_PULL);
+            b.failures |= BIT(NMF_FAILURE_READ);
+            break;
+        default: break;
+        }
+    }
+    if (b.failures)
+        b.effects |= BIT(NMF_FX_FAULT);
+    return b;
+}
+
 nmf_status_t nmf_effects_verify(bounds_t b, const nmf_effect_t *reference, size_t expected,
                                 const nmf_effect_t *observed, size_t count, nmf_diagnostic_t *d)
 {
@@ -197,8 +232,12 @@ nmf_status_t nmf_effects_verify(bounds_t b, const nmf_effect_t *reference, size_
             r->detail != e->detail || r->type != e->type || r->failure != e->failure ||
             memcmp(r->words, e->words, sizeof(r->words)))
             return nmf_core_error(d, NMF_INVALID_SOURCE,
-                                  "E_FLOW_TRACE: event %zu differs (expected %u/%u, observed %u/%u)",
-                                  i, (unsigned)r->kind, r->index, (unsigned)e->kind, e->index);
+                                  "E_FLOW_TRACE: event %zu differs (frame %llu/%llu, kind %u/%u, "
+                                  "index %u/%u, detail %d/%d, word %d/%d, failure %u/%u)",
+                                  i, (unsigned long long)r->frame, (unsigned long long)e->frame,
+                                  (unsigned)r->kind, (unsigned)e->kind, r->index, e->index,
+                                  r->detail, e->detail, r->words[0], e->words[0],
+                                  (unsigned)r->failure, (unsigned)e->failure);
     }
     if (count != expected)
         return nmf_core_error(d, NMF_INVALID_SOURCE, "E_FLOW_TRACE: missing event %zu", count);
