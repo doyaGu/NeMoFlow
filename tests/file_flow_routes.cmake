@@ -59,3 +59,16 @@ equivalent(delayed "${wait} flow Go -> peek;" "${wait} link Go -> peek.in[0];")
 reject(immediate "link wait = Go -> copy.in[0] {current_delay: 1, initial_delay: 0}; flow Go -> peek;" "Pulse conflict")
 equivalent(disjoint "node t: Test; flow Go -> t; flow t.out[0] -> copy; flow t.out[1] -> peek;"
     "node t: Test; link Go -> t.in[0]; link t.out[0] -> copy.in[0]; link t.out[1] -> peek.in[0];")
+
+reject(postEmit "on Go as run {emit copy.in[0]; let q = x;}" "Pulse conflict.*access 'x'")
+reject(coemit "on Go as run {emit copy.in[0]; emit peek.in[0];}" "Pulse conflict")
+reject(indirect "pulse p; link p -> copy.in[0]; on Go as run {emit p; let q = x;}" "Pulse conflict")
+reject(join "on Go as run {if x == 2 {emit copy.in[0];} let q = x;}" "Pulse conflict")
+reject(handler "flow Go -> copy; on any(Go, Alt) as run {let q = x;}" "Pulse conflict on 'Go'")
+reject(latched "on Go as run {y = 1; emit copy.in[0];} on copy.out[0] as next {let q = y;}" "without ordering")
+equivalent(continuation "on Go as run {emit copy.in[0] then out[0] {let q = x;}}"
+    "on Go as run {emit copy.in[0];} on copy.out[0] as next {let q = x;}")
+set(exclusive "on Go as run {if x == 2 {emit copy.in[0];} else {emit peek.in[0];}}")
+equivalent(arms "${exclusive}")
+set(early "on Go as run {if x == 2 {emit copy.in[0]; return;} let q = x;}")
+equivalent(exit "${early}")

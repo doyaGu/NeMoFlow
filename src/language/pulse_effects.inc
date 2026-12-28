@@ -3,6 +3,7 @@
  * In particular, following an output as a reader never runs its producer. */
 typedef struct {
     dependency_t *sources;
+    bool native;
     size_t epoch;
 } propagation_t;
 
@@ -61,7 +62,7 @@ static access_t *reachable(propagation_t *p, binding_t *start)
     while (work) {
         binding_t *b = work;
         work = b->work;
-        if (b->item->kind == NMF_ITEM_NODE && !b->selector)
+        if ((b->item->kind == NMF_ITEM_NODE && !b->selector) || b->item->kind == NMF_ITEM_HANDLER)
             arc(&actions, b, b->item);
         for (dependency_t *d = b->fires; d; d = d->next)
             enqueue(&work, d->slot, p->epoch);
@@ -84,7 +85,8 @@ static void competing(access_t *left, access_t *right, binding_t *source, nmf_sp
 {
     for (access_t *a = left; a; a = a->next)
         for (access_t *b = right; b; b = b->next)
-            if (a->slot == b->slot && a->action != b->action && (a->write || b->write)) {
+            if (a->slot == b->slot && a->action != b->action && (a->write || b->write) &&
+                (a->action->item->kind == NMF_ITEM_NODE || b->action->item->kind == NMF_ITEM_NODE)) {
                 nmf_static_fail(source->scope->st, at,
                                 "Pulse conflict on '%s': '%s' and '%s' access '%s' without ordering",
                                 slot_name(source), slot_name(a->action), slot_name(b->action),
@@ -127,6 +129,8 @@ static void propagation(propagation_t *p, graph_t *g)
         const nmf_ast_item_t *v = b->item;
         if (v->kind == NMF_ITEM_GRAPH)
             propagation(p, b->child);
+        if (v->kind == NMF_ITEM_NODE)
+            p->native = true;
         if (v->kind == NMF_ITEM_NODE && b->child) {
             for (size_t j = 0; j < b->child->count; j++) {
                 binding_t *slot = &b->child->bindings[j];
@@ -154,10 +158,210 @@ static void propagation(propagation_t *p, graph_t *g)
     }
 }
 
+/* Synchronous statements finish in order. An emit schedules work; its
+ * outputs are not available synchronously. Track pending arms along each
+ * fallthrough path, not between exclusive branches. The behavior checker
+ * separately orders pairs of handler dispatches (including old latches). */
+static void observe(propagation_t *p, binding_t *h, access_t *pending, binding_t *slot,
+                    bool write, nmf_span_t at)
+{
+    if (!slot)
+        return;
+    arc(write ? &h->publishes : &h->reads, slot, h->item);
+    if (!pending)
+        return;
+    binding_t use = {.item = h->item, .scope = h->scope};
+    dependency_t d = {.slot = slot};
+    if (write)
+        use.publishes = &d;
+    else
+        use.reads = &d;
+    access_t *a = NULL;
+    accesses(p, &a, &use, write);
+    competing(pending, a, h, at);
+}
+
+static void read_value(propagation_t *p, binding_t *h, access_t *pending, const nmf_ast_expr_t *e)
+{
+    if (!e || h->scope->st->failed)
+        return;
+    bool c;
+    switch (e->kind) {
+    case NMF_EXPR_PATH:
+        if (!e->as.path.count)
+            observe(p, h, pending, lookup(h->scope, e), false, e->span);
+        for (size_t i = 0; i < e->as.path.count; i++) {
+            nmf_ast_postfix_t *step = &e->as.path.postfix[i];
+            if (step->kind == NMF_POSTFIX_CALL)
+                for (size_t j = 0; j < step->as.call.count; j++)
+                    read_value(p, h, pending, step->as.call.items[j].value);
+            if (step->kind == NMF_POSTFIX_INDEX)
+                read_value(p, h, pending, step->as.index);
+        }
+        break;
+    case NMF_EXPR_UNARY:
+        read_value(p, h, pending, e->as.unary.operand);
+        break;
+    case NMF_EXPR_BINARY:
+        read_value(p, h, pending, e->as.binary.left);
+        if (nmf_static_bool(e->as.binary.left, &c) &&
+            !strcmp(e->as.binary.op, c ? "||" : "&&"))
+            break;
+        read_value(p, h, pending, e->as.binary.right);
+        break;
+    case NMF_EXPR_CONDITIONAL: {
+        read_value(p, h, pending, e->as.conditional.condition);
+        bool known = nmf_static_bool(e->as.conditional.condition, &c);
+        if (!known || c)
+            read_value(p, h, pending, e->as.conditional.then);
+        if (!known || !c)
+            read_value(p, h, pending, e->as.conditional.otherwise);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+static access_t *join_arms(access_t *a, access_t *base, access_t *b)
+{
+    if (a == base)
+        return b;
+    access_t *tail = a;
+    while (tail->next != base)
+        tail = tail->next;
+    tail->next = b;
+    return a;
+}
+
+static bool scan_body(propagation_t *p, binding_t *h, nmf_ast_block_t body, access_t **after)
+{
+    graph_t *g = h->scope;
+    access_t *pending = *after;
+    for (size_t i = 0; i < body.count && !g->st->failed; ++i) {
+        const nmf_ast_stmt_t *s = body.items[i];
+        switch (s->kind) {
+        case NMF_STMT_EMIT: {
+            binding_t *start = activation(g, s->as.emit);
+            if (!start)
+                break;
+            arc(&h->fires, start, h->item);
+            access_t *arm = reachable(p, start);
+            competing(pending, arm, h, s->span);
+            pending = join_arms(arm, NULL, pending);
+            break;
+        }
+        case NMF_STMT_LET:
+            read_value(p, h, pending, s->as.let.value);
+            break;
+        case NMF_STMT_ASSIGN:
+            read_value(p, h, pending, s->as.assign.value);
+            observe(p, h, pending, named(g, s->as.assign.name.text), true, s->span);
+            break;
+        case NMF_STMT_IF:
+        case NMF_STMT_IF_LET: {
+            bool plain = s->kind == NMF_STMT_IF, c;
+            const nmf_ast_expr_t *test = plain ? s->as.branch.condition : s->as.if_let.value;
+            read_value(p, h, pending, test);
+            bool known = plain && nmf_static_bool(test, &c);
+            access_t *a = pending, *b = pending;
+            bool x = (!known || c) &&
+                     scan_body(p, h, plain ? s->as.branch.then : s->as.if_let.then, &a);
+            bool y = (!known || !c) &&
+                     scan_body(p, h, plain ? s->as.branch.otherwise : s->as.if_let.otherwise, &b);
+            if (!x && !y)
+                return false;
+            pending = x && y ? join_arms(a, pending, b) : x ? a : b;
+            break;
+        }
+        case NMF_STMT_CASE: {
+            read_value(p, h, pending, s->as.select.value);
+            access_t *all = pending;
+            bool live = false;
+            for (size_t j = 0; j <= s->as.select.arm_count; j++) {
+                access_t *branch = pending;
+                nmf_ast_block_t arm = j == s->as.select.arm_count ? s->as.select.fallback
+                                                                  : s->as.select.arms[j].body;
+                if (scan_body(p, h, arm, &branch)) {
+                    all = join_arms(branch, pending, all);
+                    live = true;
+                }
+            }
+            if (!live)
+                return false;
+            pending = all;
+            break;
+        }
+        case NMF_STMT_FOR:
+            read_value(p, h, pending, s->as.loop.range.start);
+            read_value(p, h, pending, s->as.loop.range.end);
+            read_value(p, h, pending, s->as.loop.range.step);
+            scan_body(p, h, s->as.loop.body, &pending);
+            break;
+        case NMF_STMT_UPDATE:
+            scan_body(p, h, s->as.update, &pending);
+            break;
+        case NMF_STMT_AFTER:
+            for (size_t j = 0; j < s->as.after.arguments.count; ++j)
+                read_value(p, h, pending, s->as.after.arguments.items[j].value);
+            break;
+        case NMF_STMT_CALL:
+            read_value(p, h, pending, s->as.call);
+            break;
+        case NMF_STMT_RETURN:
+            return false;
+        default:
+            break;
+        }
+    }
+    *after = pending;
+    return true;
+}
+
+static void dispatches(propagation_t *p, graph_t *g, binding_t *items, size_t count)
+{
+    for (size_t i = 0; i < count && !g->st->failed; i++) {
+        binding_t *b = &items[i];
+        const nmf_ast_item_t *v = b->item;
+        g->st->source = v->origin;
+        access_t *pending = NULL;
+        if (v->kind == NMF_ITEM_GRAPH)
+            dispatches(p, b->child, b->child->bindings, b->child->count);
+        if (v->kind == NMF_ITEM_FSM || v->kind == NMF_ITEM_STATE) {
+            nmf_ast_items_t sub = v->kind == NMF_ITEM_FSM ? v->as.fsm.items : v->as.graph.items;
+            if (!sub.count)
+                continue;
+            binding_t *children = nmf_static_alloc(g->st, sub.count * sizeof(*children));
+            if (!children)
+                return;
+            for (size_t j = 0; j < sub.count; j++) {
+                children[j].scope = g;
+                children[j].item = sub.data[j];
+            }
+            dispatches(p, g, children, sub.count);
+        } else if (v->kind == NMF_ITEM_HANDLER) {
+            const nmf_ast_expr_t *e = v->as.handler.event;
+            if (nmf_text_is(nmf_ast_callee(e), "any") || nmf_text_is(nmf_ast_callee(e), "all")) {
+                nmf_ast_arguments_t args = e->as.path.postfix[0].as.call;
+                for (size_t j = 0; j < args.count; j++)
+                    subscribe(p, g, args.items[j].value, b, v);
+            } else if (e->kind == NMF_EXPR_PATH)
+                subscribe(p, g, e, b, v);
+            scan_body(p, b, v->as.handler.body, &pending);
+        } else if (v->kind == NMF_ITEM_TIMER)
+            scan_body(p, b, v->as.timer.body, &pending);
+        else if (v->kind == NMF_ITEM_ENTER || v->kind == NMF_ITEM_EXIT)
+            scan_body(p, b, v->as.body, &pending);
+    }
+}
+
 static void check_pulse_effects(graph_t *g)
 {
     propagation_t p = {0};
     propagation(&p, g);
+    if (!p.native)
+        return;
+    dispatches(&p, g, g->bindings, g->count);
     for (dependency_t *s = p.sources; s && !g->st->failed; s = s->next) {
         dependency_t *d = s->slot->fires;
         if (!d || !d->next)
@@ -167,12 +371,7 @@ static void check_pulse_effects(graph_t *g)
             access_t *arm = reachable(&p, d->slot);
             g->st->source = d->site->origin;
             competing(seen, arm, s->slot, d->site->span);
-            while (arm) {
-                access_t *a = arm;
-                arm = a->next;
-                a->next = seen;
-                seen = a;
-            }
+            seen = join_arms(arm, NULL, seen);
         }
     }
 }
