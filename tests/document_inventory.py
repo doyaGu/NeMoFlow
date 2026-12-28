@@ -537,10 +537,13 @@ def project_audit(dispatch, root, rebuilt, coverage, ledger):
     replay_table = ['| 交互场景 | 帧数 | 执行次数 | 异常返回 | 数据库写入 |',
                     '|---|---:|---:|---:|---:|']
 
-    def run(mode, docs, expected, number=0, groups=None, replay=None, saved=None):
+    def execute(mode, docs, number, replay, saved=None):
         points = (coverage[entities / f'Level/Level_{number:02}.NMO']['positions']
                   if replay and number in (3, 8, 12) else positions)
-        result, data = run_project(dispatch, root, rebuilt, mode, docs, points, replay, saved)
+        return run_project(dispatch, root, rebuilt, mode, docs, points, replay, saved)
+
+    def run(mode, docs, expected, number=0, groups=None, replay=None, saved=None, pending=None):
+        result, data = pending.result() if pending else execute(mode, docs, number, replay, saved)
         trace = result.stdout
         stats = {k: int(v) for k, v in re.findall(r'(\w+)=(\d+)', trace)}
         modules = [docs[int(i)] for i in re.findall(r'^module (\d+)$', trace, re.M)]
@@ -613,26 +616,36 @@ def project_audit(dispatch, root, rebuilt, coverage, ledger):
         assets.extend(ph[name] for name in (placeholders & groups) | {'PC_TwoFlames', 'PS_FourFlames', 'PE_Balloon'})
         return groups, assets
 
-    def play(mode, case, number=0):
+    def play(mode, case, number, pending):
         groups, assets = level_assets(number) if number else (None, [])
         expected = [] if case in EARLY_STOP else startup + assets
         if case in (QUIT, EXIT, END_EXIT, GAME_OVER, DEAD_BACK):
             expected.append(entities / 'MenuLevel.nmo')
         if case in (ADVANCE, SLOW):
             expected.extend(level_assets(3)[1])
-        saved = run(mode, docs, expected, number, groups, case)
+        saved = run(mode, docs, expected, number, groups, case, pending=pending)
         if case.saves:
             run('menu', docs, startup, replay=RELOAD, saved=saved)
 
+    def play_suite(suite, levels):
+        # Each replay owns both engines and its database. Bound the live
+        # traces and consume them in declaration order for first-hit evidence.
+        jobs = [(mode, case, levels.get(mode, 0)) for mode, cases in suite.items() for case in cases]
+        workers = 4
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for start in range(0, len(jobs), workers):
+                batch = jobs[start:start + workers]
+                pending = [pool.submit(execute, mode, docs, n, case) for mode, case, n in batch]
+                for args, future in zip(batch, pending, strict=True):
+                    play(*args, future)
+
     baseline = None
     run('boot', docs, startup)
-    for case in (SETTINGS, CLOUDS):
-        play('menu', case)
+    play_suite({'menu': (SETTINGS, CLOUDS)}, {})
     for number in range(1, 14):
         groups, assets = level_assets(number)
         run(f'level-{number}', docs, startup + assets, number, groups)
-    for case in GAMEPLAY:
-        play('gameplay', case, 2)
+    play_suite({'gameplay': GAMEPLAY}, {'gameplay': 2})
     if set(rebuilt) != loaded:
         raise ValueError(f'not reached through the menu: {set(rebuilt) - loaded}')
     dependencies = [entities / name for name in (
@@ -644,22 +657,16 @@ def project_audit(dispatch, root, rebuilt, coverage, ledger):
 
     # Freeze the previous suite's coverage before adding new inputs.
     baseline = {p: info['isolated'] | info['project'] for p, info in scripts.items()}
-    for mode, cases in EXTENDED.items():
-        for case in cases:
-            play(mode, case, {'tutorial': 1, 'gameplay': 2, 'debug': 2, 'practice': 2}.get(mode, 0))
+    play_suite(EXTENDED, {'tutorial': 1, 'gameplay': 2, 'debug': 2, 'practice': 2})
     previous = {p: info['isolated'] | info['project'] for p, info in scripts.items()}
-    for mode, cases in HOST_CASES.items():
-        for case in cases:
-            play(mode, case, {'tutorial': 1, 'gameplay': 2, 'physics': 2, 'finale': 12}.get(mode, 0))
+    play_suite(HOST_CASES, {'tutorial': 1, 'gameplay': 2, 'physics': 2, 'finale': 12})
     breakdown = handler_report(root, scripts, baseline, evidence, ledger)
     breakdown += probe_report(root, scripts, previous, evidence, ledger, dispatch, rebuilt)
 
     before = {p: info['isolated'] | info['project'] for p, info in scripts.items()}
     levels = {'tutorial': 1, 'gameplay': 2, 'physics': 2, 'locked-score': 2, 'finale': 12,
               'physics-3': 3, 'physics-8': 8}
-    for mode, cases in PROJECT_CASES.items():
-        for case in cases:
-            play(mode, case, levels.get(mode, 0))
+    play_suite(PROJECT_CASES, levels)
     breakdown += project_report(root, scripts, before, first_pulses, ledger)
 
     table = ['| 文档 | 单文件 | 跨文件 | 合并命中 / 总数 | 未触发 |', '|---|---:|---:|---:|---:|']
