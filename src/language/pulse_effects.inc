@@ -56,7 +56,10 @@ static void accesses(propagation_t *p, access_t **out, binding_t *action, bool w
         access_t *a = nmf_static_alloc(action->scope->st, sizeof(*a));
         if (!a)
             return;
-        *a = (access_t){action, slot, write, *out};
+        /* Pulling an active random result advances the shared generator,
+         * even when the consumer only reads its own input parameter. */
+        bool active_write = slot->shared && slot->shared->kind == RANDOM_SOURCE;
+        *a = (access_t){action, slot, write || active_write, *out};
         *out = a;
         for (dependency_t *d = write ? slot->publishes : slot->reads; d; d = d->next)
             if (!d->skipped)
@@ -337,6 +340,12 @@ static void propagation(propagation_t *p, graph_t *g)
         if (v->kind == NMF_ITEM_GRAPH) {
             propagation(p, b->child);
             p->native = true;
+        }
+        if (v->kind == NMF_ITEM_OPERATION && b->child &&
+            nmf_guid_equal(v->as.operation.guid, (nmf_guid_t){0x3dcb6039, 0x7b744e45})) {
+            p->native = true;
+            arc(&b->child->bindings[2].reads,
+                shared_slot(b, RANDOM_SOURCE, (nmf_text_t){0}, (nmf_text_t){0}), v);
         }
         if (v->kind == NMF_ITEM_NODE) {
             p->native = true;

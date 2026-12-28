@@ -715,6 +715,17 @@ static void checks_operation_bodies(void)
 /* Handlers that can meet in a frame and use one resource with a write. */
 static void checks_conflicts(void)
 {
+    const char active_random[] =
+        "import operations as O; import Logics as L; script Pull {in Go;local Lo:int=0;local Hi:int=99;"
+        "local First:int=-1;local Second:int=-1;wire pick:int=O.Random(Lo,Hi);"
+        "node a:L.Identity(pick) writes First;node b:L.Identity(pick) writes Second;";
+    char random_fork[600];
+    snprintf(random_fork, sizeof(random_fork), "%s flow Go -> [a,b];}", active_random);
+    rejects(random_fork, NMF_INVALID_SOURCE, "random source");
+    snprintf(random_fork, sizeof(random_fork), "%s on Go as go {emit a.in[0];emit b.in[0];}}", active_random);
+    rejects(random_fork, NMF_INVALID_SOURCE, "random source");
+    snprintf(random_fork, sizeof(random_fork), "%s flow Go -> a -> b;}", active_random);
+    accepts(random_fork);
 #define ARRAYS(name) "extern array A=object(\"Storage\"){column Points:int;}" \
                      "extern array B=object(\"" name "\"){column Points:int;}"
 #define FORK "script S{in Go;graph left{" LIFECYCLE "in Go;" \
