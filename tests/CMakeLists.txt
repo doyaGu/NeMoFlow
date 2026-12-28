@@ -152,6 +152,12 @@ target_link_libraries(test_nmf_public PRIVATE nmf::core)
 target_compile_features(test_nmf_public PRIVATE c_std_17)
 add_test(NAME nmf_core_public COMMAND test_nmf_public)
 
+find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME nmf_evidence
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_evidence.py")
+endif()
+
 add_executable(test_nmf_effects effects_test.c)
 target_link_libraries(test_nmf_effects PRIVATE nmf::runtime)
 target_compile_features(test_nmf_effects PRIVATE c_std_17)
@@ -599,7 +605,6 @@ if(TARGET nmf_cli)
                 "-DDATA_DIR=${libnmo_DATA_DIR}" "-DLIBRARY=${NMF_LIBRARY_DIR}"
                 "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-forward-handler"
                 -P "${CMAKE_CURRENT_SOURCE_DIR}/file_forward_handler.cmake")
-        find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
         if(Python3_Interpreter_FOUND)
             add_test(NAME nmf_file_document_routes
                 COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_document_routes.py"
