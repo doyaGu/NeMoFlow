@@ -1,4 +1,5 @@
 import Folded
+import Inference
 
 open Flow
 
@@ -51,6 +52,10 @@ example : Tag.fault ∈ F (.act (.calc .div) .done) := by
 #print axioms Flow.Simulation
 #print axioms Flow.CheckedLowering
 #print axioms Flow.PrefixSimulation
+#print axioms Flow.JointSolution
+#print axioms Flow.EvidenceCorrect
+#print axioms Flow.ForcedArgument
+#print axioms Flow.InterfaceClosure
 #print axioms Flow.ComposeTypes
 #print axioms Flow.NumericSpecialization
 #print axioms Flow.BlockBoundary
