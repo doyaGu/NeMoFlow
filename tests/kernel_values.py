@@ -79,9 +79,11 @@ class Case:
     block: bool = False
     aborted_capture: bool = False
     latent_arithmetic: bool = False
+    normal_captures: tuple = ()
 
     def marks(self):
-        emitted = tuple((self.effect, i, int(type(v) is bool)) for i, (_, v) in enumerate(self.captures))
+        emitted = tuple((self.effect, i, int(type(v) is bool))
+                        for i, (_, v) in enumerate(self.normal_captures or self.captures))
         # A checked division may abort before the second capture, but its
         # normal successor must still carry that snapshot.
         if self.aborted_capture:
@@ -163,6 +165,15 @@ def fixtures():
         yield Case("refine P=int[0..=100];", "let a=x; let p:P=a<0 ? 0 : (a>100 ? 100 : a); x=p;",
                    ".forget (.clip 9 0 100 .readX)", ".forget (.clip (by decide) .readX)",
                    (x, 0, 1), ((1, x), (1, min(100, max(0, x)))), 5)
+    # A later field contains a match which introduces private snapshots.
+    # The first field must finish (or fault) before any of them execute.
+    for x, y in ((8, 2), (8, 0), (-2147483648, -1)):
+        captures = ((2, 4), (2, 0), (3, 2), (4, 2), (4, 0), (4, 4), (4, 2))
+        yield Case("variant V { Both(int,int); }",
+                   "let v=make V::Both(x/y,match(make V::Both(y,y))=>{Both(a,b)=>a;});x=1;",
+                   f".bind (.pair {div} (.bind .readY (.bind .readY (.localAt 1)))) (.word 1)",
+                   f".bind (.pair {div_ok} (.bind .readY (.bind .readY {var}))) .word",
+                   (x, y, 1), captures if y == 2 else (), 5, normal_captures=captures)
 
 
 
