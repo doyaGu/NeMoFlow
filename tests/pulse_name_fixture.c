@@ -3,6 +3,7 @@
 #include "document/nmo_document_save.h"
 #include "format/nmo_object.h"
 #include "object/nmo_context.h"
+#include "object/builtin/nmo_parameter_schemas.h"
 #include "object/nmo_object_repository.h"
 
 #include <stdio.h>
@@ -18,12 +19,25 @@
 
 int main(int argc, char **argv)
 {
-    CHECK(argc == 4 || (argc == 5 && !strcmp(argv[4], "--nested")));
+    CHECK(argc == 4 || (argc == 5 && (!strcmp(argv[4], "--nested") || !strcmp(argv[4], "--opaque-manager"))));
     nmo_context_t *context = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     CHECK(context);
     nmo_document_t *doc = NULL;
     CHECK(nmo_document_load_file(context, argv[2], NULL, &doc) == NMO_OK);
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    if (argc == 5 && !strcmp(argv[4], "--opaque-manager")) {
+        nmo_object_t *object = (nmo_object_t *)nmo_object_repository_find_by_name(repo, "Value");
+        nmo_parameter_state_t *value = object ? nmo_parameter_get_mutable_state(object) : NULL;
+        CHECK(value);
+        value->mode = CKPARAM_MODE_MANAGER;
+        value->manager_guid = NMO_GUID(0x55667788, 0x10203040);
+        value->manager_value = 42;
+        value->buffer_data.count = 0;
+        CHECK(nmo_document_save_file(doc, argv[3], NULL) == NMO_OK);
+        nmo_document_release(doc);
+        nmo_context_release(context);
+        return EXIT_SUCCESS;
+    }
     char reserved[32];
     struct rename_pair { const char *before, *after; };
     const struct rename_pair names[] = {

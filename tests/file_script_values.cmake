@@ -281,3 +281,25 @@ foreach(number IN ITEMS 0 123456789)
         run_cli(2 "E_FLOW_VALUE" --language core --data-dir "${DATA_DIR}" compile "${SCRATCH}/manager-attribute.edit.nmf" "${SCRATCH}/manager-attribute.nms" -o "${SCRATCH}/attribute-invalid.nms")
     endif()
 endforeach()
+
+# Opaque manager values remain assertions when their domain is unavailable.
+file(WRITE "${SCRATCH}/opaque-manager.nmf" [=[script S {
+    in Go; out Done; local Value:"Keyboard Key"=key("Space");
+    node wait:"Key Event"; link Value->wait.pin["Key Waited"];
+    link Go->wait.in[0];link wait.out[0]->Done;
+}]=])
+run_cli(0 "" --data-dir "${DATA_DIR}" compile --new "${SCRATCH}/opaque-manager.nmf" -o "${SCRATCH}/opaque-seed.nms")
+execute_process(COMMAND "${MANAGER_FIXTURE}" "${DATA_DIR}" "${SCRATCH}/opaque-seed.nms" "${SCRATCH}/opaque-manager.nms" --opaque-manager
+    RESULT_VARIABLE status)
+if(NOT status EQUAL 0)
+    message(FATAL_ERROR "Cannot prepare the opaque manager fixture")
+endif()
+run_cli(0 "" --data-dir "${DATA_DIR}" decompile "${SCRATCH}/opaque-manager.nms" --inline-raw -o "${SCRATCH}/opaque-manager.back.nmf")
+run_cli(0 "" --data-dir "${DATA_DIR}" compile "${SCRATCH}/opaque-manager.back.nmf" "${SCRATCH}/opaque-manager.nms" -o "${SCRATCH}/opaque-manager.same.nms")
+file(READ "${SCRATCH}/opaque-manager.back.nmf" opaque)
+string(REPLACE "local Value: \"Keyboard Key\" = 42;" "local Value: \"Keyboard Key\" = 43;" changed "${opaque}")
+if(changed STREQUAL opaque)
+    message(FATAL_ERROR "No opaque manager-backed local in export")
+endif()
+file(WRITE "${SCRATCH}/opaque-manager.edit.nmf" "${changed}")
+run_cli(2 "E_FLOW_CAPABILITY" --data-dir "${DATA_DIR}" compile "${SCRATCH}/opaque-manager.edit.nmf" "${SCRATCH}/opaque-manager.nms" -o "${SCRATCH}/opaque-manager.changed.nms")

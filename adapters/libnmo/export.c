@@ -2692,9 +2692,13 @@ static nmo_status_t value_edit(const nmo_document_t *doc, const nmo_object_repos
             if (!named_entry(doc, message, edited, &want.after_entry))
                 takes = message ? "message(\"Name\") of a message only it has, or message(N)"
                                 : "attribute(\"Name\") of an attribute only it has, or attribute(N)";
-        } else if (nmf_literal_unsigned(edited, &number) && number <= INT32_MAX)
+        } else if (nmf_literal_unsigned(edited, &number) && number <= INT32_MAX) {
+            if (number != s->base.manager_value)
+                return nmf_error(report, NMO_ERR_NOT_SUPPORTED,
+                                 "E_FLOW_CAPABILITY: Local %u uses a manager whose entry domain is unknown; "
+                                 "its saved entry may be preserved, but a new number needs a host contract", id);
             want.after_entry = (uint32_t)number;
-        else
+        } else
             takes = "the number of an entry of its manager";
     } else if (s->base.mode == CKPARAM_MODE_SUBCHUNK) {
         want.store = NMF_STORED_CHUNK;
