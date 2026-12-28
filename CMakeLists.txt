@@ -60,6 +60,7 @@ add_library(nmf_core_objects OBJECT
     src/language/static.c
     src/language/connections.c
     src/language/elaborate.c
+    src/language/specialize.c
     src/language/generate.c
     src/language/setting_slots.c
     src/language/library_path.c

@@ -118,6 +118,8 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *, nmf_behavior_check_fn c
  * (entry or imported, top-level or in-place). The returned AST owns the arena
  * backing `blocks` and `bodies` (parallel arrays: `bodies[i]` is the elaborated
  * body of `&blocks->items[i]` when `nmf_block_is_pure_behavior` holds, else empty). */
+const nmf_sources_t *nmf_specialize(const nmf_sources_t *, nmf_arena_t *, nmf_diagnostics_t *);
+
 nmf_ast_t *nmf_elaborate_blocks(const nmf_sources_t *, struct nmf_blocks *blocks,
                                 nmf_ast_items_t **bodies, nmf_diagnostics_t *);
 /* The entry tree and its canonical slash-separated path are supplied by the

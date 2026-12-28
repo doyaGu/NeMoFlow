@@ -1,0 +1,504 @@
+/* Enumerate overload decisions, not host types. One search covers a complete
+ * expression, including decisions made inside arguments and both branches. */
+static size_t choose(env_t *e, size_t n, nmf_span_t at)
+{
+    trial_t *t = e->c->trial;
+    charge(e, at);
+    if (n == 1)
+        return 0;
+    if (!n)
+        mismatch(e, at, "Empty overload set");
+    if (t->used == t->capacity) {
+        size_t cap = t->capacity ? 2 * t->capacity : 8;
+        size_t *p = NEW(e->c, size_t, cap);
+        if (t->used)
+            memcpy(p, t->choice, t->used * sizeof(*p));
+        t->choice = p;
+        p = NEW(e->c, size_t, cap);
+        if (t->used)
+            memcpy(p, t->arity, t->used * sizeof(*p));
+        t->arity = p;
+        t->capacity = cap;
+    }
+    t->arity[t->used] = n;
+    return t->choice[t->used++];
+}
+
+static bool attempt(env_t *e, expr_t *x, type_t *expected, trial_t *t)
+{
+    t->used = 0;
+    if (setjmp(t->reject))
+        return false;
+    infer(e, x, expected);
+    return true;
+}
+
+static term_t solve(env_t *e, expr_t *x, type_t *expected)
+{
+    context_t *c = e->c;
+    trial_t *outer = c->trial, *t = NEW(c, trial_t, 1);
+    c->trial = t;
+    size_t *winner = NULL, n = 0;
+    for (;;) {
+        if (attempt(e, x, expected, t)) {
+            if (winner)
+                error(e, x->span, "Ambiguous operation overload after joint inference", NULL);
+            n = t->used;
+            winner = copy(c, t->choice, n * sizeof(size_t));
+        }
+        while (t->used && ++t->choice[t->used - 1] >= t->arity[t->used - 1])
+            t->choice[--t->used] = 0;
+        if (!t->used)
+            break;
+    }
+    if (!winner)
+        error(e, t->at, t->undetermined ? "Undetermined type argument" : "No matching specialization",
+              t->reason);
+    t->choice = winner;
+    t->capacity = n;
+    t->commit = true;
+    term_t value = infer(e, x, expected);
+    c->trial = outer;
+    return value;
+}
+
+static bool committing(env_t *e) { return !e->symbolic && e->c->trial->commit; }
+
+static void unify(env_t *e, const root_t *r, ref_t ref, type_t *t, type_t **types, nmf_span_t at)
+{
+    if (!t)
+        return;
+    size_t k = variable(r, ref);
+    if (k != SIZE_MAX) {
+        if (types[k] && types[k] != t)
+            mismatch(e, at, "Conflicting evidence for type parameter");
+        types[k] = t;
+    } else if (ref.args && variant(t) && ref.args->count == t->decl->root->parameters.count)
+        for (size_t j = 0; j < ref.args->count; j++)
+            unify(e, r, ref.args->items[j], t->args[j], types, at);
+}
+
+static type_t *join_type(env_t *e, type_t *a, type_t *b, nmf_span_t at)
+{
+    if (!a || !b || a == b)
+        return a ? a : b;
+    if ((refined(a) && b == e->c->integer) || (refined(b) && a == e->c->integer))
+        return e->c->integer;
+    mismatch(e, at, "Incompatible branch types");
+}
+
+static term_t branch(env_t *e, expr_t *cond, term_t a, term_t b, nmf_span_t at)
+{
+    term_t out = term(join_type(e, a.type, b.type, at), NULL);
+    out.range = hull(a.range, b.range);
+    if (!committing(e))
+        return out;
+    if (variant(out.type)) {
+        out.count = a.count;
+        out.parts = NEW(e->c, term_t, out.count);
+        for (size_t i = 0; i < a.count; i++)
+            out.parts[i] = branch(e, cond, a.parts[i], b.parts[i], at);
+    } else {
+        expr_t *x = out.expr = NEW(e->c, expr_t, 1);
+        x->kind = NMF_EXPR_CONDITIONAL;
+        x->span = at;
+        x->as.conditional.condition = cond;
+        x->as.conditional.then = a.expr;
+        x->as.conditional.otherwise = b.expr;
+    }
+    return out;
+}
+
+static size_t lane_count(term_t v)
+{
+    if (!v.count)
+        return 1;
+    size_t n = 0;
+    for (size_t i = 0; i < v.count; i++)
+        n += lane_count(v.parts[i]);
+    return n;
+}
+
+static term_t *lane(term_t *v, size_t k)
+{
+    for (size_t i = 0; i < v->count; i++) {
+        size_t n = lane_count(v->parts[i]);
+        if (k < n)
+            return lane(&v->parts[i], k);
+        k -= n;
+    }
+    return v;
+}
+
+static term_t layout(env_t *e, type_t *t, nmf_span_t at, size_t depth)
+{
+    context_t *c = e->c;
+    charge(e, at);
+    term_t v = term(t, NULL);
+    if (!variant(t)) {
+        v.expr = literal(c, 0, t == c->boolean, at);
+        if (t == c->time)
+            v.expr->as.value->kind = NMF_VALUE_TIME;
+        return v;
+    }
+    if (depth >= DEPTH)
+        error(e, at, "Variant layout nesting limit exceeded", NULL);
+    nmf_value_decl_t *d = t->decl->root->value_decl;
+    env_t scope = applied(t->decl, t->args);
+    v.count = 1;
+    for (size_t i = 0; i < d->count; i++)
+        v.count += d->constructors[i].fields.count;
+    v.parts = NEW(c, term_t, v.count);
+    v.parts[0] = term(c->integer, literal(c, 0, false, at));
+    size_t k = 1;
+    for (size_t i = 0; i < d->count; i++) {
+        nmf_type_args_t f = d->constructors[i].fields;
+        for (size_t j = 0; j < f.count; j++)
+            v.parts[k++] = layout(e, resolve(&scope, f.items[j]), at, depth + 1);
+    }
+    return v;
+}
+
+static term_t algebraic(env_t *e, expr_t *x, type_t *want)
+{
+    context_t *c = e->c;
+    nmf_value_expr_t *v = x->value_expr;
+    bool match = v->subject != NULL;
+    term_t src = match ? infer(e, v->subject, NULL) : term(resolve(e, v->make), NULL);
+    if (!variant(src.type))
+        mismatch(e, x->span, "Expected a variant type");
+    def_t *d = src.type->decl;
+    nmf_value_decl_t *decl = d->root->value_decl;
+    env_t fields = applied(d, src.type->args);
+    if (!match && committing(e))
+        src = layout(e, src.type, x->span, 0);
+    if (match && v->count != decl->count)
+        mismatch(e, x->span, "Non-exhaustive match");
+    term_t result = {0};
+    bool *seen = NEW(c, bool, decl->count);
+    type_t *nominal = NULL;
+    for (size_t i = 0; i < (match ? v->count : 1); i++) {
+        nmf_match_arm_t *a = match ? &v->arms[i] : NULL;
+        name_t ctor = a ? a->name : x->as.path.name;
+        size_t k = 0, start = 1;
+        while (k < decl->count && !same(ctor, decl->constructors[k].name))
+            start += decl->constructors[k++].fields.count;
+        if (k == decl->count || seen[k])
+            mismatch(e, ctor.span, "Unknown or duplicate constructor");
+        seen[k] = true;
+        nmf_type_args_t f = decl->constructors[k].fields;
+        args_t args = a ? (args_t){0} : x->as.path.postfix[0].as.call;
+        if ((a ? a->count : args.count) != f.count)
+            mismatch(e, ctor.span, "Wrong constructor arity");
+        env_t scope = child(e);
+        for (size_t j = 0; j < f.count; j++) {
+            type_t *ft = resolve(&fields, f.items[j]);
+            if (a) {
+                name_t n = a->bindings[j];
+                if (!is(n, "_") && find(&scope, n, false))
+                    mismatch(e, n.span, "Duplicate or shadowing match binding");
+                term_t payload = committing(e) ? src.parts[start + j] : term(ft, NULL);
+                payload.range = term(ft, NULL).range;
+                bind(&scope, n, payload, true, false);
+            } else {
+                term_t item = infer(&scope, args.items[j].value, ft);
+                if (bottom(item.range))
+                    scope.unreachable = true;
+                if (committing(e))
+                    src.parts[start + j] = item;
+            }
+        }
+        if (!a) {
+            if (committing(e))
+                src.parts[0].expr = literal(c, (int32_t)k, false, x->span);
+            if (scope.unreachable)
+                src.range = empty;
+            return src;
+        }
+        scope.unreachable |= bottom(src.range);
+        term_t arm = infer(&scope, a->value, want);
+        if (refined(arm.type)) {
+            if (nominal && nominal != arm.type)
+                mismatch(e, a->name.span, "Incompatible refined arms");
+            nominal = arm.type;
+        }
+        if (!i)
+            result = arm;
+        else {
+            expr_t *test = NULL;
+            if (committing(e)) {
+                test = NEW(c, expr_t, 1);
+                test->span = ctor.span;
+                test->kind = NMF_EXPR_BINARY;
+                test->as.binary.op = "==";
+                test->as.binary.left = src.parts[0].expr;
+                test->as.binary.right = literal(c, (int32_t)k, false, ctor.span);
+            }
+            result = branch(e, test, arm, result, x->span);
+        }
+    }
+    return result;
+}
+static ref_t concrete(type_t *t, nmf_span_t at) { return (ref_t){.name = erased(t, at)}; }
+
+static expr_t *call_expr(context_t *c, expr_t *x, name_t name, term_t *argv, size_t count)
+{
+    expr_t *r = COPY(c, x);
+    r->type_args = NULL;
+    size_t p = r->as.path.count;
+    nmf_ast_postfix_t *post = r->as.path.postfix = copy(c, x->as.path.postfix, p * sizeof(*post));
+    if (p == 1)
+        r->as.path.name = name;
+    else
+        post[0].as.member = name;
+    args_t *args = &post[p - 1].as.call;
+    size_t n = 0;
+    for (size_t i = 0; i < count; i++)
+        n += lane_count(argv[i]);
+    args->items = NEW(c, nmf_ast_argument_t, n);
+    args->count = 0;
+    for (size_t i = 0; i < count; i++)
+        for (size_t j = 0; j < lane_count(argv[i]); j++)
+            args->items[args->count++].value = lane(&argv[i], j)->expr;
+    return r;
+}
+
+static term_t apply_operation(env_t *e, expr_t *x, def_t *d, size_t index, type_t **types, term_t *argv,
+                              type_t *result)
+{
+    context_t *c = e->c;
+    fn_t *f = d->root->as.operation_definition.overloads + index;
+    if (!committing(e))
+        return term(result, x);
+    instance_t *inst = instance(e, d, index, types, x->span);
+    if (!inst->root) {
+        if (++c->depth > DEPTH)
+            error(e, x->span, "Specialization depth exceeds 32", NULL);
+        root_t *r = COPY(c, d->root);
+        r->parameters = (nmf_type_params_t){0};
+        r->name = unique(c, "operation", r->name.span);
+        r->as.operation_definition.count = 1;
+        fn_t *body = r->as.operation_definition.overloads = COPY(c, f);
+        env_t scope = applied(d, types);
+        scope.pure = true;
+        size_t n = 0;
+        for (size_t i = 0; i < f->parameter_count; i++)
+            n += lane_count(argv[i]);
+        body->parameters = NEW(c, nmf_ast_formal_t, n);
+        body->parameter_count = 0;
+        for (size_t i = 0; i < f->parameter_count; i++) {
+            name_t name = f->parameters[i].name;
+            term_t value = layout(&scope, argv[i].type, name.span, 0);
+            for (size_t j = 0; j < lane_count(value); j++) {
+                term_t *part = lane(&value, j);
+                name_t local = value.count ? unique(c, "field", name.span) : name;
+                body->parameters[body->parameter_count++] =
+                    (nmf_ast_formal_t){local, concrete(part->type, name.span)};
+                part->expr = path(c, local);
+            }
+            bind(&scope, name, value, true, false);
+        }
+        term_t out = solve(&scope, f->body, result);
+        if (variant(result)) {
+            /* A value result is a product of private lanes. Keep the scalar
+             * operations separate from the public signature. */
+            for (size_t j = 0; j < lane_count(out); j++) {
+                root_t *component = COPY(c, r);
+                component->name = unique(c, "result", r->name.span);
+                fn_t *part = component->as.operation_definition.overloads = COPY(c, body);
+                term_t *field = lane(&out, j);
+                part->result = concrete(field->type, f->span);
+                part->body = field->expr;
+                append(d->env, component);
+                field->expr = path(c, component->name);
+            }
+            inst->product = out;
+        } else {
+            body->result = concrete(result, f->span);
+            body->body = out.expr;
+            append(d->env, r);
+        }
+        inst->root = r;
+        c->depth--;
+    }
+    if (variant(result)) {
+        term_t out = layout(e, result, x->span, 0);
+        for (size_t j = 0; j < lane_count(out); j++)
+            lane(&out, j)->expr =
+                call_expr(c, x, lane(&inst->product, j)->expr->as.path.name, argv, f->parameter_count);
+        return out;
+    }
+    return term(result, call_expr(c, x, inst->root->name, argv, f->parameter_count));
+}
+
+static term_t call(env_t *e, expr_t *x, def_t *d, args_t args, type_t *want)
+{
+    context_t *c = e->c;
+    const root_t *r = d->root;
+    check_definition(d);
+    size_t n = r->parameters.count;
+    size_t index = choose(e, r->as.operation_definition.count, x->span);
+    fn_t *f = r->as.operation_definition.overloads + index;
+    if (args.count != f->parameter_count)
+        mismatch(e, x->span, "Wrong operation arity");
+    if (x->type_args && x->type_args->count != n)
+        mismatch(e, x->span, "Wrong number of explicit type arguments");
+    type_t **types = NEW(c, type_t *, n);
+    if (x->type_args)
+        for (size_t i = 0; i < n; i++)
+            types[i] = resolve(e, x->type_args->items[i]);
+    else
+        unify(e, r, f->result, want, types, x->span);
+    type_t **fixed = copy(c, types, n * sizeof(*types));
+    term_t *values = NEW(c, term_t, args.count);
+    env_t scope = applied(d, types), next = child(e);
+    for (size_t i = 0; i < args.count; i++) {
+        expr_t *arg = args.items[i].value;
+        if (args.items[i].key)
+            mismatch(e, arg->span, "Operation arguments must be positional");
+        ref_t param = f->parameters[i].type;
+        size_t k = variable(r, param);
+        type_t *expected = k != SIZE_MAX ? fixed[k] : !param.args ? resolve(&scope, param) : NULL;
+        values[i] = infer(&next, arg, expected);
+        if (bottom(values[i].range))
+            next.unreachable = true;
+        if (!expected && arg->kind != NMF_EXPR_VALUE)
+            unify(e, r, param, values[i].type, types, arg->span);
+    }
+    for (size_t i = 0; i < args.count; i++) {
+        size_t k = variable(r, f->parameters[i].type);
+        if (k != SIZE_MAX && !types[k])
+            types[k] = values[i].type;
+    }
+    constraints(e, d, index, types, x->span);
+    scope = applied(d, types);
+    for (size_t i = 0; i < args.count; i++)
+        values[i] = adapt(e, values[i], resolve(&scope, f->parameters[i].type), args.items[i].value->span);
+    type_t *res = resolve(&scope, f->result);
+    term_t out = apply_operation(e, x, d, index, types, values, res);
+    if (next.unreachable)
+        out.range = empty;
+    return out;
+}
+
+static term_t expression(env_t *e, expr_t *x, type_t *want)
+{
+    context_t *c = e->c;
+    if (x->value_expr)
+        return algebraic(e, x, want);
+    expr_t *r = committing(e) ? COPY(c, x) : NULL;
+    switch (x->kind) {
+    case NMF_EXPR_VALUE: {
+        int64_t n;
+        if (nmf_static_int(x, &n)) {
+            term_t v = term(c->integer, x);
+            v.range = bounds(n, n);
+            return v;
+        }
+        switch (x->as.value->kind) {
+        case NMF_VALUE_BOOL:
+            return term(c->boolean, x);
+        case NMF_VALUE_TIME:
+            return term(c->time, x);
+        case NMF_VALUE_STRING:
+            return term(simple(e, word("str")), x);
+        case NMF_VALUE_REAL:
+            return term(simple(e, word("float")), x);
+        default:
+            return term(NULL, x);
+        }
+    }
+    case NMF_EXPR_PATH: {
+        binding_t *b = bare(e, x);
+        if (b) {
+            term_t v = b->value;
+            if (!v.expr)
+                v.expr = x;
+            return v;
+        }
+        ref_t name = {0};
+        args_t args;
+        if (nmf_operation_call_name(x, &name, &args)) {
+            def_t *d = definition(e, name, NMF_ROOT_OPERATION_DEFINITION);
+            if (d)
+                return call(e, x, d, args, want);
+            if (is(name.name, "vec3"))
+                return term(simple(e, name.name), x);
+        }
+        if (x->type_args || e->pure)
+            mismatch(e, x->span, "Unknown name or operation in pure expression");
+        return term(NULL, x);
+    }
+    case NMF_EXPR_UNARY: {
+        char op = x->as.unary.op;
+        term_t v = infer(e, x->as.unary.operand, op == '!' ? c->boolean : NULL);
+        if (refined(v.type))
+            v.type = c->integer;
+        if (v.type && op != '!')
+            require_domain(e, v.type, INTEGER, x->span);
+        if (op == '-')
+            v.range = bounds(-v.range.hi, -v.range.lo);
+        if (r) {
+            r->as.unary.operand = v.expr;
+            v.expr = op == '+' ? v.expr : r;
+        }
+        return v;
+    }
+    case NMF_EXPR_BINARY: {
+        const char *op = x->as.binary.op;
+        bool logic = !strcmp(op, "&&") || !strcmp(op, "||");
+        bool eq = !strcmp(op, "==") || !strcmp(op, "!=");
+        bool compare = *op == '>' || *op == '<';
+        term_t a = infer(e, x->as.binary.left, logic ? c->boolean : NULL);
+        env_t right = child(e);
+        if (bottom(a.range))
+            right.unreachable = true;
+        if (logic)
+            narrow(&right, x->as.binary.left, *op == '&');
+        term_t b = infer(&right, x->as.binary.right, logic ? c->boolean : NULL);
+        if (r) {
+            r->as.binary.left = a.expr;
+            r->as.binary.right = b.expr;
+        }
+        if (refined(a.type))
+            a.type = c->integer;
+        if (refined(b.type))
+            b.type = c->integer;
+        if (a.type && b.type && a.type != b.type)
+            mismatch(e, x->span, "Operator requires identical operand types");
+        type_t *t = a.type ? a.type : b.type;
+        if (t && !logic && (e->pure || t->rigid || variant(t)))
+            require_domain(e, t,
+                           eq                                    ? INTEGER | BOOLEAN | TIME
+                           : compare || *op == '+' || *op == '-' ? INTEGER | TIME
+                                                                 : INTEGER,
+                           x->span);
+        term_t v = term(eq || compare || logic ? c->boolean : t, r);
+        if (bottom(a.range) || (!logic && bottom(b.range)))
+            v.range = empty;
+        else if (v.type == c->integer)
+            v.range = arithmetic(*op, a.range, b.range);
+        return v;
+    }
+    case NMF_EXPR_CONDITIONAL: {
+        term_t cond = infer(e, x->as.conditional.condition, c->boolean);
+        env_t yes = child(e), no = child(e);
+        if (bottom(cond.range))
+            yes.unreachable = no.unreachable = true;
+        narrow(&yes, x->as.conditional.condition, true);
+        narrow(&no, x->as.conditional.condition, false);
+        term_t a = infer(&yes, x->as.conditional.then, want);
+        term_t b = infer(&no, x->as.conditional.otherwise, want);
+        return branch(e, cond.expr, a, b, x->span);
+    }
+    default:
+        return term(NULL, x);
+    }
+}
+
+static term_t infer(env_t *e, expr_t *x, type_t *expected)
+{
+    if (!x)
+        return term(expected, NULL);
+    return adapt(e, expression(e, x, expected), expected, x->span);
+}

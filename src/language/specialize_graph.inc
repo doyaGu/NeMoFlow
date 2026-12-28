@@ -1,0 +1,575 @@
+static void declare(env_t *e, const root_t *r)
+{
+    if (r->kind != NMF_ROOT_OPERATION_DEFINITION && r->kind != NMF_ROOT_BLOCK && r->kind != NMF_ROOT_TYPE)
+        return;
+    for (def_t *d = e->defs; d; d = d->next)
+        if (r->kind == d->root->kind && same(d->root->name, r->name))
+            error(e, r->name.span, "Duplicate declaration", r->name.text.data);
+    def_t *d = NEW(e->c, def_t, 1);
+    *d = (def_t){.root = r, .env = e, .next = e->defs};
+    e->defs = d;
+}
+
+static void validate_type(env_t *e, ref_t ref)
+{
+    type_t *t = resolve(e, ref);
+    if (variant(t) || refined(t))
+        check_definition(t->decl);
+    if (ref.args)
+        for (size_t i = 0; i < ref.args->count; i++)
+            validate_type(e, ref.args->items[i]);
+    if (t && !t->rigid && !t->decl && t->domain == OTHER)
+        error(e, ref.name.span, "Unknown value type", ref.name.text.data);
+}
+
+static bool equivalent(env_t *e, ref_t a, ref_t b)
+{
+    type_t *l = resolve(e, a), *r = resolve(e, b);
+    if (l == r)
+        return true;
+    if (variant(l) && variant(r) && l->decl == r->decl) {
+        for (size_t i = 0; i < a.args->count; i++)
+            if (!equivalent(e, a.args->items[i], b.args->items[i]))
+                return false;
+        return true;
+    }
+    return (refined(l) || l == e->c->integer) && (refined(r) || r == e->c->integer);
+}
+
+static type_t **rigid(def_t *d)
+{
+    env_t *e = d->env;
+    nmf_type_params_t p = d->root->parameters;
+    type_t **types = NEW(e->c, type_t *, p.count);
+    for (size_t j = 0; j < p.count; j++) {
+        types[j] = NEW(e->c, type_t, 1);
+        *types[j] = (type_t){.name = p.items[j], .domain = ALL, .rigid = true};
+    }
+    return types;
+}
+
+static void check_definition(def_t *d)
+{
+    if (d->checked)
+        return;
+    const root_t *r = d->root;
+    env_t *e = d->env;
+    context_t *c = e->c;
+    if (d->checking)
+        error(e, r->span, "Recursive generic or value definition", r->name.text.data);
+    d->checking = true;
+    nmf_type_params_t p = r->parameters;
+    for (size_t i = 0; i < p.count; i++) {
+        name_t n = p.items[i];
+        if (variable(r, (ref_t){.name = n}) != i || find(e, n, true) ||
+            definition(e, (ref_t){.name = n}, NMF_ROOT_TYPE) || is(n, "int") || is(n, "bool") ||
+            is(n, "time") || is(n, "vec3"))
+            error(e, n.span, "Duplicate or shadowing type parameter", n.text.data);
+    }
+    for (size_t i = 0; i < p.bound_count; i++) {
+        if (variable(r, (ref_t){.name = p.bounds[i].variable}) == SIZE_MAX || !capability(p.bounds[i].name))
+            error(e, p.bounds[i].name.span, "Unknown type parameter or constraint",
+                  p.bounds[i].name.text.data);
+    }
+    if (r->value_decl) {
+        env_t scope = applied(d, rigid(d));
+        const nmf_value_decl_t *v = r->value_decl;
+        if (v->refinement && (v->low > v->high || v->low < INT32_MIN || v->high > INT32_MAX))
+            error(e, r->span, "Empty or invalid int32 refinement", r->name.text.data);
+        for (size_t i = 0; i < v->count; i++) {
+            const nmf_constructor_t *a = v->constructors + i;
+            for (size_t j = 0; j < i; j++)
+                if (same(a->name, v->constructors[j].name))
+                    error(e, a->name.span, "Duplicate constructor", a->name.text.data);
+            for (size_t j = 0; j < a->fields.count; j++)
+                validate_type(&scope, a->fields.items[j]);
+        }
+    }
+    if (r->kind == NMF_ROOT_OPERATION_DEFINITION) {
+        size_t count = r->as.operation_definition.count;
+        d->requirements = NEW(c, unsigned *, count);
+        for (size_t i = 0; i < count; i++) {
+            fn_t *f = r->as.operation_definition.overloads + i;
+            type_t **types = rigid(d);
+            env_t scope = applied(d, types);
+            scope.symbolic = scope.pure = true;
+            for (size_t j = 0; j < f->parameter_count; j++) {
+                nmf_ast_formal_t a = f->parameters[j];
+                validate_type(&scope, a.type);
+                if (find(&scope, a.name, false))
+                    error(e, a.name.span, "Duplicate operation parameter", a.name.text.data);
+                bind(&scope, a.name, term(resolve(&scope, a.type), NULL), true, false);
+            }
+            validate_type(&scope, f->result);
+            for (size_t j = 0; j < i; j++) {
+                fn_t *other = r->as.operation_definition.overloads + j;
+                if (other->parameter_count != f->parameter_count ||
+                    !equivalent(&scope, other->result, f->result))
+                    continue;
+                size_t k = 0;
+                while (k < f->parameter_count &&
+                       equivalent(&scope, other->parameters[k].type, f->parameters[k].type))
+                    k++;
+                if (k == f->parameter_count)
+                    error(e, f->span, "Duplicate erased signature", r->name.text.data);
+            }
+            for (size_t j = 0; j < p.bound_count; j++)
+                types[variable(r, (ref_t){.name = p.bounds[j].variable})]->domain &=
+                    capability(p.bounds[j].name);
+            solve(&scope, f->body, resolve(&scope, f->result));
+            d->requirements[i] = NEW(c, unsigned, p.count);
+            for (size_t j = 0; j < p.count; j++)
+                d->requirements[i][j] = types[j]->domain;
+        }
+    }
+    d->checking = false;
+    d->checked = true;
+}
+
+static type_t *storage(env_t *e, ref_t *ref)
+{
+    type_t *t = resolve(e, *ref);
+    if (variant(t) || refined(t))
+        error(e, ref->name.span, "Nominal values cannot enter native storage", ref->name.text.data);
+    if (t && !ref->qualifier.text.data && find(e, ref->name, true))
+        ref->name = erased(t, ref->name.span);
+    return t;
+}
+
+static type_t *slot(env_t *e, name_t *n)
+{
+    ref_t r = {.name = *n};
+    type_t *t = storage(e, &r);
+    *n = r.name;
+    return t;
+}
+
+static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *args, args_t actual,
+                        name_t *operation)
+{
+    if (!name->count)
+        return;
+    name_t last = name->segments[name->count - 1];
+    ref_t ref = {.name = last};
+    if (name->count == 2)
+        ref.qualifier = name->segments[0];
+    def_t *d = name->count <= 2 ? definition(e, ref, NMF_ROOT_BLOCK) : NULL;
+    if (!d || !d->root->parameters.count) {
+        if (args && !(operation && operation->text.data && is(last, "Op") && !d))
+            error(e, last.span, "Type arguments require a generic block or native Op", last.text.data);
+        return;
+    }
+    context_t *c = e->c;
+    const root_t *r = d->root;
+    size_t n = r->parameters.count, m = r->as.block.parameter_count;
+    if (d->checking)
+        error(e, last.span, "Recursive block specialization", last.text.data);
+    if (args && args->count != n)
+        error(e, last.span, "Wrong number of block type arguments", last.text.data);
+    type_t **types = NEW(c, type_t *, n);
+    if (args)
+        for (size_t i = 0; i < n; i++)
+            types[i] = resolve(e, args->items[i]);
+    expr_t **given = NEW(c, expr_t *, m);
+    for (size_t i = 0; i < actual.count; i++) {
+        expr_t *key = actual.items[i].key;
+        if (!key)
+            error(e, last.span, "Generic blocks require named arguments", last.text.data);
+        size_t j = 0;
+        while (j < m &&
+               !(key->kind == NMF_EXPR_PATH && same(key->as.path.name, r->as.block.parameters[j].name)))
+            j++;
+        if (j == m || given[j])
+            error(e, key->span, "Unknown or duplicate block argument", NULL);
+        given[j] = actual.items[i].value;
+        if (!args) {
+            term_t v = solve(e, given[j], NULL);
+            unify(e, r, (ref_t){.name = r->as.block.parameters[j].type}, v.type, types, given[j]->span);
+        }
+    }
+    env_t defaults = child(d->env);
+    nmf_ast_parameter_t *params = copy(c, r->as.block.parameters, m * sizeof(*params));
+    for (size_t i = 0; i < m; i++) {
+        size_t k = variable(r, (ref_t){.name = params[i].type});
+        if (given[i])
+            params[i].fallback = NULL;
+        else if (params[i].fallback && k != SIZE_MAX && !types[k])
+            types[k] = solve(&defaults, params[i].fallback, NULL).type;
+        bind(&defaults, params[i].name,
+             term(k == SIZE_MAX ? simple(&defaults, params[i].type) : types[k], NULL), true, false);
+    }
+    constraints(e, d, 0, types, last.span);
+    for (size_t i = 0; i < n; i++)
+        if (variant(types[i]) || refined(types[i]))
+            error(e, last.span, "Nominal block argument is not allowed", last.text.data);
+    if (++c->depth > DEPTH || ++c->specializations > SPECIALIZATIONS)
+        error(e, last.span, "Block specialization budget exhausted", last.text.data);
+    d->checking = true;
+    env_t scope = applied(d, types);
+    root_t *out = COPY(c, r);
+    out->name = unique(c, "block", r->name.span);
+    out->parameters = (nmf_type_params_t){0};
+    out->as.block.parameters = params;
+    for (size_t i = 0; i < m; i++) {
+        type_t *t = slot(&scope, &params[i].type);
+        bind(&scope, params[i].name, term(t, NULL), true, false);
+    }
+    out->as.block.items = graph(&scope, r->as.block.items);
+    append(d->env, out);
+    d->checking = false;
+    c->depth--;
+    name->segments = copy(c, name->segments, name->count * sizeof(name_t));
+    name->segments[name->count - 1] = out->name;
+    name->segments[name->count - 1].span = last.span;
+    if (operation)
+        *operation = (name_t){0};
+}
+typedef nmf_ast_stmt_t stmt_t;
+typedef nmf_ast_block_t body_t;
+
+static void push_stmt(env_t *e, body_t *body, size_t *cap, stmt_t *s)
+{
+    if (*cap == body->count) {
+        *cap = *cap ? 2 * (*cap) : 8;
+        stmt_t **p = NEW(e->c, stmt_t *, *cap);
+        if (body->count)
+            memcpy(p, body->items, body->count * sizeof(*p));
+        body->items = p;
+    }
+    body->items[body->count++] = s;
+}
+
+static body_t statements(env_t *outer, body_t input)
+{
+    env_t local = child(outer), *e = &local;
+    context_t *c = e->c;
+    body_t out = {.unbraced = input.unbraced};
+    size_t cap = 0;
+    for (size_t i = 0; i < input.count; i++) {
+        stmt_t *s = COPY(c, input.items[i]);
+        switch (s->kind) {
+        case NMF_STMT_LET: {
+            name_t n = s->as.let.name;
+            type_t *t = resolve(e, s->as.let.annotation);
+            term_t v = solve(e, s->as.let.value, t);
+            if (bottom(v.range))
+                e->unreachable = true;
+            if (variant(v.type)) {
+                if (!is(n, "_") && find(e, n, false))
+                    error(e, n.span, "Shadowed variant binding", n.text.data);
+                for (size_t j = 0; j < lane_count(v); j++) {
+                    term_t *field = lane(&v, j);
+                    stmt_t *part = COPY(c, s);
+                    part->as.let.name = unique(c, "lane", n.span);
+                    part->as.let.type = erased(field->type, n.span);
+                    part->as.let.annotation = concrete(field->type, n.span);
+                    part->as.let.value = field->expr;
+                    push_stmt(e, &out, &cap, part);
+                    field->expr = path(c, part->as.let.name);
+                }
+                bind(e, n, v, true, false);
+                continue;
+            }
+            if (t) {
+                s->as.let.type = erased(t, n.span);
+                s->as.let.annotation = concrete(t, n.span);
+            }
+            s->as.let.value = v.expr;
+            v.expr = NULL;
+            bind(e, n, v, true, false);
+            break;
+        }
+        case NMF_STMT_ASSIGN: {
+            binding_t *b = find(e, s->as.assign.name, false);
+            term_t v = solve(e, s->as.assign.value, b ? b->value.type : NULL);
+            if (variant(v.type))
+                error(e, s->span, "Cannot store a variant", NULL);
+            s->as.assign.value = v.expr;
+            break;
+        }
+        case NMF_STMT_IF: {
+            env_t yes = child(e), no = child(e);
+            expr_t *cond = s->as.branch.condition;
+            s->as.branch.condition = solve(e, cond, c->boolean).expr;
+            narrow(&yes, cond, true);
+            narrow(&no, cond, false);
+            s->as.branch.then = statements(&yes, s->as.branch.then);
+            s->as.branch.otherwise = statements(&no, s->as.branch.otherwise);
+            break;
+        }
+        case NMF_STMT_UPDATE:
+            s->as.update = statements(e, s->as.update);
+            break;
+        case NMF_STMT_IF_LET:
+            s->as.if_let.then = statements(e, s->as.if_let.then);
+            s->as.if_let.otherwise = statements(e, s->as.if_let.otherwise);
+            break;
+        case NMF_STMT_FOR: {
+            nmf_ast_range_t *r = &s->as.loop.range;
+            term_t a = solve(e, r->start, c->integer), b = solve(e, r->end, c->integer);
+            interval_t step = {1, 1};
+            if (r->step) {
+                term_t v = solve(e, r->step, c->integer);
+                step = v.range;
+                r->step = v.expr;
+            }
+            r->start = a.expr;
+            r->end = b.expr;
+            term_t index = term(c->integer, NULL);
+            if (step.lo > 0)
+                index.range = bounds(a.range.lo, b.range.hi - !r->inclusive);
+            if (step.hi < 0)
+                index.range = bounds(b.range.lo + !r->inclusive, a.range.hi);
+            env_t loop = child(e);
+            loop.unreachable |= bottom(index.range) || bottom(a.range) || bottom(b.range) || bottom(step);
+            bind(&loop, s->as.loop.name, index, true, false);
+            s->as.loop.body = statements(&loop, s->as.loop.body);
+            break;
+        }
+        case NMF_STMT_CASE:
+            s->as.select.value = solve(e, s->as.select.value, NULL).expr;
+            s->as.select.arms =
+                copy(c, s->as.select.arms, s->as.select.arm_count * sizeof(*s->as.select.arms));
+            for (size_t k = 0; k < s->as.select.arm_count; k++) {
+                nmf_ast_case_arm_t *a = s->as.select.arms + k;
+                a->body = statements(e, a->body);
+            }
+            s->as.select.fallback = statements(e, s->as.select.fallback);
+            break;
+        case NMF_STMT_AFTER: {
+            args_t *args = &s->as.after.arguments;
+            args->items = copy(c, args->items, args->count * sizeof(*args->items));
+            for (size_t j = 0; j < args->count; j++)
+                args->items[j].value = solve(e, args->items[j].value, NULL).expr;
+            break;
+        }
+        default:
+            break;
+        }
+        if (s->then_count) {
+            s->thens = copy(c, s->thens, s->then_count * sizeof(*s->thens));
+            for (size_t j = 0; j < s->then_count; j++)
+                s->thens[j].body = statements(e, s->thens[j].body);
+        }
+        push_stmt(e, &out, &cap, s);
+    }
+    return out;
+}
+
+static root_t *transform(env_t *, const root_t *);
+
+static nmf_ast_items_t graph(env_t *outer, nmf_ast_items_t items)
+{
+    context_t *c = outer->c;
+    env_t scope = child(outer), *e = &scope;
+    nmf_ast_items_t out = {NEW(c, item_t *, items.count), 0};
+    for (size_t i = 0; i < items.count; i++)
+        if (items.data[i]->kind == NMF_ITEM_DECLARATION)
+            declare(e, items.data[i]->as.definition);
+    for (def_t *d = e->defs; d; d = d->next)
+        check_definition(d);
+    for (size_t i = 0; i < items.count; i++) {
+        item_t *a = COPY(c, items.data[i]);
+        out.data[out.count++] = a;
+        switch (a->kind) {
+        case NMF_ITEM_DECLARATION:
+            a->as.definition = transform(e, a->as.definition);
+            if (!a->as.definition)
+                out.count--;
+            break;
+        case NMF_ITEM_REG:
+        case NMF_ITEM_CONST: {
+            type_t *t = slot(e, &a->as.variable.type);
+            if (!t && a->as.variable.value)
+                t = solve(e, a->as.variable.value, NULL).type;
+            bind(e, a->as.variable.name, term(t, NULL), false, false);
+            break;
+        }
+        case NMF_ITEM_WIRE:
+            bind(e, a->as.wire.name, term(storage(e, &a->as.wire.type), NULL), false, false);
+            break;
+        case NMF_ITEM_PORT:
+            if (!a->as.port.pulse)
+                bind(e, a->as.port.name, term(storage(e, &a->as.port.type), NULL), false, false);
+            break;
+        case NMF_ITEM_OPERATION: {
+            nmf_ast_function_t *f = &a->as.operation.function;
+            for (size_t j = 0; j < f->input_count; j++)
+                storage(e, &f->inputs[j]);
+            storage(e, &f->result);
+            break;
+        }
+        default:
+            break;
+        }
+    }
+    for (size_t i = 0; i < out.count; i++) {
+        item_t *a = out.data[i];
+        switch (a->kind) {
+        case NMF_ITEM_NODE:
+            if (!a->as.node.prototype_guid)
+                instantiate(e, &a->as.node.type, a->as.node.suffix, a->as.node.arguments,
+                            &a->as.node.operation);
+            a->as.node.suffix = NULL;
+            a->as.node.body = graph(e, a->as.node.body);
+            break;
+        case NMF_ITEM_GRAPH:
+        case NMF_ITEM_STATE:
+            a->as.graph.items = graph(e, a->as.graph.items);
+            break;
+        case NMF_ITEM_GENERATE:
+            a->as.generate.items = graph(e, a->as.generate.items);
+            break;
+        case NMF_ITEM_FSM:
+            a->as.fsm.items = graph(e, a->as.fsm.items);
+            break;
+        case NMF_ITEM_TIMER: {
+            env_t timer = child(e);
+            size_t n = a->as.timer.parameter_count;
+            a->as.timer.parameters = copy(c, a->as.timer.parameters, n * sizeof(nmf_ast_column_t));
+            for (size_t j = 0; j < n; j++) {
+                nmf_ast_column_t *p = a->as.timer.parameters + j;
+                bind(&timer, p->name, term(slot(e, &p->type), NULL), true, false);
+            }
+            a->as.timer.body = statements(&timer, a->as.timer.body);
+            break;
+        }
+        case NMF_ITEM_HANDLER:
+            a->as.handler.body = statements(e, a->as.handler.body);
+            break;
+        case NMF_ITEM_REPLACE:
+            a->as.replace.body = statements(e, a->as.replace.body);
+            break;
+        case NMF_ITEM_ENTER:
+        case NMF_ITEM_EXIT:
+            a->as.body = statements(e, a->as.body);
+            break;
+        default:
+            break;
+        }
+    }
+    if (e->count) {
+        item_t **p = NEW(c, item_t *, out.count + e->count);
+        memcpy(p, out.data, out.count * sizeof(*p));
+        out.data = p;
+        for (size_t i = 0; i < e->count; i++) {
+            item_t *a = NEW(c, item_t, 1);
+            a->kind = NMF_ITEM_DECLARATION;
+            a->span = e->extra[i]->span;
+            a->as.definition = e->extra[i];
+            out.data[out.count++] = a;
+        }
+    }
+    return out;
+}
+
+static nmf_ast_record_t *records(env_t *e, nmf_ast_record_t *old, size_t n)
+{
+    nmf_ast_record_t *out = copy(e->c, old, n * sizeof(*old));
+    for (size_t i = 0; i < n; i++) {
+        item_t *a = old[i].item;
+        if (!a || a->kind != NMF_ITEM_GRAPH)
+            continue;
+        out[i].item = COPY(e->c, a);
+        if (old[i].region_lift)
+            out[i].item->as.graph.items = graph(e, a->as.graph.items);
+        else
+            out[i].item->as.graph.records = records(e, a->as.graph.records, a->as.graph.record_count);
+    }
+    return out;
+}
+
+static root_t *transform(env_t *e, const root_t *root)
+{
+    if (root->parameters.count || root->value_decl || root->kind == NMF_ROOT_OPERATION_DEFINITION)
+        return NULL;
+    root_t *r = COPY(e->c, root);
+    switch (r->kind) {
+    case NMF_ROOT_SCRIPT:
+        r->as.script.items = graph(e, r->as.script.items);
+        break;
+    case NMF_ROOT_BLOCK:
+        r->as.block.items = graph(e, r->as.block.items);
+        break;
+    case NMF_ROOT_OVERLAY:
+        r->as.overlay.items = graph(e, r->as.overlay.items);
+        break;
+    case NMF_ROOT_EXACT_SCRIPT:
+        r->as.script.records = records(e, r->as.script.records, r->as.script.record_count);
+        break;
+    case NMF_ROOT_INSTANCE:
+        instantiate(e, &r->as.script.type, r->type_args, r->as.script.arguments, NULL);
+        r->type_args = NULL;
+        break;
+    default:
+        break;
+    }
+    return r;
+}
+
+const nmf_sources_t *nmf_specialize(const nmf_sources_t *sources, nmf_arena_t *arena,
+                                    nmf_diagnostics_t *diagnostics)
+{
+    size_t n = sources->count, i = 0;
+    while (i < n && !sources->units[i].tree->extensions)
+        i++;
+    if (i == n)
+        return sources;
+    context_t ctx = {
+        .src = sources,
+        .st = {.arena = arena, .diagnostics = diagnostics, .source = nmf_sources_text(sources, 0)}};
+    context_t *c = &ctx;
+    if (setjmp(c->stop))
+        return NULL;
+    /* Generated identifiers must also parse as ordinary local bindings. */
+    for (;;) {
+        char prefix[64];
+        snprintf(prefix, sizeof prefix, "nmfGenerated%zu_", c->salt);
+        for (i = 0; i < n; i++)
+            if (strstr(nmf_sources_text(sources, i)->text, prefix))
+                break;
+        if (i == n)
+            break;
+        c->salt++;
+    }
+    c->out = COPY(c, sources);
+    c->units = NEW(c, env_t, n);
+    c->integer = intern(c, word("int"), NULL, NULL);
+    c->boolean = intern(c, word("bool"), NULL, NULL);
+    c->time = intern(c, word("time"), NULL, NULL);
+    for (i = 0; i < n; i++) {
+        env_t *e = &c->units[i];
+        e->c = c;
+        e->unit = i;
+        nmf_ast_t *tree = c->out->units[i].tree = COPY(c, sources->units[i].tree);
+        for (size_t j = 0; j < tree->root_count; j++)
+            declare(e, tree->roots[j]);
+    }
+    for (i = 0; i < n; i++) {
+        env_t *e = &c->units[i];
+        nmf_ast_t *tree = c->out->units[i].tree;
+        for (def_t *d = e->defs; d; d = d->next)
+            check_definition(d);
+        root_t **old = tree->roots;
+        tree->roots = NEW(c, root_t *, tree->root_count);
+        size_t count = 0;
+        for (size_t j = 0; j < tree->root_count; j++) {
+            root_t *r = transform(e, old[j]);
+            if (r)
+                tree->roots[count++] = r;
+        }
+        tree->root_count = count;
+    }
+    for (i = 0; i < n; i++) {
+        env_t *e = &c->units[i];
+        nmf_ast_t *tree = c->out->units[i].tree;
+        root_t **p = NEW(c, root_t *, tree->root_count + e->count);
+        if (tree->root_count)
+            memcpy(p, tree->roots, tree->root_count * sizeof(*p));
+        if (e->count)
+            memcpy(p + tree->root_count, e->extra, e->count * sizeof(*p));
+        tree->roots = p;
+        tree->root_count += e->count;
+    }
+    return c->out;
+}
