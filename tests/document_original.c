@@ -168,7 +168,7 @@ static bool make_engine(nmo_document_t *doc, nmo_engine_t **out)
     return true;
 }
 
-static bool compare_script(nmo_document_t *docs[2], const nmo_object_t *script, totals *counts)
+static bool compare_script(nmo_document_t *docs[2], const nmo_object_t *script, totals *counts, bool trace)
 {
     const nmo_object_repository_t *repo = nmo_document_get_repository(docs[0]);
     const nmo_object_repository_t *repos[] = {repo, nmo_document_get_repository(docs[1])};
@@ -194,6 +194,15 @@ static bool compare_script(nmo_document_t *docs[2], const nmo_object_t *script, 
             goto done;
         for (size_t i = 0; i < logs[0].count; i++) {
             const nmo_engine_event_t *e = &logs[0].events[i];
+            if (trace && (e->kind == NMO_ENGINE_EVENT_EXECUTE || e->kind == NMO_ENGINE_EVENT_LINK ||
+                          e->kind == NMO_ENGINE_EVENT_LINK_ARRIVED)) {
+                nmo_object_id_t id = e->kind == NMO_ENGINE_EVENT_EXECUTE ? e->behavior_id : e->object_id;
+                const nmo_object_t *object = nmo_object_repository_find_by_id(repo, id);
+                if (!object)
+                    goto done;
+                printf("step %u %u %d %u %d %u\n", script->file_id, frame, (int)e->kind, object->file_id,
+                       (int)e->result, (unsigned)e->depth);
+            }
             if (e->kind == NMO_ENGINE_EVENT_EXECUTE) {
                 entered |= e->behavior_id == script->id;
                 counts->executions++;
@@ -244,7 +253,7 @@ done:
     return ok;
 }
 
-bool compare_original(nmo_context_t *ctx, const char *path, const char *rebuilt)
+bool compare_original(nmo_context_t *ctx, const char *path, const char *rebuilt, bool trace)
 {
     nmo_document_t *docs[2] = {0};
     totals counts = {0};
@@ -258,7 +267,7 @@ bool compare_original(nmo_context_t *ctx, const char *path, const char *rebuilt)
         if (o->class_id != NMO_CID_BEHAVIOR || !o->state)
             continue;
         const nmo_behavior_state_t *state = o->state;
-        if ((state->flags & CKBEHAVIOR_SCRIPT) && !compare_script(docs, o, &counts))
+        if ((state->flags & CKBEHAVIOR_SCRIPT) && !compare_script(docs, o, &counts, trace))
             goto done;
     }
     printf("packs virtools"
