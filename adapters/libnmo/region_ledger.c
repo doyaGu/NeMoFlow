@@ -912,7 +912,13 @@ nmo_status_t nmf_ledger_compile(nmo_context_t *ctx, const char *source_path,
                                     NULL, &hook_bridge);
     if (status != NMO_OK)
         goto done;
-    if (reuse) {
+    if (!r->active_regions) {
+        /* The dry run already verified the inverse edit. With only
+         * tombstones left, preserve the original container encoding too.
+         * The staged graph still goes through ledger validation below. */
+        status = nmf_libnmo_file_status(
+            r, nmf_group_stage_write(&stage, NMF_GRAPH, origin.data, origin.size), NULL, &hook_bridge);
+    } else if (reuse) {
         nmf_buffer_t bytes = {0};
         status = nmf_read(input.paths[0], &bytes);
         if (status == NMO_OK)
