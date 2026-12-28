@@ -481,6 +481,7 @@ typedef struct {
     const live_map *map;
     int side;
     nmo_object_id_t sky_lookup;
+    bool level_audit, gameplay_audit;
 } observation;
 
 static bool read_word(nmo_engine_t *engine, nmo_object_id_t pin, uint32_t *id)
@@ -1211,10 +1212,44 @@ static const char *failure_argument(const observation *obs, nmo_object_id_t id, 
     return NULL;
 }
 
+/* Sample successful iterator inputs before the next row replaces them.
+ * Only count populated groups, not the iterator's empty-list fast path. */
+static void project_control(const observation *obs, const nmo_engine_event_t *e)
+{
+    nmo_engine_t *engine = obs->engine;
+    nmo_object_id_t id = e->behavior_id;
+    const char *name = nmo_engine_object_name(engine, id);
+    if (!name)
+        return;
+    if (obs->level_audit && e->result == NMO_ENGINE_BR_OK && !strcmp(name, "Group Iterator")) {
+        const live_object *node = live(obs->map, id);
+        if (!node || (node->object->file_id != 1464 && node->object->file_id != 3303))
+            return;
+        nmo_object_id_t group, member;
+        if (!read_word(engine, nmo_engine_behavior_input_parameter(engine, id, 0), &group) ||
+            !read_word(engine, nmo_engine_behavior_output_parameter(engine, id, 0), &member) ||
+            !member || nmo_engine_group_count(engine, group) <= 0 ||
+            member != nmo_engine_group_object(engine, group, 0))
+            return;
+        const char *label = nmo_engine_object_name(engine, group);
+        if (label)
+            printf("group_hit %d %u %u %u %u %s\n", obs->side, (unsigned)e->frame + 1,
+                   (unsigned)node->file, node->object->file_id, group, label);
+    }
+    if (obs->gameplay_audit && !strcmp(name, "TT Sky")) {
+        const live_object *node = live(obs->map, id);
+        if (node && node->object->file_id == 404)
+            printf("sky_tick %d %u %u %d %d\n", obs->side, (unsigned)e->frame + 1, id, e->result,
+                   nmo_engine_object_is_active(engine, nmo_engine_behavior_owner(engine, id)));
+    }
+}
+
 static void project_event(const nmo_engine_event_t *e, void *user)
 {
     observation *obs = user;
     record(e, obs->log);
+    if (e->kind == NMO_ENGINE_EVENT_EXECUTE && (obs->level_audit || obs->gameplay_audit))
+        project_control(obs, e);
     /* Capture the startup query synchronously, before the level loader
      * or a later node in the same frame can change the result. */
     if (obs->sky_lookup && e->kind == NMO_ENGINE_EVENT_EXECUTE && e->behavior_id == obs->sky_lookup) {
@@ -1591,7 +1626,7 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
         if (nmo_engine_set_monotonic_clock(engines[i], project_clock, &files[i]) != NMO_OK ||
             nmo_engine_set_player_render_size(engines[i], 800, 600) != NMO_OK)
             goto done;
-        observations[i] = (observation){engines[i], &logs[i], &map, i, 0};
+        observations[i] = (observation){engines[i], &logs[i], &map, i, 0, which && !replay, gameplay && which == 2};
         if (portable)
             nmo_engine_set_trace(engines[i], record, &logs[i]);
         else

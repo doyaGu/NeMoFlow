@@ -12,8 +12,8 @@ import tempfile
 
 from document_handlers import handler_report, handler_sources, probe_report, trigger_edges
 from document_project import project_report, unwired_inputs
-from document_replay import (ADVANCE, CLOUDS, DEAD_BACK, DEBUG, EARLY_STOP, END_EXIT, EXIT, EXTENDED,
-                             GAME_OVER, GAMEPLAY, HIDDEN_ASSETS, HOST_CASES, INSTALLED, PROJECT_CASES,
+from document_replay import (ADVANCE, CLOUDS, DEAD_BACK, DEBUG, EARLY_STOP, END_EXIT, EXIT, EXTENDED, FANS,
+                             GAME_OVER, GAMEPLAY, HIDDEN_ASSETS, HOST_CASES, INSTALLED, PAUSED, PROJECT_CASES,
                              QUIT, RELOAD, SETTINGS, SLOW, TRIAL, check_database, check_links, check_profile,
                              initial_database, level_positions, paired_saves)
 
@@ -426,6 +426,42 @@ COPY_PATH = 'P_Modul_18_MF Script/PlaySound/TT ProximityVolumeControl'
 COPY_LIMITS = (0, 8, 2, 2, 1, 7, 3, 1, 4, 4, 4, 10, 8)
 
 
+# Level 2 omits these replacement rows. DepthTestGroups visits Stone again.
+ABSENT_ROWS = ('P_Ball_Stone', 'P_Dome', 'P_Modul_03', 'P_Modul_08', 'P_Modul_17',
+               'P_Modul_19', 'P_Modul_26', 'P_Modul_34', 'P_Modul_37', 'P_Modul_41')
+GROUP_QUERIES = [(1461, 1464, name) for name in ABSENT_ROWS] + [(1473, 3303, 'P_Ball_Stone')]
+
+
+def paired_samples(trace, kind):
+    sides = [re.findall(rf'^{kind} {side} (.+)$', trace, re.M) for side in (0, 1)]
+    if sides[0] != sides[1]:
+        raise ValueError(f'{kind}: original and rebuilt samples differ')
+    return [line.split() for line in sides[0]]
+
+
+def group_controls(trace, docs, groups):
+    hits = set()
+    for _, index, node, group, name in paired_samples(trace, 'group_hit'):
+        if docs[int(index)].name != 'Levelinit.nmo' or name not in groups or not int(group):
+            raise ValueError(f'iterator {node}: invalid level group {name}')
+        hits.add((int(node), name))
+    return hits
+
+
+def check_level_entry(trace, failures):
+    # A successful next-frame request while MenuLevel is still active
+    # accounts for exactly one final tick after the owner is deactivated.
+    prefix = [(1453, 'MenuLevel.nmo', 404, 'inactive-owner')]
+    prefix.extend((at, 'Levelinit.nmo', node, name) for at, node, name in GROUP_QUERIES)
+    if [row[:4] for row in failures[:len(prefix)]] != prefix:
+        raise ValueError('unexpected sky shutdown or missing group sequence')
+    sky = failures[0][-1]
+    ticks = [[str(frame), sky, '1', '1'] for frame in range(721, 1453)]
+    ticks.append(['1453', sky, '40968', '0'])
+    if paired_samples(trace, 'sky_tick') != ticks:
+        raise ValueError('expected active sky updates followed by one inactive tick')
+
+
 def level_budget(number, groups, placeholders):
     # Return budgets are per site and argument. An absent group is only
     # expected if the level has no declaration for that exact name.
@@ -480,6 +516,7 @@ def level_returns(number, trace, docs, groups, placeholders, successes, replay=N
         transition = next(frame for frame, name in replay.messages if name == 'Deleted_LoadID')
     expected = list(replay.returns) if replay else []
     observed = Counter()
+    failures = []
     for line, (frame, runtime_id, argument) in zip(events, arguments[0]):
         if line.startswith('copy_failure '):
             _, at, obj, code, path = line.split(' ', 4)
@@ -488,6 +525,7 @@ def level_returns(number, trace, docs, groups, placeholders, successes, replay=N
             _, index, node, at, obj, code, guid = line.split()
             key = (docs[int(index)].name, int(node), int(code), guid, argument)
         observed[key] += 1
+        failures.append((int(frame), key[0], key[1], argument, runtime_id))
         if (at, obj) != (frame, runtime_id):
             raise ValueError(f'level {number}: mismatched input sample for {key} at frame {frame}')
         if expected and expected[0] == (int(frame), *key):
@@ -499,6 +537,8 @@ def level_returns(number, trace, docs, groups, placeholders, successes, replay=N
         budget[key] -= 1
     if expected:
         raise ValueError(f'{replay.title}: missing native return {expected[0]}')
+    if replay in (PAUSED, FANS):
+        check_level_entry(trace, failures)
     return observed
 
 
@@ -562,6 +602,7 @@ def project_audit(dispatch, root, rebuilt, coverage, ledger):
     ph = {p.stem: p for p in rebuilt if p.parent == entities / 'PH'}
     placeholders = {name for name in ph if name.startswith('P_')}
     level_errors = Counter()
+    populated = set()
     evidence = defaultdict(set)
     first_pulses = {}
     level_table = ['| 关卡 | 加载文档 | 执行次数 | 组查询异常 | 其他异常（含副本） | 暂停与恢复 |',
@@ -603,6 +644,7 @@ def project_audit(dispatch, root, rebuilt, coverage, ledger):
                                f'{stats["errors"] - group_errors} | 一致 |')
             loaded.update(modules)
             level_errors.update(returns)
+            populated.update(group_controls(trace, docs, groups))
         if replay:
             title = replay.title if not saved else f'重读存档（{saved[2]}）'
         fired = defaultdict(set)
@@ -678,6 +720,9 @@ def project_audit(dispatch, root, rebuilt, coverage, ledger):
     for number in range(1, 14):
         groups, assets = level_assets(number)
         run(f'level-{number}', docs, startup + assets, number, groups)
+    missing = {(node, name) for _, node, name in GROUP_QUERIES} - populated
+    if missing:
+        raise ValueError(f'no populated group returned a first member for {sorted(missing)}')
     play_suite({'gameplay': GAMEPLAY}, {'gameplay': 2})
     if set(rebuilt) != loaded:
         raise ValueError(f'not reached through the menu: {set(rebuilt) - loaded}')

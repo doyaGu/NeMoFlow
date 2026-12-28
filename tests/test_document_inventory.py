@@ -13,7 +13,8 @@ from document_project import missing_condition, project_report, unwired_inputs
 from document_replay import (CHAPTER_KEYS, EDITOR, INSTALLED, LOCKED_SCORE, NO_WRITE, ODD_VOLUME,
                              PROJECT_CASES, PROJECT_LINKS, SCORE_WAIT, SOUND_EVENTS)
 from document_route_hosts import CASES, CONTROLS, SITES, verify_returns
-from document_inventory import COPY_PATH, LEVEL_STEPS, level_returns, rename_visibility
+from document_inventory import (COPY_PATH, GROUP_QUERIES, LEVEL_STEPS, check_level_entry,
+                                group_controls, level_returns, rename_visibility)
 from document_replay import (ADVANCE, CAMERA, CLOUDS, DEBUG, EXIT, EXTENDED, FALL, FINISH, GAMEPLAY, PAUSED,
                              HOST_CASES, HOST_LINKS, LEGACY, PARTIAL, READONLY, RELOAD, SETTINGS, TRIAL,
                              WOOD, ZONE, check_database, check_links, check_profile, database_tables,
@@ -58,6 +59,32 @@ class LevelAudit(unittest.TestCase):
         for steps in ((), LEVEL_STEPS[:-1], LEVEL_STEPS[::-1]):
             with self.subTest(steps=steps), self.assertRaises(ValueError):
                 self.audit('', steps)
+
+
+class GameplayEntry(unittest.TestCase):
+    def test_first_member_must_come_from_a_declared_group_on_both_sides(self):
+        docs = [Path('Levelinit.nmo'), Path('Menu.nmo')]
+        groups = {'P_Ball_Stone'}
+        pair = ''.join(f'group_hit {side} 1461 0 1464 25 P_Ball_Stone\n' for side in (0, 1))
+        self.assertEqual(group_controls(pair, docs, groups), {(1464, 'P_Ball_Stone')})
+        for bad in (pair.replace('25 ', '26 ', 1), pair.replace('25 ', '0 '),
+                    pair.replace(' 0 1464', ' 1 1464'), pair.replace('Stone', 'Wood')):
+            with self.assertRaises(ValueError):
+                group_controls(bad, docs, groups)
+
+    def test_scheduled_sky_shutdown_and_both_stone_queries(self):
+        trace = ''.join(f'sky_tick {side} {frame} 92 1 1\n' for side in (0, 1) for frame in range(721, 1453))
+        stop = ''.join(f'sky_tick {side} 1453 92 40968 0\n' for side in (0, 1))
+        rows = [(1453, 'MenuLevel.nmo', 404, 'inactive-owner', '92')]
+        rows.extend((at, 'Levelinit.nmo', node, name, str(node)) for at, node, name in GROUP_QUERIES)
+        check_level_entry(trace + stop, rows)
+        for bad in (trace, trace + stop * 2, trace + stop.replace('40968 0', '40968 1'),
+                    trace.replace('1452 92', '1452 93') + stop):
+            with self.assertRaises(ValueError):
+                check_level_entry(bad, rows)
+        for bad in (rows[:-1], rows[:1] + rows[2:], rows[:-1] + rows[1:2]):
+            with self.assertRaises(ValueError):
+                check_level_entry(trace + stop, bad)
 
 
 class SkyLifecycle(unittest.TestCase):
