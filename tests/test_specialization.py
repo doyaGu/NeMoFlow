@@ -422,6 +422,34 @@ script Core {
             assert lifted.count("update {") == 2
 
 
+def check_update_evidence(graph):
+    # The folded skip fixture has only y's assignment, originally number 2.
+    # Locate the two private ints by value, independent of record/slot IDs.
+    records = graph.with_suffix(".records.nmf")
+    cli("decompile", "--records", graph, "-o", records)
+    source = records.read_text()
+    literals = []
+    capture = None
+    for record in re.finditer(r'name: bytes"([0-9a-f]+)", chunk: bytes"([0-9a-f]+)"', source):
+        name = bytes.fromhex(record[1])
+        if name.startswith(b"$flow.literal.") and record[2].endswith("0400000002000000"):
+            literals.append(record.end(2) - 8)
+        if name.startswith(b"$flow.capture."):
+            capture = record
+    assert len(literals) == 2 and capture, literals
+    mutations = [source[:offset] + "03000000" + source[offset+8:] for offset in literals]
+    # A producer cannot claim a different private cell from its destination.
+    name = bytes.fromhex(capture[1]).split(b".")
+    name[2] = b"4095"
+    mutations.append(source[:capture.start(1)] + b".".join(name).hex() + source[capture.end(1):])
+    for i, edited in enumerate(mutations):
+        changed = compile_source(graph.parent, f"broken-update-{i}", edited)
+        projection = changed.with_suffix(".lift.nmf")
+        cli("decompile", changed, "--lift", "-o", projection)
+        text = projection.read_text()
+        assert "on Run as" not in text and "$flow" in text, text
+
+
 def check_update_values(folder):
     declaration = "variant V { A(int); }"
     compile_source(folder, "update-user-let", declaration + script("update { let a=x; output=a; }"), "assignments and if")
@@ -459,6 +487,8 @@ on Run as run {{ update {{ {body} }} emit Done; }} }}"""
             scenario.write_text("visit 1 0 Start\nvisit 2 0 Run\n")
             manifest.write_text(str(scenario)+"\n")
             check_detached_update(small, scenario)
+            if mode == "skip":
+                check_update_evidence(small)
             raw = subprocess.check_output([RUNTIME[0], DATA, folder, manifest, "--kernel"], text=True)
             for side in ("source", "engine"):
                 frames = [line.split()[1:] for line in raw.splitlines() if line.startswith(side+" ")]
