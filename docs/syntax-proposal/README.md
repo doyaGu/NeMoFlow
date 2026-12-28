@@ -1,6 +1,6 @@
 # NeMoFlow 语法设计 0.2
 
-**设计已冻结，尚未实现。** 本文与[路由约定](routes.md)共同规定 0.2。下文“现行”特指迁移前的 NeMoFlow `77eae26` 和 libnmo `c7115b7a`。未修订的产生式沿用[基线文法](baseline.md)。示例与评审记录用于说明和验收。[类型系统 0.5](../NemoFlow-Type-System-and-Static-Semantics.md)及其[验收表](../type-system-acceptance.md)仍按 S0 冻结，S1 尚未启动。
+**0.2 是默认源码语法。** 本文与[路由约定](routes.md)共同规定 0.2。下文“现行”特指迁移前的 NeMoFlow `77eae26` 和 libnmo `c7115b7a`。未修订的产生式沿用[基线文法](baseline.md)。示例与评审记录用于说明和验收。[类型系统 0.5](../NemoFlow-Type-System-and-Static-Semantics.md)及其[验收表](../type-system-acceptance.md)仍按 S0 冻结，S1 尚未启动。
 
 [真实 NMF 对照](examples.md) · [双栏阅读版](examples.html) · [术语](CONTEXT.md) · [文法](#grammar) · [路由与迁移约定](routes.md) · [十项评审对照](#decisions) · [0.2 交叉评审](review-0.2.md) · [0.1 评审](review-0.1.md)
 
@@ -395,7 +395,7 @@ wire_decl    := "wire" decl_name ":" type_ref "=" expr ";" ;
 
 ## 9　实现与迁移的验收条件
 
-**设计冻结只确认验收要求。** 已验证的是四个基线样本和上述手工映射。0.2 的解析、编译、运行和往返尚待验证。 数量取上一轮已知样本集，执行时须重新固定清单和版本，不把暂未驱动的输入计作执行通过。
+验收时按[迁移计划](implementation-plan.md)固定输入清单和工具版本，分别统计解析、编译、运行和往返。未驱动的输入不计作执行通过。
 
 | 对应 0.5 验收项 | 最小对照 |
 | --- | --- |

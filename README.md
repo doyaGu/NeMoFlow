@@ -16,8 +16,11 @@ The libnmo file adapter can also build a document from native object
 declarations, shared resources, scene memberships and hosted scripts.
 See [the two-scene example](examples/document.nmf) and
 [the object model tests](tests/file_document_model.cmake).
-The parser accepts top-level `behavior` and `extern behavior` as aliases
-of `block` and `extern block`.
+The parser, formatter and decompiler use [syntax 0.2](docs/syntax-proposal/README.md).
+Use `block` for reusable graphs, `script Name { … }` for a standalone root and
+`script Name for host { … }` to attach it to an object. Apply edits with
+`overlay Name for …`. Keep each source set with the compiler, declarations,
+original files, maps and patches that produced it.
 
 ## Try NeMoFlow
 
@@ -189,7 +192,7 @@ cli="$scratch/install/bin/nemoflow"
 cmp "$scratch/world.cmo" "$scratch/rebuilt.cmo"
 ```
 
-A single `compile --new` can build several `script … on none` roots in
+A single `compile --new` can build several standalone `script` roots in
 source order. They share the document's saved ID map. A failure in any
 root leaves the output untouched. The C entry point `nmf_build_script`
 returns one graph and accepts one root. Its host can supply existing objects
@@ -532,21 +535,18 @@ mkdir -p standalone
 
 Hosted `script` declarations contain nested `graph` and native `node`
 declarations. The exporter resolves unique prototype names through the host
-catalog. It recovers nested `if` statements, integer `case` selections and
-`any` handlers for events that share a single activation input. Scalar copies
-and pulse-driven `Op` nodes become assignments. A `Parameter Selector`
-assignment preserves the link to the input corresponding to its pin.
-In a bound handler, `if getCell.found()` activates the original table node
-and routes its two output pulses to the respective arms. The same rule
-applies to supported attribute, group and Terratools database operations.
-Lazy parameter operations use `wire`. Other immediate routes use ordered
-`emit` statements. Named `link` declarations retain both
-delay values. The document's `script_bindings` store object identities, port
+catalog. A `flow` connects existing pulse ports. A `link` can give an edge
+a name and keep both delay values. A `node` owns a native computation and
+`writes` publishes its output. A `wire` pulls a value on demand. Inside an
+`on` handler, `let` captures one value and `emit` sends a pulse. A final
+`emit` can attach a successor with `then out[0] { … }`.
+
+The document's `script_bindings` store object identities, port
 and route order, layout and parameter state. When renaming a script, graph
 or node, update its `instance` reference too.
 
 By default, the exporter starts with the graph inputs and follows pulse
-connections to the next handlers. The order of simultaneous emissions stays
+connections to the next nodes. The physical order of outgoing links stays
 intact. Short port lists and single relays fit on one line where possible.
 For example, this excerpt starts a nested graph and forwards its pulse.
 
@@ -556,7 +556,7 @@ graph inner {
 
     node notify: virtools."Bezier Progression" { in trigger; }
 
-    flow (enter_) { emit notify.in["trigger"]; }
+    flow enter_ -> notify.in["trigger"];
 }
 ```
 
@@ -565,13 +565,18 @@ In an event, the call names `any`, `all`, `message`, `rise`, `fall` and
 quoted. The formatter prints these names bare. For example, `"any"(Go, More)`
 means `any(Go, More)`, while `"any"` alone names a single pulse.
 
-A generic input such as `Pin 0` can take its source's name, and a result
-such as `res` can take the name of its sole destination. For a recognized
-`Get` operation, this makes the relationship visible in the assignment.
+A switch lists the saved integer labels in port order. In this excerpt
+from the main menu, row zero activates the first button. An unmatched
+value reaches the unconnected default output.
 
 ```nmf
-on afterShow(show.out["output"]) {
-    ballMatrixOutput = virtools."Get World Matrix"(getBallMatrix.pin["p1"]);
+flow switchOnParameterActiveRow {
+    case 0 -> button1Pressed;
+    case 1 -> button2Pressed;
+    case 2 -> button3Pressed;
+    case 3 -> button4Pressed;
+    case 4 -> button5Pressed;
+    default -> _;
 }
 ```
 
@@ -601,8 +606,8 @@ its uses together. Numeric selectors count from zero within a lane.
 the first input. A single event list cannot count one port twice by
 mixing names and ordinals.
 
-To run behavior code, replace the forwarding block with
-`on whenEnter(enter_) { let n = 3; if n > 1 { emit notify.in["trigger"]; } }`.
+To run behavior code, replace the forwarding line with
+`on enter_ as whenEnter { let n = 3; if n > 1 { emit notify.in["trigger"]; } }`.
 The compiled handler reuses
 the native child port. On subsequent export, the handler appears in the
 form recognized from the resulting native graph. See the
@@ -613,6 +618,15 @@ For standalone reconstruction at the record level, use
 `"$cli" compile --new records.nmf -o rebuilt.cmo`. This preserves native
 chunks per object and manager, plugin dependencies, and included files.
 The compiler rebuilds offsets, compressed sections and checksums.
+Use [the standalone check](tests/document_standalone.py) with
+`--root DIR --cli PATH --data-dir DIR --library library --dispatch PATH` to
+compare the unbound graphs, physical link order and script execution.
+For the retail Ballance corpus, add `--retail` to require the specific
+diagnostics for unordered pulse accesses and fixed native slots. Run
+[the cutover check](tests/syntax_cutover.py) with the frozen M0 toolchain
+directory, M0 build, current build and libnmo data directory after both
+file test suites. It checks both sets of managed publications in isolation.
+
 Run the [document audit](tests/document_inventory.py) with a local corpus to
 verify independent object, script and record exports and check manager updates.
 For the local Ballance tree, add
@@ -776,7 +790,7 @@ In a managed graph, each link name has its own saved identity. Editing the
 delays keeps that identity, and replay restores both fields independently.
 Inside a standalone graph or a managed region, `pulse Relay;` declares a local endpoint for `link`.
 The compiler creates a relay when a link or handler uses the pulse and preserves each link's delay.
-Handlers can send to it with `emit Relay;` and receive it with `on Received(Relay)`.
+Handlers can send to it with `emit Relay;` and receive it with `on Relay as Received`.
 Local pulses also work in `any(...)` and `all(...)` events.
 Use `expose child.pin[0] as pin Input;` or `expose child.pout[0] as pout Result;`
 to list the child's existing parameter on the parent graph in a standalone script
@@ -1003,7 +1017,7 @@ with a graph or a native node. Select one pulse input and one output by
 ordinal or unique label, for example `bridge.in["Start"]` and `bridge.out[1]`.
 Other ports can participate in internal behavior. Select the edge by
 its endpoints and both saved delays, for example
-`edge(src.out[0], dst.in[0], delay: 3, current_delay: 2)`. Its incoming link
+`edge(src.out[0], dst.in[0], initial_delay: 3, current_delay: 2)`. Its incoming link
 inherits both delays and the original file ID. A delayed anchor also keeps
 its position in the parent's link order. The outgoing link fires immediately.
 Each endpoint can be a typed native node or a graph. The endpoints must share
