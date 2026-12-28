@@ -162,7 +162,8 @@ bool nmf_contract_operation_resolves(const nmf_catalog_t *host, nmf_guid_t guid,
             !accepts_type(host, f->result, r.result))
             continue;
         if ((accepts_type(host, f->input1, r.input1) && accepts_type(host, f->input2, r.input2)) ||
-            (accepts_type(host, f->input2, r.input1) && accepts_type(host, f->input1, r.input2)))
+            (!nmf_guid_equal(f->input1, NMF_GUID_NONE) && !nmf_guid_equal(f->input2, NMF_GUID_NONE) &&
+             accepts_type(host, f->input2, r.input1) && accepts_type(host, f->input1, r.input2)))
             return true;
     }
     return false;

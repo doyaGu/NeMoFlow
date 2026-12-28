@@ -166,6 +166,7 @@ nmf_status_t nmf_build_expand_ex(const nmf_catalog_t *host, const nmf_sources_t 
                                             .slots = native_slots,
                                             .type_guid = native_type_guid,
                                             .declared_type = declared_type,
+                                            .operation_resolves = nmf_contract_operation_resolves,
                                             .declared_operation = declared_operation,
                                             .realize_registered = realize_registered,
                                             .prototype_has_guid = native_has_guid,

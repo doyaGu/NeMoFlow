@@ -2071,6 +2071,12 @@ static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
                 same = same || retyped;
             } else {
                 same = nmf_extern_types_same(name, written, have->as.port.type.name.text.data, type);
+                if (!same && !e->catalog && have->as.port.retypable && (written || want->as.port.typeless)) {
+                    same = retyped = true;
+                    type = written;
+                    if (want->as.port.typeless)
+                        guid = NMF_GUID_NONE;
+                }
             }
             if (!same) {
                 fail(e, want->as.port.type.name.span, "The override type differs from slot '%s'",
@@ -2146,10 +2152,27 @@ static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
     *slots = items;
 }
 
+enum compact_kind { COPY_VALUE, COMPUTE, COMPARE, BINARY_GATE, CHOOSE, UNKNOWN_NATIVE };
+static const struct {
+    nmf_guid_t guid;
+    uint32_t version;
+    size_t pins, pouts, outputs;
+} shapes[] = {
+    {{0x15151652u, 0xaeefffd5u}, 65536, 1, 1, 1},
+    {{0x2d5d6d01u, 0x6a353eb0u}, 131072, 2, 1, 1},
+    {{0x17d66d26u, 0x726b7decu}, 65536, 3, 0, 2},
+    {{0xeb506901u, 0x984afcccu}, 65536, 1, 0, 2},
+    {{0x4c42aaceu, 0x1da45635u}, 65536, 2, 0, 2},
+};
+
 /* In hostless analysis, an extern declaration supplies this node's ports
  * and static defaults, in the order they were declared. */
 static nmf_ast_items_t extern_slots(elaboration_t *e, const nmf_block_t *block)
 {
+    bool variable = false;
+    for (size_t i = 0; i < UNKNOWN_NATIVE; ++i)
+        if (nmf_guid_equal(block->info.guid, shapes[i].guid) && block->info.version == shapes[i].version)
+            variable = true;
     nmf_ast_items_t slots = block->declaration->root->as.block.items;
     if (!slots.count)
         return slots;
@@ -2175,6 +2198,10 @@ static nmf_ast_items_t extern_slots(elaboration_t *e, const nmf_block_t *block)
                                   : NMF_SLOT_LOCAL;
         size_t at = next[kind]++;
         slot->as.port.declared = block->slots[kind][at].declared;
+        if (variable && (kind == NMF_SLOT_IN || kind == NMF_SLOT_OUT) &&
+            (block->info.flags & lane_grows(slot)) &&
+            !(nmf_guid_equal(block->info.guid, shapes[COMPARE].guid) && !at))
+            slot->as.port.retypable = true;
         slot->as.port.value = (nmf_ast_expr_t *)block->defaults[kind][at];
     }
     return (nmf_ast_items_t){items, count};
@@ -2195,6 +2222,44 @@ static bool native_schema(elaboration_t *e, const nmf_ast_item_t *node, const vo
     }
     nmf_diagnostic_release(&d);
     return rc == NMF_OK;
+}
+
+/* The operation GUID belongs to the resolved declaration, even if another
+ * import exposes the same name. Preserve both words in the native locals. */
+static bool op_values(elaboration_t *e, nmf_ast_item_t *copy, nmf_guid_t guid)
+{
+    const nmf_ast_item_t *v = copy;
+    nmf_ast_name_t named = v->as.node.operation;
+    for (size_t i = 0; i < v->as.node.body.count; i++) {
+        const nmf_ast_item_t *x = v->as.node.body.data[i];
+        if (x->kind == NMF_ITEM_PORT && x->as.port.lane == NMF_PORT_LOCAL) {
+            fail(e, x->span, "An Op node's operation gives its locals their values");
+            return false;
+        }
+    }
+    nmf_ast_item_t **items = nmf_static_alloc(&e->st, (v->as.node.body.count + 2) * sizeof(*items));
+    if (!items)
+        return false;
+    memcpy(items, v->as.node.body.data, v->as.node.body.count * sizeof(*items));
+    for (int j = 0; j < 2; j++) {
+        nmf_ast_item_t *local = nmf_static_alloc(&e->st, sizeof(*local));
+        const nmf_ast_expr_t *index = nmf_static_make_int(&e->st, j, named.span);
+        const nmf_ast_expr_t *value = nmf_static_make_int(&e->st, (int32_t)(j ? guid.d2 : guid.d1), named.span);
+        if (!local || !index || !value)
+            return false;
+        local->kind = NMF_ITEM_PORT;
+        local->span = named.span;
+        local->as.port.lane = NMF_PORT_LOCAL;
+        local->as.port.type.name = (nmf_ast_name_t){.text = literal("int"), .span = named.span};
+        local->as.port.override_index = (nmf_ast_expr_t *)index;
+        local->as.port.value = (nmf_ast_expr_t *)value;
+        local->as.port.given = true;
+        items[v->as.node.body.count + (size_t)j] = local;
+    }
+    copy->as.node.body = (nmf_ast_items_t){items, v->as.node.body.count + 2};
+    copy->as.node.with_values = true;
+    copy->as.node.operation = (nmf_ast_name_t){0};
+    return true;
 }
 
 /* Op<Name> is the native Op that runs the parameter operation Name: Op
@@ -2219,13 +2284,6 @@ static const nmf_ast_item_t *op_node(elaboration_t *e, const nmf_ast_item_t *v, 
         fail(e, named.span, "An Op node that names its operation takes its values from with");
         return NULL;
     }
-    for (size_t i = 0; i < v->as.node.body.count; i++) {
-        const nmf_ast_item_t *x = v->as.node.body.data[i];
-        if (x->kind == NMF_ITEM_PORT && x->as.port.lane == NMF_PORT_LOCAL) {
-            fail(e, x->span, "An Op node's operation gives its locals their values");
-            return NULL;
-        }
-    }
     nmf_guid_t guid;
     size_t number = nmf_scopes_resolve_operation(&e->blocks.scopes, e->active->scope,
                                                  (nmf_ast_type_ref_t){.name = named});
@@ -2242,29 +2300,7 @@ static const nmf_ast_item_t *op_node(elaboration_t *e, const nmf_ast_item_t *v, 
         return NULL;
     }
     nmf_ast_item_t *copy = clone(e, v);
-    nmf_ast_item_t **items = nmf_static_alloc(&e->st, (v->as.node.body.count + 2) * sizeof(*items));
-    if (!copy || !items)
-        return NULL;
-    memcpy(items, v->as.node.body.data, v->as.node.body.count * sizeof(*items));
-    for (int j = 0; j < 2; j++) {
-        nmf_ast_item_t *local = nmf_static_alloc(&e->st, sizeof(*local));
-        const nmf_ast_expr_t *index = nmf_static_make_int(&e->st, j, named.span);
-        const nmf_ast_expr_t *value = nmf_static_make_int(&e->st, (int32_t)(j ? guid.d2 : guid.d1), named.span);
-        if (!local || !index || !value)
-            return NULL;
-        local->kind = NMF_ITEM_PORT;
-        local->span = named.span;
-        local->as.port.lane = NMF_PORT_LOCAL;
-        local->as.port.type.name = (nmf_ast_name_t){.text = literal("int"), .span = named.span};
-        local->as.port.override_index = (nmf_ast_expr_t *)index;
-        local->as.port.value = (nmf_ast_expr_t *)value;
-        local->as.port.given = true;
-        items[v->as.node.body.count + (size_t)j] = local;
-    }
-    copy->as.node.body = (nmf_ast_items_t){items, v->as.node.body.count + 2};
-    copy->as.node.with_values = true;
-    copy->as.node.operation = (nmf_ast_name_t){0};
-    return copy;
+    return copy && op_values(e, copy, guid) ? copy : NULL;
 }
 
 static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast_item_t *v,

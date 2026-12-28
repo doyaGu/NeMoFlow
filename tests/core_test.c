@@ -486,6 +486,27 @@ static void accepts(const char *text)
     nmf_program_destroy(program);
 }
 
+/* Static analysis has declarations but no native catalog. */
+static void checks_compact_bindings(void)
+{
+    accepts("import Logics as L; import operations as O;\n"
+            "script S { out Hit; local x: int; local f: bool;\n"
+            " node copy: L.Identity(x) as value;\n"
+            " node test: L.Test(value < 1);\n"
+            " node add: L.Op(value + 1) as sum;\n"
+            " node mod: L.Op(O.Modulo(sum, 2)) writes x;\n"
+            " node gate: L.\"Binary Switch\"(f);\n"
+            " node sw: L.\"Switch On Parameter\"(x, [9,-2]);\n"
+            " flow sw {case 9 -> Hit; case -2 -> _; default -> _;} }\n");
+    rejects("import Logics as L; script S { node bad: L.Identity(1) as v; }",
+            NMF_INVALID_SOURCE, "ambiguous");
+    rejects("import Logics as L; script S {local x: int; node bad: L.\"Binary Switch\"(x);}",
+            NMF_INVALID_SOURCE, "Conflicting types");
+    rejects("import Logics as L; import operations as O;\n"
+            "script S {local x: int; node bad: L.Op(O.Modulo(true, x));}",
+            NMF_INVALID_SOURCE, "No matching native signature");
+}
+
 static void checks_grammar(void)
 {
     accepts("");
@@ -1527,6 +1548,7 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[1], "operations")) {
         checks_operation_declarations();
         checks_operation_bodies();
+        checks_compact_bindings();
     } else if (!strcmp(argv[1], "effects"))
         checks_effects();
     else if (!strcmp(argv[1], "conflicts")) {

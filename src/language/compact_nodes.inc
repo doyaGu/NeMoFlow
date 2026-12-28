@@ -102,20 +102,17 @@ static nmf_ast_type_ref_t compact_type(const compact_graph_t *v, const nmf_ast_e
         }
     return (nmf_ast_type_ref_t){.name = {.text = name ? literal(name) : (nmf_text_t){0}, .span = x ? x->span : (nmf_span_t){0}}};
 }
-static const char *const compact_infix[][2] = {
-    {"+", "Addition"}, {"-", "Subtraction"}, {"*", "Multiplication"}, {"/", "Division"}};
 
-enum compact_kind { COPY_VALUE, COMPUTE, COMPARE, BINARY_GATE, CHOOSE, UNKNOWN_NATIVE };
+/* The infix spelling identifies a particular native operation. A local
+ * operation with the same display name cannot capture the binding. */
 static const struct {
+    const char *symbol, *name;
     nmf_guid_t guid;
-    uint32_t version;
-    size_t pins, pouts, outputs;
-} shapes[] = {
-    {{0x15151652u, 0xaeefffd5u}, 65536, 1, 1, 1},
-    {{0x2d5d6d01u, 0x6a353eb0u}, 131072, 2, 1, 1},
-    {{0x17d66d26u, 0x726b7decu}, 65536, 3, 0, 2},
-    {{0xeb506901u, 0x984afcccu}, 65536, 1, 0, 2},
-    {{0x4c42aaceu, 0x1da45635u}, 65536, 2, 0, 2},
+} compact_infix[] = {
+    {"+", "Addition", {0x33cc6b49u, 0x3589282bu}},
+    {"-", "Subtraction", {0x67641171u, 0x6499077au}},
+    {"*", "Multiplication", {0x38996b85u, 0x334e35c2u}},
+    {"/", "Division", {0x748c3502u, 0x0fea0cf1u}},
 };
 
 static enum compact_kind compact_schema(elaboration_t *e, const nmf_ast_item_t *node,
@@ -125,6 +122,10 @@ static enum compact_kind compact_schema(elaboration_t *e, const nmf_ast_item_t *
     const void *native = resolve_native_node(e, node);
     const nmf_block_t *block = node->as.node.type.count
         ? nmf_blocks_resolve(&e->blocks, e->active->scope, node->as.node.type) : NULL;
+    if (!c && node->as.node.declared_ports)
+        for (size_t i = 0; i < e->blocks.count; ++i)
+            if (node->as.node.declared_ports == &e->blocks.items[i].declaration->root->as.block.items)
+                block = &e->blocks.items[i];
     if (block && !block->info.external)
         return UNKNOWN_NATIVE;
     for (int k = 0; k < UNKNOWN_NATIVE; ++k) {
@@ -161,6 +162,7 @@ typedef struct compact_node {
     nmf_ast_item_t *node, *pin[3], *result;
     const nmf_ast_expr_t *expression;
     const nmf_extern_operation_t *operation;
+    nmf_guid_t operation_guid;
     size_t matched;
     struct compact_node *next;
 } compact_node_t;
@@ -256,9 +258,19 @@ static bool compact_operation(elaboration_t *e, compact_node_t *c, nmf_ast_expr_
     const nmf_ast_expr_t *x = c->expression;
     nmf_text_t op = {0};
     if (x->kind == NMF_EXPR_BINARY) {
-        for (size_t j = 0; j < 4; ++j)
-            if (!strcmp(x->as.binary.op, compact_infix[j][0]))
-                op = literal(compact_infix[j][1]);
+        for (size_t j = 0; j < sizeof(compact_infix) / sizeof(*compact_infix); ++j) {
+            if (strcmp(x->as.binary.op, compact_infix[j].symbol))
+                continue;
+            op = literal(compact_infix[j].name);
+            c->operation_guid = compact_infix[j].guid;
+            if (!e->catalog)
+                for (size_t k = 0; k < e->blocks.operations.count; ++k) {
+                    const nmf_extern_operation_t *decl = &e->blocks.operations.items[k];
+                    if (nmf_guid_equal(c->operation_guid, decl->guid) && nmf_text_is(op, decl->name))
+                        c->operation = decl;
+                }
+            break;
+        }
         args[0] = x->as.binary.left;
         args[1] = x->as.binary.right;
     } else {
@@ -272,6 +284,7 @@ static bool compact_operation(elaboration_t *e, compact_node_t *c, nmf_ast_expr_
                 return false;
             }
             c->operation = &e->blocks.operations.items[e->blocks.scopes.operations[n].index];
+            c->operation_guid = c->operation->guid;
             op = literal(c->operation->name);
             for (size_t j = 0; j < call.count; ++j) {
                 if (call.items[j].key)
@@ -283,6 +296,14 @@ static bool compact_operation(elaboration_t *e, compact_node_t *c, nmf_ast_expr_
     if (!op.size) {
         fail(e, x->span, "Op expects + - * / or a unary or binary imported operation");
         return false;
+    }
+    if (c->operation && e->catalog && e->catalog->declared_operation) {
+        const char *why = NULL;
+        if (!e->catalog->declared_operation(e->catalog->user, c->operation, &why)) {
+            fail(e, x->span, "Imported operation '%s' differs from the host: %s",
+                 op.data, why ? why : "unavailable signature");
+            return false;
+        }
     }
     c->node->as.node.operation = (nmf_ast_name_t){.text = op, .span = x->span, .quoted = true};
     return true;
@@ -437,15 +458,16 @@ static bool compact_signature(elaboration_t *e, compact_node_t *c)
 {
     const nmf_catalog_t *host = e->st.native_catalog;
     nmf_text_t name = c->node->as.node.operation.text;
-    nmf_guid_t guid = {0};
+    nmf_guid_t guid = c->operation_guid;
     size_t count = 0;
-    if (c->operation) {
+    if (c->operation)
         count = c->operation->function_count;
-        guid = c->operation->guid;
-    } else if (host && host->size >= offsetof(nmf_catalog_t, operation_named) + sizeof(host->operation_named)
-               && host->operation_named && host->operation && host->operation_function &&
-               host->operation_named(host->user, name.data, &guid))
-        host->operation(host->user, guid, &count);
+    else if (host && host->size >= offsetof(nmf_catalog_t, operation_function) + sizeof(host->operation_function)
+             && host->operation && host->operation_function) {
+        const char *registered = host->operation(host->user, guid, &count);
+        if (!registered || !nmf_text_is(name, registered))
+            count = 0;
+    }
     nmf_ast_item_t *slots[] = {c->pin[0], c->pin[1], c->result};
     nmf_guid_t types[3] = {0}, common[3] = {0};
     bool known[3] = {0};
@@ -459,6 +481,14 @@ static bool compact_signature(elaboration_t *e, compact_node_t *c)
                 return false;
             known[j] = true;
         }
+    }
+    /* With concrete slots use the same lookup as the builder. It knows
+     * about the host's parent chains and the binary swapped fallback. */
+    if (known[0] && known[1] && known[2] && e->catalog && e->catalog->operation_resolves) {
+        nmf_operation_function_t f = {types[2], types[0], types[1]};
+        if (!count || !e->catalog->operation_resolves(host, guid, &f))
+            fail(e, c->expression->span, "No matching native signature for Op '%s'", name.data);
+        return false;
     }
     size_t matches = 0;
     for (size_t i = 0; i < count; ++i) {
@@ -614,6 +644,8 @@ static nmf_ast_items_t compact_nodes(elaboration_t *e, nmf_static_scope_t *env, 
                      ports[i]->as.port.name.text.data);
                 return input;
             }
+        if (c->kind == COMPUTE && !op_values(e, c->node, c->operation_guid))
+            return input;
         if ((c->kind == COMPUTE || c->kind == COMPARE) && c->expression->kind == NMF_EXPR_BINARY) {
             native_math_t *m = nmf_static_alloc(&e->st, sizeof(*m));
             if (!m)

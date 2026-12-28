@@ -57,6 +57,7 @@ typedef nmf_status_t (*nmf_read_source_fn)(void *, const char *, size_t, nmf_buf
 typedef struct nmf_block nmf_block_t;
 typedef struct nmf_extern_type nmf_extern_type_t;
 struct nmf_extern_operation;
+struct nmf_operation_function;
 typedef struct nmf_frontend_catalog {
     const struct nmf_catalog *native_catalog;
     void *user;
@@ -68,6 +69,7 @@ typedef struct nmf_frontend_catalog {
     nmf_status_t (*slots)(void *, const void *, nmf_arena_t *, nmf_ast_items_t *, nmf_diagnostic_t *);
     bool (*type_guid)(void *, const char *, nmf_guid_t *);
     bool (*declared_type)(void *, const nmf_extern_type_t *, const char **why);
+    bool (*operation_resolves)(const struct nmf_catalog *, nmf_guid_t, const struct nmf_operation_function *);
     bool (*declared_operation)(void *, const struct nmf_extern_operation *, const char **why);
     /* Whether a defined identity block should be realized as a registered host
      * prototype (USEFUNCTION) instead of expanded inline as a graph (§3.10.6). */
@@ -75,9 +77,9 @@ typedef struct nmf_frontend_catalog {
     /* True when a native prototype returned by `find` has `guid` (so a defined
      * identity block does not clash with its own registered prototype inline). */
     bool (*prototype_has_guid)(void *, const void *, nmf_guid_t);
+    uint32_t (*prototype_version)(void *, const void *);
     /* The behavior flags of a native prototype `find` returned: which of its
      * lanes an instance may add slots to. */
-    uint32_t (*prototype_version)(void *, const void *);
     uint32_t (*prototype_flags)(void *, const void *);
 } nmf_frontend_catalog_t;
 

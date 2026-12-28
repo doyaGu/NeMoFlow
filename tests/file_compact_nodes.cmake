@@ -166,3 +166,22 @@ reject(aliasDuplicate "${producer} link result -> y; link a -> y;" "duplicate pu
 reject(handler "${producer} on Go as h {let q = result;}" "not a register")
 reject(snapshotScope "node n: Identity(q) writes y; on Go as h {let q = x;}" "not a constant")
 reject(wireWrite "wire w: int = x; node n: Identity(x) writes w;" "Local or graph output")
+
+set(imports [=[@[guid: guid"15151652-aeefffd5", version: 65535, variable: ["pin"], creates: ["pout"]]
+    extern block Identity {in In; out Out; pin "pIn 0": float; pout "pOut 0": float;}]=])
+reject(version "node n: Identity(x);" "supported prototype, version")
+set(imports "block Identity {in In; out Out; pin X: int; pout Y: int;}")
+reject(shadow "node n: Identity(x);" "supported prototype")
+set(imports "import operations as O;")
+equivalent(modulo "node n: Op(O.Modulo(x, 2)) writes y;"
+    "node n: Op<Modulo> with {pin p1: int = x; pin p2: int = 2; pout res: int writes y;}")
+equivalent(multiply "node n: Op(x * 2) writes y;"
+    "node n: Op<Multiplication> with {pin p1: int = x; pin p2: int = 2; pout res: int writes y;}")
+equivalent(divide "node n: Op(x / 2) writes y;"
+    "node n: Op<Division> with {pin p1: int = x; pin p2: int = 2; pout res: int writes y;}")
+reject(unaryPin [=[node n: Op(O."Square Root"(1.0)) with {pin p2: int;}]=] "typeless")
+reject(ambiguousOp "node n: Op(1 + 2) as sum;" "ambiguous")
+reject(extraOperand "node n: Op(O.Modulo(x, y, x));" "unary or binary")
+set(pre "local sky: CK3dEntity; local mesh: CKMesh;")
+equivalent(objects [=[node n: Op(O."Get Current"(sky)) as m writes mesh with {pin p2: none; pout res: CKMesh;}]=]
+    [=[node n: Op<"Get Current"> with {pin p1: CK3dEntity = sky; pin p2: none; pout res: CKMesh as m writes mesh;}]=])
