@@ -261,7 +261,13 @@ static bool check_draws(nmo_context_t *ctx, const char *scratch)
         "import operations as O; script Pull { in Go; out Done;"
         "local Lo:int=0; local Hi:int=99; local First:int=-1; local Second:int=-1;"
         "wire pick:int=O.Random(Lo,Hi); node a:Identity(pick) writes First;"
-        "node b:Identity(pick) writes Second; flow Go -> a -> b -> Done; }";
+        "node b:Identity(pick) writes Second;"
+        "local Minus:int=-1; local Three:int=3; local Max:int=2147483647;"
+        "local R:int=9; local Z:int=9; local Q:int=9; local Sum:int=9;"
+        "node mod:Op(O.Modulo(Minus,Three)) writes R;"
+        "node zero:Op(O.Modulo(Minus,Lo)) writes Z;"
+        "node divide:Op(Minus / Lo) writes Q; node add:Op(Max + Three) writes Sum;"
+        "flow Go -> a -> b -> mod -> zero -> divide -> add -> Done; }";
     nmf_buffer_t source = {0}, graph = {0};
     nmf_printf(&source, "%s/draws.nmf", scratch);
     nmf_printf(&graph, "%s/draws.nms", scratch);
@@ -307,6 +313,17 @@ static bool check_draws(nmo_context_t *ctx, const char *scratch)
         nmo_engine_activate_script(draws.engine, script, true, true) != NMO_OK ||
         nmo_engine_step(draws.engine, 0) != NMO_OK)
         goto done;
+    /* CK native arithmetic is deliberately distinct from the checked
+     * handler protocol exercised by int32-arithmetic.scn. */
+    const char *names[] = {"R", "Z", "Q", "Sum"};
+    const int32_t results[] = {2, 0, -1, INT32_MIN + 2};
+    for (size_t i = 0; i < 4; ++i) {
+        int32_t result;
+        if (!word(draws.engine, local_named(repo, names[i]), &result) || result != results[i]) {
+            fprintf(stderr, "Native Op result differs for %s\\n", names[i]);
+            goto done;
+        }
+    }
     nmf_effect_bounds_t bounds = nmf_program_effect_bounds(program);
     nmf_effect_t ref[4] = {0};
     for (unsigned i = 0; i < 2; ++i) {
