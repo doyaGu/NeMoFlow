@@ -2964,6 +2964,62 @@ done:
     return ok;
 }
 
+/* Probe the actual reloaded inline target, including values outside the
+ * reference clock's equivalence domain. The old payload must survive a
+ * rejected second arm. */
+static bool check_activity_grid(nmo_context_t *ctx, const char *scratch)
+{
+    static const char source[] =
+        "script Grid {in Start; in Stop; local Delay:time=1ms; pout Result:int;"
+        "lifecycle(start:Start,stop:Stop); reg count:int;"
+        "on lifecycle.start as start{after job(4ms, saved:7);}"
+        "on frame as tick{count+=1;if count==2 {after job(Delay,saved:9);}}"
+        "timer job(saved:int):time{Result=saved;}}";
+    nmf_report_t report = {0};
+    nmo_document_t *doc = compile_timing_graph(ctx, scratch, "activity-grid", source, &report);
+    if (!doc) {
+        fprintf(stderr, "activity grid: %s\n", report.detail ? report.detail : "no document");
+        nmf_report_release(&report);
+        return false;
+    }
+    nmf_report_release(&report);
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_object_id_t script = behavior_named(repo, "Grid"), delay = local_named(repo, "Delay");
+    nmo_object_id_t result = object_named(repo, "Result"), fault = local_named(repo, "$flow.fault");
+    bool ok = script && delay && result && fault && bind_control_script(doc, script);
+    static const struct {
+        float duration, second, third;
+        bool rejected;
+        int32_t expected;
+    } cases[] = {
+        {0x1p-29f, 0, 4, true, 7}, {262145, 0, 4, true, 7},
+        {-1, 0, 4, true, 7}, {0x1p-28f, 0x1p-29f, 0x1p-29f, false, 9},
+        {262144, 0, 0x1p24f, false, 9}
+    };
+    for (size_t i = 0; ok && i < sizeof(cases) / sizeof(*cases); ++i) {
+        nmo_engine_t *engine = NULL;
+        int32_t value = -1, failed = -1;
+        ok = nmo_engine_create(doc, NULL, &engine) == NMO_OK && nmo_bb_virtools_register(engine) == NMO_OK &&
+             nmo_engine_start(engine, NMO_ENGINE_START_NONE) == NMO_OK &&
+             nmo_engine_activate_script(engine, script, true, true) == NMO_OK &&
+             nmo_engine_step(engine, 0) == NMO_OK &&
+             nmo_engine_set_param_value(engine, delay, &cases[i].duration, sizeof(float)) == NMO_OK &&
+             nmo_engine_step(engine, cases[i].second) == NMO_OK && word(engine, result, &value) && !value &&
+             word(engine, fault, &failed) && !!failed == cases[i].rejected &&
+             nmo_engine_step(engine, cases[i].third) == NMO_OK &&
+             word(engine, result, &value) && value == cases[i].expected &&
+             nmo_engine_step(engine, 0x1p-30f) == NMO_OK && word(engine, fault, &failed) && failed;
+        if (!ok)
+            fprintf(stderr, "grid case %zu: value %d, fault %d\n", i, value, failed);
+        if (engine)
+            nmo_engine_destroy(engine);
+    }
+    nmo_document_release(doc);
+    if (!ok)
+        fprintf(stderr, "grid ids: %u %u %u %u\n", script, delay, result, fault);
+    return ok;
+}
+
 static bool check_wall_pause(nmo_context_t *ctx, const char *scratch)
 {
     static const char input[] =
@@ -5006,7 +5062,7 @@ int main(int argc, char **argv)
     bool array_ok = argc != 5 || check_array_cells(ctx, argv[2]);
     bool call_ok = argc != 5 || check_sync_calls(argv[1], argv[2]);
     bool entity_ok = argc != 5 || check_entity_actions(argv[1], argv[2]);
-    bool wall_ok = argc != 5 || check_wall_pause(ctx, argv[2]);
+    bool wall_ok = argc != 5 || (check_wall_pause(ctx, argv[2]) && check_activity_grid(ctx, argv[2]));
     bool target_ok = argc != 5 || check_exposed_target(ctx, argv[2]);
     bool bridges_ok = (!dispatch && argc != 5) ||
                       (check_nested_bridge(ctx, argv[2]) && check_managed_delayed_anchor(ctx, argv[2]));
