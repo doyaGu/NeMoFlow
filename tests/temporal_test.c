@@ -265,6 +265,11 @@ int main(void)
     "timer late:frames{emit Late;}"
     const char *root = "import \"defs.nmf\" as D;script S{generate bank for i in 0..2{node child:D.B(k:i);}}";
     run(root, BODY "}", dispatch);
+    /* Keep declarations and graph shape identical while changing offsets
+     * and moving the import after the script that uses it. */
+    run("/* entry prefix */\n\nscript S{generate bank for i in 0..2{node child:D.B(k:i);}}\n"
+        "import \"defs.nmf\" as D;", BODY "}", dispatch);
+    run(root, "/* definition prefix */\n\n" BODY "/* no order declarations */\n}", dispatch);
     run(root, "/* shift declaration offsets */\n" BODY "order Mode.A.stateTick < tick;}", dispatch);
     run("script S{" PORTS "reg n:int=1;out Changed;fsm M(initial:A){state A{"
         "on Go as reset{goto A;} on change(12 / n) as edge{emit Changed;}}}}", NULL, samples);
