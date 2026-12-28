@@ -227,18 +227,135 @@ bool compare_routes(nmo_context_t *ctx, const char *path, const char *rebuilt);
 
 bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **files);
 
+/* Observe physical input activations separately from executions and the
+ * current output separately from its publication destination. */
+typedef struct {
+    const nmo_object_repository_t *repo;
+    nmo_engine_t *engine;
+    nmo_object_id_t work, total, input[2], done;
+    unsigned pulses, inputs, executions, outputs, branches, joins;
+    nmo_object_id_t join, branch[5];
+    int32_t saved[2], published[2];
+} ordinary_trace_t;
+
+static void observe_ordinary(const nmo_engine_event_t *event, void *user)
+{
+    ordinary_trace_t *t = user;
+    if (event->kind == NMO_ENGINE_EVENT_LINK) {
+        const nmo_object_t *o = nmo_object_repository_find_by_id(t->repo, event->object_id);
+        if (!o || o->class_id != NMO_CID_BEHAVIORLINK)
+            return;
+        nmo_object_id_t dest = nmo_behaviorlink_out_io_id(o->state);
+        for (unsigned i = 0; i < 2; i++)
+            if (dest && dest == t->input[i]) {
+                t->pulses++;
+                t->inputs |= 1u << i;
+            }
+        t->outputs += dest && dest == t->done;
+    }
+    if (event->kind != NMO_ENGINE_EVENT_EXECUTE)
+        return;
+    for (unsigned i = 0; i < 5; ++i)
+        t->branches += event->behavior_id == t->branch[i];
+    t->joins += event->behavior_id == t->join;
+    if (event->behavior_id == t->work) {
+        unsigned n = t->executions++;
+        if (n < 2) {
+            nmo_object_id_t out = nmo_engine_behavior_output_parameter(t->engine, t->work, 0);
+            if (out)
+                word(t->engine, out, &t->saved[n]);
+            word(t->engine, t->total, &t->published[n]);
+        }
+    }
+}
+
+static bool drive_ordinary(nmo_document_t *doc, const char *test, int32_t choice, int32_t expected)
+{
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_object_id_t script = behavior_named(repo, "S"), work = behavior_named(repo, "work");
+    const nmo_object_t *o = nmo_object_repository_find_by_id(repo, work);
+    const nmo_behavior_state_t *node = o ? o->state : NULL;
+    if (!script || !node)
+        return false;
+    bool failed = !strcmp(test, "failure"), again = !strcmp(test, "again");
+    bool selector = again || !strcmp(test, "pending");
+    nmo_object_id_t key = local_named(repo, "choice");
+    ordinary_trace_t t = {.repo = repo, .work = work, .total = local_named(repo, "total"),
+                          .done = object_named(repo, "Done")};
+    t.input[0] = nmo_behavior_ref_array_get_id(&node->inputs, 0);
+    if (selector)
+        t.input[1] = nmo_behavior_ref_array_get_id(&node->inputs, 1);
+    t.join = behavior_named(repo, "join");
+    for (unsigned i = 0; i < 5; ++i)
+        t.branch[i] = behavior_named(repo, (char[]){(char)('a' + i), 0});
+    int32_t before = -1, result = -1;
+    bool ok = bind_control_script(doc, script) && nmo_engine_create(doc, NULL, &t.engine) == NMO_OK &&
+              nmo_bb_virtools_register(t.engine) == NMO_OK &&
+              nmo_engine_start(t.engine, NMO_ENGINE_START_NONE) == NMO_OK &&
+              word(t.engine, t.total, &before) && before == 7 &&
+              (selector || failed || (key && nmo_engine_set_param_value(t.engine, key, &choice, sizeof(choice)) == NMO_OK));
+    if (ok) {
+        nmo_engine_set_trace(t.engine, observe_ordinary, &t);
+        ok = nmo_engine_activate_script(t.engine, script, true, true) == NMO_OK &&
+             nmo_engine_step(t.engine, 0) == NMO_OK && word(t.engine, t.total, &result) &&
+             t.pulses == (selector ? 2 : 1) && t.inputs == (selector ? 3 : 1) &&
+             t.executions == (again ? 2 : 1) && result == expected &&
+             t.branches == (!selector && !failed && expected != 7) &&
+             t.joins == !strcmp(test, "gameplay");
+        if (selector)
+            ok = ok && t.saved[0] == 11 && t.published[0] == 11 &&
+                 (!again || (t.saved[1] == 22 && t.published[1] == 22));
+        if (failed)
+            ok = ok && t.outputs == 1 && t.saved[0] == 9 && t.published[0] == 7;
+    }
+    if (!ok)
+        fprintf(stderr, "%s(%d): inputs %u/%u executions %u output %u saved %d,%d published %d,%d total %d -> %d\n",
+                test, choice, t.pulses, t.inputs, t.executions, t.outputs, t.saved[0], t.saved[1],
+                t.published[0], t.published[1], before, result);
+    nmo_engine_destroy(t.engine);
+    return ok;
+}
+
+static bool ordinary(nmo_context_t *ctx, const char *path, const char *test)
+{
+    static const struct { const char *name; int32_t choice, expected; } cases[] = {
+        {"menu", 0, 10}, {"menu", 4, 14}, {"menu", 6, 7},
+        {"gameplay", 0, 10}, {"gameplay", 1, 11}, {"gameplay", 2, 12},
+        {"pending", 0, 11}, {"again", 0, 22}, {"failure", 0, 7}
+    };
+    unsigned ran = 0;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+        if (strcmp(test, cases[i].name))
+            continue;
+        nmo_document_t *doc = NULL;
+        bool ok = nmo_document_load_file(ctx, path, NULL, &doc) == NMO_OK &&
+                  drive_ordinary(doc, test, cases[i].choice, cases[i].expected);
+        nmo_document_release(doc);
+        if (!ok)
+            return false;
+        ++ran;
+    }
+    return ran != 0;
+}
+
 int main(int argc, char **argv)
 {
+    bool graph = argc == 5 && !strcmp(argv[3], "ordinary");
     bool forward = argc == 5 && !strcmp(argv[3], "forward");
     bool counter = argc == 5 && !strcmp(argv[3], "counter");
     bool original = argc == 5 && !strcmp(argv[3], "original");
     bool routes = argc == 5 && !strcmp(argv[3], "routes");
     bool project = argc >= 7 && !strcmp(argv[2], "project") && (argc - 4) % 3 == 0;
-    if (!forward && !counter && !original && !routes && !project && argc != 4)
+    if (!graph && !forward && !counter && !original && !routes && !project && argc != 4)
         return EXIT_FAILURE;
     nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     if (!ctx)
         return EXIT_FAILURE;
+    if (graph) {
+        bool ok = ordinary(ctx, argv[2], argv[4]);
+        nmo_context_release(ctx);
+        return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     if (routes) {
         bool matched = compare_routes(ctx, argv[2], argv[4]);
         nmo_context_release(ctx);

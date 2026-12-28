@@ -84,3 +84,64 @@ foreach(stem IN ITEMS ordered-dispatch timer-slots-cycle)
         message(FATAL_ERROR "${stem}: dispatch did not lift back to source")
     endif()
 endforeach()
+
+# Run the same probes on the creation graph and the two reloaded exports.
+function(exercise name source)
+    equivalent("${name}" "${source}")
+    run(decompile --lift short.nms -o readable.nmf)
+    run(compile readable.nmf short.nms -o readable.nms)
+    file(SHA256 "${SCRATCH}/short.nms" original)
+    foreach(form IN ITEMS short back readable)
+        file(SHA256 "${SCRATCH}/${form}.nms" rebuilt)
+        if(NOT rebuilt STREQUAL original)
+            message(FATAL_ERROR "${name}: ${form} changed the graph")
+        endif()
+        execute_process(COMMAND "${DISPATCH_TEST}" "${DATA_DIR}" "${form}.nms" ordinary "${name}"
+            WORKING_DIRECTORY "${SCRATCH}" COMMAND_ERROR_IS_FATAL ANY)
+    endforeach()
+endfunction()
+
+set(pre "in Go; local choice: int; local total: int = 7;")
+exercise(menu [=[
+    node work: "Switch On Parameter"(choice, [0, 1, 2, 3, 4]);
+    node a: Identity(10) writes total;
+    node b: Identity(11) writes total;
+    node c: Identity(12) writes total;
+    node d: Identity(13) writes total;
+    node e: Identity(14) writes total;
+    flow Go -> work;
+    flow work {
+        case 0 -> a;
+        case 1 -> b;
+        case 2 -> c;
+        case 3 -> d;
+        case 4 -> e;
+        default -> _;
+    }
+]=])
+exercise(gameplay [=[
+    in Alt;
+    node work: "Switch On Parameter"(choice, [1, 2]);
+    node a: Identity(10) writes total;
+    node b: Identity(11) writes total;
+    node c: Identity(12) writes total;
+    node join: Nop with {add in "In 1"; add in "In 2";}
+    flow [Go, Alt] -> work;
+    flow work {
+        case 1 -> b -> join.in[1];
+        case 2 -> c -> join.in[2];
+        default -> a -> join.in[0];
+    }
+]=])
+set(pre "in Go; local total: int = 7;")
+set(pick [=[node work: "Parameter Selector" with {
+    pin "pIn 0": int = 11; pin "pIn 1": int = 22;
+    pout Selected: int writes total;
+}]=])
+exercise(pending "${pick} flow Go -> [work.in[0], work.in[1]];")
+exercise(again "@[priority: 9] ${pick} node n: Nop; flow Go -> [n, work.in[0]]; flow n -> work.in[1];")
+exercise(failure [=[
+    out Done;
+    node work: Identity {in In; out Out; pin "pIn 0": int; pout "pOut 0": int = 9 writes total;}
+    flow Go -> work -> Done;
+]=])
