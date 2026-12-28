@@ -444,6 +444,8 @@ typedef struct map_slot {
 } map_slot_t;
 
 struct nmf_libnmo_runtime {
+    instance_key_t watched;
+    nmf_observer_t observer;
     const nmf_runtime_library_t *library;
     block_binding_t *bindings;
     size_t binding_count;
@@ -837,6 +839,9 @@ static int libnmo_block_execute(nmo_engine_block_t *block)
     };
     nmf_runtime_visit_result_t result = {0};
     e->publish_failed = false;
+    nmf_libnmo_runtime_t *rt = binding->runtime;
+    bool watched = rt->watched.engine == engine && rt->watched.behavior_id == e->key.behavior_id;
+    nmf_runtime_observe(e->inst, watched ? &rt->observer : NULL);
     if (nmf_runtime_visit(e->inst, pulses, frame, delta_ms, &env, &result) != NMF_OK || e->publish_failed)
         return NMO_ENGINE_BR_GENERICERROR;
 
@@ -928,6 +933,15 @@ nmo_status_t nmf_libnmo_runtime_bind(nmf_libnmo_runtime_t *runtime, nmo_engine_t
         }
     }
     return NMO_OK;
+}
+
+void nmf_libnmo_runtime_observe(nmf_libnmo_runtime_t *runtime, nmo_engine_t *engine,
+                                nmo_object_id_t id, const nmf_observer_t *observer)
+{
+    if (runtime) {
+        runtime->watched = (instance_key_t){engine, id};
+        runtime->observer = observer ? *observer : (nmf_observer_t){0};
+    }
 }
 
 const nmf_runtime_instance_t *nmf_libnmo_runtime_instance(const nmf_libnmo_runtime_t *runtime,

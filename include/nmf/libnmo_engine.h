@@ -37,6 +37,10 @@ nmo_status_t nmf_libnmo_engine_register_wall_timers(nmo_engine_t *engine);
 /** Execute ticketed waits from the libnmo-message-v1 profile. */
 nmo_status_t nmf_libnmo_engine_register_message_inbox(nmo_engine_t *engine);
 
+/* Observe a single hosted behavior, including its first access. */
+void nmf_libnmo_runtime_observe(nmf_libnmo_runtime_t *, nmo_engine_t *, nmo_object_id_t,
+                                const nmf_observer_t *);
+
 /* Inspect the live nmf_runtime_instance_t backing behavior `behavior_id` on
  * `engine`, or NULL if not yet executed or already deleted. */
 const nmf_runtime_instance_t *nmf_libnmo_runtime_instance(const nmf_libnmo_runtime_t *runtime,

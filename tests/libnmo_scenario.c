@@ -144,6 +144,11 @@ static int drive(nmo_engine_block_t *block)
     return NMO_ENGINE_BR_ACTIVATENEXTFRAME;
 }
 
+static void append_effect(void *user, const nmf_effect_t *effect)
+{
+    nmf_append(user, effect, sizeof(*effect));
+}
+
 static void observe(const nmo_engine_event_t *event, void *user)
 {
     run_t *r = user;
@@ -440,6 +445,7 @@ outcome_t nmf_test_run_libnmo(nmo_context_t *ctx, const char *scratch, const cha
     nmo_document_t *document = NULL;
     nmf_world_t *world = NULL;
     nmf_interpreter_t *in = NULL;
+    nmf_buffer_t expected = {0}, observed_effects = {0};
     run_t r = {0};
     nmf_report_t report = {0};
     nmf_buffer_t harness_path = {0}, graph_path = {0}, trace = {0};
@@ -590,11 +596,16 @@ outcome_t nmf_test_run_libnmo(nmo_context_t *ctx, const char *scratch, const cha
             goto done;
         }
         r.runtime = runtime;
+        nmf_libnmo_runtime_observe(runtime, r.engine, r.unit,
+                                  &(nmf_observer_t){&observed_effects, append_effect, NULL});
     }
     nmo_engine_set_trace(r.engine, observe, &r);
     const nmf_behavior_t *oracle = scenario.oracle ? scenario.oracle : b;
     if (nmf_world_create(oracle, &world) == NMF_OK)
         nmf_interpreter_create(oracle, world, &in);
+    if (registered)
+        nmf_interpreter_observe(in, &(nmf_observer_t){&expected, append_effect, NULL});
+    nmf_effect_bounds_t bounds = nmf_behavior_effect_bounds(oracle);
     if (!in || nmo_engine_start(r.engine, NMO_ENGINE_START_ALL) != NMO_OK) {
         nmf_printf(summary, "%s: cannot start\n", stem);
         goto done;
@@ -703,6 +714,7 @@ outcome_t nmf_test_run_libnmo(nmo_context_t *ctx, const char *scratch, const cha
         size_t first = r.count;
         /* A behavior with a timer running or a frame to handle is visited in
          * every frame, whether or not anything reaches it. */
+        uint64_t visit_frame = nmo_engine_frame(r.engine);
         bool pending = nmf_interpreter_pending(in);
         if (nmo_engine_step(r.engine, delta) != NMO_OK || r.failed) {
             nmf_printf(summary, "%s:%zu: the engine failed to step\n", stem, line_number);
@@ -736,7 +748,7 @@ outcome_t nmf_test_run_libnmo(nmo_context_t *ctx, const char *scratch, const cha
                     break;
                 size_t before = trace.size;
                 nmf_visit_result_t result = {0};
-                if (nmf_interpreter_visit(in, arrived, frames, delta, &result) != NMF_OK) {
+                if (nmf_interpreter_visit(in, arrived, visit_frame, delta, &result) != NMF_OK) {
                     nmf_printf(summary, "%s:%zu: interpreter visit failed\n", stem, line_number);
                     agreed = false;
                     break;
@@ -892,6 +904,19 @@ outcome_t nmf_test_run_libnmo(nmo_context_t *ctx, const char *scratch, const cha
             if (trajectory->failed)
                 agreed = false;
         }
+        if (agreed && registered) {
+            nmf_diagnostic_t d = {0};
+            if (expected.failed || observed_effects.failed ||
+                nmf_effects_verify(bounds, (const nmf_effect_t *)expected.data,
+                                   expected.size / sizeof(nmf_effect_t),
+                                   (const nmf_effect_t *)observed_effects.data,
+                                   observed_effects.size / sizeof(nmf_effect_t), &d) != NMF_OK) {
+                nmf_printf(summary, "%s:%zu: %s\n", stem, line_number, d.detail ? d.detail : "trace allocation");
+                agreed = false;
+            }
+            nmf_diagnostic_release(&d);
+            expected.size = observed_effects.size = 0;
+        }
         if (!agreed && trace.data)
             nmf_printf(summary, "  the interpreter so far:\n%.*s", (int)trace.size, trace.data);
     }
@@ -923,6 +948,8 @@ done:
     free(r.marks);
     free(registers);
     free(data_outputs);
+    free(expected.data);
+    free(observed_effects.data);
     free(trace.data);
     free(harness_path.data);
     free(graph_path.data);
