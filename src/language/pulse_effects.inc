@@ -183,12 +183,9 @@ static void propagation(propagation_t *p, graph_t *g)
  * outputs are not available synchronously. Track pending arms along each
  * fallthrough path, not between exclusive branches. The behavior checker
  * separately orders pairs of handler dispatches (including old latches). */
-static void observe(propagation_t *p, binding_t *h, access_t *pending, binding_t *slot,
+static void check_access(propagation_t *p, binding_t *h, access_t *pending, binding_t *slot,
                     bool write, nmf_span_t at)
 {
-    if (!slot)
-        return;
-    arc(write ? &h->publishes : &h->reads, slot, h->item);
     if (!pending)
         return;
     binding_t use = {.item = h->item, .scope = h->scope};
@@ -200,6 +197,15 @@ static void observe(propagation_t *p, binding_t *h, access_t *pending, binding_t
     access_t *a = NULL;
     accesses(p, &a, &use, write);
     competing(pending, a, h, at);
+}
+
+static void observe(propagation_t *p, binding_t *h, access_t *pending, binding_t *slot,
+                    bool write, nmf_span_t at)
+{
+    if (!slot)
+        return;
+    arc(write ? &h->publishes : &h->reads, slot, h->item);
+    check_access(p, h, pending, slot, write, at);
 }
 
 static void read_value(propagation_t *p, binding_t *h, access_t *pending, const nmf_ast_expr_t *e)
@@ -255,6 +261,37 @@ static access_t *join_arms(access_t *a, access_t *base, access_t *b)
     return a;
 }
 
+/* Only distinguish zero, one and possibly multiple iterations. The
+ * behavior checker remains responsible for step and range validity. */
+static int trips(const nmf_ast_range_t *range)
+{
+    int64_t first, last, step = 1;
+    if (!nmf_static_int(range->start, &first) || !nmf_static_int(range->end, &last) ||
+        (range->step && !nmf_static_int(range->step, &step)) || !step)
+        return -1;
+    int64_t width = (step > 0 ? last - first : first - last) + range->inclusive;
+    return width <= 0 ? 0 : width <= (step > 0 ? step : -step) ? 1 : 2;
+}
+
+/* All case labels must be known before excluding any arm. */
+static size_t selected_arm(const nmf_ast_stmt_t *s)
+{
+    int64_t key;
+    if (!nmf_static_int(s->as.select.value, &key))
+        return SIZE_MAX;
+    for (size_t j = 0; j < s->as.select.arm_count; j++) {
+        const nmf_ast_case_arm_t *arm = &s->as.select.arms[j];
+        for (size_t k = 0; k < arm->label_count; k++) {
+            int64_t label;
+            if (!nmf_static_int(arm->labels[k], &label))
+                return SIZE_MAX;
+            if (key == label)
+                return j;
+        }
+    }
+    return s->as.select.arm_count;
+}
+
 static bool scan_body(propagation_t *p, binding_t *h, nmf_ast_block_t body, access_t **after)
 {
     graph_t *g = h->scope;
@@ -299,7 +336,10 @@ static bool scan_body(propagation_t *p, binding_t *h, nmf_ast_block_t body, acce
             read_value(p, h, pending, s->as.select.value);
             access_t *all = pending;
             bool live = false;
+            size_t selected = selected_arm(s);
             for (size_t j = 0; j <= s->as.select.arm_count; j++) {
+                if (selected != SIZE_MAX && selected != j)
+                    continue;
                 access_t *branch = pending;
                 nmf_ast_block_t arm = j == s->as.select.arm_count ? s->as.select.fallback
                                                                   : s->as.select.arms[j].body;
@@ -313,12 +353,34 @@ static bool scan_body(propagation_t *p, binding_t *h, nmf_ast_block_t body, acce
             pending = all;
             break;
         }
-        case NMF_STMT_FOR:
+        case NMF_STMT_FOR: {
             read_value(p, h, pending, s->as.loop.range.start);
             read_value(p, h, pending, s->as.loop.range.end);
             read_value(p, h, pending, s->as.loop.range.step);
-            scan_body(p, h, s->as.loop.body, &pending);
+            int count = trips(&s->as.loop.range);
+            if (!count)
+                break;
+            dependency_t *reads = h->reads, *writes = h->publishes;
+            access_t *before = pending;
+            bool live = scan_body(p, h, s->as.loop.body, &pending);
+            if (count > 0 && !live)
+                return false;
+            if (count != 1 && live && pending != before) {
+                /* Only fallthrough emissions cross the back edge. Compare
+                 * with the next iteration without unrolling nested loops. */
+                for (dependency_t *d = h->reads; d != reads; d = d->next)
+                    check_access(p, h, pending, d->slot, false, s->span);
+                for (dependency_t *d = h->publishes; d != writes; d = d->next)
+                    check_access(p, h, pending, d->slot, true, s->span);
+                access_t *tail = pending;
+                while (tail->next != before)
+                    tail = tail->next;
+                tail->next = NULL;
+                competing(pending, pending, h, s->span);
+                tail->next = before;
+            }
             break;
+        }
         case NMF_STMT_UPDATE:
             scan_body(p, h, s->as.update, &pending);
             break;

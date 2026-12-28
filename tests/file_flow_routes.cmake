@@ -30,6 +30,9 @@ equivalent(generated "generate lane for i in 0..2 {node n: Nop; flow Go -> n;}"
     "generate lane for i in 0..2 {node n: Nop;} link Go -> lane[1].n.in[0]; link Go -> lane[0].n.in[0];")
 equivalent(graph "graph g { in A; out B; flow A -> B; } flow Go -> g -> Done;"
     "graph g { in A; out B; link A -> B; } link Go -> g.in[0]; link g.out[0] -> Done;")
+reject(notLoop "flow Go -> a loops;" "nothing 'a' starts leads back")
+reject(unmarked "flow Go -> a; flow a -> b; flow b -> a;" "E_FLOW_ZERO_DELAY")
+equivalent(feedback "flow Go -> a; flow a -> b; flow b -> a loops;")
 reject(multi "flow t -> Done;" "one pulse output")
 reject(duplicate [=[flow [a.out[0], a.out["Out 0"]] -> b;]=] "Repeated pulse")
 reject(duplicateIn "flow Go -> [a,a.in[0]];" "Repeated pulse")
@@ -72,6 +75,10 @@ equivalent(disjoint "node t: Test; flow Go -> t; flow t.out[0] -> copy; flow t.o
     "node t: Test; link Go -> t.in[0]; link t.out[0] -> copy.in[0]; link t.out[1] -> peek.in[0];")
 
 reject(postEmit "on Go as run {emit copy.in[0]; let q = x;}" "Pulse conflict.*access 'x'")
+reject(backEdge "on Go as run {for i in 0..2 {let q = x; emit copy.in[0];}}" "Pulse conflict")
+equivalent(oneTrip "on Go as run {for i in 0..1 {let q = x; emit copy.in[0];}}")
+equivalent(emptyLoop "on Go as run {for i in 0..0 {emit copy.in[0];} let q = x;}")
+equivalent(unselected "on Go as run {case (0) {1: {emit copy.in[0];} default: {}} let q = x;}")
 reject(coemit "on Go as run {emit copy.in[0]; emit peek.in[0];}" "Pulse conflict")
 reject(indirect "pulse p; link p -> copy.in[0]; on Go as run {emit p; let q = x;}" "Pulse conflict")
 reject(join "on Go as run {if x == 2 {emit copy.in[0];} let q = x;}" "Pulse conflict")
