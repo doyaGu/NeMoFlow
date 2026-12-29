@@ -19,6 +19,10 @@
 !/docs/syntax-proposal/examples.md
 !/docs/syntax-proposal/examples.html
 !/docs/syntax-proposal/implementation-plan.md
+!/docs/syntax-proposal/modules/
+/docs/syntax-proposal/modules/*
+!/docs/syntax-proposal/modules/README.md
+!/docs/syntax-proposal/modules/examples.md
 !/docs/syntax-proposal/review-0.2.md
 !/docs/syntax-proposal/review-0.1.md
 !/docs/syntax-proposal/0.1/
