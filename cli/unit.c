@@ -52,6 +52,11 @@ int main(int argc, char **argv)
 {
     if (argc == 4 && !strcmp(argv[1], "generate"))
         return generate(argv[2], argv[3]);
+    bool build = false;
+#ifdef NMF_UNIT_NATIVE
+    build = argc >= 3 && (!strcmp(argv[1], "compile") || !strcmp(argv[1], "check"));
+#endif
+    const char *output = NULL;
     const char *file = argv[argc - 1];
     nmf_diagnostic_t d = {0};
     nmf_status_t status;
@@ -62,22 +67,30 @@ int main(int argc, char **argv)
         if (status == NMF_OK)
             fwrite(text, 1, size, stdout);
         nmf_free(text);
-    } else if (argc >= 3 && (!strcmp(argv[1], "load") || !strcmp(argv[1], "link")) && argc % 2) {
+    } else if (argc >= 3 && (build || !strcmp(argv[1], "load") || !strcmp(argv[1], "link")) && argc % 2) {
         const char *root = NULL, *libraries[64];
         size_t count = 0;
         for (int i = 2; i < argc - 1; i += 2) {
             if (!root && !strcmp(argv[i], "--root"))
                 root = argv[i + 1];
+            else if (build && !output && !strcmp(argv[i], "-o"))
+                output = argv[i + 1];
             else if (count < 64 && !strcmp(argv[i], "--library"))
                 libraries[count++] = argv[i + 1];
             else
                 goto usage;
         }
-        if (!strcmp(argv[1], "link")) {
+        if (build && ((output != NULL) != (strcmp(argv[1], "compile") == 0)))
+            goto usage;
+        if (build || !strcmp(argv[1], "link")) {
             nmf_unit_plan_t *plan = NULL;
             status = nmf_units_link(file, root, libraries, count, &plan, &d);
+#ifdef NMF_UNIT_NATIVE
+            if (build && status == NMF_OK)
+                status = nmf_unit_build(plan, getenv("NMO_DATA_DIR"), output, &d);
+#endif
             const nmf_instance_view_t *v;
-            for (size_t i = 0; (v = nmf_unit_instance(plan, i)); ++i)
+            for (size_t i = 0; !build && (v = nmf_unit_instance(plan, i)); ++i)
                 printf("%s %s %s\n", v->script ? "script" : "object", v->module, v->name);
             nmf_unit_plan_destroy(plan);
         } else {
@@ -90,7 +103,12 @@ int main(int argc, char **argv)
     } else {
     usage:
         fprintf(stderr, "usage: nemoflow-unit format FILE | generate DATA_DIR LIBRARY_DIR | "
-                        "(load|link) [--root DIR] [--library DIR]... FILE\n");
+#ifdef NMF_UNIT_NATIVE
+                        "(check|compile -o OUT|load|link) "
+#else
+                        "(load|link) "
+#endif
+                        "[--root DIR] [--library DIR]... FILE\n");
         return 1;
     }
     if (status != NMF_OK)

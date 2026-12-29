@@ -1,0 +1,73 @@
+/* Inspect the saved document in a fresh context, without the compiler's
+ * symbol table, load order, or knowledge of the assigned file IDs. */
+#include "nmo.h"
+#include "document/nmo_document_load.h"
+#include "object/builtin/nmo_level_schemas.h"
+#include "object/builtin/nmo_scene_schemas.h"
+#include "object/builtin/nmo_parameterlocal_schemas.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static bool shared(nmo_document_t *doc, bool scripts_first)
+{
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    const nmo_object_t *scene = NULL, *level = NULL, *table = NULL, *script = NULL;
+    nmo_object_id_t refs[2];
+    size_t n = 0;
+    for (size_t i = 0; i < nmo_object_repository_get_count(repo); ++i) {
+        const nmo_object_t *o = nmo_object_repository_get_by_index(repo, i);
+        if (!o || !o->state)
+            return false;
+        switch (o->class_id) {
+        case NMO_CID_LEVEL: level = o; break;
+        case NMO_CID_SCENE: scene = o; break;
+        case NMO_CID_DATAARRAY:
+            if (table || !o->name || strcmp(o->name, "ScreenModes"))
+                return false;
+            table = o;
+            break;
+        case NMO_CID_BEHAVIOR:
+            if (script || !o->name || strcmp(o->name, "defaultLevel"))
+                return false;
+            script = o;
+            break;
+        case NMO_CID_PARAMETERLOCAL: {
+            const nmo_parameterlocal_state_t *slot = o->state;
+            if (n == 2)
+                return false;
+            refs[n++] = nmo_parameter_object_id(&slot->base);
+            break;
+        }
+        }
+    }
+    if (!level || !scene || !table || !script || n != 2 || refs[0] != table->id || refs[1] != table->id)
+        return false;
+    const nmo_level_state_t *world = level->state;
+    const nmo_scene_state_t *room = scene->state;
+    const nmo_scene_object_desc_t *members = room->object_descs.data;
+    return (script->file_id < level->file_id) == scripts_first &&
+           nmo_ref_runtime_id(&world->current_scene) == scene->id &&
+           nmo_ref_runtime_id(&room->level) == level->id &&
+           world->base.scripts.count == 1 &&
+           nmo_beobject_script_array_get_id(&world->base.scripts, 0) == script->id &&
+           room->object_descs.count == 2 && nmo_ref_runtime_id(&members[0].ref) == script->id &&
+           nmo_ref_runtime_id(&members[1].ref) == table->id;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 3)
+        return 2;
+    nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = getenv("NMO_DATA_DIR")});
+    nmo_document_t *doc = NULL;
+    bool ok = ctx && nmo_document_load_file(ctx, argv[1], NULL, &doc) == NMO_OK &&
+              shared(doc, !strcmp(argv[2], "scripts"));
+    if (doc)
+        nmo_document_release(doc);
+    if (ctx)
+        nmo_context_release(ctx);
+    if (!ok)
+        fprintf(stderr, "wrong object, host, scene, or allocation order after loading %s\n", argv[1]);
+    return ok ? 0 : 1;
+}

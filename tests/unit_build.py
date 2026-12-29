@@ -1,0 +1,141 @@
+"""Compile a linked document, then reopen it outside the compiler."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+TOOL, VERIFY = (Path(sys.argv.pop(1)).resolve() for _ in range(2))
+DATA = os.environ.get("NMO_DATA_DIR")
+
+
+@unittest.skipUnless(DATA, 'requires native catalog in NMO_DATA_DIR')
+class Build(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.library = Path(tmp.name)
+        subprocess.run([TOOL, 'generate', DATA, cls.library], check=True)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.out = self.root / 'test.nmo'
+
+    def put(self, name, source):
+        (self.root / name).write_text(source)
+
+    def build(self, source, error=None, *, check=False, output=None):
+        self.put('main.nmf', source)
+        args = ['check'] if check else ['compile', '-o', output or self.out]
+        proc = subprocess.run([TOOL, *args, '--library', self.library, 'main.nmf'],
+                              cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 2 if error else 0, proc.stderr)
+        if error:
+            self.assertIn(error, proc.stderr)
+            return proc.stderr
+        if not check:
+            return self.out.read_bytes()
+
+    def test_boot_and_world(self):
+        world = '''import "./scripts.nmf" as Boot;
+export object level: Level { name: "Level"; scene: &intro; }
+object intro: Scene { members: [{object: &Boot.defaultLevel}, {object: &displayModes}]; }
+export object displayModes: DataArray {
+    name: "ScreenModes";
+    columns: [{name: "Mode", type: int}, {name: "Width", type: int}];
+    rows: [[1, 1920]];
+}'''
+        script = '''import "./world.nmf" as World;
+export script defaultLevel for &World.level {
+    in start;
+    out done;
+    local displayModes: CKDataArray = &World.displayModes;
+    local same: CKDataArray = &World.displayModes;
+    flow start -> done;
+}'''
+        self.put('world.nmf', world)
+        self.put('scripts.nmf', script)
+        self.put('x.nmf', 'object unused: Group {}')
+        self.put('y.nmf', 'block Helper {}')
+        x, y = 'import "./x.nmf" as X;', 'import "./y.nmf" as Y;'
+        boot, data = 'mount "./scripts.nmf" as Boot;', 'mount "./world.nmf" as World;'
+        entry = boot + data + 'document {}'
+        first = self.build(x + y + entry)
+        subprocess.run([VERIFY, self.out, 'scripts'], check=True)
+        self.put('scripts.nmf', script.replace('World', 'Assets'))
+        self.assertEqual(first, self.build(y + x + entry.replace('Boot', 'Scripts')))
+        reversed_bytes = self.build(data + boot + 'document {}')
+        self.assertNotEqual(first, reversed_bytes)
+        subprocess.run([VERIFY, self.out, 'world'], check=True)
+        self.build(data.replace('mount', 'import') + boot + 'document {}', 'not mounted')
+        self.put('scripts.nmf', script.replace('CKDataArray', 'CKCamera'))
+        msg = self.build(entry, 'E_FLOW_OBJECT')
+        self.assertIn('scripts.nmf:5:', msg)
+        self.assertIn('displayModes', msg)
+        self.put('scripts.nmf', script.replace('&World.displayModes', 'displayModes'))
+        self.build(entry, 'E_FLOW_STATIC')
+        self.assertEqual(reversed_bytes, self.out.read_bytes())
+
+    def test_lexical_definitions(self):
+        self.put('math.nmf', '''const base: int = 3;
+export const number: int = base + 1;
+operation Private { (x: int) -> int = x + 1; }
+export operation Inc { (x: int) -> int = Private(x); }
+export block Pass { in i; out o; flow i -> o; }''')
+        self.put('script.nmf', '''import "./math.nmf" as M;
+const base: int = 9;
+export script Boot {
+    in go; out done;
+    local number: int = M.number;
+    node pass: M.Pass;
+    flow go -> pass -> done;
+}''')
+        a = self.build('mount "./script.nmf" as B; document {}')
+        self.assertEqual(a, self.build('script Boot { in go; out done; local number: int = 4; '
+                                       'graph pass { in i; out o; flow i -> o; } flow go -> pass -> done; }'))
+        behavior = '''import "./math.nmf" as T;
+script S { in i; in start; in stop; lifecycle(start: start, stop: stop);
+           out o; reg n: int = 0; on i as go { n = T.Inc(n); emit o; } }'''
+        self.build(behavior)
+        self.build(behavior.replace('T.Inc(n)', 'T.Private(n)'), 'private module member')
+        self.build(behavior.replace('T.Inc(n)', 'T.number'), check=True)
+        self.build('import operations as O; script S { in x; out y; local n: int = 1; '
+                   'wire y2: float = O.Convert(n); flow x -> y; }')
+        self.build('import "./math.nmf" as O; script S { in x; out y; local n: int = 1; '
+                   'wire y2: float = O.Convert(n); flow x -> y; }', 'required kind')
+
+    def test_distinct_private_instances_and_script_members(self):
+        self.put('first.nmf', 'object dup: Group {} export script State { in i; out o; '
+                 'export local n: int = 5; flow i -> o; }')
+        self.put('second.nmf', 'object dup: Group {} export script State { in i; out o; '
+                 'local n: int = 9; flow i -> o; }')
+        source = '''mount "./first.nmf" as Player;
+mount "./second.nmf" as Menu;
+script Display { in k; out m;
+    node x: "Identity" with { pin "pIn 0": int = Player.State.n; pout "pOut 0": int; }
+    flow k -> x -> m;
+}
+document {}'''
+        self.build(source)
+        self.build(source.replace('Player.State', 'Menu.State'), 'private script member')
+        self.build(source.replace('Player.State', 'State'), 'E_FLOW_STATIC')
+
+    def test_cycles_and_publication(self):
+        self.put('b.nmf', 'import "./main.nmf" as A; export const y: int = A.x;')
+        msg = self.build('import "./b.nmf" as B; export const x: int = B.y; script S {}',
+                         'depends on itself')
+        self.assertIn('b.nmf:1:', msg)
+        self.put('a.nmf', 'import "./b.nmf" as B; export block A { node next: B.B; }')
+        self.put('b.nmf', 'import "./a.nmf" as A; export block B { node next: A.A; }')
+        self.build('import "./a.nmf" as A; script S { node a: A.A; }', 'instantiat')
+        self.assertFalse(self.out.exists())
+        self.build('script S {}', 'aliases an input', output='main.nmf')
+        self.assertEqual((self.root / 'main.nmf').read_text(), 'script S {}')
+
+
+if __name__ == '__main__':
+    unittest.main()

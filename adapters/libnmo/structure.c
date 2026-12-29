@@ -1157,14 +1157,29 @@ static bool bind_interface(nmf_structure_t *s, const nmo_object_repository_t *re
 }
 
 nmo_status_t nmf_structure_connect_remotes(nmo_script_edit_tx_t *tx, const nmf_structure_t *const *graphs,
-                                           size_t count, nmf_report_t *r)
+                                           size_t count, const nmf_ast_t *document,
+                                           const nmo_object_id_t *ids, nmf_report_t *r)
 {
     for (size_t i = 0; i < count; i++) {
         const nmf_structure_t *s = graphs[i];
         for (size_t k = 0; s && k < s->remote_count; k++) {
             const nmf_remote_t *remote = &s->remotes[k];
             const nmf_structure_t *other = NULL;
-            for (size_t j = 0; j < count; j++) {
+            nmo_object_id_t target = 0;
+            const char *label = remote->path[0];
+            if (document) {
+                /* IDs become available after all direct instances exist. A
+                 * display name never participates in a module lookup. */
+                for (size_t j = 0; j < count; ++j) {
+                    const nmf_ast_root_t *decl = document->roots[j + (ids ? 0 : 1)];
+                    if (!decl->site || !nmf_text_is(decl->name.text, remote->path[0]))
+                        continue;
+                    other = graphs[j];
+                    label = decl->site->spelling.data;
+                    target = ids ? ids[j] : other->roles[other->root].id;
+                    break;
+                }
+            } else for (size_t j = 0; j < count; j++) {
                 const nmf_structure_t *t = graphs[j];
                 if (!t || t->root < 0 || !t->roles[t->root].name ||
                     strcmp(t->roles[t->root].name, remote->path[0]))
@@ -1173,16 +1188,21 @@ nmo_status_t nmf_structure_connect_remotes(nmo_script_edit_tx_t *tx, const nmf_s
                     return nmf_error(r, NMO_ERR_INVALID_STATE,
                                      "E_FLOW_STATIC: two scripts are named '%s'", remote->path[0]);
                 other = t;
+                target = t->roles[t->root].id;
             }
             if (remote->object) {
-                /* A parameter holding the script: its behavior. */
-                nmo_status_t st = other ? nmo_script_edit_set_parameter_object(
-                                              tx, s->roles[remote->role].id, other->roles[other->root].id)
+                /* A parameter holding a concrete document object or script. */
+                nmo_status_t st = target ? nmo_script_edit_set_parameter_object(
+                                              tx, s->roles[remote->role].id, target)
                                         : NMO_ERR_NOT_FOUND;
-                if (st != NMO_OK)
-                    return nmf_error(r, st, "E_FLOW_OBJECT: cannot give '%s' its script '%s': %s",
-                                     s->roles[remote->role].name ? s->roles[remote->role].name : "a parameter",
-                                     remote->path[0], nmo_error_string(st));
+                if (st != NMO_OK) {
+                    nmf_diagnostic_t d = {0};
+                    nmf_core_error(&d, NMF_INVALID_SOURCE, "E_FLOW_OBJECT: cannot give '%s' the object '%s': %s",
+                                   s->roles[remote->role].name ? s->roles[remote->role].name : "a parameter",
+                                   label, nmo_error_string(st));
+                    nmf_structure_locate(s, &d, remote->site);
+                    return nmf_report_core_error(r, st, &d);
+                }
                 continue;
             }
             int at = other ? nmf_structure_path(other, other->root, remote->path + 1, remote->count - 1) : -1;

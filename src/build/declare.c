@@ -1901,7 +1901,7 @@ nmf_status_t nmf_structure_declare_script(nmf_structure_t *s, const nmf_ast_root
     s->standalone = true;
     c.bound = script->as.script.native_binding != NULL;
     c.at = (written_t){script->origin, script->span};
-    s->root = role(&c, "graph", NMF_ROLE_GRAPH, script->name.text.data, -1, -1, -1);
+    s->root = role(&c, "graph", NMF_ROLE_GRAPH, script->site ? script->site->spelling.data : script->name.text.data, -1, -1, -1);
     if (s->root < 0)
         return c.role_status;
     const nmf_ast_attribute_t *state = nmf_ast_attribute(script, "behavior_state");

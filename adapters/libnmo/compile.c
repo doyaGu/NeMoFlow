@@ -167,7 +167,7 @@ static bool same_import_root(const nmf_fs_t *fs, const char *entry, const char *
  * as --new. No candidate is published before the exact file comparison. */
 static nmo_status_t compile_new(nmo_context_t *ctx, const char *source_path, const char *output_path,
                                 const nmf_compile_options_t *o, nmf_report_t *report,
-                                const char *expected, nmf_buffer_t *verified)
+                                const char *expected, nmf_buffer_t *verified, const nmf_sources_t *linked)
 {
     nmf_report_t *r = report;
     nmf_report_release(r);
@@ -197,16 +197,21 @@ static nmo_status_t compile_new(nmo_context_t *ctx, const char *source_path, con
     opts.label = "nemoflow-new";
     opts.dry_run = dry;
     char *directory = NULL, *stage = NULL;
-    nmo_status_t status = nmf_core_status(
-        r, nmf_file_group_paths(fs, source_path, &input_group, &output_group, r ? &diag : NULL),
-        &diag);
-    if (status == NMO_OK)
-        status = nmf_read_source(source_path, output_path, &source, report);
-    if (status == NMO_OK)
+    nmo_status_t status = NMO_OK;
+    if (linked) {
+        sources = *linked; /* Borrow the plan through verification and publication. */
+    } else {
         status = nmf_core_status(
-            r, nmf_file_sources_open(fs, &sources, source_path, &source, &input_group,
-                                     &output_group, libraries, r ? &diag : NULL),
+            r, nmf_file_group_paths(fs, source_path, &input_group, &output_group, r ? &diag : NULL),
             &diag);
+        if (status == NMO_OK)
+            status = nmf_read_source(source_path, output_path, &source, report);
+        if (status == NMO_OK)
+            status = nmf_core_status(
+                r, nmf_file_sources_open(fs, &sources, source_path, &source, &input_group,
+                                         &output_group, libraries, r ? &diag : NULL),
+                &diag);
+    }
     if (expected && output_path && status == NMO_OK)
         for (size_t i = 1; i < sources.count; ++i)
             if (!sources.units[i].library && !same_import_root(fs, sources.units[0].path, output_path)) {
@@ -214,7 +219,7 @@ static nmo_status_t compile_new(nmo_context_t *ctx, const char *source_path, con
                                    "relative imports require output beside the source entry");
                 goto done;
             }
-    if (status == NMO_OK && !nmf_doc_authored(sources.units[0].tree))
+    if (status == NMO_OK && !linked && !nmf_doc_authored(sources.units[0].tree))
         status = nmf_core_status(r, nmf_build_check_new(sources.units[0].tree, true, r ? &checked : NULL),
                                  &checked);
     if (status == NMO_OK)
@@ -223,6 +228,11 @@ static nmo_status_t compile_new(nmo_context_t *ctx, const char *source_path, con
             (o && o->registered) ? NMF_REALIZE_REGISTERED : NMF_REALIZE_INLINE, &elaborated, r);
     if (status != NMO_OK)
         goto done;
+    if (linked && !nmf_doc_authored(elaborated)) {
+        status = nmf_core_status(r, nmf_build_check_new(elaborated, true, r ? &checked : NULL), &checked);
+        if (status != NMO_OK)
+            goto done;
+    }
     if (r) {
         r->standalone = true;
         r->authored_document = nmf_doc_authored(elaborated);
@@ -283,7 +293,7 @@ static nmo_status_t compile_new(nmo_context_t *ctx, const char *source_path, con
         status = nmf_records_update(ctx,&output,settings,NULL,NULL,r);
     if (dry) goto done;
 publish:
-    if (status == NMO_OK)
+    if (!linked && status == NMO_OK)
         status = nmf_core_status(
             r, nmf_file_sources_recheck(fs, &sources, source_path, r ? &diag : NULL), &diag);
     if (status == NMO_OK && expected) {
@@ -311,7 +321,8 @@ done:
     nmf_file_stage_dispose(&saved);
     nmo_arena_destroy(script.storage);
     nmf_ast_destroy(elaborated);
-    nmf_sources_dispose(&sources);
+    if (!linked)
+        nmf_sources_dispose(&sources);
     if (stage)
         (void)fs->remove_file(fs->user, stage);
     if (directory)
@@ -326,7 +337,7 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
                                   const char *output_path, const nmf_compile_options_t *o,
                                   nmf_report_t *report)
 {
-    return compile_new(ctx, source_path, output_path, o, report, NULL, NULL);
+    return compile_new(ctx, source_path, output_path, o, report, NULL, NULL, NULL);
 }
 
 nmo_status_t nmf_restore_source(nmo_context_t *ctx, const char *graph, const char *output,
@@ -336,7 +347,7 @@ nmo_status_t nmf_restore_source(nmo_context_t *ctx, const char *graph, const cha
     nmf_buffer_t source = {0};
     nmf_compile_options_t build = {.libraries = options->libraries};
     nmf_report_t trial = {0};
-    nmo_status_t status = compile_new(ctx, options->restore_source, output, &build, &trial, graph, &source);
+    nmo_status_t status = compile_new(ctx, options->restore_source, output, &build, &trial, graph, &source, NULL);
     if (status != NMO_OK)
         nmf_error(report, status, "E_FLOW_PRECONDITION: source restoration failed: %s",
                   trial.detail ? trial.detail : nmo_error_string(status));
@@ -514,3 +525,40 @@ done:
     free(output.data);
     return status;
 }
+
+#ifdef NMF_UNIT_FRONTEND
+#include "src/language/unit_link.h"
+
+nmf_status_t nmf_unit_build(const nmf_unit_plan_t *plan, const char *data_dir, const char *output,
+                            nmf_diagnostic_t *d)
+{
+    const nmf_sources_t *s = nmf_plan_sources(plan);
+    nmf_diagnostic_release(d);
+    if (!s || !s->units[NMF_SOURCE_STANDARD].tree)
+        return nmf_core_error(d, NMF_INVALID_ARGUMENT, "provide --library with the generated standard module");
+    if (output && nmf_plan_input(plan, output))
+        return nmf_core_error(d, NMF_INVALID_ARGUMENT, "output aliases an input module or resource");
+    nmo_context_t *ctx = nmf_libnmo_create_profile_context(data_dir, NULL);
+    if (!ctx)
+        return nmf_core_error(d, NMF_HOST_FAILED, "cannot load native catalog, check NMO_DATA_DIR");
+    nmf_compile_options_t options = {.dry_run = !output, .libraries = nmf_plan_libraries(plan)};
+    nmf_report_t r = {0};
+    nmo_status_t result = compile_new(ctx, nmf_sources_text(s, 0)->path, output, &options,
+                                      &r, NULL, NULL, s);
+    nmf_status_t status = NMF_OK;
+    if (result != NMO_OK) {
+        status = nmf_core_error(d, NMF_INVALID_SOURCE, "%s", r.detail ? r.detail : nmo_error_string(result));
+        if (d) {
+            d->path = r.path;
+            r.path = NULL;
+            d->line = r.line;
+            d->column = r.column;
+            d->end_line = r.end_line;
+            d->end_column = r.end_column;
+        }
+    }
+    nmf_report_release(&r);
+    nmo_context_release(ctx);
+    return status;
+}
+#endif

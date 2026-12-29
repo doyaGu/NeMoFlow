@@ -50,6 +50,9 @@ nmf_status_t nmf_units_link(const char *entry, const char *root, const char *con
                             size_t count, nmf_unit_plan_t **out, nmf_diagnostic_t *);
 const nmf_instance_view_t *nmf_unit_instance(const nmf_unit_plan_t *, size_t index);
 void nmf_unit_plan_destroy(nmf_unit_plan_t *);
+/* Optional libnmo target. A NULL output validates the plan without publishing. */
+nmf_status_t nmf_unit_build(const nmf_unit_plan_t *, const char *data_dir, const char *output,
+                            nmf_diagnostic_t *);
 /* Format one file without opening any dependency. Release text with nmf_free. */
 nmf_status_t nmf_unit_format(const char *file, char **text, size_t *size, nmf_diagnostic_t *);
 

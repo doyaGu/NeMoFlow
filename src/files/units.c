@@ -6,14 +6,19 @@
 #include <stdlib.h>
 #include <string.h>
 
+typedef struct unit_resource {
+    nmf_unit_resource_t view;
+    nmf_ast_value_t *literal;
+    nmf_physical_file_t physical;
+} unit_resource_t;
+
 struct nmf_units {
     nmf_arena_t arena;
     nmf_sources_t sources;
     nmf_unit_t views[NMF_SOURCE_UNITS];
     nmf_physical_file_t physical[NMF_SOURCE_UNITS];
     nmf_unit_import_t imports[NMF_IMPORT_LIMIT];
-    nmf_unit_resource_t *resources;
-    nmf_ast_value_t **literals;
+    unit_resource_t *resources;
     size_t resource_count, capacity;
 };
 
@@ -41,7 +46,7 @@ const nmf_unit_import_t *nmf_units_import(const nmf_units_t *g, size_t i)
 
 const nmf_unit_resource_t *nmf_units_resource(const nmf_units_t *g, size_t i)
 {
-    return g && i < g->resource_count ? &g->resources[i] : NULL;
+    return g && i < g->resource_count ? &g->resources[i].view : NULL;
 }
 
 const nmf_unit_t *nmf_units_resolve(const nmf_units_t *g, const nmf_unit_t *from, const char *alias)
@@ -57,9 +62,8 @@ void nmf_units_destroy(nmf_units_t *g)
     if (!g)
         return;
     for (size_t i = 0; i < g->resource_count; ++i)
-        free((void *)g->resources[i].data);
+        free((void *)g->resources[i].view.data);
     free(g->resources);
-    free(g->literals);
     nmf_sources_dispose(&g->sources);
     nmf_arena_release(&g->arena);
     free(g);
@@ -274,10 +278,6 @@ static nmf_status_t add_resource(loader_t *l, size_t from, const nmf_resource_t 
         if (!items)
             return NMF_OUT_OF_MEMORY;
         g->resources = items;
-        items = realloc(g->literals, cap * sizeof(*g->literals));
-        if (!items)
-            return NMF_OUT_OF_MEMORY;
-        g->literals = items;
         g->capacity = cap;
     }
     const char *key = relative(root, file);
@@ -290,8 +290,10 @@ static nmf_status_t add_resource(loader_t *l, size_t from, const nmf_resource_t 
         free(bytes.data);
         return issue(l, "cannot read resource", key);
     }
-    g->literals[g->resource_count] = ref->literal;
-    nmf_unit_resource_t *r = &g->resources[g->resource_count++];
+    unit_resource_t *loaded = &g->resources[g->resource_count++];
+    loaded->literal = ref->literal;
+    loaded->physical = st;
+    nmf_unit_resource_t *r = &loaded->view;
     *r = (nmf_unit_resource_t){.from = unit, .path = name.data, .data = bytes.data, .size = bytes.size};
     nmf_sha256(bytes.data ? bytes.data : "", bytes.size, r->sha256);
     return NMF_OK;
@@ -395,11 +397,16 @@ nmf_status_t nmf_units_load(const char *entry, const char *root, const char *con
 struct nmf_unit_plan {
     nmf_units_t *graph;
     nmf_instance_view_t *instances;
+    nmf_libraries_t synthesis;
+    const char **directories;
+    size_t count;
+    nmf_buffer_t buffer;
 };
 
 void nmf_unit_plan_destroy(nmf_unit_plan_t *p)
 {
     if (p) {
+        free(p->buffer.data);
         nmf_units_destroy(p->graph);
         free(p);
     }
@@ -408,6 +415,54 @@ void nmf_unit_plan_destroy(nmf_unit_plan_t *p)
 const nmf_sources_t *nmf_plan_sources(const nmf_unit_plan_t *p)
 {
     return p ? &p->graph->sources : NULL;
+}
+
+bool nmf_plan_input(const nmf_unit_plan_t *p, const char *path)
+{
+    nmf_physical_file_t file;
+    if (!nmf_path_identity(path, false, &file))
+        return false;
+    const nmf_units_t *g = p->graph;
+    for (size_t i = 0; i < NMF_SOURCE_UNITS; ++i)
+        if (g->views[i].tree && file.inode == g->physical[i].inode && file.device == g->physical[i].device)
+            return true;
+    for (size_t i = 0; i < g->resource_count; ++i) {
+        const nmf_physical_file_t *st = &g->resources[i].physical;
+        if (file.inode == st->inode && file.device == st->device)
+            return true;
+    }
+    return false;
+}
+
+/* Backend-only libraries (for example the implementation of synchronous
+ * handlers) do not introduce any symbols into the user's module graph. */
+static nmf_status_t synthesis(void *user, const char *id, const char **text, size_t *size)
+{
+    nmf_unit_plan_t *p = user;
+    for (size_t i = 0; i < NMF_SOURCE_UNITS; ++i) {
+        const nmf_unit_t *v = &p->graph->views[i];
+        if (v->library && !strcmp(id, v->name)) {
+            *text = v->tree->source.text;
+            *size = v->tree->source.size;
+            return NMF_OK;
+        }
+    }
+    loader_t l = {.libraries = p->directories, .count = p->count};
+    nmf_physical_file_t st;
+    char path[NMF_PATH_CAPACITY];
+    if (library_path(&l, id, path, &st) != NMF_OK)
+        return NMF_SOURCE_UNAVAILABLE;
+    free(p->buffer.data);
+    p->buffer = (nmf_buffer_t){0};
+    nmf_status_t status = nmf_file_read(path, NMF_LIBRARY_SIZE, &p->buffer);
+    *text = p->buffer.data;
+    *size = p->buffer.size;
+    return status;
+}
+
+const nmf_libraries_t *nmf_plan_libraries(const nmf_unit_plan_t *p)
+{
+    return &p->synthesis;
 }
 
 const nmf_instance_view_t *nmf_unit_instance(const nmf_unit_plan_t *p, size_t i)
@@ -427,10 +482,18 @@ nmf_status_t nmf_units_link(const char *entry, const char *root, const char *con
     nmf_status_t status = nmf_units_load(entry, root, libraries, count, &p->graph, d);
     if (status == NMF_OK) {
         nmf_units_t *g = p->graph;
+        p->synthesis = (nmf_libraries_t){p, synthesis};
+        p->count = count;
+        if (count)
+            p->directories = nmf_arena_alloc(&g->arena, count * sizeof(*p->directories));
+        for (size_t i = 0; i < count && p->directories; ++i)
+            p->directories[i] = nmf_arena_text(&g->arena, libraries[i], strlen(libraries[i])).data;
+        if (g->arena.failed)
+            status = NMF_OUT_OF_MEMORY;
         /* Resource bytes have already been read from the declaring directory.
          * Materialize them in the object schema's byte domain, never as text. */
         for (size_t i = 0; i < g->resource_count; ++i) {
-            const nmf_unit_resource_t *r = &g->resources[i];
+            const nmf_unit_resource_t *r = &g->resources[i].view;
             const unsigned char *data = r->data;
             char *hex = r->size <= (SIZE_MAX - 1) / 2 ? nmf_arena_alloc(&g->arena, 2 * r->size + 1) : NULL;
             if (!hex) {
@@ -442,7 +505,7 @@ nmf_status_t nmf_units_link(const char *entry, const char *root, const char *con
                 hex[2 * j + 1] = "0123456789abcdef"[data[j] & 15];
             }
             hex[2 * r->size] = 0;
-            g->literals[i]->as.text = (nmf_text_t){hex, 2 * r->size};
+            g->resources[i].literal->as.text = (nmf_text_t){hex, 2 * r->size};
         }
         if (status == NMF_OK)
             status = nmf_link_modules(&g->sources, &g->arena, &p->instances, d);

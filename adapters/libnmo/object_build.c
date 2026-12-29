@@ -413,7 +413,7 @@ static nmo_status_t populate(creation_t *c, nmo_script_edit_tx_t *tx,
             c->settings = r->as.object.fields;
         } else if (r->kind == NMF_ROOT_OBJECT) {
             const value_t *name = field(r->as.object.fields, "name");
-            nmo_object_create_desc_t desc = {r->as.object.class_id, name ? name->as.text.data : r->name.text.data,
+            nmo_object_create_desc_t desc = {r->as.object.class_id, name ? name->as.text.data : r->site ? r->site->spelling.data : r->name.text.data,
                                              NMO_GUID_NULL};
             nmo_status_t st = desc.class_id == NMF_DOC_PARAMETER
                 ? nmo_object_edit_create_parameter(c->edit,desc.name,guid(field(r->as.object.fields,"guid")),&c->ids[i])
@@ -535,8 +535,13 @@ nmo_status_t nmf_create_objects(nmo_behavior_execution_t *execution, const nmf_a
     nmo_save_id_remap_plan_t *map = NULL;
     if (!c.ids || !c.graphs || !c.arena || !graphs || !c.resolved) goto done;
     st = populate(&c, tx, libraries, report);
-    if (st == NMO_OK)
-        st = nmf_structure_connect_remotes(tx, (const nmf_structure_t *const *)c.graphs, n, report);
+    if (st == NMO_OK) {
+        bool linked = false;
+        for (size_t i = 0; i < n; ++i)
+            linked |= tree->roots[i]->site != NULL;
+        st = nmf_structure_connect_remotes(tx, (const nmf_structure_t *const *)c.graphs, n,
+                                            linked ? tree : NULL, c.ids, report);
+    }
     if (st != NMO_OK) goto done;
     size_t count = nmo_object_repository_get_count(c.repo);
     if (!count) {

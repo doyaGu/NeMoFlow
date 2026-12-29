@@ -131,7 +131,7 @@ if(UNIX)
 endif()
 
 # Isolate the module migration until the corpus and release CLI switch together.
-# This build has no text expander, document linker or install targets.
+# No text expansion or installation. The optional native target consumes a linked plan.
 option(NMF_BUILD_UNITS "Build only the candidate module front end" OFF)
 if(NMF_BUILD_UNITS)
     target_compile_definitions(nmf_core_objects PRIVATE NMF_UNIT_FRONTEND=1)
@@ -151,7 +151,11 @@ if(NMF_BUILD_UNITS)
         add_test(NAME nmf_units COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/units.py" $<TARGET_FILE:nmf_unit> $<TARGET_FILE:test_nmf_unit_tree>)
     endif()
-    return()
+    if(NOT NMF_WITH_LIBNMO)
+        return()
+    endif()
+    set(NMF_INSTALL OFF)
+    set(NMF_BUILD_CLI OFF)
 endif()
 
 add_library(nmf_regions STATIC
@@ -253,6 +257,20 @@ if(NMF_WITH_LIBNMO)
         find_package(libnmo 0.3 CONFIG REQUIRED COMPONENTS edit OPTIONAL_COMPONENTS engine bb_virtools)
     endif()
     add_subdirectory(adapters/libnmo)
+    if(NMF_BUILD_UNITS)
+        target_compile_definitions(nmf_libnmo PRIVATE NMF_UNIT_FRONTEND=1)
+        target_compile_definitions(nmf_unit PRIVATE NMF_UNIT_NATIVE=1)
+        target_link_libraries(nmf_unit PRIVATE nmf::libnmo)
+        if(NMF_BUILD_TESTS)
+            add_executable(test_nmf_unit_instances tests/unit_instances.c)
+            target_link_libraries(test_nmf_unit_instances PRIVATE nmo::edit)
+            target_compile_features(test_nmf_unit_instances PRIVATE c_std_17)
+            add_test(NAME nmf_unit_build COMMAND "${Python3_EXECUTABLE}" -B
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit_build.py"
+                $<TARGET_FILE:nmf_unit> $<TARGET_FILE:test_nmf_unit_instances>)
+        endif()
+        return()
+    endif()
     if(NMF_BUILD_CLI)
         add_subdirectory(cli)
     endif()

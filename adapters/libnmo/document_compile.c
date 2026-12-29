@@ -427,7 +427,7 @@ nmo_status_t nmf_document_compile_scripts(nmo_context_t *ctx, const nmf_ast_t *t
         }
     }
     if (st == NMO_OK)
-        st = nmf_structure_connect_remotes(tx, graphs, n, report);
+        st = nmf_structure_connect_remotes(tx, graphs, n, n && tree->roots[1]->site ? tree : NULL, NULL, report);
     for (size_t i = 0; i < n && st == NMO_OK; i++)
         st = replace_stubs(tx, repo, tree->roots[i + 1], graphs[i], report);
     /* Resolve source paths before publishing external script names.
