@@ -289,6 +289,7 @@ def main():
             "Native.DelayCoalesce", "Native.Countdown", "Native.Arrival", "Native.PulseSafe",
             "Native.DispatchSafe", "Native.WakeNodup", "Native.StepSafe", "Native.NoRelease",
             "Native.RetailUnreachable", "Native.RepeatVisit", "Native.ReplaySound",
+            "Native.NoReleaseLink",
         })
         audit(output, r"'Flow\.([\w.]+)'", required)
         print(f"{len(required)} theorem dependencies checked")

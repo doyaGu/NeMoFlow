@@ -14,6 +14,42 @@ structure Graph where
   inputs : List (Nat × Nat)  -- destination IO → child
   edges : List Edge
 
+-- Project the key's signals through the actual saved output connections.
+-- No other source may share the released link's identity.
+def Graph.links (g : Graph) (io : Nat) : List Nat :=
+  (g.edges.filter fun e => e.src == io).map Edge.id
+
+def Graph.keyLinks (g : Graph) (p : Priority) (xs : List Input) : List Nat :=
+  (signals p g.route {} xs).flatMap fun
+    | .silent => []
+    | .pressed => g.links g.route.pressedIO
+    | .released => g.links g.releaseIO
+
+def Graph.portsMatch (g : Graph) : Bool :=
+  decide (g.inputs.lookup g.onIO = some g.route.key) &&
+  decide (g.inputs.lookup g.route.offIO = some g.route.key) &&
+  g.onIO != g.route.offIO &&
+  (g.edges.map Edge.id).count g.route.release == 1 &&
+  (g.links g.releaseIO).contains g.route.release &&
+  match g.route.path with
+  | [e] => decide (e ∈ g.edges)
+  | [a,_,b] => decide (a ∈ g.edges ∧ b ∈ g.edges)
+  | _ => false
+
+def Graph.wired (g : Graph) : Bool :=
+  g.portsMatch && decide (g.route ∈ retail) && decide (g.route.release ∉ g.links g.route.pressedIO)
+
+theorem NoReleaseLink (g : Graph) (wired : g.wired = true) (p : Priority)
+    (xs : List Input) : g.route.release ∉ g.keyLinks p xs := by
+  simp only [Graph.wired, Bool.and_eq_true, decide_eq_true_eq] at wired
+  obtain ⟨⟨_,member⟩,other⟩ := wired
+  intro hit
+  obtain ⟨sig,seen,sent⟩ := List.mem_flatMap.mp hit
+  cases sig with
+  | silent => contradiction
+  | pressed => exact other sent
+  | released => exact RetailUnreachable _ member p xs seen
+
 inductive Event where
   | run (node : Nat) (again : Bool)
   | fire (id : Nat)
