@@ -45,6 +45,30 @@ class Units(unittest.TestCase):
     def load(self, *opts, error=None):
         return self.invoke('load', *opts, self.entry, error=error)
 
+    def test_order_and_aliases(self):
+        self.put('d/unit.nmf', 'export object table: DataArray {}')
+        self.put('unit.nmf', 'not a module;')
+        self.put('d/nested.nmf', 'import "./unit.nmf" as Local; export block B {}')
+        self.put('other.nmf', 'export block C {}')
+        imports = ['import "./d/nested.nmf" as A;', 'import "./other.nmf" as B;']
+        def dependencies(lines):
+            self.entry.write_text('\n'.join(lines))
+            return sorted(row for row in self.load().splitlines() if not row.startswith('file main.nmf '))
+        expected = dependencies(imports)
+        self.assertEqual(dependencies(reversed(imports)), expected)
+        self.assertIn('import d/nested.nmf Local d/unit.nmf', expected)
+        self.assertFalse(any('main.nmf Local' in x for x in expected))
+        renamed = dependencies([imports[1], 'mount "./d/nested.nmf" as Alias;'])
+        self.assertEqual(sorted(s.replace('mount main.nmf Alias ', 'import main.nmf A ')
+                                for s in renamed), expected)
+        self.put('d/unit.nmf', 'invalid')
+        self.load(error='d/unit.nmf:1:')
+        self.entry.write_text('import "./d/unit.nmf" as A;')
+        self.put('d/unit.nmf', 'import "../main.nmf" as Back;')
+        self.assertIn('import d/unit.nmf Back main.nmf', self.load())
+        self.entry.write_text('mount "./d/unit.nmf" as A;')
+        self.load(error='entry only')
+
     def test_diamond(self):
         self.put('shared.nmf', 'export object modes: DataArray {}')
         self.put('sub dir/a.nmf', 'import "../shared.nmf" as S; export block A {}')
@@ -119,6 +143,10 @@ class Units(unittest.TestCase):
         self.assertIn('library types ', result)
         self.assertIn('library standard ', result)
         self.load('--library', original, error='regenerate')
+        self.put('duplicate/operations.nmf', 'export const other = 0;')
+        self.load('--library', self.root, '--library', self.root / 'duplicate', error='ambiguous library')
+        self.entry.write_text('import standard as Std;')
+        self.load('--library', self.root, error='standard is implicit')
         self.entry.write_text('import operations as O; import "./types.nmf" as T;')
         self.load('--library', self.root, error='physical file')
 
@@ -193,6 +221,8 @@ export inline block Save<T>(source sourcePin, sink sinkPin) {
                          'script X { graph Y(sink x = y) {} }', 'bundle X {}',
                          'bundle X { host x: DataArray; }', 'block X(object t: T = &x) {}',
                          'script X { export read x: int = 1; }',
+                         'inline block X { graph Child {} }', 'inline block X { in Go; }',
+                         'inline block X { on frame as tick {} }', 'inline block X { reg x: int; }',
                          'script X { export node y: N; }', 'script X { inline x: B(1); }',
                          'script X { export inout setting x: int = 0; }',
                          'script X { bundle x: Y = {a: 1}; }', 'script X { inline x: B(); }',
