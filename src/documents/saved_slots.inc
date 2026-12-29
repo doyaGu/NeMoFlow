@@ -152,7 +152,16 @@ static bool pair_position(lowering *l, const val *row)
             return reject(l, param->span, "wrong storage parameter class");
         if (x->kind != NMF_ITEM_WIRE && !in_inventory(get(entry->data, "settings"), lane, param))
             return reject(l, param->span, "parameter absent from graph storage inventory");
-        return add_position(l, path, param->as.text, row->span, !alias);
+        if (!add_position(l, path, param->as.text, row->span, !alias))
+            return false;
+        /* The same child parameter may cross graph boundaries, but it
+         * cannot acquire a second declaration in this graph. */
+        nmf_text_t *key = nmf_static_alloc(l->st, sizeof(*key));
+        if (!key || !(*key = nmf_ref_join(l->arena, scope, param->as.text)).data)
+            return false;
+        if (nmf_set_add(&l->inventory, nmf_hash_text(*key), key) != key)
+            return reject(l, param->span, "duplicate storage parameter in one graph");
+        return true;
     }
     return reject(l, v->span, "unknown storage declaration");
 }
@@ -249,7 +258,8 @@ static const val *slot_supply(lowering *l, const val *v)
 
 static bool prepare_positions(lowering *l, nmf_ast_t *a)
 {
-    l->positions = l->owners = l->supplies = (nmf_set_t){.arena = l->arena, .same = nmf_set_same_text};
+    l->positions = l->owners = l->supplies = l->inventory =
+        (nmf_set_t){.arena = l->arena, .same = nmf_set_same_text};
     const val *rows = get(l->document->as.object.fields, "storage");
     each(i, rows)
         if (!pair_position(l, at(rows, i)))

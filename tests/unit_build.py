@@ -1330,6 +1330,9 @@ overlay Edit for script("Main") {
         self.assertIn('expose ' + selector, text)
         for slot in (selector, 'display.pin[0]'):
             self.assertEqual(original, self.build(text.replace(selector, slot)))
+        repeated = text.replace('expose display.', 'expose display.pin[0] as pin second;\n    expose display.')
+        repeated = repeated.replace('storage: [', 'storage: [{expose: &main.second, parameter: &offsetInput},')
+        self.build(repeated, 'duplicate storage parameter in one graph')
         for slot in ('missing.pin[0]', 'display.pout[0]', 'display.pin[1]', 'display.pin["Text"]'):
             with self.subTest(slot=slot):
                 self.build(text.replace(selector, slot), 'expose must select the same saved parameter')

@@ -4351,7 +4351,7 @@ typedef struct {
     nmf_text_t scope; /* The path of the graph being restored. */
     /* A packed native node's records, placed where object_order names it. */
     nmf_set_t packed;
-    nmf_set_t positions, owners, supplies, expanded;
+    nmf_set_t positions, owners, supplies, expanded, inventory;
     bool explicit_slots;
     size_t root_capacity;
     const uint32_t *expected_ids;
