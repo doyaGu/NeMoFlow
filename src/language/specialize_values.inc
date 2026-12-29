@@ -27,9 +27,24 @@ static size_t choose(env_t *e, size_t n, nmf_span_t at)
 static bool attempt(env_t *e, expr_t *x, type_t *expected, trial_t *t)
 {
     t->used = 0;
+    t->pending = t->solved = NULL;
     if (setjmp(t->reject))
         return false;
     infer(e, x, expected);
+    if (t->pending) {
+        for (inference_t *p = t->pending; p; p = p->next) {
+            p->type = closed_type(e, p->type, p->site->span, 0);
+            if (!p->type) {
+                t->undetermined = true;
+                mismatch(e, p->site->span, "Undetermined type argument");
+            }
+        }
+        /* Replay the same overload path to check all deferred capabilities
+         * with concrete types. No range proof participates in selection. */
+        t->solved = t->pending;
+        t->used = 0;
+        infer(e, x, expected);
+    }
     return true;
 }
 
@@ -39,10 +54,12 @@ static term_t solve(env_t *e, expr_t *x, type_t *expected)
     trial_t *outer = c->trial, *t = NEW(c, trial_t, 1);
     c->trial = t;
     size_t *winner = NULL, n = 0;
+    inference_t *bindings = NULL;
     for (;;) {
         if (attempt(e, x, expected, t)) {
             if (winner)
                 error(e, x->span, "Ambiguous operation overload after joint inference", NULL);
+            bindings = t->solved;
             n = t->used;
             winner = copy(c, t->choice, n * sizeof(size_t));
         }
@@ -54,6 +71,7 @@ static term_t solve(env_t *e, expr_t *x, type_t *expected)
     if (!winner || t->undetermined)
         error(e, t->at, t->undetermined ? "Undetermined type argument" : "No matching specialization",
               t->reason);
+    t->solved = bindings;
     t->choice = winner;
     t->capacity = n;
     t->commit = true;
@@ -73,7 +91,7 @@ static void unify(env_t *e, const root_t *r, ref_t ref, type_t *t, type_t **type
         return;
     size_t k = variable(r, ref);
     if (k != SIZE_MAX) {
-        if (types[k] && types[k] != t)
+        if (types[k] && !equate(e, types[k], t, at))
             mismatch(e, at, "Conflicting evidence for type parameter");
         types[k] = t;
     } else if (ref.args && variant(t) && ref.args->count == t->decl->root->parameters.count)
@@ -85,6 +103,8 @@ static type_t *join_type(env_t *e, type_t *a, type_t *b, nmf_span_t at)
 {
     if (!a || !b || a == b)
         return a ? a : b;
+    if (equate(e, a, b, at))
+        return a;
     if ((refined(a) && b == e->c->integer) || (refined(b) && a == e->c->integer))
         return e->c->integer;
     mismatch(e, at, "Incompatible branch types");
@@ -423,6 +443,23 @@ static term_t call(env_t *e, expr_t *x, def_t *d, args_t args, type_t *want)
         if (k != SIZE_MAX && !types[k])
             types[k] = values[i].type;
     }
+    trial_t *trial = c->trial;
+    for (size_t i = 0; i < n; ++i) {
+        if (types[i])
+            continue;
+        if (!trial->commit && !trial->solved) {
+            inference_t *p = NEW(c, inference_t, 1);
+            types[i] = NEW(c, type_t, 1);
+            types[i]->variable = true;
+            types[i]->domain = ALL;
+            *p = (inference_t){x, i, types[i], trial->pending};
+            trial->pending = p;
+        } else {
+            for (inference_t *p = trial->solved; p; p = p->next)
+                if (p->site == x && p->index == i)
+                    types[i] = p->type;
+        }
+    }
     constraints(e, d, index, types, x->span);
     scope = applied(d, types);
     for (size_t i = 0; i < args.count; i++)
@@ -575,7 +612,7 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
             a.type = c->integer;
         if (refined(b.type))
             b.type = c->integer;
-        if (a.type && b.type && a.type != b.type)
+        if (a.type && b.type && !equate(e, a.type, b.type, x->span))
             mismatch(e, x->span, "Operator requires identical operand types");
         type_t *t = a.type ? a.type : b.type;
         if (t && !logic && (e->pure || t->rigid || variant(t)))

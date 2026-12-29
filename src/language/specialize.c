@@ -44,7 +44,8 @@ struct type {
     def_t *decl;
     type_t **args;
     unsigned domain;
-    bool rigid;
+    bool rigid, variable;
+    type_t *solution;
     type_t *next;
 };
 typedef struct term {
@@ -76,10 +77,18 @@ struct instance {
     instance_t *next;
     term_t product;
 };
+typedef struct inference {
+    const expr_t *site;
+    size_t index;
+    type_t *type;
+    struct inference *next;
+} inference_t;
+
 typedef struct trial {
     jmp_buf reject;
     size_t *choice, *arity, used, capacity;
     bool commit, undetermined;
+    inference_t *pending, *solved;
     const char *reason;
     nmf_span_t at;
 } trial_t;
@@ -429,6 +438,7 @@ static term_t solve(env_t *, expr_t *, type_t *);
 static term_t infer(env_t *, expr_t *, type_t *);
 static nmf_ast_items_t graph(env_t *, nmf_ast_items_t);
 static void push_stmt(env_t *, nmf_ast_block_t *, size_t *, nmf_ast_stmt_t *);
+#include "inference.inc"
 #include "refinement.inc"
 #include "specialize_values.inc"
 #include "specialize_graph.inc"

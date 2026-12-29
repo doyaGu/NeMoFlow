@@ -153,6 +153,21 @@ operation Explicit<T> { (x:T)->T=Id::<T>(x); }
     check(KEEP.replace("Keep(value)", "true") + script(""), "Incompatible")
     check(identity.replace("=x;", "=Id(x);") + script(""), "Recursive")
     choose = SCORE.split("operation Larger")[0]
+    maybe = choose + identity + """variant Maybe<T> { Empty(); Some(T); }
+operation NoneOf<T> { ()->Maybe<T> = make Maybe<T>::Empty(); }
+operation ReadOr { (v:Maybe<int>)->int = match (v) => { Empty()=>0; Some(k)=>k; }; }
+operation Deep { (v:Maybe<Maybe<int>>)->int = match (v) => { Empty()=>1; Some(k)=>ReadOr(k); }; }
+"""
+    check(maybe + script("output=ReadOr(NoneOf());"))
+    check(maybe + script("output=Deep(Id(NoneOf()));"))
+    for a, b in [("NoneOf()", "make Maybe<int>::Some(x)"), ("Id(NoneOf())", "NoneOf::<int>()")]:
+        for args in (a + "," + b, b + "," + a):
+            check(maybe + script(f"let r=Choose(true,{args}); output=ReadOr(r);"))
+    check(maybe + script("let r=Choose(true,NoneOf(),NoneOf());"), "Undetermined")
+    check(maybe + script("output=ReadOr(NoneOf::<bool>());"), "Incompatible")
+    check(maybe + """operation Inspect {
+        (v:Maybe<int>)->int=0; (v:Maybe<bool>)->int=1;
+    }""" + script("output=Inspect(NoneOf());"), "Ambiguous")
     joint = choose + """operation L { ()->int=1; ()->bool=true; }
 operation R { ()->int=2; ()->time=2ms; }
 """

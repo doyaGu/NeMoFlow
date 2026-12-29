@@ -145,6 +145,10 @@ static term_t adapt(env_t *e, term_t v, type_t *want, nmf_span_t at)
         v.range = empty;
     if (!want || want == v.type)
         return v;
+    if (equate(e, v.type, want, at)) {
+        v.type = want;
+        return v;
+    }
     if (v.type == e->c->integer && refined(want)) {
         interval_t need = term(want, NULL).range;
         if ((!e->c->trial || e->c->trial->commit) && !bottom(v.range) &&
