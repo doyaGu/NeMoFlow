@@ -55,6 +55,45 @@ def check(cli, dispatch, data, work):
         run('decompile', '--objects', *args, path, '-o', 'view.nmf')
         return (work / 'view.nmf').read_text()
 
+    # IDs need not be dense or sorted. Source order fixes physical positions,
+    # and the declared node body replaces the prototype's default slots.
+    root = Path(__file__).resolve().parents[1]
+    old = (root / 'tests/bound_handler.nmf').read_text()
+    hosted = """@[id: 2]
+script Compute for host {
+    @[id: 3] in Run;
+    @[id: 4] node n: "Bezier Progression" {
+        @[id: 5] in trigger;
+    }
+    on Run as hit { emit n.in["trigger"]; }
+}
+""" + old.split('script Compute')[0] + 'document {' + old.split('document {')[1].split('script_bindings:')[0] + '}'
+    assert compile_new(hosted).read_bytes() == compile_new(old, 'saved').read_bytes()
+    for before, after, error in (
+            ('id: 3', 'id: 0', 'positive 32-bit'),
+            ('id: 5', 'id: 4', 'duplicate id'),
+            ('@[id: 5] ', '', 'expected an id'),
+            ('in trigger;', 'in other;', 'invalid child endpoint'),
+            ('plugins: [];', 'plugins: []; script_bindings: [];', 'cannot be mixed')):
+        compile_new(hosted.replace(before, after), error=error)
+
+    original = (root / 'examples/native-document.nmf').read_text()
+    direct = """@[id: 20]
+script Pass for world {
+    @[id: 23] in Start;
+    @[id: 26] out Finish;
+    @[id: 39] link queued = Start -> Finish { current_delay: 2, initial_delay: 7 };
+}
+object score:""" + original.split('object score:')[1].replace('scripts: [&relay]', 'scripts: []')
+    for current, initial in ((2, 7), (0, 0), (1, 23)):
+        def changed(source):
+            return source.replace('current_delay: 2', f'current_delay: {current}').replace(
+                'initial_delay: 7', f'initial_delay: {initial}')
+        assert compile_new(changed(direct)).read_bytes() == compile_new(changed(original), 'saved').read_bytes()
+    compile_new(direct.replace('id: 39', 'id: 45'), error='duplicate id')
+    compile_new(direct.replace('Start -> Finish', 'Finish -> Start'), error='valid source and destination')
+    compile_new(direct.replace('initial_delay: 7', 'initial_delay: 32768'), error='signed 16-bit')
+
     # A child's controller may register before the parent. Do not invert
     # the parent's own script list to make the global order fit.
     scripts = ('@[name: "First"]\nscript first for parent {\n}\n'

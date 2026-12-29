@@ -4346,6 +4346,7 @@ typedef struct {
     /* A packed native node's records, placed where object_order names it. */
     nmf_set_t packed;
     size_t root_capacity;
+    bool declared; /* Object IDs supplied directly on hosted declarations. */
     nmf_entry_t node; /* The prototype of the native node being restored. */
     nmf_ast_items_t node_body; /* Its with lines, for the slots it leaves out. */
 } lowering;
@@ -5931,6 +5932,8 @@ static const val *restore(lowering *l, nmf_text_t name, nmf_ast_items_t items, c
     l->scope = outer;
     return restored;
 }
+#include "declared_ids.inc"
+
 static bool named_operation(lowering *l, const item *x, nmf_guid_t *out);
 static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_ast_items_t items,
                              const val *proto, bool script, nmf_span_t span)
@@ -5973,6 +5976,8 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
         return NULL;
     }
     size_t op_cursor = 0;
+    if (l->declared && !declared_routes(l, id, items))
+        return NULL;
     if (!proto && !partition(l, id, name, span, &items))
         return NULL;
     put(b, "prototype", proto);
@@ -5998,7 +6003,7 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
         bool labeled = proto && x->kind == NMF_ITEM_PORT && x->as.port.label.text.size;
         if (((!n || (!n->text.size && !no_target && !placed && !labeled)) &&
              x->kind != NMF_ITEM_FLOW && x->kind != NMF_ITEM_CONNECT && x->kind != NMF_ITEM_HANDLER) ||
-            (x->annotations && x->annotations->count != (x->annotations->behavior_state != NULL)) ||
+            (x->annotations && !declared_id(x) && x->annotations->count != (x->annotations->behavior_state != NULL)) ||
             (proto && x->kind != NMF_ITEM_PORT))
             goto unsupported;
         for (size_t j = 0; j < i && !no_target; j++)
@@ -7021,6 +7026,8 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t
     if (!attach_layouts(l))
         return false;
     const val *ids = get(doc->as.object.fields, "script_bindings");
+    if (!declared_instances(l, &ids))
+        return false;
     l->size = length(ids);
     if (ids && !l->size)
         return reject(l, doc->span, "expected nonempty script_bindings");
@@ -7163,7 +7170,7 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t
                 !nmf_text_equal(s->as.script.owner_symbol.text, r->name.text))
                 continue;
             const nmf_ast_attribute_t *state = nmf_ast_attribute(s, "behavior_state");
-            if (s->attribute_count > (state != NULL))
+            if (s->attribute_count > (state != NULL) + l->declared)
                 return reject(l, s->span, "unexpected script attributes");
             const val *id = restore(l, s->name.text, s->as.script.items, NULL, true,
                                     state ? state->value : NULL, s->span);
