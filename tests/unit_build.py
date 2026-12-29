@@ -273,6 +273,14 @@ script Main { in go; out done;
         live = source.replace('let before = observed;', '').replace('answer = before;', 'answer = observed;')
         self.build(live)
         subprocess.run([VERIFY, self.out, 'live'], check=True)
+        branch = (live.replace('read observed:', 'read flag: bool, read observed:')
+                  .replace('answer = observed;\n        emit done;',
+                           'if (flag) { answer = observed; emit done; } else { answer = 4; emit done; }')
+                  .replace('node copy: Sample(', 'local enabled: bool = false; node copy: Sample(flag: enabled, '))
+        self.build(branch)
+        subprocess.run([VERIFY, self.out, 'skipped'], check=True)
+        self.build(branch.replace('false', 'true'))
+        subprocess.run([VERIFY, self.out, 'live'], check=True)
         for old, new, reason in [
                 ('inout score', 'read score', "Cannot grant inout 'changed'"),
                 ('inout answer', 'read answer', "read-only 'answer'"),

@@ -102,6 +102,33 @@ static bool roles(nmo_document_t *doc)
 #ifdef NMF_UNIT_ENGINE
 #include "engine_objects.h"
 #include "bb/nmo_bb_virtools.h"
+#include "object/builtin/nmo_behavior_schemas.h"
+#include "object/builtin/nmo_parameterin_schemas.h"
+
+typedef struct {
+    const nmo_object_repository_t *repo;
+    nmo_object_id_t source;
+    unsigned pulls;
+} sample_trace_t;
+
+/* The two branches use Identity. Count executions consuming the original
+ * parameter, including any accidental eager copies in forwarding graphs. */
+static void observe_sample(const nmo_engine_event_t *event, void *user)
+{
+    if (event->kind != NMO_ENGINE_EVENT_EXECUTE)
+        return;
+    sample_trace_t *t = user;
+    const nmo_object_t *o = nmo_object_repository_find_by_id(t->repo, event->behavior_id);
+    if (!o || o->class_id != NMO_CID_BEHAVIOR)
+        return;
+    const nmo_behavior_state_t *b = o->state;
+    for (size_t i = 0; i < b->in_parameters.count; ++i) {
+        nmo_object_id_t id = nmo_behavior_ref_array_get_id(&b->in_parameters, i);
+        const nmo_object_t *p = nmo_object_repository_find_by_id(t->repo, id);
+        if (p && p->class_id == NMO_CID_PARAMETERIN && nmo_parameterin_source_id(p->state) == t->source)
+            ++t->pulls;
+    }
+}
 
 static bool execute(nmo_document_t *doc, const char *mode)
 {
@@ -109,17 +136,22 @@ static bool execute(nmo_document_t *doc, const char *mode)
     nmo_object_id_t script = behavior_named(repo, "Main");
     nmo_object_id_t points = local_named(repo, "points"), result = local_named(repo, "result");
     nmo_engine_t *engine = NULL;
+    sample_trace_t trace = {.repo = repo, .source = points};
     int32_t before, after, sampled;
     bool ok = points && result && bind_control_script(doc, script) &&
               nmo_engine_create(doc, NULL, &engine) == NMO_OK &&
               nmo_bb_virtools_register(engine) == NMO_OK &&
-              nmo_engine_start(engine, NMO_ENGINE_START_NONE) == NMO_OK &&
-              nmo_engine_activate_script(engine, script, true, true) == NMO_OK &&
-              word(engine, points, &before) && before == 4 &&
-              nmo_engine_behavior_activate_input(engine, script, 0) &&
-              nmo_engine_step(engine, 16.0f) == NMO_OK &&
-              word(engine, points, &after) && after == 9 &&
-              word(engine, result, &sampled) && sampled == (!strcmp(mode, "live") ? 9 : 4);
+              nmo_engine_start(engine, NMO_ENGINE_START_NONE) == NMO_OK;
+    if (ok)
+        nmo_engine_set_trace(engine, observe_sample, &trace);
+    ok = ok && nmo_engine_activate_script(engine, script, true, true) == NMO_OK &&
+         word(engine, points, &before) && before == 4 &&
+         nmo_engine_behavior_activate_input(engine, script, 0) &&
+         nmo_engine_step(engine, 16.0f) == NMO_OK &&
+         word(engine, points, &after) && after == 9 &&
+         word(engine, result, &sampled) && sampled == (!strcmp(mode, "live") ? 9 : 4);
+    if (ok)
+        ok = trace.pulls == (unsigned)(strcmp(mode, "skipped") != 0);
     if (engine)
         nmo_engine_destroy(engine);
     return ok;
@@ -135,7 +167,8 @@ int main(int argc, char **argv)
     bool ok = ctx && nmo_document_load_file(ctx, argv[1], NULL, &doc) == NMO_OK &&
               (!strcmp(argv[2], "roles") ? roles(doc) :
 #ifdef NMF_UNIT_ENGINE
-               (!strcmp(argv[2], "live") || !strcmp(argv[2], "capture")) ? execute(doc, argv[2]) :
+               (!strcmp(argv[2], "live") || !strcmp(argv[2], "capture") ||
+                !strcmp(argv[2], "skipped")) ? execute(doc, argv[2]) :
 #endif
                shared(doc, argv[2]));
     if (doc)
