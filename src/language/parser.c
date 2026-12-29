@@ -19,6 +19,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef NMF_UNIT_FRONTEND
+#define NMF_UNIT_FRONTEND 0
+#endif
+
 enum {
     VALUE_DEPTH = 256,     /* Nested arrays and records. */
     EXPRESSION_DEPTH = 64,
@@ -867,6 +871,36 @@ static nmf_ast_expr_t *path(parser_t *p, unsigned depth, nmf_ast_name_t name, nm
     return e;
 }
 
+/* An identity is not a value path. Keep segment boundaries even when a
+ * quoted segment contains a dot. Storage paths are parsed separately. */
+static nmf_ast_value_t *identity_ref(parser_t *p)
+{
+    size_t begin = p->lex.span.begin;
+    nmf_ast_name_t first, second;
+    if (!need(p, '&') || !structural_name(p, &first))
+        return NULL;
+    nmf_text_t name = first.text;
+    if (take(p, '.')) {
+        if (first.quoted) {
+            fail_at(p, first.span, "A module qualifier must be an identifier");
+            return NULL;
+        }
+        if (!structural_name(p, &second))
+            return NULL;
+        size_t size = first.text.size + 1 + second.text.size;
+        char *joined = allocate(p, size + 1);
+        if (!joined)
+            return NULL;
+        memcpy(joined, first.text.data, first.text.size);
+        memcpy(joined + first.text.size + 1, second.text.data, second.text.size);
+        name = (nmf_text_t){joined, size};
+    }
+    nmf_ast_value_t *v = new_value(p, NMF_VALUE_REF, begin);
+    if (v)
+        v->as.text = name;
+    return v;
+}
+
 static bool tagged_prefix(const parser_t *p)
 {
     return (at_word(p, "bytes") || at_word(p, "guid")) && p->lex.span.end < p->lex.source.size &&
@@ -883,6 +917,8 @@ static nmf_ast_expr_t *primary(parser_t *p, unsigned depth)
     }
     size_t begin = p->lex.span.begin;
     int kind = p->lex.kind;
+    if (NMF_UNIT_FRONTEND && kind == '&')
+        return value_expr(p, identity_ref(p));
     if (kind == '!' || kind == '+' || kind == '-') {
         if (kind == '-') {
             /* A minus sign before a number belongs to the literal. Trivia
@@ -3648,7 +3684,11 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
         fail_at(p, public_name->span, "A public name requires a hosted script and a nonempty string without NUL");
         return false;
     }
-    if (hosted && !anchored) {
+    if (NMF_UNIT_FRONTEND && hosted && !anchored) {
+        root->as.script.host_identity = identity_ref(p);
+        if (!root->as.script.host_identity)
+            return false;
+    } else if (hosted && !anchored) {
         if (!identifier(p, &root->as.script.owner_symbol))
             return false;
     } else if (hosted) {
@@ -3897,6 +3937,12 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
     bool annotated = p->lex.kind == '@';
     if (annotated && !attributes(p, out, false))
         return false;
+    out->exported = NMF_UNIT_FRONTEND && word(p, "export");
+    if (out->exported && (at_word(p, "document") || at_word(p, "overlay") ||
+                          at_word(p, "import") || at_word(p, "mount"))) {
+        fail(p, "Only a definition or named instance can be exported");
+        return false;
+    }
     if (word(p, "extern")) {
         if (word(p, "class"))
             return authored_object(p, out, NMF_ROOT_CLASS);
@@ -3914,7 +3960,8 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
             external(p, out->as.item);
         return true;
     }
-    if (word(p, "import")) {
+    bool mount = NMF_UNIT_FRONTEND && word(p, "mount");
+    if (mount || word(p, "import")) {
         if (annotated) {
             fail_at(p, span_from(p, start), "An import cannot have attributes");
             return false;
@@ -3928,6 +3975,18 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
         else
             string(p, &path_text);
         out->as.import.path = path_text.text;
+        out->as.import.path_span = path_text.span;
+        out->as.import.mount = mount;
+        if (NMF_UNIT_FRONTEND && !p->failed) {
+            const char *s = path_text.text.data;
+            size_t n = path_text.text.size;
+            if (mount && out->as.import.library)
+                fail_at(p, path_text.span, "mount requires a local file");
+            else if (!out->as.import.library &&
+                     (has_nul(path_text.text) || strpbrk(s, "\\:") || n < 7 ||
+                      (strncmp(s, "./", 2) && strncmp(s, "../", 3)) || strcmp(s + n - 4, ".nmf")))
+                fail_at(p, path_text.span, "Expected a relative .nmf file starting with ./ or ../");
+        }
         if (out->as.import.library && !p->failed && !at_word(p, "as")) {
             fail(p, "Expected 'as' after the name of a library; a file is imported by "
                     "its path in quotes, 'import \"path\" as Alias;'");
@@ -4021,6 +4080,12 @@ nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
         nmf_ast_root_t *declaration = allocate(&p, sizeof(*declaration));
         if (!declaration || !root(&p, declaration))
             break;
+        if (NMF_UNIT_FRONTEND && declaration->kind == NMF_ROOT_IMPORT &&
+            !declaration->as.import.mount && roots.count) {
+            const nmf_ast_root_t *last = roots.items[roots.count - 1];
+            if (last->kind != NMF_ROOT_IMPORT || last->as.import.mount)
+                fail_at(&p, span_from(&p, begin), "Imports must precede other declarations");
+        }
         if (p.extensions && ast->revision == NMF_LANGUAGE_CORE) {
             fail(&p, "Type arguments and generic declarations require --language generics or values");
             break;

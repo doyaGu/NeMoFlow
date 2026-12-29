@@ -837,6 +837,7 @@ typedef struct nmf_ast_stub {
 } nmf_ast_stub_t;
 
 typedef struct nmf_ast_root {
+    bool exported, flat;
     nmf_type_params_t parameters;
     nmf_type_args_t *type_args;
     nmf_value_decl_t *value_decl;
@@ -850,6 +851,8 @@ typedef struct nmf_ast_root {
     union {
         struct {
             nmf_text_t path; /* A file's, or a library's name. */
+            nmf_span_t path_span;
+            bool mount;
             bool library;    /* Written as a name: a library, found by its name. */
         } import;
         struct {
@@ -867,6 +870,7 @@ typedef struct nmf_ast_root {
             bool remove;
         } object_overlay;
         struct {
+            const nmf_ast_value_t *host_identity;
             nmf_ast_name_t owner_symbol; /* Resolved in the new document. */
             /* Elaborated indexed documents only. Bind to an existing graph or create
              * a new script on the object with this persistent ID. */

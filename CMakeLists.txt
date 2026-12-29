@@ -130,6 +130,23 @@ if(UNIX)
     target_link_libraries(nmf_core PUBLIC m)
 endif()
 
+# Isolate the module migration until the corpus and release CLI switch together.
+# This build has no text expander, document linker or install targets.
+option(NMF_BUILD_UNITS "Build only the candidate module front end" OFF)
+if(NMF_BUILD_UNITS)
+    target_compile_definitions(nmf_core_objects PRIVATE NMF_UNIT_FRONTEND=1)
+    add_executable(nmf_unit cli/unit.c)
+    set_target_properties(nmf_unit PROPERTIES OUTPUT_NAME nemoflow-unit)
+    target_link_libraries(nmf_unit PRIVATE nmf::core)
+    target_compile_features(nmf_unit PRIVATE c_std_17)
+    if(NMF_BUILD_TESTS)
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        add_test(NAME nmf_units COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/units.py" $<TARGET_FILE:nmf_unit>)
+    endif()
+    return()
+endif()
+
 add_library(nmf_regions STATIC
     src/decompile/flow.c
     src/decompile/parameter_names.c

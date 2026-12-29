@@ -1457,11 +1457,13 @@ static void attribute_group(out_t *b, const nmf_ast_attribute_t *items, size_t c
 
 static void attributes(out_t *b, const nmf_ast_root_t *root)
 {
-    if (!root->attribute_count)
-        return;
-    out_t anchor = before_source(b);
-    attribute_group(&anchor, root->attributes, root->attribute_count, root->attribute_joins, 1);
-    text(&anchor, "\n");
+    if (root->attribute_count) {
+        out_t anchor = before_source(b);
+        attribute_group(&anchor, root->attributes, root->attribute_count, root->attribute_joins, 1);
+        text(&anchor, "\n");
+    }
+    if (root->exported)
+        text(b, "export ");
 }
 
 /* A block declaration, at the indentation of `depth`. */
@@ -1536,10 +1538,9 @@ static void operation_definition(out_t *b, const nmf_ast_root_t *r)
 
 static void definition(out_t *b, const nmf_ast_root_t *r, unsigned depth)
 {
-    if (r->attribute_count) {
-        attributes(b, r);
+    attributes(b, r);
+    if (r->attribute_count)
         indent(b, depth);
-    }
     if (r->value_decl) {
         const nmf_value_decl_t *d = r->value_decl;
         text(b, d->refinement ? "refine " : "variant ");
@@ -1601,7 +1602,7 @@ static void root(out_t *b, const nmf_ast_root_t *r)
 {
     switch (r->kind) {
     case NMF_ROOT_IMPORT:
-        text(b, "import ");
+        text(b, r->as.import.mount ? "mount " : "import ");
         if (r->as.import.library)
             nmf_append(b->text, r->as.import.path.data, r->as.import.path.size);
         else
@@ -1611,6 +1612,7 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         text(b, ";\n");
         break;
     case NMF_ROOT_EXTERN:
+        attributes(b, r);
         external(b, r->as.item, 0);
         break;
     case NMF_ROOT_CONST:
@@ -1662,7 +1664,10 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         attributes(b, r);
         text(b, "script ");
         name(b, r->name);
-        if (r->as.script.owner_symbol.text.size) {
+        if (r->as.script.host_identity) {
+            text(b, " for ");
+            value(b, r->as.script.host_identity, 0);
+        } else if (r->as.script.owner_symbol.text.size) {
             text(b, " for ");
             raw(b, r->as.script.owner_symbol);
         } else
@@ -1743,6 +1748,7 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         definition(b, r, 0);
         break;
     case NMF_ROOT_OPERATION_DEFINITION:
+        attributes(b, r);
         operation_definition(b, r);
         break;
     }
