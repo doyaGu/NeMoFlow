@@ -22,7 +22,7 @@ typedef enum nmf_language_revision {
 
 nmf_language_revision_t nmf_language_select(nmf_language_revision_t revision);
 
-/* Parse one source. Imports, templates and generated declarations stay as
+/* Parse one source. Imports, blocks and generated declarations stay as
  * written. The tree keeps its own copy of what it needs from the text. */
 nmf_status_t nmf_ast_parse(const char *text, size_t size, nmf_ast_t **out,
                            nmf_diagnostic_t *diagnostic);

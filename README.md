@@ -240,17 +240,14 @@ import, the command writes that form and says which library failed.
 `--objects` imports only what `--import` names, and `--records` imports
 nothing.
 
-Ordinary `decompile` also writes what each graph reads by name. A local is
-declared in the graph that owns it, and the links of graphs nested in that
-one read it by its name, unless a graph between them declares the same
-name. A new source may read a local of a graph around it the same way. A
-local of a sibling graph or of another script reads by a path from the
-nearest name the link can see, as `Levelinit_Init.CurrentLevel` or
-`Ready.Total`, and a port of another graph's node the same way, as
-`Ready.Borrow.pout[0]`. A parameter operation's port reads as the `o_`
-symbol of its record, as `o_4820.pin[0]`, and the locals of the script it
-belongs to by their names. Paths are for anchored sources only: a new
-source cannot name another graph's locals or ports. What no name reaches,
+Ordinary `decompile` declares a local in the graph that owns it. Only
+that graph can use its bare name. Anchored links to other graphs, including
+enclosing graphs, start at the document root. Examples include
+`Levelinit_Init.CurrentLevel`, `Ready.Total` and `Ready.Borrow.pout[0]`.
+A parameter operation's port uses the symbol of its record, as in
+`o_4820.pin[0]`. These paths describe saved endpoints. In new source, pass
+each dependency explicitly with its access role (`read` or `inout`).
+What no name reaches,
 because a nearer declaration hides it or it has no saved name, is declared
 once with its saved type, as in
 `ref "parameter": parameter<bool> = parameter(file_id: 773);`, and links

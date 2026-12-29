@@ -1,6 +1,6 @@
 #ifndef NMF_UNIT_H
 #define NMF_UNIT_H
-/* Candidate module frontend. No document, host registry or compiler context
+/* Module frontend. No document, host registry or compiler context
  * is needed to inspect source dependencies. The graph owns all returned views. */
 #include "syntax.h"
 
