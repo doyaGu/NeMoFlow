@@ -68,6 +68,21 @@ script Test {
 """
 
 
+JOINT = """variant Maybe<T> { Empty(); Some(T); }
+operation NoneOf<T> { ()->Maybe<T> = make Maybe<T>::Empty(); }
+operation Choose<T> { (b:bool,l:T,r:T)->T=b?l:r; }
+script Main {
+    in Start; in Stop; in Run;
+    lifecycle(start:Start,stop:Stop);
+    pin flag:bool=false;
+    reg result:int=0;
+    on Run as run {
+        let choice=Choose(flag,NoneOf(),make Maybe<int>::Some(7));
+        result=match(choice)=>{Empty()=>5;Some(v)=>v;};
+    }
+}
+"""
+
 PAYLOAD = """variant Maybe<T> { Empty(); Some(T); }
 operation Wrap<T> { (x:T)->Maybe<T> = make Maybe<T>::Some(x); }
 operation Ignore { (x:int)->int = match (make Maybe<int>::Some(1/x)) => { Empty()=>1; Some(_)=>7; }; }
@@ -408,20 +423,34 @@ def check_scenario_extensions(folder):
                 assert graph.read_bytes() == expected, (path, suffix)
 
 
+def independent_graph(graph):
+    with TemporaryDirectory() as stage, TemporaryDirectory() as empty:
+        exported = Path(stage) / "export.nmf"
+        cli("decompile", "--objects", "--lift", graph, "-o", exported)
+        text = exported.read_text()
+        assert re.search(r"(?m)^script ", text)
+        assert not re.search(r"(?m)^\s*(?:records\s*:|raw\s|// nmf raw sidecar)", text)
+        assert not exported.with_suffix(".raw.nmf").exists()
+        rebuilt = compile_source(Path(empty), "detached", text)
+        assert rebuilt.read_bytes() == graph.read_bytes()
+
+
 def check_execution(folder):
     manifest = []
     for name, program, action in (
         ("integer", KEEP+"script Main=Register<int>(initial:0);", "input value 7\nvisit 2 0 Run\nexpect reg saved 7"),
-        ("boolean", KEEP+"script Main=Register(initial:false);", "input value true\nvisit 2 0 Run\nexpect reg saved true"),
+        ("boolean", KEEP+"script Main=Register(initial:false);", "input value 1\nvisit 2 0 Run\nexpect reg saved 1"),
         ("score", SCORE, "input points 31\nvisit 1 0 Run\nexpect saw publish result = 31\ninput points 5\nvisit 2 0 Run\nexpect saw publish result = 0"),
         ("nominal", NOMINAL, "visit 2 0 Run\nexpect reg result 100"),
+        ("joint", JOINT, "visit 2 0 Run\nexpect reg result 7\ninput flag 1\nvisit 3 0 Run\nexpect reg result 5"),
     ):
         graph = compile_source(folder, name, program)
         scenario = folder / (name+".scn")
         start = "" if name == "score" else "visit 1 0 Start\n"
         scenario.write_text(start+action+"\nexpect fault no\n")
         manifest.append(str(scenario))
-        if name == "nominal":
+        if name in ("nominal", "joint"):
+            independent_graph(graph)
             continue
         lifted = folder / (name+".lift.nmf")
         cli("decompile", "--lift", graph, "-o", lifted)
@@ -454,7 +483,7 @@ def check_execution(folder):
         changed.write_text(original.read_text())
         changed.with_suffix(".nmf").write_text("operation Id<T>{(v:T)->T=v;}\n" + text)
         manifest.append(str(changed))
-    compile_source(folder, "payload", PAYLOAD)
+    independent_graph(compile_source(folder, "payload", PAYLOAD))
     payload = folder / "payload.scn"
     payload.write_text(PAYLOAD_STEPS)
     manifest.append(str(payload))
@@ -528,8 +557,8 @@ script Core {
     guarded = "x=match(make V::A(x/divisor))=>{A(n)=>n;};"
     # Drive both choices, including a zero divisor on a suppressed path,
     # and re-enter after faults to expose any partial or stale writes.
-    steps = ("visit 1 0 Start\nvisit 2 0 Run\ninput flag true\nvisit 3 0 Run\n"
-             "input divisor 2\nvisit 4 0 Run\ninput flag false\nvisit 5 0 Run\n")
+    steps = ("visit 1 0 Start\nvisit 2 0 Run\ninput flag 1\nvisit 3 0 Run\n"
+             "input divisor 2\nvisit 4 0 Run\ninput flag 0\nvisit 5 0 Run\n")
     for label, body in (
         ("operation", "x=Get(make V::A(y)); y=x;"),
         ("short", "if flag && divisor>0 {" + guarded + "} y=x;"),
