@@ -167,12 +167,12 @@ static bool value_head(parser_t *p, bool make)
     nmf_lexer_t l = p->lex;
     nmf_lexer_next(&l);
     if (make) {
-        if (l.kind != NMF_TOKEN_IDENTIFIER)
+        if (l.kind != NMF_TOKEN_IDENTIFIER && l.kind != NMF_TOKEN_STRING)
             return false;
         nmf_lexer_next(&l);
         if (l.kind == '.') {
             nmf_lexer_next(&l);
-            if (l.kind != NMF_TOKEN_IDENTIFIER)
+            if (l.kind != NMF_TOKEN_IDENTIFIER && l.kind != NMF_TOKEN_STRING)
                 return false;
             nmf_lexer_next(&l);
         }

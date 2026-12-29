@@ -1029,6 +1029,8 @@ const nmf_ast_value_t *nmf_ast_record_field(const nmf_ast_value_t *record, const
  * when it holds none. */
 bool nmf_ast_item_children(const nmf_ast_item_t *, nmf_ast_items_t *out);
 /* The name a declaration declares; NULL for one that declares none. */
+/* First match exposed through operators, ignoring the root's own grouping. */
+const nmf_ast_expr_t *nmf_ast_header_match(const nmf_ast_expr_t *);
 const nmf_ast_name_t *nmf_ast_item_name(const nmf_ast_item_t *);
 /* The name a call calls, such as "object" in object(file_id: 3); empty text for an
  * expression that is no call. */

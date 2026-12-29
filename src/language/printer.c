@@ -321,7 +321,7 @@ static bool bare_path_head(const nmf_ast_expr_t *e)
 static void expression_at(out_t *b, const nmf_ast_expr_t *e, int minimum)
 {
     int level = precedence(e);
-    bool group = level < minimum || (e->value_expr && e->value_expr->subject && e->grouping);
+    bool group = level < minimum || (e->grouping && nmf_ast_header_match(e));
     if (b->layout)
         for (const nmf_grouping_t *p = e->grouping; p && (!group || p->inner); p = p->inner) {
             nmf_trivia_omit(b->layout, p->span.begin);

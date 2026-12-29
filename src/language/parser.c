@@ -1171,8 +1171,9 @@ static nmf_ast_block_t block(parser_t *p, unsigned depth);
 static nmf_ast_expr_t *header_expr(parser_t *p)
 {
     nmf_ast_expr_t *e = selector(p, 0);
-    if (e && e->value_expr && e->value_expr->subject && !e->grouping)
-        fail_at(p, e->span, "Parenthesize match in a statement header");
+    const nmf_ast_expr_t *match = e && !p->failed && !e->grouping ? nmf_ast_header_match(e) : NULL;
+    if (match)
+        fail_at(p, match->span, "Parenthesize match in a statement header");
     return e;
 }
 

@@ -206,6 +206,9 @@ static int grammar_cases(const char *suite)
         {"standalone", BODY "flow [a, b.out[0],] -> c -> [d, e.in[1]]; flow a -> n loops;\n"
          "flow bank[0].sw {case -2147483648 -> chain -> [x, y]; case 2147483647 -> _;"
          "default -> \"_\";} }"},
+        {"standalone", BODY "on A as a {let v=make \"Box\"::B(2); if (!match(v)=>{B(n)=>n>0;}) {} }}"},
+        {"managed", EDIT "graph G {on A as a {for i in 0..(match(v)=>{B(n)=>n;}) {} }} }"},
+        {"anchored", EVENTS "on A as a {let v=make Lib.\"Box\"<int>::B(3); if ok && (match(v)=>{B(n)=>true;}) {} }}"},
         {"standalone", BODY "node n: Identity(flag ? x : y,) as saved writes [a, b] with {"
          "pout Result: int = 2 as value writes c; } node cmp: Compare(x,y) writes done;"
          "node pick: \"Switch On Parameter\"(choice, [2, 3]); node f: Worker(n: flag ? a : b);"
@@ -233,6 +236,9 @@ static int grammar_cases(const char *suite)
          "@[disabled:true] expose A.pin[0] as pin V; expose A.pout[0] as pout Result; }"},
     };
     static const struct { const char *source, *reason; } bad[] = {
+        {BODY "on A as a {if !\vmatch(v)=>{B(n)=>true;} {} }}", "Parenthesize"},
+        {EDIT "graph G {on A as a {if ok && \vmatch(v)=>{B(n)=>true;} {} }} }", "Parenthesize"},
+        {EVENTS "on A as a {for i in 0..(k+1) step ok?1:\vmatch(v)=>{B(n)=>n;} {} }}", "Parenthesize"},
         {"script S \von none {}", "script host"},
         {"overlay O \von script(\"S\") {}", "for"},
         {"\vbehavior B {}", "Expected"},

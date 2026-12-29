@@ -310,6 +310,7 @@ def check_values(folder):
     check(types + "operation Dup { (x:P)->int=x; (x:H)->int=x; }" + script(""), "Duplicate erased")
     for statement in ("let v=2;output=v;", "for v in 0..1 {output=v;}"):
         check("variant Box { B(int); }" + script("let v=make Box::B(3);" + statement), "shadowed")
+    check('variant Box { B(int); }' + script('let v=make "Box"::B(x); output=match(v)=>{B(n)=>n;};'))
     check(NOMINAL.replace("100 : x", "101 : x"), "Cannot prove")
     check(NOMINAL.replace("Empty()=>fallback;", ""), "Non-exhaustive")
     check(NOMINAL.replace("Some(v)=>v", "Some(x)=>x"), "shadowing")

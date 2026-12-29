@@ -3,6 +3,36 @@
 
 #include <string.h>
 
+const nmf_ast_expr_t *nmf_ast_header_match(const nmf_ast_expr_t *e)
+{
+    if (e->value_expr && e->value_expr->subject)
+        return e;
+    const nmf_ast_expr_t *parts[3] = {0};
+    switch (e->kind) {
+    case NMF_EXPR_UNARY:
+        parts[0] = e->as.unary.operand;
+        break;
+    case NMF_EXPR_BINARY:
+        parts[0] = e->as.binary.left;
+        parts[1] = e->as.binary.right;
+        break;
+    case NMF_EXPR_CONDITIONAL:
+        parts[0] = e->as.conditional.condition;
+        parts[1] = e->as.conditional.then;
+        parts[2] = e->as.conditional.otherwise;
+        break;
+    default:
+        return NULL; /* Calls, lists and indices supply their own delimiters. */
+    }
+    for (size_t i = 0; i < 3; i++)
+        if (parts[i] && !parts[i]->grouping) {
+            const nmf_ast_expr_t *found = nmf_ast_header_match(parts[i]);
+            if (found)
+                return found;
+        }
+    return NULL;
+}
+
 const nmf_ast_name_t *nmf_ast_item_name(const nmf_ast_item_t *item)
 {
     switch (item->kind) {
