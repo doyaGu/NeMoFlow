@@ -100,19 +100,29 @@ typedef struct {
     nmf_text_t owner; /* The graph whose `local` line declares it. */
     nmf_text_t value_of; /* An implied pin's constant: the pin it feeds. */
     bool seen, output_alias;
-    bool implied, position;
+    bool implied;
     nmf_text_t companion;
 } rename_entry;
 
 typedef struct {
     const char *source;
     bool indexed, lifted, positional, operations, calls_operation;
-    nmf_set_t aliases, classes, packed, scripts;
+    nmf_set_t aliases, classes, packed, scripts, positions;
     bool units;
     nmf_set_t *visible; /* Names scripts use, and objects they name. */
     const nmf_readable_kept_t *kept;
     nmf_buffer_t *out;
 } writer;
+
+typedef struct {
+    nmf_text_t key, name, role;
+} local_name;
+
+static const local_name *position_name(writer *w, nmf_text_t path, nmf_text_t key)
+{
+    nmf_text_t at = nmf_ref_join(w->aliases.arena, path, key);
+    return at.data ? nmf_set_find(&w->positions, nmf_hash_text(at), &at) : NULL;
+}
 
 static nmf_text_t alias(writer *w, nmf_text_t key)
 {
@@ -139,9 +149,14 @@ static void write_scoped(writer *w, nmf_text_t key, nmf_text_t path)
 {
     const rename_entry *e = nmf_set_find(&w->aliases, nmf_hash_text(key), &key);
     if (w->units) {
-        if ((e && (!e->position || (e->owner.size && !nmf_text_equal(e->owner, path)))) || nmf_set_find(&w->scripts, nmf_hash_text(key), &key))
+        const local_name *local = e ? position_name(w, path, key) : NULL;
+        if (local)
+            write_text(w->out, local->name);
+        else if (e || nmf_set_find(&w->scripts, nmf_hash_text(key), &key)) {
             nmf_append(w->out, "&", 1);
-        write_text(w->out, script_alias(w, key));
+            nmf_literal_write_name(w->out, alias(w, key));
+        } else
+            write_text(w->out, key);
         return;
     }
     if (!e || !e->local.size || !e->scope.size || within(path, e->scope)) {
@@ -185,7 +200,7 @@ typedef struct {
     nmf_arena_t *arena;
     nmf_text_t path, graph; /* graph: the name after `graph`, until its brace. */
     size_t depth, nested, capacity, *closes; /* closes[k]: depth ending graph k. */
-    bool after_graph;
+    bool after_graph, units;
 } scope_tracker;
 
 static bool track_scope(scope_tracker *t, nmf_text_t script, nmf_text_t token, int kind, int previous)
@@ -202,7 +217,7 @@ static bool track_scope(scope_tracker *t, nmf_text_t script, nmf_text_t token, i
                 t->closes = grown;
             }
             t->closes[t->nested++] = t->depth;
-            t->path = nmf_path_join(t->arena, t->path, inner);
+            t->path = nmf_path_join_with(t->arena, t->path, inner, t->units ? 0 : '.');
             if (!t->path.data)
                 return false;
         }
@@ -211,7 +226,7 @@ static bool track_scope(scope_tracker *t, nmf_text_t script, nmf_text_t token, i
     } else if (kind == '}' && t->depth) {
         t->depth--;
         if (t->nested && t->closes[t->nested - 1] == t->depth)
-            t->path = --t->nested ? nmf_path_parent(t->path) : (nmf_text_t){0};
+            t->path = --t->nested ? nmf_path_parent_of(t->path, t->units ? 0 : '.') : (nmf_text_t){0};
     }
     bool word = kind == NMF_TOKEN_IDENTIFIER && previous != '.';
     if (word && t->after_graph)
@@ -287,7 +302,7 @@ static bool script(writer *w, const nmf_ast_root_t *r, nmf_set_t *reserve_only, 
     size_t last = 0, split = 0, call_end = 0;
     int previous = 0;
     nmf_text_t word = {0}; /* The identifier before this token, if it was one. */
-    scope_tracker scope = {.arena = arena};
+    scope_tracker scope = {.arena = arena, .units = w->units};
     for (; lex.kind; nmf_lexer_next(&lex)) {
         if (w->lifted && !track_scope(&scope, r->name.text, slice(body.data, lex.span), lex.kind, previous))
             return false;
@@ -300,7 +315,8 @@ static bool script(writer *w, const nmf_ast_root_t *r, nmf_set_t *reserve_only, 
                     return false;
                 rename_entry *e = (rename_entry *)nmf_set_find(&w->aliases, nmf_hash_text(key), &key);
                 if (e && w->lifted) {
-                    e->scope = e->seen ? common_scope(e->scope, scope.path) : scope.path;
+                    if (!w->units)
+                        e->scope = e->seen ? common_scope(e->scope, scope.path) : scope.path;
                     e->seen = true;
                     /* A graph's Local, pin or output, or a node's output it
                      * names, belongs to that graph. */
@@ -313,7 +329,9 @@ static bool script(writer *w, const nmf_ast_root_t *r, nmf_set_t *reserve_only, 
                 bool owner = r->span.begin + lex.span.begin == r->as.script.owner_symbol.span.begin ||
                              (previous == '&' && r->as.script.host_identity) ||
                              (w->units && nmf_text_is(word, "script"));
-                if (owner)
+                if (owner && w->units)
+                    nmf_literal_write_name(w->out, alias(w, key));
+                else if (owner)
                     write_text(w->out, alias(w, key));
                 else if (w->lifted && !slot)
                     write_scoped(w, key, scope.path);
@@ -591,11 +609,41 @@ static size_t keep_interface(nmf_readable_kept_t *out, size_t capacity, const nm
     return count;
 }
 
+/* A spelling hint is meaningful only at its own declaration. A single
+ * parameter can also be exposed by a parent under a different name. */
+static bool keep_positions(nmf_readable_kept_t *out, const nmf_ast_value_t *rows)
+{
+    nmf_arena_t *arena = out->positions.arena;
+    for (size_t i = 0; rows && rows->kind == NMF_VALUE_ARRAY && i < rows->as.array.count; ++i) {
+        const nmf_ast_value_t *row = rows->as.array.items[i];
+        if (row->kind != NMF_VALUE_RECORD || row->as.record.count != 2)
+            continue;
+        const nmf_ast_value_t *param = nmf_ast_record_field(row, "parameter");
+        const nmf_ast_field_t *field = row->as.record.fields;
+        if (field->value == param)
+            ++field;
+        if (!param || param->kind != NMF_VALUE_REF || field->value->kind != NMF_VALUE_REF)
+            continue;
+        nmf_text_t path = field->value->as.text, graph = nmf_ref_parent(path);
+        if (!graph.size)
+            continue;
+        local_name *name = nmf_arena_alloc(arena, sizeof(*name));
+        if (!name)
+            return false;
+        name->key = nmf_ref_join(arena, graph, param->as.text);
+        name->name = (nmf_text_t){path.data + graph.size + 1, path.size - graph.size - 1};
+        name->role = field->key;
+        if (!name->key.data || !nmf_set_add(&out->positions, nmf_hash_text(name->key), name))
+            return false;
+    }
+    return true;
+}
+
 bool nmf_readable_keep(const nmf_ast_t *source, nmf_arena_t *arena, nmf_readable_kept_t *out,
                        nmf_interface_fn next_spec, void *ctx)
 {
     size_t capacity = 0;
-    *out = (nmf_readable_kept_t){0};
+    *out = (nmf_readable_kept_t){.positions = {.arena = arena, .same = nmf_set_same_text}};
     for (size_t i = 0; i < source->root_count; i++) {
         const nmf_ast_root_t *r = source->roots[i];
         if (r->kind == NMF_ROOT_SCRIPT && nmf_ast_attribute(r, "persist"))
@@ -626,6 +674,8 @@ bool nmf_readable_keep(const nmf_ast_t *source, nmf_arena_t *arena, nmf_readable
             keep(out, capacity, nmf_ast_record_field(f, "id"), r->name.text);
         if (r->kind != NMF_ROOT_DOCUMENT)
             continue;
+        if (!keep_positions(out, nmf_ast_record_field(f, "storage")))
+            return false;
         const nmf_ast_value_t *b = nmf_ast_record_field(f, "script_bindings");
         for (size_t j = 0; b && b->kind == NMF_VALUE_ARRAY && j < b->as.array.count; j++) {
             const nmf_ast_value_t *at = nmf_ast_record_field(b->as.array.items[j], "instance");
@@ -645,20 +695,28 @@ bool nmf_readable_keep(const nmf_ast_t *source, nmf_arena_t *arena, nmf_readable
         qsort(out->entries, out->count, sizeof(*out->entries), compare_kept);
     return true;
 }
-static nmf_text_t kept_at(const nmf_readable_kept_t *k, const nmf_ast_value_t *id, uint32_t pulse)
+static nmf_text_t original_name(const nmf_readable_kept_t *k, const nmf_ast_value_t *id, uint32_t pulse)
 {
     if (!k || !k->count || !id || id->kind != NMF_VALUE_UNSIGNED)
         return (nmf_text_t){0};
     struct nmf_kept_name key = {.id = id->as.unsigned_integer, .pulse = pulse};
     const struct nmf_kept_name *e = bsearch(&key, k->entries, k->count, sizeof(key), compare_kept);
-    if (!e)
-        return (nmf_text_t){0};
-    nmf_text_t name = e->name;
+    return e ? e->name : (nmf_text_t){0};
+}
+static nmf_text_t kept_at(const nmf_readable_kept_t *k, const nmf_ast_value_t *id, uint32_t pulse)
+{
+    nmf_text_t name = original_name(k, id, pulse);
+#ifdef NMF_UNIT_FRONTEND
+    nmf_text_t parent = nmf_ref_parent(name);
+    if (parent.size)
+        name = (nmf_text_t){name.data + parent.size + 1, name.size - parent.size - 1};
+#else
     for (size_t i = name.size; i; i--)
         if (!name.data[i - 1] || name.data[i - 1] == '.') {
             name = (nmf_text_t){name.data + i, name.size - i};
             break;
         }
+#endif
     return nmf_literal_plain_name(name) ? name : (nmf_text_t){0};
 }
 nmf_text_t nmf_readable_kept(const nmf_readable_kept_t *k, const nmf_ast_value_t *id)
@@ -764,6 +822,11 @@ static bool names_for_objects(writer *w, nmf_ast_t *tree)
         nmf_text_t name = r->kind == NMF_ROOT_OBJECT
                               ? nmf_readable_kept(w->kept, nmf_ast_record_field(r->as.object.fields, "id"))
                               : (nmf_text_t){0};
+        if (w->units && !name.size && r->kind == NMF_ROOT_OBJECT) {
+            nmf_text_t exact = original_name(w->kept, nmf_ast_record_field(r->as.object.fields, "id"), 0);
+            if (exact.size && !nmf_ref_parent(exact).size)
+                name = exact;
+        }
         if (!name.size || (e->scope.size ? nmf_set_find(w->visible, nmf_hash_text(name), &name) ||
                                                taken_in_scope(&declared, &tree->arena, e->scope, name)
                                          : nmf_set_find(&used, nmf_hash_text(name), &name) != NULL))
@@ -971,6 +1034,7 @@ bool nmf_readable_document(nmf_ast_t *tree, nmf_buffer_t *out, const nmf_readabl
     writer w = {.source = tree->source.text,
                 .units = tree->linked_document,
                 .packed = {.arena = &tree->arena, .same = nmf_set_same_pointer},
+                .positions = {.arena = &tree->arena, .same = nmf_set_same_text},
                 .scripts = {.arena = &tree->arena, .same = nmf_set_same_text},
                 .out = out,
                 .kept = kept,

@@ -29,6 +29,7 @@ bool nmf_readable_generic_port(nmf_text_t);
 typedef struct {
     struct nmf_kept_name *entries;
     size_t count;
+    nmf_set_t positions; /* Prior graph and parameter -> local declaration. */
 } nmf_readable_kept_t;
 typedef const nmf_ast_value_t *(*nmf_interface_fn)(void *, const nmf_ast_item_t *, const nmf_ast_value_t *);
 bool nmf_readable_keep(const nmf_ast_t *source, nmf_arena_t *, nmf_readable_kept_t *, nmf_interface_fn, void *);

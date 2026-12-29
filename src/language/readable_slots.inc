@@ -1,3 +1,26 @@
+/* Recover the local spelling via the former parameter identity, never by
+ * treating the new object name as an implicit lexical binding. */
+static bool project_local(writer *w, nmf_text_t path, const rename_entry *e, const char *role)
+{
+    nmf_arena_t *arena = w->aliases.arena;
+    local_name *local = nmf_arena_alloc(arena, sizeof(*local));
+    if (!local)
+        return false;
+    local->key = nmf_ref_join(arena, path, e->original);
+    local->name = nmf_literal_plain_name(e->alias) ? e->alias : e->original;
+    if (role && w->kept && w->kept->positions.count) {
+        const nmf_ast_value_t *id = nmf_ast_record_field(e->object->as.object.fields, "id");
+        nmf_text_t old = original_name(w->kept, id, 0);
+        if (old.size) {
+            nmf_text_t at = nmf_ref_join(arena, path, old);
+            const local_name *prior = at.data ? nmf_set_find(&w->kept->positions, nmf_hash_text(at), &at) : NULL;
+            if (prior && nmf_text_is(prior->role, role) && nmf_literal_plain_name(prior->name))
+                local->name = prior->name;
+        }
+    }
+    return local->key.data && nmf_set_add(&w->positions, nmf_hash_text(local->key), local) == local;
+}
+
 /* Called on a fresh lift, before readable aliases are applied. Declaration
  * tokens still carry the exact object keys assigned by the projection. */
 static bool project_positions(writer *w, nmf_ast_items_t body, nmf_text_t path, bool emit, size_t *count)
@@ -18,8 +41,8 @@ static bool project_positions(writer *w, nmf_ast_items_t body, nmf_text_t path, 
                     continue;
                 nmf_text_t key = line->as.port.alias.text;
                 rename_entry *e = key.size ? (rename_entry *)nmf_set_find(&w->aliases, nmf_hash_text(key), &key) : NULL;
-                if (e)
-                    e->position = true;
+                if (e && !project_local(w, path, e, NULL))
+                    return false;
             }
             continue;
         }
@@ -28,11 +51,13 @@ static bool project_positions(writer *w, nmf_ast_items_t body, nmf_text_t path, 
             continue;
         nmf_text_t key = nmf_ast_item_name(x)->text;
         rename_entry *e = (rename_entry *)nmf_set_find(&w->aliases, nmf_hash_text(key), &key);
-        if (!e)
+        if (!e || (!emit && !project_local(w, path, e, role)))
             return false;
-        e->position = true;
         if (emit) {
-            nmf_text_t at = nmf_ref_join(w->aliases.arena, path, script_alias(w, key));
+            const local_name *local = position_name(w, path, key);
+            if (!local)
+                return false;
+            nmf_text_t at = nmf_ref_join(w->aliases.arena, path, local->name);
             if (!at.data)
                 return false;
             nmf_printf(w->out, "%s\n        {%s: &", (*count)++ ? "," : "\n    storage: [", role);
