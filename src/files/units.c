@@ -507,18 +507,53 @@ static nmf_status_t effect_key(nmf_unit_plan_t *p)
     return b.failed ? NMF_OUT_OF_MEMORY : NMF_OK;
 }
 
-nmf_status_t nmf_units_link(const char *entry, const char *root, const char *const *libraries,
-                            size_t count, nmf_unit_plan_t **out, nmf_diagnostic_t *d)
+/* Loading rechecks path spelling, containment and resource limits. A
+ * replacement file may have equal bytes but a different inode, which
+ * matters to output/input alias protection. Only the linked plan can be
+ * reused. Native capabilities are checked afresh by every build. */
+static bool same_snapshot(const nmf_unit_plan_t *p, const nmf_units_t *g,
+                          const char *const *libraries, size_t count)
+{
+    const nmf_units_t *old = p->graph;
+    if (p->count != count || g->sources.count != old->sources.count ||
+        g->resource_count != old->resource_count)
+        return false;
+    for (size_t i = 0; i < count; ++i)
+        if (strcmp(libraries[i], p->directories[i]))
+            return false;
+    for (size_t i = 0; i < NMF_SOURCE_UNITS; ++i) {
+        const nmf_unit_t *a = &g->views[i], *b = &old->views[i];
+        if (!a->tree && !b->tree)
+            continue;
+        if (!a->tree || !b->tree || a->library != b->library || strcmp(a->name, b->name) ||
+            strcmp(a->sha256, b->sha256) || g->physical[i].device != old->physical[i].device ||
+            g->physical[i].inode != old->physical[i].inode)
+            return false;
+    }
+    for (size_t i = 0; i < g->resource_count; ++i) {
+        const unit_resource_t *a = g->resources + i, *b = old->resources + i;
+        if (a->physical.device != b->physical.device || a->physical.inode != b->physical.inode ||
+            strcmp(a->view.sha256, b->view.sha256))
+            return false;
+    }
+    return true;
+}
+
+nmf_status_t nmf_units_refresh(const char *entry, const char *root, const char *const *libraries,
+                               size_t count, nmf_unit_plan_t **out, nmf_diagnostic_t *d)
 {
     if (!out)
         return NMF_INVALID_ARGUMENT;
-    *out = NULL;
     nmf_unit_plan_t *p = calloc(1, sizeof(*p));
     if (!p)
         return NMF_OUT_OF_MEMORY;
     nmf_status_t status = nmf_units_load(entry, root, libraries, count, &p->graph, d);
     if (status == NMF_OK) {
         nmf_units_t *g = p->graph;
+        if (*out && same_snapshot(*out, g, libraries, count)) {
+            nmf_unit_plan_destroy(p);
+            return NMF_OK;
+        }
         p->synthesis = (nmf_libraries_t){p, synthesis};
         p->count = count;
         if (count)
@@ -549,9 +584,18 @@ nmf_status_t nmf_units_link(const char *entry, const char *root, const char *con
         if (status == NMF_OK)
             status = effect_key(p);
     }
-    if (status == NMF_OK)
+    if (status == NMF_OK) {
+        nmf_unit_plan_destroy(*out);
         *out = p;
-    else
+    } else
         nmf_unit_plan_destroy(p);
     return status;
+}
+
+nmf_status_t nmf_units_link(const char *entry, const char *root, const char *const *libraries,
+                            size_t count, nmf_unit_plan_t **out, nmf_diagnostic_t *d)
+{
+    if (out)
+        *out = NULL;
+    return nmf_units_refresh(entry, root, libraries, count, out, d);
 }

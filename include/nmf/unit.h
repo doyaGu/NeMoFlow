@@ -48,6 +48,11 @@ typedef struct nmf_instance_view {
 } nmf_instance_view_t;
 nmf_status_t nmf_units_link(const char *entry, const char *root, const char *const *libraries,
                             size_t count, nmf_unit_plan_t **out, nmf_diagnostic_t *);
+/* Refresh an owned plan initialized to NULL or returned by link/refresh.
+ * Reuse the linked snapshot only if all inputs and identities still match.
+ * Failure leaves the last good snapshot owned by the caller. */
+nmf_status_t nmf_units_refresh(const char *entry, const char *root, const char *const *libraries,
+                               size_t count, nmf_unit_plan_t **plan, nmf_diagnostic_t *);
 const nmf_instance_view_t *nmf_unit_instance(const nmf_unit_plan_t *, size_t index);
 /* Source effects retain both the use and the endpoint after substitution.
  * A dynamic resource may alias any compatible object. Unknown host effects

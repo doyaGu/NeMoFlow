@@ -11,6 +11,11 @@ DATA = os.environ.get("NMO_DATA_DIR")
 ENGINE = "--engine" in sys.argv
 if ENGINE:
     sys.argv.remove("--engine")
+REFRESH = None
+if "--refresh" in sys.argv:
+    index = sys.argv.index("--refresh")
+    REFRESH = Path(sys.argv[index + 1]).resolve()
+    del sys.argv[index:index + 2]
 
 
 @unittest.skipUnless(DATA, 'requires native catalog in NMO_DATA_DIR')
@@ -954,6 +959,52 @@ script Main { in go; out done;
         self.assertEqual(before, self.build(owner.replace('data: view', 'table: &table')))
         self.put('scan.nmf', scan.replace('flow trim.out[0] -> add;', 'flow go -> add;'))
         self.build(owner, 'conflict')
+
+    @unittest.skipUnless(REFRESH, "requires the incremental plan driver")
+    def test_transitive_body_refresh(self):
+        self.put('mid.nmf', '''import "./leaf.nmf" as L;
+export inline block Forward(bundle view: L.State, source begin, sink end) {
+    inline pass: L.Copy(memory: view, start: begin, done: end);
+}''')
+        leaf = '''export bundle State { read x: int; inout a: int; inout b: int; }
+export inline block Copy(bundle memory: State, source start, sink done) {
+    node copy: Identity(memory.x) writes memory.a;
+    flow start -> copy -> done;
+}'''
+        self.put('leaf.nmf', leaf)
+        main = '''import "./mid.nmf" as M;
+import "./leaf.nmf" as L;
+script Main {
+    in go; out done;
+    local input: int = 7; local first: int = 0; local second: int = 0;
+    bundle values: L.State = {x: input, a: first, b: second};
+    inline send: M.Forward(view: values, begin: go, end: done);
+}'''
+        self.put('main.nmf', main)
+        output = self.root / 'incremental.nmo'
+        with subprocess.Popen([REFRESH, self.root / 'main.nmf', self.library, output],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
+            def refresh(expected):
+                proc.stdin.write('\n')
+                proc.stdin.flush()
+                result = proc.stdout.readline().strip()
+                self.assertTrue(result.startswith(expected + ' '), result)
+                return result.split(' ', 1)[1]
+            key = refresh('reload')
+            self.assertEqual(output.read_bytes(), self.build(main))
+            self.expect_locals('Main', first=7, second=0)
+            self.assertEqual(refresh('reuse'), key)
+            self.put('leaf.nmf', leaf.replace('writes memory.a', 'writes memory.x'))
+            self.assertIn('read-only', refresh('error'))
+            self.assertEqual(output.read_bytes(), self.out.read_bytes())
+            self.put('leaf.nmf', leaf.replace('writes memory.a', 'writes memory.b'))
+            updated = refresh('reload')
+            self.assertNotEqual(updated, key)
+            self.assertEqual(output.read_bytes(), self.build(main))
+            self.expect_locals('Main', first=0, second=7)
+            self.assertEqual(refresh('reuse'), updated)
+            proc.stdin.close()
+            self.assertEqual(proc.wait(timeout=10), 0)
 
     def test_cycles_and_publication(self):
         self.put('b.nmf', 'import "./main.nmf" as A; export const y: int = A.x;')
