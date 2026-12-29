@@ -8,6 +8,27 @@ static bool outside_value_context(const expr_t *x, void *data)
     return false;
 }
 
+/* Use the static evaluator for integer facts. A host-dependent constant
+ * stays unknown until normal elaboration, which owns its diagnostics. */
+static void constant_facts(env_t *e)
+{
+    nmf_diagnostics_t quiet = {.quiet = true};
+    nmf_static_t st = {.arena = e->c->st.arena, .diagnostics = &quiet};
+    for (size_t i = 0; i < e->constants.count; ++i) {
+        nmf_static_binding_t *k = e->constants.bindings + i;
+        st.failed = false;
+        const expr_t *x = nmf_static_value(&st, &e->constants, k, k->span);
+        int64_t n;
+        if (x && nmf_static_int(x, &n)) {
+            binding_t *b = find(e, (name_t){.text = k->name}, false);
+            if (b && b->stable && (!b->value.type || b->value.type == e->c->integer)) {
+                b->value.type = e->c->integer;
+                b->value.range = bounds(n, n);
+            }
+        }
+    }
+}
+
 static void declare(env_t *e, const root_t *r)
 {
     if (r->value_decl && (is(r->name, "int") || is(r->name, "bool") || is(r->name, "time") ||
@@ -20,11 +41,8 @@ static void declare(env_t *e, const root_t *r)
         nmf_ast_search_expr(&search, x);
         if (!type && x && x->kind == NMF_EXPR_VALUE)
             type = solve(e, x, NULL).type;
-        term_t v = term(type, NULL);
-        int64_t n;
-        if (nmf_static_int(x, &n))
-            v.range = bounds(n, n);
-        bind(e, r->name, v, true, false);
+        nmf_static_define(&e->c->st, &e->constants, r->name, r->as.constant.type, x);
+        bind(e, r->name, term(type, NULL), true, false);
         return;
     }
     if (r->kind != NMF_ROOT_OPERATION_DEFINITION && r->kind != NMF_ROOT_BLOCK && r->kind != NMF_ROOT_TYPE)
@@ -400,7 +418,7 @@ static body_t update_samples(env_t *e, body_t input)
             guard_path(&no, value.expr, false);
             s->as.branch.then = update_samples(&yes, s->as.branch.then);
             s->as.branch.otherwise = update_samples(&no, s->as.branch.otherwise);
-            e->unreachable |= yes.unreachable && no.unreachable;
+            join_paths(e, &yes, &no);
         } else {
             error(e, s->span, "An update block holds assignments and if statements only", NULL);
         }
@@ -409,11 +427,11 @@ static body_t update_samples(env_t *e, body_t input)
     return out;
 }
 
-static body_t statements_result(env_t *, body_t, bool *);
+static body_t statements_result(env_t *, body_t, bool);
 
 static body_t statements(env_t *outer, body_t input)
 {
-    return statements_result(outer, input, NULL);
+    return statements_result(outer, input, false);
 }
 
 static const item_t *timer_named(env_t *e, name_t name)
@@ -446,7 +464,7 @@ static const item_t *graph_item(env_t *e, name_t name)
     return NULL;
 }
 
-static body_t statements_result(env_t *outer, body_t input, bool *normal)
+static body_t statements_result(env_t *outer, body_t input, bool project)
 {
     env_t local = child(outer), *e = &local;
     context_t *c = e->c;
@@ -514,10 +532,9 @@ static body_t statements_result(env_t *outer, body_t input, bool *normal)
             no.unreachable |= bottom(value.range);
             narrow(&yes, cond, true);
             narrow(&no, cond, false);
-            bool yes_normal, no_normal;
-            s->as.branch.then = statements_result(&yes, s->as.branch.then, &yes_normal);
-            s->as.branch.otherwise = statements_result(&no, s->as.branch.otherwise, &no_normal);
-            e->unreachable |= !yes_normal && !no_normal;
+            s->as.branch.then = statements_result(&yes, s->as.branch.then, true);
+            s->as.branch.otherwise = statements_result(&no, s->as.branch.otherwise, true);
+            join_paths(e, &yes, &no);
             break;
         }
         case NMF_STMT_UPDATE: {
@@ -525,9 +542,7 @@ static body_t statements_result(env_t *outer, body_t input, bool *normal)
             if (!e->symbolic && nmf_ast_search_block(&captures, s->as.update)) {
                 s->as.update = update_samples(e, s->as.update);
             } else {
-                bool normal_update;
-                s->as.update = statements_result(e, s->as.update, &normal_update);
-                e->unreachable |= !normal_update;
+                s->as.update = statements_result(e, s->as.update, true);
             }
             break;
         }
@@ -571,13 +586,18 @@ static body_t statements_result(env_t *outer, body_t input, bool *normal)
             env_t yes = child(e);
             local_name(e, s->as.if_let.name);
             bind(&yes, s->as.if_let.name, term(s->as.if_let.err ? NULL : c->integer, NULL), true, false);
-            s->as.if_let.then = statements(&yes, s->as.if_let.then);
-            s->as.if_let.otherwise = statements(e, s->as.if_let.otherwise);
+            env_t no = child(e);
+            s->as.if_let.then = statements_result(&yes, s->as.if_let.then, true);
+            s->as.if_let.otherwise = statements_result(&no, s->as.if_let.otherwise, true);
+            join_paths(e, &yes, &no);
             break;
         }
         case NMF_STMT_FOR: {
             nmf_ast_range_t *r = &s->as.loop.range;
-            term_t a = solve(e, r->start, c->integer), b = solve(e, r->end, c->integer);
+            term_t a = solve(e, r->start, c->integer);
+            e->unreachable |= bottom(a.range);
+            term_t b = solve(e, r->end, c->integer);
+            e->unreachable |= bottom(b.range);
             interval_t step = {1, 1};
             if (r->step) {
                 term_t v = solve(e, r->step, c->integer);
@@ -591,23 +611,37 @@ static body_t statements_result(env_t *outer, body_t input, bool *normal)
                 index.range = bounds(a.range.lo, b.range.hi - !r->inclusive);
             if (step.hi < 0)
                 index.range = bounds(b.range.lo + !r->inclusive, a.range.hi);
+            e->unreachable |= bottom(step);
             env_t loop = child(e);
-            loop.unreachable |= bottom(index.range) || bottom(a.range) || bottom(b.range) || bottom(step);
+            loop.unreachable |= bottom(index.range);
             local_name(e, s->as.loop.name);
             bind(&loop, s->as.loop.name, index, true, false);
             s->as.loop.body = statements(&loop, s->as.loop.body);
             break;
         }
-        case NMF_STMT_CASE:
-            s->as.select.value = solve(e, s->as.select.value, NULL).expr;
+        case NMF_STMT_RETURN:
+        case NMF_STMT_GOTO:
+            e->unreachable = true;
+            break;
+        case NMF_STMT_CASE: {
+            term_t selector = solve(e, s->as.select.value, NULL);
+            s->as.select.value = selector.expr;
+            e->unreachable |= bottom(selector.range);
+            env_t exits = child(e);
+            /* An absent default contributes an unchanged fallthrough. */
+            s->as.select.fallback = statements_result(&exits, s->as.select.fallback, true);
             s->as.select.arms =
                 copy(c, s->as.select.arms, s->as.select.arm_count * sizeof(*s->as.select.arms));
             for (size_t k = 0; k < s->as.select.arm_count; k++) {
                 nmf_ast_case_arm_t *a = s->as.select.arms + k;
-                a->body = statements(e, a->body);
+                env_t arm = child(e);
+                a->body = statements_result(&arm, a->body, true);
+                env_t prior = exits;
+                join_paths(&exits, &prior, &arm);
             }
-            s->as.select.fallback = statements(e, s->as.select.fallback);
+            join_paths(e, &exits, &exits);
             break;
+        }
         case NMF_STMT_AFTER: {
             args_t *args = &s->as.after.arguments;
             args->items = copy(c, args->items, args->count * sizeof(*args->items));
@@ -638,8 +672,8 @@ static body_t statements_result(env_t *outer, body_t input, bool *normal)
         }
         push_stmt(e, &out, &cap, s);
     }
-    if (normal)
-        *normal = !e->unreachable;
+    if (project)
+        join_paths(outer, e, e);
     return out;
 }
 
@@ -672,7 +706,11 @@ static nmf_ast_items_t graph(env_t *outer, nmf_ast_items_t items)
             type_t *t = slot(e, &a->as.variable.type);
             if (!t && a->as.variable.value)
                 t = solve(e, a->as.variable.value, NULL).type;
-            bind(e, a->as.variable.name, term(t, NULL), false, false);
+            bool constant = a->kind == NMF_ITEM_CONST;
+            if (constant)
+                nmf_static_define(&c->st, &e->constants, a->as.variable.name, a->as.variable.type,
+                                  a->as.variable.value);
+            bind(e, a->as.variable.name, term(t, NULL), constant, false);
             break;
         }
         case NMF_ITEM_WIRE:
@@ -693,6 +731,7 @@ static nmf_ast_items_t graph(env_t *outer, nmf_ast_items_t items)
             break;
         }
     }
+    constant_facts(e);
     for (size_t i = 0; i < out.count; i++) {
         item_t *a = out.data[i];
         switch (a->kind) {
@@ -898,6 +937,7 @@ const nmf_sources_t *nmf_specialize(const nmf_sources_t *sources, nmf_arena_t *a
         nmf_ast_t *tree = c->out->units[i].tree = COPY(c, sources->units[i].tree);
         for (size_t j = 0; j < tree->root_count; j++)
             declare(e, tree->roots[j]);
+        constant_facts(e);
     }
     if (!extensions && !coupled_overloads(c))
         return sources;

@@ -50,6 +50,31 @@ static binding_t *bare(env_t *e, expr_t *x)
                                                                            : NULL;
 }
 
+/* Project onto names visible at the join. A dead predecessor supplies
+ * no facts, including facts about bindings it never narrowed. */
+static void join_paths(env_t *e, env_t *a, env_t *b)
+{
+    e->unreachable = a->unreachable && b->unreachable;
+    if (e->unreachable)
+        return;
+    binding_t *joined = NULL;
+    for (env_t *p = e; p; p = p->parent)
+        for (binding_t *v = p->names; v; v = v->next) {
+            if (!v->stable || v->parameter || v != find(e, v->name, false))
+                continue;
+            interval_t i = hull(a->unreachable ? empty : find(a, v->name, false)->value.range,
+                                b->unreachable ? empty : find(b, v->name, false)->value.range);
+            if (i.lo != v->value.range.lo || i.hi != v->value.range.hi) {
+                binding_t *j = COPY(e->c, v);
+                j->value.range = i;
+                j->next = joined;
+                joined = j;
+            }
+        }
+    for (; joined; joined = joined->next)
+        bind(e, joined->name, joined->value, true, false);
+}
+
 static void narrow(env_t *e, expr_t *x, bool truth)
 {
     if (e->unreachable)
@@ -75,23 +100,7 @@ static void narrow(env_t *e, expr_t *x, bool truth)
             narrow(&a, l, truth);
             narrow(&b, l, !truth);
             narrow(&b, r, truth);
-            e->unreachable = a.unreachable && b.unreachable;
-            binding_t *joined = NULL;
-            for (env_t *p = e; p; p = p->parent)
-                for (binding_t *v = p->names; v; v = v->next) {
-                    if (!v->stable || v->parameter || v != find(e, v->name, false))
-                        continue;
-                    interval_t i = hull(a.unreachable ? empty : find(&a, v->name, false)->value.range,
-                                        b.unreachable ? empty : find(&b, v->name, false)->value.range);
-                    if (i.lo != v->value.range.lo || i.hi != v->value.range.hi) {
-                        binding_t *j = COPY(e->c, v);
-                        j->value.range = i;
-                        j->next = joined;
-                        joined = j;
-                    }
-                }
-            for (; joined; joined = joined->next)
-                bind(e, joined->name, joined->value, true, false);
+            join_paths(e, &a, &b);
         }
         return;
     }

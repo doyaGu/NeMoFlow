@@ -101,6 +101,7 @@ struct env {
     env_t *parent;
     def_t *defs;
     nmf_ast_items_t graph_items;
+    nmf_static_scope_t constants;
     binding_t *names;
     bool unreachable, pure, symbolic;
     nmf_ast_block_t *prefix;
@@ -293,6 +294,7 @@ static env_t child(env_t *parent)
     return (env_t){.c = parent->c,
                    .unit = parent->unit,
                    .parent = parent,
+                   .constants.parent = &parent->constants,
                    .pure = parent->pure,
                    .symbolic = parent->symbolic,
                    .prefix = parent->prefix,

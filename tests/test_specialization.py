@@ -295,6 +295,14 @@ def check_values(folder):
         check(types + script("let z=0;" + action + "let p:P=x;"))
     # Unreachable code still resolves names and checks nominal identities.
     check(types + script("let z=0; output=x/z; let p:P=missing;"), "Incompatible")
+    for escape in ("return;", "output=x/z;", "if x>0 {return;} else {output=x/z;}"):
+        check(types + script("let z=0; let y=x; if y<0 || y>100 {" + escape + "} let p:P=y; output=p;"))
+    check(types + script("let y=x; if y<0 || y>100 {if x>0{return;}} let p:P=y;"), "Cannot prove")
+    check(types + script("let z=0; case x/z {1:{output=1;} default:{output=2;}} let p:P=x;"))
+    for fallback, why in (("default:{return;}", None), ("", "Cannot prove")):
+        check(types + script("let y=x; if y<0||y>100 {case x {1:{return;} " + fallback + "}} let p:P=y;"), why)
+    for value, why in (("5", None), ("10*10", None), ("101", "Cannot prove")):
+        check(types + script("let p:P=k;output=p;").replace("on Run", f"const k:int={value}; on Run"), why)
     for short in ("false && x/z==3", "true || x/z==3"):
         check(types + script(f"let z=0; let _={short}; let p:P=x;"), "Cannot prove")
     check(types + "operation Narrow { (x:P,y:int)->P=x<0 || y==50 ? y : 0; }" + script(""))
