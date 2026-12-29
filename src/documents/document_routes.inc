@@ -13,6 +13,8 @@ typedef struct {
     val *links;
     route_row *rows;
     const item *declaration;
+    size_t cursor;
+    const item **owners;
 } route_table;
 
 static bool plain_ref(const val *v)
@@ -163,6 +165,19 @@ static bool bind_edge(route_table *t, const val *src, const val *dst, nmf_text_t
                    !delay(get(delays, "current_delay"), &current) ||
                    !delay(get(delays, "initial_delay"), &initial)))
         return reject(l, delays->span, "expected current_delay and initial_delay");
+    if (t->owners) {
+        if (t->cursor >= length(t->routes))
+            return reject(l, site, "more pulse edges than saved IDs");
+        val *row = at(t->routes, t->cursor);
+        t->owners[t->cursor++] = t->declaration;
+        put(row, "from", src);
+        put(row, "to", dst);
+        if (name.size)
+            put(row, "link_name", string_value(l->arena, name.data));
+        put(row, "current_delay", get(delays, "current_delay"));
+        put(row, "initial_delay", get(delays, "initial_delay"));
+        return !l->arena->failed;
+    }
     each(i, t->routes) {
         const val *edge = at(t->routes, i), *saved = get(edge, "link_name");
         bool pair = pair_matches(edge, src, dst);

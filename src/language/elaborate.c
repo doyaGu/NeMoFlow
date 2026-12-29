@@ -4872,7 +4872,8 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_che
         const nmf_ast_root_t *root = entry->roots[i];
         if (root->kind == NMF_ROOT_OBJECT_OVERLAY)
             nmf_fact_root(&e.st, root);
-        const bool identified = root->kind == NMF_ROOT_SCRIPT && nmf_ast_attribute(root, "id");
+        const bool identified = root->kind == NMF_ROOT_SCRIPT &&
+                                (nmf_ast_attribute(root, "id") || nmf_ast_attribute(root, "persist"));
         if (identified && !indexed) {
             fail(&e, root->span, "A script id requires an indexed document");
             break;

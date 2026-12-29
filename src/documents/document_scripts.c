@@ -4346,6 +4346,8 @@ typedef struct {
     /* A packed native node's records, placed where object_order names it. */
     nmf_set_t packed;
     size_t root_capacity;
+    const uint32_t *expected_ids;
+    size_t expected_count;
     bool declared; /* Object IDs supplied directly on hosted declarations. */
     nmf_entry_t node; /* The prototype of the native node being restored. */
     nmf_ast_items_t node_body; /* Its with lines, for the slots it leaves out. */
@@ -5933,6 +5935,7 @@ static const val *restore(lowering *l, nmf_text_t name, nmf_ast_items_t items, c
     return restored;
 }
 #include "declared_ids.inc"
+static const val *persistent_item(const item *x);
 
 static bool named_operation(lowering *l, const item *x, nmf_guid_t *out);
 static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_ast_items_t items,
@@ -5984,7 +5987,14 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
     val *nodes = make(l->arena, NMF_VALUE_ARRAY, items.count),
         *links = make(l->arena, NMF_VALUE_ARRAY, length(routes));
     route_table table = {.l = l, .id = id, .items = items, .links = links};
-    if (!links || !prepare_routes(&table, proto != NULL))
+    if (l->expected_ids && !proto) {
+        table.routes = routes;
+        table.owners = nmf_static_alloc(l->st, (length(routes) + 1) * sizeof(*table.owners));
+        if (!table.owners)
+            return NULL;
+    } else if (!prepare_routes(&table, proto != NULL))
+        return NULL;
+    if (!links)
         return NULL;
     val *ports[2];
     for (int k = 0; k < 2; k++)
@@ -6003,7 +6013,7 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
         bool labeled = proto && x->kind == NMF_ITEM_PORT && x->as.port.label.text.size;
         if (((!n || (!n->text.size && !no_target && !placed && !labeled)) &&
              x->kind != NMF_ITEM_FLOW && x->kind != NMF_ITEM_CONNECT && x->kind != NMF_ITEM_HANDLER) ||
-            (x->annotations && !declared_id(x) && x->annotations->count != (x->annotations->behavior_state != NULL)) ||
+            (x->annotations && !declared_id(x) && x->annotations->count != (size_t)(x->annotations->behavior_state != NULL) + (persistent_item(x) != NULL)) ||
             (proto && x->kind != NMF_ITEM_PORT))
             goto unsupported;
         for (size_t j = 0; j < i && !no_target; j++)
@@ -6196,6 +6206,26 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
     unsupported:
         reject(l, x->span, "expected pulse ports, graphs, native nodes, named links or flow/on handlers");
         return NULL;
+    }
+    if (table.owners) {
+        /* Only the source supplies endpoints and delays. Validate the complete
+         * set before committing any edge, including fan-out and choices. */
+        const item **owners = table.owners;
+        table.owners = NULL;
+        if (table.cursor != length(routes)) {
+            reject(l, span, "fewer pulse edges than saved IDs");
+            return NULL;
+        }
+        if (!prepare_routes(&table, false))
+            return NULL;
+        each(i, routes) {
+            const val *edge = at(routes, i), *label = get(edge, "link_name");
+            table.declaration = owners[i];
+            const val *delays = owners[i]->kind == NMF_ITEM_CONNECT ? owners[i]->as.connect.delays : NULL;
+            if (!bind_edge(&table, get(edge, "from"), get(edge, "to"), label ? label->as.text : (nmf_text_t){0},
+                           delays, owners[i]->span))
+                return NULL;
+        }
     }
     if (length(nodes))
         put(b, "nodes", nodes);
@@ -7019,11 +7049,13 @@ static bool stub_scripts(lowering *l, nmf_ast_t *a, root *doc)
     return ok;
 }
 
+#include "persistent.inc"
+
 bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t *entry, root *doc, root ***scripts_out,
                                  size_t *count_out)
 {
     lowering state = {.document = doc, .source = a, .entry = entry, .st = st, .arena = st->arena}, *l = &state;
-    if (!attach_layouts(l))
+    if (!restore_persistent(l) || !attach_layouts(l))
         return false;
     const val *ids = get(doc->as.object.fields, "script_bindings");
     if (!declared_instances(l, &ids))
@@ -7170,7 +7202,7 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t
                 !nmf_text_equal(s->as.script.owner_symbol.text, r->name.text))
                 continue;
             const nmf_ast_attribute_t *state = nmf_ast_attribute(s, "behavior_state");
-            if (s->attribute_count > (state != NULL) + l->declared)
+            if (s->attribute_count > (state != NULL) + l->declared + (nmf_ast_attribute(s, "persist") != NULL))
                 return reject(l, s->span, "unexpected script attributes");
             const val *id = restore(l, s->name.text, s->as.script.items, NULL, true,
                                     state ? state->value : NULL, s->span);
@@ -7286,6 +7318,13 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t
     for (size_t j = 0; j < l->count; j++)
         if (!l->objects[j])
             return reject(l, doc->span, "missing object");
+    if (l->expected_ids) {
+        if (l->count != l->expected_count)
+            return reject(l, doc->span, "saved file ID count does not match the reconstructed objects");
+        for (size_t i = 0; i < l->count; ++i)
+            if (!same_number(get(l->objects[i]->as.object.fields, "id"), l->expected_ids[i]))
+                return reject(l, l->objects[i]->span, "saved object order disagrees with the file ID ranges");
+    }
     if (l->retired_count)
         for (size_t j = 0; j < l->count; j++) {
             root *r = l->objects[j];

@@ -1,0 +1,353 @@
+/* The editor saves objects in allocation runs, independently of graph
+ * nesting or execution order. Keep only the breaks between consecutive
+ * IDs. A node may own the immediately preceding objects in its run. */
+typedef struct {
+    uint32_t id;
+    size_t pos;
+} disk_id;
+
+typedef struct {
+    const uint32_t *ids;
+    disk_id *sorted;
+    size_t count;
+    val **objects;
+    unsigned char *occupied;
+    nmf_arena_t *arena;
+    val *bindings;
+} saved_file;
+
+static int disk_cmp(const void *a, const void *b)
+{
+    uint32_t x = ((const disk_id *)a)->id, y = ((const disk_id *)b)->id;
+    return (x > y) - (x < y);
+}
+
+static bool disk_init(saved_file *f, nmf_arena_t *a, const uint32_t *ids, size_t n)
+{
+    if (!n || n > UINT32_MAX)
+        return false;
+    *f = (saved_file){.ids = ids,
+                      .count = n,
+                      .arena = a,
+                      .sorted = nmf_arena_alloc(a, n * sizeof(disk_id)),
+                      .objects = nmf_arena_alloc(a, n * sizeof(val *)),
+                      .occupied = nmf_arena_alloc(a, n)};
+    if (a->failed)
+        return false;
+    for (size_t i = 0; i < n; ++i)
+        f->sorted[i] = (disk_id){ids[i], i};
+    qsort(f->sorted, n, sizeof(disk_id), disk_cmp);
+    for (size_t i = 0; i < n; ++i)
+        if (!f->sorted[i].id || (i && f->sorted[i - 1].id == f->sorted[i].id))
+            return false;
+    return true;
+}
+
+static size_t disk_pos(const saved_file *f, const val *id)
+{
+    if (!is(id, UNSIGNED) || id->as.unsigned_integer > UINT32_MAX)
+        return SIZE_MAX;
+    disk_id key = {(uint32_t)id->as.unsigned_integer, 0};
+    disk_id *r = bsearch(&key, f->sorted, f->count, sizeof(key), disk_cmp);
+    return r ? r->pos : SIZE_MAX;
+}
+
+static const val *persistent_item(const item *x)
+{
+    for (size_t i = 0; x->annotations && i < x->annotations->count; ++i)
+        if (nmf_text_is(x->annotations->items[i].name.text, "persist"))
+            return x->annotations->items[i].value;
+    return NULL;
+}
+
+/* Object names here are private references, never inferred from a user
+ * identifier. Drawings use file IDs to refer across sibling graphs. */
+static val *disk_ref(saved_file *f, size_t i)
+{
+    char text[32];
+    int n = snprintf(text, sizeof(text), "$saved.%u", (unsigned)f->ids[i]);
+    return ref(f->arena, nmf_arena_text(f->arena, text, (size_t)n));
+}
+
+static val *saved_identity(saved_file *f, const val *id, const val *name, size_t packed, size_t pos)
+{
+    if (pos >= f->count || f->occupied[pos] || (name && !is(name, STRING) && !is(name, BYTES)))
+        return NULL;
+    val *v = make(f->arena, NMF_VALUE_RECORD, 14);
+    if (!v)
+        return NULL;
+    f->occupied[pos] = 1;
+    v->span = id ? id->span : name->span;
+    put(v, "id", id);
+    put(v, "name", name);
+    put(v, "symbol", disk_ref(f, pos));
+    if (!packed)
+        put(v, "index", number(f->arena, pos));
+    else if (id)
+        f->objects[pos] = (val *)get(v, "symbol");
+    return f->arena->failed ? NULL : v;
+}
+
+static bool load_interface(saved_file *f, const val *spec, nmf_text_t path, nmf_ast_items_t items)
+{
+    if (!is(spec, RECORD) || !path.data || length(f->bindings) == f->count)
+        return false;
+    const val *id = get(spec, "id"), *pack = get(spec, "pack"), *slots = get(spec, "slots");
+    size_t pos = disk_pos(f, id);
+    if (pos == SIZE_MAX ||
+        (pack && (!is(pack, UNSIGNED) || !pack->as.unsigned_integer || pack->as.unsigned_integer > pos)) ||
+        (slots && !is(slots, RECORD)))
+        return false;
+    size_t n = pack ? pack->as.unsigned_integer : 0;
+    val *b = saved_identity(f, id, get(spec, "name"), n, pos);
+    if (!b)
+        return false;
+    push(f->bindings, b);
+    put(b, "instance", ref(f->arena, path));
+    put(b, "settings", slots ? slots : make(f->arena, NMF_VALUE_RECORD, 0));
+    put(b, "activity", get(spec, "activity"));
+    size_t fields = 1 + !!pack + !!slots + !!get(spec, "name") + !!get(spec, "activity");
+    size_t cursor = pos - n;
+    for (int k = 0; k < 3; k++) {
+        const char *key = k == 2 ? "edges" : lane(k);
+        const val *list = get(spec, key);
+        if (!list)
+            continue;
+        ++fields;
+        if (k == 2 && is(list, RECORD)) {
+            const val *start = get(list, "first"), *count = get(list, "count");
+            if (list->as.record.count != 2 || !is(start, UNSIGNED) || !is(count, UNSIGNED) ||
+                start->as.unsigned_integer > UINT32_MAX || count->as.unsigned_integer > f->count)
+                return false;
+            val *edges = make(f->arena, NMF_VALUE_ARRAY, count->as.unsigned_integer);
+            for (size_t j = 0; j < count->as.unsigned_integer; ++j)
+                push(edges, number(f->arena, start->as.unsigned_integer + j));
+            list = edges;
+        }
+        if (!length(list))
+            return false;
+        val *dest = make(f->arena, NMF_VALUE_ARRAY, length(list));
+        put(b, k == 2 ? "routes" : key, dest);
+        each(i, list)
+        {
+            const val *v = at(list, i);
+            const val *key_id = is(v, UNSIGNED) ? v : get(v, "id");
+            const val *name = (is(v, STRING) || is(v, BYTES)) ? v : get(v, "name");
+            if (is(v, RECORD) && v->as.record.count != !!key_id + !!name + (size_t)(k == 2 ? 0 : !!get(v, "flags")))
+                return false;
+            if (k == 2 && !name)
+                name = string_value(f->arena, "");
+            if (!name || (!key_id && (k == 2 || cursor == pos)))
+                return false;
+            val *row = saved_identity(f, key_id, name, !key_id, key_id ? disk_pos(f, key_id) : cursor++);
+            if (!row)
+                return false;
+            if (k != 2)
+                put(row, "flags", get(v, "flags"));
+            push(dest, row);
+        }
+    }
+    if (fields != spec->as.record.count || f->arena->failed)
+        return false;
+    for (; cursor < pos; ++cursor) {
+        if (f->occupied[cursor])
+            return false;
+        f->occupied[cursor] = 2;
+    }
+    for (size_t i = 0; i < items.count; ++i) {
+        const item *x = items.data[i];
+        if (x->kind != NMF_ITEM_GRAPH && x->kind != NMF_ITEM_NODE)
+            continue;
+        const val *child = persistent_item(x);
+        if (child && !load_interface(f, child, nmf_ref_join(f->arena, path, item_name(x)->text),
+                                     x->kind == NMF_ITEM_GRAPH ? x->as.graph.items : (nmf_ast_items_t){0}))
+            return false;
+    }
+    return true;
+}
+
+typedef struct {
+    nmf_text_t key;
+    size_t pos;
+} drawn_ref;
+
+/* A drawing may refer to a behavior, a pulse or a wire. Other references
+ * (parameters and ordinary objects) keep their source names. */
+static val *drawing(saved_file *f, const val *v, const nmf_set_t *names)
+{
+    nmf_arena_t *a = f->arena;
+    if (names && is(v, REF)) {
+        const drawn_ref *r = nmf_set_find(names, nmf_hash_text(v->as.text), &v->as.text);
+        if (r) {
+            val *target = make(a, NMF_VALUE_RECORD, 1);
+            put(target, "ref", number(a, f->ids[r->pos]));
+            return target;
+        }
+    }
+    if (!names && is(v, RECORD) && get(v, "ref")) {
+        size_t pos = disk_pos(f, get(v, "ref"));
+        if (v->as.record.count != 1 || pos >= f->count || f->occupied[pos] != 1)
+            return NULL;
+        return disk_ref(f, pos);
+    }
+    if (!is(v, ARRAY) && !is(v, RECORD))
+        return (val *)v;
+    bool list = is(v, ARRAY);
+    size_t count = list ? length(v) : v->as.record.count;
+    val *r = make(a, v->kind, count);
+    if (!r)
+        return NULL;
+    r->span = v->span;
+    for (size_t i = 0; i < count; ++i) {
+        val *child = drawing(f, list ? at(v, i) : v->as.record.fields[i].value, names);
+        if (!child)
+            return NULL;
+        if (list)
+            push(r, child);
+        else {
+            nmf_ast_field_t field = v->as.record.fields[i];
+            field.value = child;
+            r->as.record.fields[r->as.record.count++] = field;
+        }
+    }
+    return r;
+}
+
+static bool load_editor(saved_file *f, const val *editor, bool save_empty)
+{
+    if (!is(editor, ARRAY))
+        return false;
+    val **nodes = nmf_arena_alloc(f->arena, f->count * sizeof(val *));
+    if (!nodes)
+        return false;
+    each(i, f->bindings)
+    {
+        val *b = at(f->bindings, i);
+        nodes[disk_pos(f, get(b, "id"))] = b;
+    }
+    each(i, editor)
+    {
+        const val *v = at(editor, i);
+        size_t pos = disk_pos(f, is(v, UNSIGNED) ? v : get(v, "id"));
+        if (pos >= f->count || !nodes[pos] || get(nodes[pos], "layout"))
+            return false;
+        if (is(v, UNSIGNED)) {
+            put(nodes[pos], "layout", make(f->arena, NMF_VALUE_NONE, 0));
+            continue;
+        }
+        val *parts;
+        if (get(v, "drawings")) {
+            if (v->as.record.count != 2)
+                return false;
+            parts = drawing(f, get(v, "drawings"), NULL);
+        } else {
+            if (v->as.record.count != 3 || !get(v, "position") || !get(v, "size"))
+                return false;
+            val *box = make(f->arena, NMF_VALUE_RECORD, 9);
+            put(box, "node", disk_ref(f, pos));
+            put(box, "style", number(f->arena, 512));
+            put(box, "index", number(f->arena, 1));
+            put(box, "position", get(v, "position"));
+            put(box, "size", get(v, "size"));
+            val *zero = make(f->arena, NMF_VALUE_ARRAY, 2);
+            push(zero, number(f->arena, 0));
+            push(zero, number(f->arena, 0));
+            put(box, "expanded", zero);
+            put(box, "routes", make(f->arena, NMF_VALUE_ARRAY, 0));
+            put(box, "operations", make(f->arena, NMF_VALUE_ARRAY, 0));
+            put(box, "comments", make(f->arena, NMF_VALUE_ARRAY, 0));
+            parts = make(f->arena, NMF_VALUE_ARRAY, 1);
+            push(parts, box);
+        }
+        if (f->arena->failed || !length(parts))
+            return false;
+        put(nodes[pos], "layout", parts);
+    }
+    each(i, f->bindings)
+    {
+        val *b = at(f->bindings, i);
+        if (save_empty && !get(b, "layout"))
+            put(b, "layout", make(f->arena, NMF_VALUE_NONE, 0));
+    }
+    return !f->arena->failed;
+}
+
+static bool restore_persistent(lowering *l)
+{
+    const nmf_ast_t *a = l->source;
+    const val *doc = l->document->as.object.fields, *ranges = get(doc, "id_ranges");
+    size_t scripts = 0;
+    for (size_t i = 0; i < a->root_count; ++i)
+        if (a->roots[i]->kind == NMF_ROOT_SCRIPT && nmf_ast_attribute(a->roots[i], "persist"))
+            scripts++;
+    if (!scripts && !ranges)
+        return true;
+    if (!scripts || !length(ranges) || get(doc, "script_bindings") || get(doc, "object_order") || get(doc, "layout"))
+        return reject(l, doc->span, "expected persistent scripts and id_ranges without native binding tables");
+    /* Bound expansion by the source, including omitted prototype slots.
+     * Count before allocating, even for a single enormous range. */
+    size_t count = 0;
+    each(i, ranges)
+    {
+        const val *r = at(ranges, i);
+        if (length(r) != 2 || !is(at(r, 0), UNSIGNED) || !is(at(r, 1), UNSIGNED))
+            return reject(l, r->span, "expected an inclusive [first, last] file ID range");
+        uint64_t lo = at(r, 0)->as.unsigned_integer, hi = at(r, 1)->as.unsigned_integer;
+        if (!lo || hi > UINT32_MAX || hi < lo || hi - lo + 1 > l->entry->source.size - count)
+            return reject(l, r->span, "invalid or excessive file ID range");
+        count += hi - lo + 1;
+    }
+    uint32_t *ids = nmf_arena_alloc(l->arena, count * sizeof(uint32_t));
+    if (!ids)
+        return false;
+    size_t cursor = 0;
+    each(i, ranges)
+    {
+        const val *r = at(ranges, i);
+        for (uint64_t id = at(r, 0)->as.unsigned_integer; id <= at(r, 1)->as.unsigned_integer; ++id)
+            ids[cursor++] = (uint32_t)id;
+    }
+    saved_file f;
+    if (!disk_init(&f, l->arena, ids, count))
+        return reject(l, ranges->span, "overlapping file ID ranges");
+    f.bindings = make(l->arena, NMF_VALUE_ARRAY, count);
+    for (size_t i = 0; i < a->root_count; ++i) {
+        const root *r = a->roots[i];
+        if (r->kind != NMF_ROOT_SCRIPT)
+            continue;
+        const nmf_ast_attribute_t *spec = nmf_ast_attribute(r, "persist");
+        if (spec && !load_interface(&f, spec->value, r->name.text, r->as.script.items))
+            return reject(l, spec->value->span, "invalid saved interface, duplicate or misplaced file ID");
+    }
+    const val *empty = get(doc, "empty_drawings");
+    if (empty && (!is(empty, BOOL) || !get(doc, "editor")))
+        return reject(l, empty->span, "expected empty_drawings flag with editor");
+    if (get(doc, "editor") && !load_editor(&f, get(doc, "editor"), empty && empty->as.boolean))
+        return reject(l, get(doc, "editor")->span, "invalid drawing, duplicate or unknown editor object");
+    for (size_t i = 0; i < a->root_count; ++i) {
+        const root *r = a->roots[i];
+        if (r->kind != NMF_ROOT_OBJECT)
+            continue;
+        size_t pos = disk_pos(&f, get(r->as.object.fields, "id"));
+        if (pos >= count || f.occupied[pos] == 1)
+            return reject(l, r->span, "unknown or duplicate persistent object ID");
+        if (!f.occupied[pos])
+            f.objects[pos] = ref(l->arena, r->name.text);
+        f.occupied[pos] = 1;
+    }
+    val *order = make(l->arena, NMF_VALUE_ARRAY, count);
+    for (size_t i = 0; i < count; ++i) {
+        if (!f.occupied[i])
+            return reject(l, ranges->span, "unclaimed file ID in id_ranges");
+        push(order, f.objects[i]);
+    }
+    val *fields = copy_except(l->arena, doc, (const char *[]){"editor", "empty_drawings", "id_ranges", NULL}, 2);
+    put(fields, "script_bindings", f.bindings);
+    put(fields, "object_order", order);
+    if (l->arena->failed)
+        return false;
+    l->document->as.object.fields = fields;
+    l->expected_ids = ids;
+    l->expected_count = count;
+    return true;
+}
