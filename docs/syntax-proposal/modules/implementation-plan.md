@@ -1,6 +1,6 @@
 # NeMoFlow 模块与对象依赖 0.2 迁移与实现计划
 
-**冻结提交 `958d0b47b6289e07eec2d081af82fdf7ec340ad7`。U0 已固定[参照清单](../../../tests/u0/reference.json)和[复跑入口](../../../tests/u0/verify.py)，U1、U2 已完成，U3–U7 未启动。** [冻结规范](README.md)决定语言行为，[真实工程对照](examples.md)提供样例。本文只规定施工次序、验收和回退。U 编号独立于语法 M 系列和类型系统 S 系列。
+**冻结提交 `958d0b47b6289e07eec2d081af82fdf7ec340ad7`。U0 已固定[参照清单](../../../tests/u0/reference.json)和[复跑入口](../../../tests/u0/verify.py)，U1–U3 已完成，U4–U7 未启动。** [冻结规范](README.md)决定语言行为，[真实工程对照](examples.md)提供样例。本文只规定施工次序、验收和回退。U 编号独立于语法 M 系列和类型系统 S 系列。
 
 首个端到端目标是让一个脚本和一张表分属两个模块，表所在的世界又引用脚本。能够独立编译、重载并确认只有一份表，再把同一身份交给两个图。第二个目标是完整迁移选关和换球逻辑。最后处理保存布局、锚定编辑和整库切换。
 
@@ -61,7 +61,7 @@ nemoflow-unit check --library library-dir --root project project/main.nmf
 nemoflow-unit compile -o out.nmo --library library-dir --root project project/main.nmf
 ```
 
-`check` 在链接后继续做类型检查、常量求值、积木展开和原生构建验证，不写产物。`compile` 成功后才发布文件。[装配用例](../../../tests/unit_build.py)与[独立重载检查](../../../tests/unit_instances.c)覆盖跨模块双向引用、同名脚本共享对象及 v8、v9 文档。后续阶段的位置传递与分组仍按下文分批接入。
+`check` 在链接后继续做类型检查、常量求值、积木展开和原生构建验证，不写产物。`compile` 成功后才发布文件。[装配用例](../../../tests/unit_build.py)与[独立重载检查](../../../tests/unit_instances.c)覆盖跨模块双向引用、同名脚本共享对象及 v8、v9 文档。
 
 ### U3　位置传递、角色与类型推导
 
@@ -73,6 +73,27 @@ nemoflow-unit compile -o out.nmo --library library-dir --root project project/ma
 - 泛型按供给者类型建立等式。前向实参交换顺序不改结论，同型成功、证据不足和异型拒绝。禁止为推导读取值、用消费者反推供给者或让特化缓存共享实例。
 
 **退出条件**为 O4、O5 通过，逐项传递与原图的读取、写目的、权限及实际存储数相符。保留反例的错误位置和来源链。
+
+**使用逐项依赖**　沿用 U2 的独立工具与配套库。图在父层绑定实参，积木在调用处绑定具名实参。每层只开放实际需要的权限。下例中，复位图可以写入计分位置，显示图只能读取同一个位置。
+
+```nmf
+script Score {
+    in reset;
+    out done;
+    local points: int = 4;
+    graph clear(inout score: int = points) {
+        in start;
+        out finish;
+        flow on start as clearScore { score = 0; emit finish; }
+    }
+    graph display(read score: int = points) {
+        wire isZero: bool = score == 0;
+    }
+    flow reset -> clear -> done;
+}
+```
+
+`read` 本身不采样。需要保留写入前的值时，在读取点写 `let before = score;`。`inout` 保留原位置允许的发布方式，普通 `on` 仍遵守原有的赋值规则。参见[逐项绑定](../../../src/language/dependencies.inc)和[供给方类型推导](../../../src/language/position_inference.inc)。启用 libnmo 引擎及 Virtools 原型时，`nmf_unit_build` 还会独立重载文档，检查原位置、宿主标志和实际执行结果。发布工具和维护工程的输入保持不变。
 
 ### U4　分组、同图复用和效果摘要
 
