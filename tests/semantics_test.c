@@ -347,8 +347,79 @@ static int analyze_file(const char *path)
     return status != NMF_OK;
 }
 
+/* Adding an unused declaration switches frontend paths. It may not
+ * silently change acceptance, public slots or behavior structure. */
+static bool same_behaviors(const nmf_program_t *a, const nmf_program_t *b)
+{
+    if (nmf_program_behavior_count(a) != nmf_program_behavior_count(b))
+        return false;
+    for (size_t i = 0; i < nmf_program_behavior_count(a); ++i) {
+        nmf_behavior_info_t x, y;
+        nmf_behavior_describe(nmf_program_behavior(a, i), &x);
+        nmf_behavior_describe(nmf_program_behavior(b, i), &y);
+        if (strcmp(x.name ? x.name : "", y.name ? y.name : "") ||
+            x.handlers != y.handlers || x.statements != y.statements ||
+            x.start != y.start || x.stop != y.stop ||
+            memcmp(x.slots, y.slots, sizeof(x.slots)) || memcmp(x.members, y.members, sizeof(x.members)))
+            return false;
+    }
+    return true;
+}
+
+static int extensions(const char *list)
+{
+    static const char suffix[][64] = {
+        "\noperation AuditUnused<T>{(v:T)->T=v;}\n", "\nvariant AuditOnlyBox {Value(int);}\n"};
+    char *paths;
+    size_t length, total = 0, accepted = 0, failed = 0;
+    if (!read_file(list, &paths, &length))
+        return 2;
+    for (char *p = strtok(paths, "\r\n"); p; p = strtok(NULL, "\r\n")) {
+        char *text;
+        size_t size;
+        if (!read_file(p, &text, &size)) {
+            free(paths);
+            return 2;
+        }
+        char *combined = malloc(size + sizeof(suffix[0]));
+        if (!combined) {
+            free(text);
+            free(paths);
+            return 2;
+        }
+        memcpy(combined, text, size);
+        nmf_source_t source = {"main.nmf", text, size};
+        nmf_program_t *base = NULL;
+        nmf_status_t status = nmf_program_analyze(&source, 1, test_libraries(), &base, NULL);
+        total++;
+        accepted += status == NMF_OK;
+        for (size_t i = 0; i < sizeof(suffix) / sizeof(*suffix); i++) {
+            strcpy(combined + size, suffix[i]);
+            nmf_source_t changed = {source.path, combined, size + strlen(suffix[i])};
+            nmf_program_t *actual = NULL;
+            nmf_diagnostic_t d = {0};
+            nmf_status_t result = nmf_program_analyze(&changed, 1, test_libraries(), &actual, &d);
+            if (status != result || (status == NMF_OK && !same_behaviors(base, actual))) {
+                fprintf(stderr, "%s: %s changed by %s%s\n", p, nmf_status_name(status), suffix[i],
+                        d.detail ? d.detail : nmf_status_name(result));
+                ++failed;
+            }
+            nmf_diagnostic_release(&d);
+            nmf_program_destroy(actual);
+        }
+        nmf_program_destroy(base);
+        free(combined);
+        free(text);
+    }
+    free(paths);
+    printf("%zu sources (%zu accepted), two extensions each, %zu differences\n", total, accepted, failed);
+    return !accepted || failed;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "extensions"))
+        return extensions(argv[2]);
     if (argc == 3 && !strcmp(argv[1], "analyze"))
         return analyze_file(argv[2]);
     if (argc != 2)

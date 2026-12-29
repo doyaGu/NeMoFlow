@@ -109,6 +109,13 @@ foreach(corpus IN ITEMS tracked local)
         add_test(NAME nmf_core_corpus_${corpus}
             COMMAND test_nmf_corpus check "${CMAKE_CURRENT_BINARY_DIR}/corpus-${corpus}.list")
         if(corpus STREQUAL "tracked")
+            file(GLOB extras CONFIGURE_DEPENDS "${NMF_SOURCE_ROOT}/examples/*.nmf"
+                "${NMF_SOURCE_ROOT}/examples/host-cpp/*.nmf" "${NMF_SOURCE_ROOT}/library/*.nmf"
+                "${CMAKE_CURRENT_SOURCE_DIR}/*.nmf" "${CMAKE_CURRENT_SOURCE_DIR}/messages/*.nmf")
+            list(JOIN extras "\n" extension_lines)
+            file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/extensions.list" "${corpus_lines}\n${extension_lines}\n")
+            add_test(NAME nmf_semantics_extensions
+                COMMAND test_nmf_semantics extensions "${CMAKE_CURRENT_BINARY_DIR}/extensions.list")
             add_test(NAME nmf_core_corpus_${corpus}_declared
                 COMMAND test_nmf_corpus check "${CMAKE_CURRENT_BINARY_DIR}/corpus-${corpus}.list"
                         declared)
