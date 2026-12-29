@@ -2814,9 +2814,7 @@ static bool flat_record(nmf_buffer_t *out, const val *v, nmf_text_t key, size_t 
         /* An object of the document, which a script names as it is named
          * there. */
         if (is(v, REF) && !v->port) {
-#ifdef NMF_UNIT_FRONTEND
             nmf_append(out, "&", 1);
-#endif
             nmf_append(out, v->as.text.data, v->as.text.size);
         }
         else if (is(v, UNSIGNED) && nmf_text_is(key, "flags") && v->as.unsigned_integer <= UINT32_MAX)
@@ -3442,13 +3440,7 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
     if (s->script && !owner)
         nmf_printf(p->out, "script %s {\n", name);
     else if (owner)
-        nmf_printf(p->out, "script %s for %s%s {\n", name,
-#ifdef NMF_UNIT_FRONTEND
-                   "&",
-#else
-                   "",
-#endif
-                   owner);
+        nmf_printf(p->out, "script %s for &%s {\n", name, owner);
     else if (proto) {
         const char *selector = prototype_name(p, proto);
         const char *library = selector && p->imports ? setting_library(p, b, proto, selector) : NULL;
@@ -4567,24 +4559,11 @@ static const val *resolve(lowering *l, const val *id, nmf_ast_items_t items, con
     return NULL;
 }
 
-/* A parameter a script names: as declared in the innermost graph around
- * it, under the graph's path, then as named in the document. */
+/* Only published positions participate in source name lookup. A
+ * declared-ID graph already carries the exact record identities. */
 static size_t scoped_index(lowering *l, nmf_text_t name)
 {
-    if (l->explicit_slots)
-        return position_index(l, name);
-    for (nmf_text_t s = l->scope; s.size; s = nmf_ref_parent(s)) {
-        /* A graph's local parameter is declared as one dotted object
-         * symbol. Flatten only at this explicit naming boundary. */
-        nmf_text_t path = nmf_path_join(l->arena, s, name);
-        for (size_t j = 0; path.data && j < s.size; ++j)
-            if (!path.data[j])
-                ((char *)path.data)[j] = '.';
-        size_t k = path.data ? nmf_doc_index(l->source, path) : SIZE_MAX;
-        if (k != SIZE_MAX || !path.data)
-            return k;
-    }
-    return nmf_doc_index(l->source, name);
+    return l->explicit_slots ? position_index(l, name) : nmf_doc_index(l->source, name);
 }
 /* A parameter's name as written: `name`, or a qualified path to another
  * graph's, `graph.name` or `script.graph.name`; empty for anything else. */
@@ -6070,7 +6049,15 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
     size_t op_cursor = 0;
     if (l->declared && !declared_routes(l, id, items))
         return NULL;
-    if (!proto && !partition(l, id, name, span, &items))
+    /* A detached handler is attached by native_binding. Its printable
+     * name is the source declaration, never the document's lookup key. */
+    nmf_text_t fragment = name;
+    if (script) {
+        size_t index = nmf_doc_index(l->source, name);
+        if (index != SIZE_MAX && l->source->roots[index]->site)
+            fragment = l->source->roots[index]->site->spelling;
+    }
+    if (!proto && !partition(l, id, fragment, span, &items))
         return NULL;
     put(b, "prototype", proto);
     val *nodes = make(l->arena, NMF_VALUE_ARRAY, items.count),
@@ -6961,8 +6948,6 @@ static bool encode_records(lowering *l, nmf_ast_items_t items)
                                                       : 0;
                 if (is(item, REF) && !item->port)
                     id = get(source_fields(l, item), "id");
-                else if (!l->source->linked_document && is(item, TYPE) && !item->as.type.qualifier.text.size)
-                    id = get(source_fields(l, ref(l->arena, item->as.type.name.text)), "id");
                 if (is(id, UNSIGNED) && id->as.unsigned_integer && id->as.unsigned_integer < UINT32_MAX)
                     saved = (uint32_t)id->as.unsigned_integer;
                 if (!saved)

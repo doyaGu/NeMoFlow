@@ -2268,10 +2268,6 @@ static bool build_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate,
                             nmf_libnmo_snapshot_t **out)
 {
     const protocol_t *p = e ? e->protocol : NULL;
-    nmf_ast_root_t *roots[EVENT_PORTS + 2] = {candidate};
-    if (p)
-        memcpy(roots + 1, p->operations, p->operation_count * sizeof(*roots));
-    nmf_ast_t ast = {.roots = roots, .root_count = 1 + (p ? p->operation_count : 0)};
     nmo_context_t *ctx = nmo_document_get_context(doc);
     nmo_document_t *scratch = nmo_document_create(ctx, NULL);
     nmo_script_edit_tx_t *tx = NULL;
@@ -2284,15 +2280,19 @@ static bool build_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate,
     size_t count = 0;
     nmf_sources_t loaded = {0};
     nmf_ast_t *expanded = NULL;
-    char *text = NULL;
-    size_t size = 0;
+    nmf_ast_root_t *original = candidate;
+    nmf_buffer_t text = {0};
+    nmf_arena_t identifiers = {0};
     if (!scratch || nmo_script_edit_begin(scratch, "Verify lifted events", &tx) != NMO_OK)
         goto done;
-    /* Check the actual printable program, including the binding of
-     * native endpoints and the frontend's folding of loop bounds. */
-    if (nmf_ast_print_structure(&ast, &text, &size) != NMF_OK)
+    /* Verify the spelling we actually publish, including a fresh script
+     * identifier when a native member shares the saved script name. */
+    nmf_readable_standalone(&text, &identifiers, candidate);
+    for (size_t i = 0; p && i < p->operation_count; ++i)
+        nmf_ast_write_root(&text, p->operations[i]);
+    if (text.failed || identifiers.failed)
         goto done;
-    nmf_source_t source = {"lift.nmf", text, size};
+    nmf_source_t source = {"lift.nmf", text.data, text.size};
     if (nmf_sources_load(&source, 1, libraries, &loaded, NULL) != NMF_OK ||
         nmf_source_elaborate(ctx, &loaded, &expanded, NULL) != NMO_OK)
         goto done;
@@ -2335,8 +2335,8 @@ static bool build_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate,
             align_private_names(e->repo, objects, count, names);
         } else if (slots.count) {
             /* Rebuild the recovered source before accepting any binding. */
-            matched = recover_bindings(arena, text, roots[0]->as.script.items, candidate->as.script.items,
-                                       &slots, &roots[0]->as.script.items);
+            matched = recover_bindings(arena, text.data, original->as.script.items, candidate->as.script.items,
+                                       &slots, &original->as.script.items);
             goto done;
         }
     }
@@ -2357,7 +2357,8 @@ done:
     free(objects);
     nmf_ast_destroy(expanded);
     nmf_sources_dispose(&loaded);
-    free(text);
+    free(text.data);
+    nmf_arena_release(&identifiers);
     return matched;
 }
 
