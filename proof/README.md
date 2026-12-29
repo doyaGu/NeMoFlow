@@ -1,4 +1,4 @@
-# NeMoFlow 同步核心 S4 与 S5
+# NeMoFlow 同步核心 S4、S5 与原生调度
 
 本目录定义类型系统 0.5 的 FV-01 证明域和重检入口。源语义采用语法 0.2 的具名 `on Run as run` 处理器。目标为 libnmo 注册积木的同步指令，版本由 [Kernel.lean](Kernel.lean) 的指令集、[解码约束](../tests/kernel_decode.py)和下述合同共同固定。
 
@@ -16,7 +16,25 @@ python3 -B tests/test_kernel.py --lean /path/to/lean
 ctest --test-dir "$BUILD" -R '^nmf_(kernel_proofs|file_kernel_conformance)$' --output-on-failure
 ```
 
-## 模型与结论
+## 原生调度与按键监听器
+
+[Schedule.lean](Schedule.lean) 以栈首表示下一个执行者。图入口使用加载器排好的子节点序。运行中激活按优先级插入，同级新激活者在前，在栈节点合并，出栈后可再次激活。输入脉冲锁存为位。延迟边只入队一次，图的一次执行结束时倒计时，到期后留待下次执行。首次排队优先使用非零的剩余延迟。
+
+[Listener.lean](Listener.lean) 把调度投影到一个 Key Event、待返回的父图反馈以及其他工作。教程的 Pressed 直接连到 Off，镜头的 Pressed 经父图回送。Off 先于 On 处理并停止轮询，重新收到 On 时先清除旧键态。监听器仍在轮询、保留按下状态且没有待处理的 On 或 Off 时，按键必然还按着，父图反馈仍在栈中。对任意优先级和任意有限输入序列，`RetailUnreachable` 排除首监听器发出 Released。[Replay.lean](Replay.lean) 中的 `NoReleaseLink` 将结论落实到保存的连线 ID。
+
+证明假设同帧内按键绑定和采样稳定、调度栈正常排空、反馈未被外部干预，停用后只能由输入重新激活。外部改写私有状态、直接启动节点、执行超限中止及任意插件回调超出该结论。文件解码、父子图归属和 C 引擎与投影的对应由[结构检查](../tests/document_listeners.py)和实际轨迹对照验证。
+
+具备本地工程和测试构建时，运行以下命令重建八份图的具体证明并核对执行顺序。
+
+```sh
+python3 -B tests/document_schedule.py --lean /path/to/lean \
+  --cli "$BUILD/cli/nemoflow" --library library --data-dir "$NMO_DATA" \
+  --dispatch "$BUILD/tests/test_nmf_document_dispatch" --root "$BALLANCE"
+```
+
+[轨迹检查](../tests/document_schedule.py) 从工程输入取得键态，从父图取得入口脉冲，按实际端口次序读取其他节点发出的信号和继续执行标志。Lean 计算首监听器的输出与返回值、完整子图的出栈次序、连线触发、排队和到期。连续重复的观察仅在验证状态固定点后折叠，`ReplaySound` 保证逐次展开也能全部通过。其他节点内部逻辑和未采样工程的运行情况仍需单独验证。
+
+## 同步核心模型与结论
 
 - [Source.lean](Source.lean) 中每次调用使用两个 `int32` 寄存器 `x,y` 和一个 `bool` 寄存器 `flag`。输入覆盖这些类型的全部取值。程序是有限的顺序与分支树。整数计算将 `x op y` 写回 `x`，支持五种受检算术。除法向零截断，余数随被除数，最小整数与负一的除法和余数均故障。布尔值可取反并控制分支。另有 `emit Done`、读取并消费单行结果、每路径一次尾作用域 `let saved = x`、读取该快照至 `y`，以及交换和带除法的双目的 `update`。目的类型由构造子固定。入口无快照，`scope` 检查绑定和遮蔽。
 - [Effects.lean](Effects.lean) 的步标签是有序事件列表，前缀可止于标签内部。合法配置能前进一步或处于正常或受检故障终点。每步降低秩。完成轨迹对应实际小步路径。失败位置由前缀长度标识，能定位触发该次故障或已消费 `Err` 的原语、操作数、先前效果和后继。失败上界为空排除这两类事件。
@@ -27,7 +45,7 @@ ctest --test-dir "$BUILD" -R '^nmf_(kernel_proofs|file_kernel_conformance)$' --o
 - [Folded.lean](Folded.lean) 解释重载后的标量指令。每个候选的 `Implements` 等式对任意寄存器和私有槽初值量化。通过后，`RegisteredSimulation` 将取值、分支、暂存、最终写入 `x` 和 `emit Done` 与源执行联系起来。
 - [Check.lean](Check.lean) 固定边界反例并打印定理依赖。重检器只接受 `propext` 和 `Quot.sound`，警告视为失败。候选图和观察的具体等式通过 Lean 内核规约检查。
 
-## 可信边界
+## 同步核心可信边界
 
 1. 信任 Lean 内核、标准库的整数定义、上述公理和对源语言及目标原语的数学解释。证明以类型确定、作用域合法的程序为起点。信任 NMF 文本与模型项的对应关系、声明身份、构造子穷尽性和提供给精化引入的区间上界。模型包含规范化的整数截断表达式和具体候选的单个值边界。证明未覆盖 C 前端、求解器的全部搜索路径、完整的区间计算或优化器实现。
 2. 宿主固定为一个活动实例，先 `Start` 后单次 `Run`，无并发写入、待派发兄弟、重入或中途替换。标量复制成功。可选 `Energy.Points` 的第零行在访问期间保持稳定，缺行返回 `Err(NotFound)`。缺对象、宿主拒绝复制、任意插件和外部回调不在本合同内。

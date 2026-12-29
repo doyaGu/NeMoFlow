@@ -1,0 +1,239 @@
+"""Recheck retail Key Event schedules with Lean and live libnmo project runs."""
+import argparse
+from itertools import groupby
+import os
+from pathlib import Path
+import re
+import subprocess
+from tempfile import TemporaryDirectory
+
+from behavior_graphs import Graphs, number
+from document_inventory import run_project
+from document_listeners import check_listener_steps, listener_routes
+from document_replay import CAMERA_AFTER, HELD_RETURN, POINTER_RETURN, INITIAL_RELEASES, level_positions
+from kernel_decode import require
+from test_kernel import PROOF, audit
+
+
+def array(items):
+    return '[' + ','.join(map(str, items)) + ']'
+
+
+def bit(b):
+    return 'true' if b else 'false'
+
+
+def samples(case, code):
+    """Same held-key and single-frame inputs given to the player, independent of BB results."""
+    actions = dict(case.inputs)
+    require(len(actions) == len(case.inputs), 'overlapping host inputs')
+    held = False
+    for frame in range(1, case.frames + 1):
+        action = actions.get(frame)
+        if action in (f'down {code}', f'up {code}'):
+            held = action == f'down {code}'
+        yield held or action == code
+        if action == code:
+            held = False
+
+
+class Scope:
+    def __init__(self, graph, route):
+        self.route = route
+        names = {number(fields['id']): name for name, (_, fields) in graph.objects.items()}
+
+        def oid(name):
+            return number(graph.fields(name)['id'])
+
+        def ports(name, lane):
+            return [oid(r.name) for r in graph.body(name).get(lane, [])]
+
+        def edge(index):
+            c = graph.fields(names[index])['connection']
+            return (index, oid(c['from'].name), oid(c['to'].name),
+                    number(c['initial_delay']), number(c['current_delay']))
+
+        key = names[route.node]
+        scope, = (n for n in graph.path if route.node in ports(n, 'nodes'))
+        self.graph = oid(scope)
+        children = sorted((r.name for r in graph.body(scope)['nodes']),
+                          key=lambda n: int(graph.path[n].rsplit('/', 1)[1]))
+        priorities = [(oid(n), number(graph.body(n).get('priority'))) for n in children]
+        require(all(not number(graph.body(n)['flags']) & 1 for n in children), 'active at load')
+        require(all(not number(graph.fields(p.name)['flags']) & 0x40000000
+                    for n in children + [scope] for lane in ('inputs', 'outputs')
+                    for p in graph.body(n).get(lane, [])), 'pending pulse at load')
+        inputs = [(p, oid(n)) for n in children for p in ports(n, 'inputs')]
+        self.outputs = {oid(n): ports(n, 'outputs') for n in children}
+        edges = [edge(i) for i in ports(scope, 'links')]
+        self.sources = {i: src for i, src, *_ in edges}
+        entries = ports(scope, 'inputs')
+        self.incoming = {i: dst for i, n in names.items() if 'connection' in graph.fields(n)
+                         and (dst := edge(i)[2]) in entries}
+        self.objects = set(self.outputs) | set(self.sources) | self.incoming.keys() | {self.graph}
+
+        on, off = ports(key, 'inputs')
+        pressed, released = ports(key, 'outputs')
+        path = route.shutdown if len(route.shutdown) == 1 else (route.release - 1, *route.shutdown)
+
+        def links(edges):
+            return array('⟨%d,%d,%d,%d,%d⟩' % e for e in edges)
+
+        self.term = (f'⟨⟨{route.node},{route.release},{pressed},{off},{links(map(edge, path))}⟩,'
+                     f'{on},{released},{priorities},{inputs},{links(edges)}⟩')
+
+    def visits(self, steps, down):
+        def render(call):
+            obj, rc, fired = call
+            if obj == self.route.node:
+                return '⟨false,[]⟩'  # watched node gets no oracle
+            # Supply only opaque sibling effects in declared output order.
+            ports = [io for io in self.outputs[obj] if io in fired]
+            return f'⟨{bit(rc)},{ports}⟩'
+
+        pins, calls, expected = [], [], []
+        started = None
+        for frame, kind, obj, rc in steps:
+            if obj not in self.objects:
+                continue
+            require(1 <= frame <= len(down), f'invalid frame {frame}')
+            if obj not in self.incoming:
+                if started is None:
+                    started = frame
+                require(started == frame, f'graph {self.graph} crossed frames {started} and {frame}')
+            if calls and kind in (4, 5) and obj in self.sources:
+                calls[-1][2].add(self.sources[obj])
+            if obj in self.incoming:
+                if kind in (4, 6):
+                    pins.append(self.incoming[obj])
+            elif obj == self.graph:
+                require(kind == 3 and rc == 0, f'incomplete graph {obj} at {frame}')
+                yield f'⟨{bit(down[frame-1])},{pins},{array(map(render, calls))},{array(expected)}⟩'
+                pins, calls, expected = [], [], []
+                started = None
+            elif kind == 3:
+                require(rc in (0, 1), f'unexpected result {obj} at {frame}')
+                expected.append(f'.run {obj} {bit(rc)}')
+                calls.append((obj, rc, set()))
+            elif kind == 5:
+                expected.append(f'.queued {obj} {rc}')
+            else:
+                require(rc == 0, f'bad link result {obj} at {frame}')
+                expected.append(('.fire ' if kind == 4 else '.arrive ') + str(obj))
+        require(not (pins or calls or expected), f'unfinished visit for {self.graph}')
+
+    def theorem(self, steps, case, code):
+        release = self.route.release
+        visits = list(self.visits(steps, list(samples(case, code))))
+        require(visits, f'no visits for {release}')
+        runs = array(f'({len(list(group))},{v})' for v, group in groupby(visits))
+        print(f'{release}: {len(visits)} visits')
+        return f"""
+def g{release} : Graph := {self.term}
+def v{release} : List (Nat × Visit) := {runs}
+theorem checked{release} : ∃ t, (expand v{release}).foldlM (visit g{release}) {{}} = some t :=
+  ReplaySound g{release} {{}} v{release} (by decide +kernel)
+#print axioms checked{release}
+theorem unreachable{release} (p : Priority) (xs : List Input) :
+    {release} ∉ g{release}.keyLinks p xs :=
+  NoReleaseLink g{release} (by decide +kernel) p xs
+#print axioms unreachable{release}
+"""
+
+
+def observations(trace, file, routes):
+    hits = check_listener_steps(trace, file, routes)
+    for route in routes:
+        require(hits[route.release - 1] and hits[route.rearm], f'missing handoff {route.release}')
+    return [tuple(map(int, event)) for event in re.findall(
+        rf'^step (\d+) ([3456]) {file} (\d+) (-?\d+) \d+$', trace, re.M)]
+
+
+CASES = (('gameplay', CAMERA_AFTER, {2147: 203, 2192: 205}),
+         ('tutorial', POINTER_RETURN, {7663: 28, 9481: 16}),
+         ('tutorial', HELD_RETURN, {9299: 28, 9980: 28, 10120: 28, 10383: 28}))
+
+HEADER = """import Replay
+open Flow.Native
+set_option maxRecDepth 16000
+set_option maxHeartbeats 10000000
+"""
+
+
+# Change only the mathematical input to the checker. No event is injected
+# into the live player. Each mutation must contradict the recorded run.
+NEGATIVES = """
+example : replay {g9299 with children := g9299.children.map (fun c => (c.1, 0))}
+    {} v9299 = false := by decide +kernel
+example : replay {g9299 with edges := g9299.edges.map (fun e =>
+    if e.id == 9314 then {e with current := 2} else e)}
+    {} v9299 = false := by decide +kernel
+example : replay g2147 {} (v2147.map fun (n,v) => (n, {v with down := false})) =
+    false := by decide +kernel
+example : replay {g2147 with edges := g2147.edges.filter (fun e => e.id != 2148)}
+    {} v2147 = false := by decide +kernel
+"""
+
+
+def prove(lean, work, source):
+    for module in ('Schedule', 'Listener', 'Replay', 'Observed'):
+        path = work / f'{module}.lean'
+        if module == 'Observed':
+            path.write_text(source)
+        else:
+            path.write_bytes((PROOF / path.name).read_bytes())
+        result = subprocess.run([lean, '-DwarningAsError=true', '-o', module + '.olean', path.name],
+                                cwd=work, env=dict(os.environ, LEAN_PATH=str(work)),
+                                stdout=subprocess.PIPE, text=True)
+        if result.returncode:
+            raise ValueError(f'{module}: {result.stdout[:2000]}')
+    audit(result.stdout, r"'((?:checked|unreachable)\d+)'",
+          {f'{name}{i}' for i in INITIAL_RELEASES for name in ('checked', 'unreachable')})
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    for name in ('cli', 'library', 'data-dir', 'root', 'dispatch'):
+        parser.add_argument('--' + name, type=Path, required=True)
+    parser.add_argument('--lean', default='lean')
+    args = parser.parse_args()
+    version = subprocess.check_output([args.lean, '--version'], text=True)
+    require('version 4.19.0,' in version, f'expected Lean 4.19.0, got {version}')
+    root = args.root.resolve()
+    entities = root / '3D Entities'
+    gameplay = entities / 'Gameplay.nmo'
+    docs = [root / 'base.cmo'] + sorted(p for p in entities.rglob('*') if p.suffix.lower() in ('.nmo', '.cmo'))
+    cli = [args.cli.resolve(), '--data-dir', args.data_dir.resolve(), '--library', args.library.resolve()]
+    dispatch = [args.dispatch.resolve(), args.data_dir.resolve()]
+    with TemporaryDirectory(prefix='nmf-schedule-') as tmp:
+        work = Path(tmp)
+
+        def source(name):
+            out = work / 'view.nmf'
+            subprocess.run([*cli, 'decompile', '--objects', entities / name, '-o', out], check=True)
+            return out.read_text()
+
+        graph = Graphs(source(gameplay.name))
+        points = level_positions(source('Level/Level_02.NMO'))
+        points.update({k: v for k, v in level_positions(source('Tutorial.nmo')).items() if k.startswith('Tut_')})
+        terms = HEADER
+        for mode, case, codes in CASES:
+            result, _ = run_project(dispatch, root, {p: p for p in docs}, 'portable-' + mode,
+                                    docs, points, case, portable=True)
+            trace = result.stdout
+            require(result.returncode == 0 and 'missing=0 unresolved=0\n' in trace
+                    and f'frames={case.frames} executions=' in trace,
+                    f'{case.title}: {result.stderr[-500:]} {trace[-250:]}')
+            case.check(trace, docs.index(entities / 'Menu.nmo'))
+            routes = listener_routes(graph, codes)
+            steps = observations(trace, docs.index(gameplay), routes)
+            for route in routes:
+                terms += Scope(graph, route).theorem(steps, case, codes[route.release])
+        extracted = array(f'g{i}.route' for i in INITIAL_RELEASES)
+        terms += f'example : {extracted} = retail := by decide +kernel\n'
+        prove(args.lean, work, terms + NEGATIVES)
+        print('Eight saved routes, unreachable releases and full listener graph visits checked')
+
+
+if __name__ == '__main__':
+    main()
