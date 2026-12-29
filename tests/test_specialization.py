@@ -290,6 +290,14 @@ operation Triangle<A,B,C> { (a:Edge<A,B>,b:Edge<B,C>,c:Edge<C,A>)->int=1; }
         ("in Go; pin a:int; link Go -> a;", "pulse and a data"),
         ("in Go; lifecycle(start:Go,stop:Missing);", "Unknown graph endpoint"),
         ("node n:UnknownPrototype;", "Unknown block"),
+        ("node n:Op(missing+1) as result;", "Unknown value"),
+        ("block Inner{in A; flow A -> Missing;}", "Unknown graph endpoint"),
+        ("generate g for i in 0..missing {in A;}", "Unknown value"),
+        ("generate g for i in 0..0 {wire w:int=missing;}", "Unknown value"),
+        ("pin bad:int=Missing();", "Unknown constructor"),
+        ("in A;on A as a{after t(1);}timer t(x:int):frames{}", "named timer arguments"),
+        ("in A;on A as a{after t(1,x:3);}timer t(y:int):frames{}", "Unknown timer parameter"),
+        ("in A;on A as a{after t(1,x:3,x:4);}timer t(x:int,y:int):frames{}", "Duplicate timer argument"),
         ("on missing.out[0] as go {}", "Unknown child"),
         ("in Go; on Go as go {let x=missing.foo;}", "Unknown value path"),
         ("wire bad:int=missing+1;", "Unknown value"),
@@ -300,6 +308,7 @@ operation Triangle<A,B,C> { (a:Edge<A,B>,b:Edge<B,C>,c:Edge<C,A>)->int=1; }
     ):
         check(template + item + "}" + script(""), why)
     check(template + "in A; out B; flow A -> B; wire add:T=v+v;}" + script(""))
+    check(template + "in A;on A as a{after t(1,x:v);}timer t(x:T):frames{} }" + script(""))
     check(template + "wire add:T=v+v;} script S=Unused<bool>;", "constraint")
     check(template + "node n:Op(v+v) as sum; wire w:T=sum;}" + script(""))
     check(template + "node n:Op<Addition> with {pin p1:int=2;pin p2:int=3;pout res:int as sum;}"

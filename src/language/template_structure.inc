@@ -25,6 +25,30 @@ static void template_endpoint(env_t *e, const expr_t *x, bool source, bool flow)
         error(e, x->span, "Expected a graph pulse of the correct direction or a child", name.data);
 }
 
+/* Compact prototype arguments can contain native operators and lists of
+ * labels. Resolve their free names without interpreting them as behavior. */
+static bool template_reference(const expr_t *x, void *user)
+{
+    env_t *e = user;
+    outside_value_context(x, e);
+    if (x->kind != NMF_EXPR_PATH || x->as.path.base)
+        return false;
+    name_t name = x->as.path.name;
+    ref_t ref;
+    args_t args;
+    if (nmf_operation_call_name(x, &ref, &args)) {
+        if (definition(e, ref, NMF_ROOT_TYPE) || definition(e, ref, NMF_ROOT_OPERATION_DEFINITION))
+            return false;
+        if (!ref.qualifier.text.data && (is(name, "vec3") || is(name, "rgba") || is(name, "str") ||
+            is(name, "message") || is(name, "attribute") || is(name, "key") || is(name, "object")))
+            return false;
+        error(e, x->span, "Unknown constructor in generic block", ref.name.text.data);
+    }
+    if (!find(e, name, false) && !graph_item(e, name) && !qualified(e, name) && !is(name, "self"))
+        error(e, name.span, "Unknown value in generic block", name.text.data);
+    return false;
+}
+
 static void template_value(env_t *e, expr_t *x, type_t *type, bool wire)
 {
     if (!x)
@@ -35,8 +59,11 @@ static void template_value(env_t *e, expr_t *x, type_t *type, bool wire)
      * A scalar wire, in contrast, is a data expression, never a callback. */
     if (!type || (!type->rigid && !(type->domain & (INTEGER | BOOLEAN | TIME))))
         return;
-    if (!wire && nmf_ast_callee(x).data)
+    if (!wire && nmf_ast_callee(x).data) {
+        const nmf_ast_search_t names = {.expression = template_reference, .user = e, .values_only = true};
+        nmf_ast_search_expr(&names, x);
         return;
+    }
     solve(e, x, !wire && type->rigid ? NULL : type);
 }
 
@@ -103,8 +130,18 @@ static void template_structure(env_t *e, bool overrides)
                 template_value(overrides ? e->parent : e, a->as.port.value, slot_type(e, a->as.port.type), false);
             template_endpoint(e, a->as.port.destination, false, false);
             break;
-        case NMF_ITEM_NODE:
+        case NMF_ITEM_NODE: {
+            const nmf_ast_search_t names = {.expression = template_reference, .user = e, .values_only = true};
+            args_t args = a->as.node.arguments;
+            for (size_t j = 0; j < args.count; j++)
+                nmf_ast_search_expr(&names, args.items[j].value);
             template_endpoint(e, a->as.node.destination, false, false);
+            break;
+        }
+        case NMF_ITEM_GENERATE:
+            solve(e, a->as.generate.range.start, e->c->integer);
+            solve(e, a->as.generate.range.end, e->c->integer);
+            solve(e, a->as.generate.range.step, e->c->integer);
             break;
         default:
             break;

@@ -138,7 +138,8 @@ static void check_definition(def_t *d)
             }
         }
     }
-    if (r->kind == NMF_ROOT_BLOCK && p.count)
+    if (r->kind == NMF_ROOT_BLOCK &&
+        (p.count || (e->symbolic && !r->as.block.external && !nmf_ast_attribute(r, "guid"))))
         check_block(d);
     if (r->value_decl) {
         env_t scope = applied(d, rigid(d));
@@ -267,6 +268,8 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
         ref.qualifier = name->segments[0];
     def_t *d = name->count <= 2 ? definition(e, ref, NMF_ROOT_BLOCK) : NULL;
     if (!d || !d->root->parameters.count) {
+        if (d && e->symbolic && !d->root->as.block.external)
+            check_definition(d);
         const nmf_frontend_catalog_t *catalog = e->c->catalog;
         if (node && e->symbolic && !d && name->count == 1 && catalog &&
             !catalog->find(catalog->user, last.text.data))
@@ -694,16 +697,27 @@ static body_t statements_result(env_t *outer, body_t input, bool project)
             const item_t *timer = timer_named(e, s->as.after.name);
             if (e->symbolic && !timer)
                 error(e, s->as.after.name.span, "Unknown timer", s->as.after.name.text.data);
+            if (e->symbolic && (!args->count || args->items[0].key ||
+                                args->count - 1 != timer->as.timer.parameter_count))
+                error(e, s->span, "Expected duration and all named timer arguments", s->as.after.name.text.data);
             for (size_t j = 0; j < args->count; j++) {
                 type_t *want = NULL;
                 if (timer && !j)
                     want = is(timer->as.timer.clock, "frames") ? c->integer : c->time;
-                if (timer && j && args->items[j].key && args->items[j].key->kind == NMF_EXPR_PATH)
+                expr_t *key = args->items[j].key;
+                if (timer && j && key && key->kind == NMF_EXPR_PATH && !key->as.path.count)
                     for (size_t k = 0; k < timer->as.timer.parameter_count; ++k) {
                         const nmf_ast_column_t *p = timer->as.timer.parameters + k;
-                        if (same(p->name, args->items[j].key->as.path.name))
+                        if (same(p->name, key->as.path.name))
                             want = simple(e, p->type);
                     }
+                if (e->symbolic && j) {
+                    if (!want)
+                        error(e, key ? key->span : args->items[j].value->span, "Unknown timer parameter", NULL);
+                    for (size_t k = 1; k < j; k++)
+                        if (nmf_ast_expr_equal(args->items[k].key, key))
+                            error(e, key->span, "Duplicate timer argument", key->as.path.name.text.data);
+                }
                 term_t value = solve(e, args->items[j].value, want);
                 args->items[j].value = value.expr;
                 e->unreachable |= bottom(value.range);
@@ -812,6 +826,10 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
             a->as.timer.parameters = copy(c, a->as.timer.parameters, n * sizeof(nmf_ast_column_t));
             for (size_t j = 0; j < n; j++) {
                 nmf_ast_column_t *p = a->as.timer.parameters + j;
+                if (e->symbolic)
+                    for (size_t k = 0; k < j; k++)
+                        if (same(a->as.timer.parameters[k].name, p->name))
+                            error(e, p->name.span, "Duplicate timer parameter", p->name.text.data);
                 bind(&timer, p->name, term(slot(e, &p->type), NULL), true, false);
             }
             a->as.timer.body = statements(&timer, a->as.timer.body);
