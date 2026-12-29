@@ -2318,29 +2318,16 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                         nmf_ast_record_field(tree->roots[i]->as.object.fields, "script_bindings"))
                         standalone = true; /* Already printed and independently verified. */
 #endif
-                /* Verify the concise presentation in isolation. A different
-                 * catalog or a noncanonical saved slot can require the full
-                 * declarations. Both paths must prove the entire file. */
-                for (bool concise = lift; status == NMO_OK && !standalone; concise = false) {
-                    if (!nmf_readable_document(tree, &pretty, kept, concise)) {
-                        status = NMO_ERR_NOMEM;
-                        break;
-                    }
-                    status = nmf_prove_objects(document, libraries, &pretty, sha, report);
-                    if (!concise || (status != NMO_ERR_INVALID_FORMAT && status != NMO_ERR_NOT_SUPPORTED &&
-                                     status != NMO_ERR_VALIDATION_FAILED))
-                        break;
-                    nmf_report_clear_diagnostic(report);
-                    pretty.size = 0;
-                    status = NMO_OK;
-                }
+                if (status == NMO_OK && !standalone)
+                    status = nmf_render_verified_document(document, libraries, sha, tree, kept, lift, false,
+                                                          &pretty, report);
                 nmf_ast_destroy(tree);
                 if (standalone) {
                     pretty.data = source;
                     pretty.size = size;
                     source = NULL;
                 }
-                if (status == NMO_OK && !standalone && lift && !options->bindings && !options->geometry && pretty.data &&
+                if (status == NMO_OK && lift && !options->bindings && !options->geometry && pretty.data &&
                     strstr(pretty.data, "script_bindings:")) {
                     nmf_ast_t *view = NULL;
                     nmf_report_t trial = {0};

@@ -624,6 +624,27 @@ nmo_status_t nmf_indexed_source(const nmf_buffer_t *input, const char *path, boo
 
 #include "lift_bound.inc"
 
+/* A positional call can lose an unusual native slot specialization.
+ * Retry with explicit slots only for representation errors. Both views
+ * must independently reconstruct the complete document. */
+nmo_status_t nmf_render_verified_document(nmo_document_t *doc, const nmf_libraries_t *libraries,
+                                           const char *sha, nmf_ast_t *tree, const nmf_readable_kept_t *kept,
+                                           bool positional, bool indexed, nmf_buffer_t *out, nmf_report_t *report)
+{
+    for (;;) {
+        if (!nmf_readable_document(tree, out, kept, positional, indexed))
+            return out->failed ? NMO_ERR_NOMEM
+                               : nmf_error(report, NMO_ERR_INVALID_FORMAT, "cannot map document slots to saved identities");
+        nmo_status_t st = nmf_prove_objects(doc, libraries, out, sha, report);
+        if (!positional || (st != NMO_ERR_INVALID_FORMAT && st != NMO_ERR_NOT_SUPPORTED &&
+                            st != NMO_ERR_VALIDATION_FAILED))
+            return st;
+        nmf_report_clear_diagnostic(report);
+        out->size = 0;
+        positional = false;
+    }
+}
+
 nmo_status_t nmf_indexed_export(nmo_document_t *doc, const char *path, const nmf_libraries_t *libraries,
                             const char *sha, const nmf_decompile_options_t *options,
                             const nmf_readable_kept_t *kept, char **out, size_t *size, nmf_report_t *report)
@@ -681,8 +702,9 @@ nmo_status_t nmf_indexed_export(nmo_document_t *doc, const char *path, const nmf
         st = nmf_source_parse((nmf_source_t){path, source.data, source.size}, &tree, report);
         if (st == NMO_OK) {
             tree->linked_document = true;
-            if (!nmf_readable_document(tree, &explicit, kept, false))
-                st = nmf_error(report, NMO_ERR_INVALID_FORMAT, "cannot map lifted slots to saved identities");
+            st = nmf_render_verified_document(doc, libraries, sha, tree, kept, !compact && !geometry,
+                                              compact, &explicit, report);
+            verified = st == NMO_OK;
         }
         nmf_ast_destroy(tree);
         free(source.data);

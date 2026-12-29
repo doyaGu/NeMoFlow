@@ -38,16 +38,20 @@ static const rename_entry *operand(writer *w, const nmf_ast_expr_t *x)
     return NULL;
 }
 
-static nmf_text_t known_type(writer *w, const nmf_ast_expr_t *x)
+static nmf_text_t known_type(writer *w, const nmf_ast_expr_t *x, bool inference)
 {
     const rename_entry *e = operand(w, x);
+    /* A nonlocal saved identity is explicit, but is not a typed
+     * lexical producer. Keep enough type information in the override. */
+    if (inference && e && w->units && !position_name(w, w->graph_path, e->original))
+        return (nmf_text_t){0};
     return !e ? (nmf_text_t){0} : e->slot_type.size ? e->slot_type : e->object->as.object.type.name.text;
 }
 
 static bool inferred_input(writer *w, const readable_item *pin)
 {
     const nmf_ast_expr_t *x = pin->as.port.value;
-    if (known_type(w, x).size)
+    if (known_type(w, x, true).size)
         return true;
     if (x && x->kind == NMF_EXPR_UNARY && x->as.unary.op == '-')
         x = x->as.unary.operand;
@@ -124,7 +128,7 @@ static bool positional_node(writer *w, nmf_buffer_t *out, const readable_item *n
         if (p[i]->as.port.pulse)
             continue;
         nmf_text_t source = known_type(w, p[i]->as.port.lane == NMF_PORT_OUT
-                                          ? p[i]->as.port.destination : p[i]->as.port.value);
+                                          ? p[i]->as.port.destination : p[i]->as.port.value, false);
         if (nmf_text_is(source, "str") && nmf_text_is(p[i]->as.port.type.name.text, "string"))
             continue;
         if (source.size && !nmf_text_equal(source, p[i]->as.port.type.name.text))
@@ -207,7 +211,7 @@ static bool positional_node(writer *w, nmf_buffer_t *out, const readable_item *n
             continue;
         if (!v->as.port.label.text.size) {
             if (output) {
-                if (!v->as.port.value && (known_type(w, v->as.port.destination).size ||
+                if (!v->as.port.value && (known_type(w, v->as.port.destination, true).size ||
                                           (copy && inferred_input(w, p[0]))))
                     continue;
             } else {
@@ -217,7 +221,7 @@ static bool positional_node(writer *w, nmf_buffer_t *out, const readable_item *n
                 const rename_entry *src = operand(w, v->as.port.value);
                 if (inferred_input(w, v) && !(op && !infix && src && src->output_alias))
                     continue;
-                if (nmf_text_is(v->as.port.type.name.text, "int")) {
+                if ((!w->units || !src) && nmf_text_is(v->as.port.type.name.text, "int")) {
                     if (copy || (test && (i == 2 || inferred_input(w, p[2]))))
                         continue;
                     if (op && infix && nmf_text_is(p[1 - i]->as.port.type.name.text, "int") &&
@@ -258,8 +262,13 @@ static void positional_items(writer *w, nmf_buffer_t *out, nmf_ast_items_t items
 {
     for (size_t i = 0; i < items.count && !out->failed; i++) {
         const readable_item *v = items.data[i];
-        if (v->kind == NMF_ITEM_GRAPH)
+        if (v->kind == NMF_ITEM_GRAPH) {
+            nmf_text_t parent = w->graph_path;
+            if (w->units)
+                w->graph_path = nmf_ref_join(w->aliases.arena, parent, v->as.graph.name.text);
             positional_items(w, out, v->as.graph.items, indent + 4, last);
+            w->graph_path = parent;
+        }
         if (v->kind != NMF_ITEM_NODE || !v->as.node.type.count)
             continue;
         size_t start = v->as.node.type.segments[0].span.begin;

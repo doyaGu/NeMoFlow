@@ -152,7 +152,8 @@ typedef struct {
     const char *source;
     bool indexed, lifted, positional, operations, calls_operation;
     nmf_set_t aliases, classes, packed, scripts, positions;
-    bool units;
+    bool units, compact;
+    nmf_text_t graph_path;
     nmf_set_t *visible; /* Names scripts use, and objects they name. */
     const nmf_readable_kept_t *kept;
     nmf_buffer_t *out;
@@ -321,6 +322,7 @@ static bool script(writer *w, const nmf_ast_root_t *r, nmf_set_t *reserve_only, 
     if (w->positional && w->lifted && !reserve_only) {
         nmf_buffer_t rendered = {0};
         size_t offset = r->span.begin;
+        w->graph_path = r->name.text;
         positional_items(w, &rendered, r->as.script.items, 4, &offset);
         nmf_append(&rendered, w->source + offset, r->span.end - offset);
         if (!rendered.failed)
@@ -893,6 +895,10 @@ static bool names_for_objects(writer *w, nmf_ast_t *tree)
         if (r->kind != NMF_ROOT_OBJECT || entries[i].alias.data || entries[i].value_of.size ||
             nmf_path_depth(entries[i].scope) != level)
             continue;
+        if (w->compact) {
+            entries[i].alias = r->name.text;
+            continue;
+        }
         nmf_text_t display = port_name(w, r, display_name(w, r));
         nmf_text_t type = r->as.object.type.name.text;
         const char *suffix = "";
@@ -1073,10 +1079,36 @@ void nmf_readable_value(nmf_buffer_t *out, const char *source, const nmf_ast_val
 
 #include "readable_slots.inc"
 
-bool nmf_readable_document(nmf_ast_t *tree, nmf_buffer_t *out, const nmf_readable_kept_t *kept, bool positional)
+/* The indexed editing view keeps ordinal names and the original field
+ * layout. Insert only the explicit supplies at their actual AST positions,
+ * never by matching the spelling of a parameter elsewhere in the table. */
+static bool compact_supplies(writer *w, const nmf_ast_value_t *v, size_t *cursor)
+{
+    if (v->kind == NMF_VALUE_ARRAY) {
+        for (size_t i = 0; i < v->as.array.count; ++i)
+            if (!compact_supplies(w, v->as.array.items[i], cursor))
+                return false;
+    } else if (v->kind == NMF_VALUE_RECORD) {
+        for (size_t i = 0; i < v->as.record.count; ++i)
+            if (!compact_supplies(w, v->as.record.fields[i].value, cursor))
+                return false;
+    } else if (v->kind == NMF_VALUE_REF && nmf_set_find(&w->packed, nmf_hash_pointer(v), v)) {
+        if (v->span.begin < *cursor)
+            return false;
+        nmf_append(w->out, w->source + *cursor, v->span.begin - *cursor);
+        if (!flat(w, v, (nmf_text_t){0}, SIZE_MAX))
+            return false;
+        *cursor = v->span.end;
+    }
+    return true;
+}
+
+bool nmf_readable_document(nmf_ast_t *tree, nmf_buffer_t *out, const nmf_readable_kept_t *kept,
+                           bool positional, bool compact)
 {
     writer w = {.source = tree->source.text,
                 .units = tree->linked_document,
+                .compact = compact,
                 .packed = {.arena = &tree->arena, .same = nmf_set_same_pointer},
                 .positions = {.arena = &tree->arena, .same = nmf_set_same_text},
                 .scripts = {.arena = &tree->arena, .same = nmf_set_same_text},
@@ -1115,6 +1147,14 @@ bool nmf_readable_document(nmf_ast_t *tree, nmf_buffer_t *out, const nmf_readabl
             nmf_append(out, w.source + head, fields->span.begin + 1 - head);
             if (w.units && w.lifted && r->kind == NMF_ROOT_DOCUMENT && !project_slots(&w, tree, true))
                 return false;
+            if (compact) {
+                size_t cursor = fields->span.begin + 1;
+                if (!compact_supplies(&w, fields, &cursor) || cursor > r->span.end)
+                    return false;
+                nmf_append(out, w.source + cursor, r->span.end - cursor);
+                nmf_append(out, "\n", 1);
+                continue;
+            }
             /* A short object reads on one line: `object x: T { a: 1; b: 2; }`. */
             if (r->kind == NMF_ROOT_OBJECT && fields->as.record.count) {
                 size_t mark = out->size, line = mark;

@@ -60,6 +60,35 @@ static void supply(linker_t *l, const value_t *v, const char *role)
         s->supply = v;
 }
 
+static void register_slots(linker_t *l, const value_t *b, const value_t *settings)
+{
+    static const struct { const char *key, *role; } lanes[] = {
+        {"inputs", "BehaviorIO"}, {"outputs", "BehaviorIO"}, {"routes", "BehaviorLink"},
+        {"pins", "ParameterIn"}, {"pouts", "ParameterOut"}, {"locals", "ParameterLocal"}};
+    for (size_t k = b ? 0 : 3; k < sizeof lanes / sizeof *lanes; ++k) {
+        const value_t *slots = nmf_ast_record_field(k < 3 ? b : settings, lanes[k].key);
+        if (!slots || slots->kind != NMF_VALUE_ARRAY)
+            continue;
+        for (size_t j = 0; j < slots->as.array.count; ++j) {
+            const value_t *slot = slots->as.array.items[j];
+            supply(l, nmf_ast_record_field(slot, k < 3 ? "symbol" : "packed"), lanes[k].role);
+            if (k == 3)
+                supply(l, nmf_ast_record_field(slot, "constant"), "ParameterLocal");
+        }
+    }
+}
+
+static bool register_persistent_item(const nmf_ast_item_t *x, void *user)
+{
+    linker_t *l = user;
+    for (size_t i = 0; x->annotations && i < x->annotations->count; ++i) {
+        const nmf_ast_attribute_t *a = &x->annotations->items[i];
+        if (nmf_text_is(a->name.text, "persist"))
+            register_slots(l, NULL, nmf_ast_record_field(a->value, "slots"));
+    }
+    return l->status != NMF_OK;
+}
+
 static void register_bindings(linker_t *l, const value_t *list)
 {
     if (!list || list->kind != NMF_VALUE_ARRAY)
@@ -82,20 +111,7 @@ static void register_bindings(linker_t *l, const value_t *list)
         }
         supply(l, nmf_ast_record_field(b, "symbol"), "Behavior");
         const value_t *settings = nmf_ast_record_field(b, "settings");
-        static const struct { const char *key, *role; } lanes[] = {
-            {"inputs", "BehaviorIO"}, {"outputs", "BehaviorIO"}, {"routes", "BehaviorLink"},
-            {"pins", "ParameterIn"}, {"pouts", "ParameterOut"}, {"locals", "ParameterLocal"}};
-        for (size_t k = 0; k < sizeof lanes / sizeof *lanes; ++k) {
-            const value_t *slots = nmf_ast_record_field(k < 3 ? b : settings, lanes[k].key);
-            if (!slots || slots->kind != NMF_VALUE_ARRAY)
-                continue;
-            for (size_t j = 0; j < slots->as.array.count; ++j) {
-                const value_t *slot = slots->as.array.items[j];
-                supply(l, nmf_ast_record_field(slot, k < 3 ? "symbol" : "packed"), lanes[k].role);
-                if (k == 3)
-                    supply(l, nmf_ast_record_field(slot, "constant"), "ParameterLocal");
-            }
-        }
+        register_slots(l, b, settings);
     }
 }
 
@@ -118,6 +134,25 @@ static void register_saved(linker_t *l)
     l->unit = 0;
     l->bound = (nmf_set_t){.arena = l->arena, .same = nmf_set_same_pointer};
     register_bindings(l, bindings);
+    /* Declaration-local persistence has the same supply rules as a
+     * separate binding table. Collect both before checking consumers. */
+    for (l->unit = 0; l->unit < l->files->count && !l->status; ++l->unit) {
+        const nmf_ast_t *tree = l->files->units[l->unit].tree;
+        for (size_t j = 0; j < tree->root_count && !l->status; ++j) {
+            const root_t *r = tree->roots[j];
+            if (r->kind != NMF_ROOT_SCRIPT)
+                continue;
+            const nmf_ast_attribute_t *a = nmf_ast_attribute(r, "persist");
+            if (!a)
+                continue;
+            if (!nmf_set_add(&l->bound, nmf_hash_pointer(r), r))
+                l->status = NMF_OUT_OF_MEMORY;
+            register_slots(l, NULL, nmf_ast_record_field(a->value, "slots"));
+            nmf_ast_search_t walk = {.item = register_persistent_item, .user = l};
+            nmf_ast_search_items(&walk, r->as.script.items);
+        }
+    }
+    l->unit = 0;
     for (size_t u = 0; u < l->files->count && !l->status; ++u) {
         if (!l->mounted[u])
             continue;

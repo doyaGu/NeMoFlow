@@ -415,7 +415,7 @@ static void dependency(linker_t *l, nmf_dependency_t *decl, bool public)
     nmf_ast_search_expr(&l->walk, d.argument);
 }
 
-static void block_use(linker_t *l, nmf_ast_type_name_t path, bool flat)
+static const root_t *block_use(linker_t *l, nmf_ast_type_name_t path, bool flat)
 {
     const root_t *def = path.count == 1 ? lookup(l, l->unit, path.segments[0].text, BLOCK)
                        : path.count == 2 ? qualified(l, path.segments[0], path.segments[1], BLOCK) : NULL;
@@ -427,6 +427,7 @@ static void block_use(linker_t *l, nmf_ast_type_name_t path, bool flat)
         bad(l, path.segments[0], "module alias used as block");
     else if (path.count > 2 && imported(l, path.segments[0].text) != SIZE_MAX)
         bad(l, path.segments[1], "cannot follow another module's import");
+    return def;
 }
 
 static bool available(linker_t *l, size_t u, const root_t *d, nmf_span_t use, bool saved)
@@ -784,9 +785,15 @@ static void check_root(linker_t *, root_t *);
 static bool item(const nmf_ast_item_t *v, void *user)
 {
     linker_t *l = user;
-    l->saved_line = (v->kind == NMF_ITEM_PORT || v->kind == NMF_ITEM_WIRE) &&
+    l->saved_line = (v->kind == NMF_ITEM_PORT || v->kind == NMF_ITEM_WIRE ||
+                     (v->kind == NMF_ITEM_NODE && v->as.node.has_arguments && !v->flat)) &&
                             nmf_set_find(&l->bound, nmf_hash_pointer(l->owner), l->owner)
                         ? v : NULL;
+    for (size_t i = 0; v->annotations && i < v->annotations->count; ++i) {
+        const nmf_ast_attribute_t *a = &v->annotations->items[i];
+        if (nmf_text_is(a->name.text, "persist"))
+            fields(l, (value_t *)a->value, false);
+    }
     const name_t *n = nmf_ast_item_name(v);
     if (n && !l->slot_overrides)
         local(n, l);
@@ -808,12 +815,17 @@ static bool item(const nmf_ast_item_t *v, void *user)
             publication(l, to);
         break;
     }
-    case NMF_ITEM_NODE:
+    case NMF_ITEM_NODE: {
         publication(l, v->as.node.destination);
-        block_use(l, v->as.node.type, v->flat);
+        /* A compact native call supplies saved slots. An authored block
+         * still requires explicit dependencies, even in a saved script. */
+        const root_t *def = block_use(l, v->as.node.type, v->flat);
+        if (def && !def->as.block.external)
+            l->saved_line = NULL;
         shadow(l, v->as.node.alias, true);
         arguments(l, v->as.node.suffix, false);
         break;
+    }
     case NMF_ITEM_GRAPH:
         for (size_t i = 0; i < v->as.graph.bindings.count; ++i) {
             nmf_dependency_t d = v->as.graph.bindings.items[i];
@@ -862,7 +874,10 @@ static bool item(const nmf_ast_item_t *v, void *user)
             l->formals = v->as.graph.bindings;
             ++l->graph_depth;
         }
+        /* The walker visits node arguments after its slot overrides. */
+        const nmf_ast_item_t *saved = l->saved_line;
         nmf_ast_search_items(&l->walk, children);
+        l->saved_line = saved;
         if (v->kind == NMF_ITEM_GRAPH)
             --l->graph_depth;
         l->graph = outer;

@@ -60,7 +60,7 @@ endfunction()
 
 configure_file("${CMAKE_CURRENT_LIST_DIR}/../examples/document.nmf" "${SCRATCH}/scenes.nmf" COPYONLY)
 roundtrip(scenes)
-require_text("${SCRATCH}/scenes.source.nmf" "script PlatformMotion for item_1")
+require_text("${SCRATCH}/scenes.source.nmf" "script PlatformMotion for &item_1")
 require_text("${SCRATCH}/scenes.source.nmf" "object: &item_1, initial_position: vec3(2, 0, 0), startup: activate, reset: true")
 require_text("${SCRATCH}/scenes.source.nmf" "object: &item_1, initial_position: vec3(4, 0, 0), startup: deactivate, active: true")
 file(SHA256 "${SCRATCH}/scenes.cmo" base)
@@ -139,10 +139,10 @@ foreach(item IN ITEMS "parent: &item_6" "mesh: &item_4" "material: &item_1" "sce
 endforeach()
 
 file(WRITE "${SCRATCH}/schema.nmf" [=[
-@[class: 33] extern class Model: BeObject { local_position: vec3; }
+@[class: 33] export extern class Model: BeObject { local_position: vec3; }
 ]=])
 file(WRITE "${SCRATCH}/package.nmf" [=[
-import "schema.nmf" as Native;
+import "./schema.nmf" as Native;
 object sourceModel: Native.Model { mesh: &tri; }
 object tri: Mesh { obj: "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"; }
 object picture: Texture { width: 1; height: 1; rgba: bytes"112233ff"; }
@@ -160,11 +160,11 @@ require_text("${SCRATCH}/package.source.nmf" "textures: [&item_1, none, &item_1]
 
 file(WRITE "${SCRATCH}/events.nmf" [=[
 object platform: Entity3D {}
-script A for platform { in Tick; out Done; on Tick as handler { emit Done; } }
-script B for platform { in Go; out End; on Go as handler { emit End; } }
+script A for &platform { in Tick; out Done; on Tick as handler { emit Done; } }
+script B for &platform { in Go; out End; on Go as handler { emit End; } }
 ]=])
 roundtrip(events)
-require_text("${SCRATCH}/events.source.nmf" "script B for item_1")
+require_text("${SCRATCH}/events.source.nmf" "script B for &item_1")
 require_text("${SCRATCH}/events.source.nmf" "emit End")
 
 file(WRITE "${SCRATCH}/camera.nmf" [=[
@@ -201,8 +201,8 @@ function(reject source diagnostic)
 endfunction()
 
 reject("object a: Material { texture: &b; } object b: Mesh {}" "Invalid object field")
-reject("object a: Material { texture: &missing; }" "Invalid object field")
-reject("object a: Mesh {} object a: Mesh {}" "Duplicate document symbol")
+reject("object a: Material { texture: &missing; }" "no declaration")
+reject("object a: Mesh {} object a: Mesh {}" "duplicate declaration")
 reject("object a: Unknown {}" "non-constructible")
 reject("object a: Mesh { name: 3; }" "Invalid object field")
 reject("object a: Mesh { name: 3; name: 4; }" "Duplicate object field")
@@ -220,7 +220,7 @@ reject("object a: Material {diffuse:[2,0,0,1];}" "Invalid object field")
 reject("object a: Entity3D {world_matrix:[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0];}" "Invalid object field")
 reject("object a: Mesh {} document {objects:[];}" "Invalid fields")
 reject("object a: Mesh {} document {objects:[&a,&a];}" "Invalid object field")
-reject("script A for missing {in Tick;}" "script owner")
+reject("script A for &missing {in Tick;}" "no declaration")
 file(WRITE "${SCRATCH}/ambiguous.nmf" "overlay Settings for object(\"Coating\") { set fov = 70deg; }")
 run(2 "ambiguous" check "${SCRATCH}/ambiguous.nmf" "${SCRATCH}/assets.cmo")
 
@@ -407,11 +407,15 @@ function(reject_v8 before after)
     if(bad STREQUAL example_text)
         message(FATAL_ERROR "Missing mutation site ${before}")
     endif()
-    reject("${bad}" "Invalid v8 object")
+    if(ARGC GREATER 2)
+        reject("${bad}" "${ARGV2}")
+    else()
+        reject("${bad}" "Invalid v8 object")
+    endif()
 endfunction()
 reject_v8("from: &startPort" "from: &score")
-reject_v8("to: &finishPort" "to: &missingPort")
-reject_v8("id: 39" "id: 45")
+reject_v8("to: &finishPort" "to: &missingPort" "no declaration")
+reject_v8("id: 39" "id: 45" "duplicate persistent ID")
 reject_v8("&triangle, &scores" "&triangle, &triangle")
 reject_v8("scripts: [&relay]" "scripts: [&relay, &relay]")
 reject_v8("links: [&route]" "nodes: [&relay], links: [&route]")
@@ -440,7 +444,7 @@ object score:]=] flow "${flow}")
 file(WRITE "${v8}.flow.nmf" "${flow}")
 run(0 "" compile --new "${v8}.flow.nmf" -o "${v8}.flow.nmo")
 run(0 "" decompile --objects --compact --lift "${v8}.flow.nmo" -o "${v8}.lifted.nmf")
-foreach(fragment IN ITEMS "script Pass_1 for Group_" "link In_Start_1 -> Out_Other_2;"
+foreach(fragment IN ITEMS "script Pass_1 for &Group_" "link In_Start_1 -> Out_Other_2;"
         "link immediate_3 = In_Start_1 -> Out_Finish_1" "link delayed_2 = In_Start_1 -> Out_Finish_1"
         "current_delay: 2, initial_delay: 7" "script_bindings:")
     require_text("${v8}.lifted.nmf" "${fragment}")
@@ -481,7 +485,8 @@ reject_script("link In_Start_1 -> Out_Other_2;" "link In_Start_1 -> Out_Other_2;
 string(REPLACE "link In_Start_1 -> Out_Other_2;" "link In_Start_1 -> Out_Other_2; on In_Start_1 as dispatch { if missing { emit Out_Other_2; } }" bad_name "${lifted}")
 reject("${bad_name}" "missing")
 reject_script("out Out_Other_2;" "out Out_Finish_1;")
-reject_script("script Pass_1" "script Unknown")
+string(REPLACE "script Pass_1" "script Unknown" missing_script "${lifted}")
+reject("${missing_script}" "no declaration.*Pass_1")
 reject_script("\"index\": 1," "\"index\": 0,")
 reject_script("\"order\": 2," "\"order\": 0,")
 reject_script("\"flags\": 1," "\"flags\": 2,")
@@ -557,13 +562,12 @@ run(0 "" compile --new "${v8}.speeds.nmf" -o "${v8}.speeds.nmo")
 readable("${v8}.speeds.nmo" "${v8}.speeds.readable" --lift)
 file(READ "${v8}.speeds.readable.nmf" speeds_text)
 # The records save the pins as A and B; the block calls them Duration and A.
-string(REGEX MATCHALL "@\\[raw_name: \"A\"\\] pin Duration: int = speed" speed_marks "${speeds_text}")
-list(LENGTH speed_marks speed_count)
-if(NOT speed_count EQUAL 2 OR speeds_text MATCHES "speed2")
-    message(FATAL_ERROR "Each graph should read its own local as speed:\n${speeds_text}")
-endif()
-require_text("${v8}.speeds.readable.nmf" "object \"pass.inner.speed\": ParameterLocal")
-require_text("${v8}.speeds.readable.nmf" "object \"pass.twin.speed\": ParameterLocal")
+# Slot names are scoped, while their physical objects are document-wide.
+foreach(suffix IN ITEMS "" "2")
+    require_text("${v8}.speeds.readable.nmf" "@[raw_name: \"A\"] pin Duration: int = speed${suffix};")
+endforeach()
+require_text("${v8}.speeds.readable.nmf" "{local: &pass.inner.speed, parameter: &speed}")
+require_text("${v8}.speeds.readable.nmf" "{local: &pass.twin.speed2, parameter: &speed2}")
 
 # A native node's slots that match its prototype's leave their names and
 # types out, and so does the local holding a pin's constant; compiling
@@ -663,7 +667,7 @@ object twinLeaf: Behavior {
 file(WRITE "${v8}.private.nmf" "${private}")
 run(0 "" compile --new "${v8}.private.nmf" -o "${v8}.private.nmo")
 readable("${v8}.private.nmo" "${v8}.private.readable" --lift)
-require_text("${v8}.private.readable.default.nmf" "@[persist: {id: 76, pack: 5}]")
+require_text("${v8}.private.readable.default.nmf" "{packed: &conditionInput, constant: &condition}")
 require_text("${v8}.packed.readable.default.nmf" [=[inputs: ["Trigger"]]=])
 # Standard siblings allocate their own interface from the previous end.
 # Renaming that implicit instance must work in both compilation and name reuse.
@@ -695,7 +699,7 @@ if(packed_text MATCHES "id: (46|49|50);|object (aInput|a|\"[^\"]*#value\"):")
 endif()
 require_text("${v8}.packed.readable.nmf" "object durationInput: ParameterIn { id: 47; }")
 require_text("${v8}.packed.readable.nmf" "pin A: float = 0.5;")
-require_text("${v8}.packed.readable.nmf" "settings: {pins: [&durationInput, &aInput]}")
+require_text("${v8}.packed.readable.nmf" "settings: {pins: [&durationInput, {packed: &aInput, constant: &a}]}")
 require_text("${v8}.packed.readable.nmf" "inputs: [{symbol: &BehaviorIO_8, name: \"Trigger\"}]")
 require_text("${v8}.packed.readable.nmf" "object_order: [&Behavior_12, &scoreOutput,")
 # A native node's pulses go by the names it saved; with adds none to a node
@@ -718,7 +722,7 @@ endforeach()
 # A graph is a behavior too: its body declares its own locals with their
 # types and values, which their records then leave out.
 require_text("${v8}.speeds.readable.nmf" "    graph inner {\n        in Enter;\n\n        local speed: int = 1;\n")
-require_text("${v8}.speeds.readable.nmf" "object \"pass.inner.speed\": ParameterLocal { id: 37; name: \"Speed\"; }")
+require_text("${v8}.speeds.readable.nmf" "object speed: ParameterLocal { id: 37; name: \"Speed\"; }")
 
 # Adding the same handler in either view must reuse the packed child IO
 # and leave the existing graph local in place exactly once.
@@ -753,6 +757,8 @@ string(REPLACE "node notify:" "node alert:" named "${named}")
 string(REPLACE "notify.in[" "alert.in[" named "${named}")
 string(REPLACE ".notify," ".alert," named "${named}")
 string(REGEX REPLACE "([ .\"])speed([];:\",])" "\\1velocity\\2" named "${named}")
+string(REPLACE "speed2" "velocity2" named "${named}")
+string(REPLACE "&speed" "&velocity" named "${named}")
 string(REPLACE "graph twin" "graph copy" named "${named}")
 string(REPLACE "graph inner {\n        in Enter;" "graph inner {\n        in begin;" named "${named}")
 string(REPLACE [=[inner.in["Enter"]]=] [=[inner.in["begin"]]=] named "${named}")
@@ -771,14 +777,14 @@ if(NOT kept_count EQUAL 2 OR kept_text MATCHES "notify|speed|twin")
 endif()
 require_text("${v8}.kept.nmf" "graph copy {")
 require_text("${v8}.kept.nmf" "@[raw_name: \"A\"] pin Duration: int = velocity;")
-require_text("${v8}.kept.nmf" "object \"pass.copy.velocity\": ParameterLocal")
+require_text("${v8}.kept.nmf" "{local: &pass.copy.velocity2, parameter: &velocity2}")
 require_text("${v8}.kept.nmf" [=[-> alert.in["Trigger"];]=])
 require_text("${v8}.kept.nmf" "in begin;")
 require_text("${v8}.kept.nmf" [=[-> inner.in["begin"]]=])
 require_text("${v8}.kept.nmf" "in Enter;")
 
-# Persistent IDs are local to each declaration. Renaming two sibling
-# instances no longer needs synchronized path edits in a second table.
+# Rename the same member in sibling scopes and update the saved paths.
+# Its declaration order is independent of physical registration order.
 file(READ "${v8}.twins.readable.default.nmf" direct)
 string(REPLACE "node notify:" "node alert:" direct "${direct}")
 string(REPLACE "notify.in[" "alert.in[" direct "${direct}")
@@ -811,7 +817,7 @@ file(WRITE "${v8}.bad.nmf" "${repeated}")
 run(2 "object_order names a missing or repeated object" compile --new "${v8}.bad.nmf" -o "${v8}.bad.nmo")
 string(REGEX REPLACE "object_order: \\[&([A-Za-z0-9_]+)," "object_order: [&nowhere, &\\1," missing "${ordered}")
 file(WRITE "${v8}.bad.nmf" "${missing}")
-run(2 "object_order names a missing or repeated object" compile --new "${v8}.bad.nmf" -o "${v8}.bad.nmo")
+run(2 "no declaration.*nowhere" compile --new "${v8}.bad.nmf" -o "${v8}.bad.nmo")
 
 # A native node's pin fed by a constant local that nothing else reads shows
 # the constant in the node's body; editing it changes the local's value.
@@ -833,7 +839,7 @@ run(0 "" compile --new "${v8}.constant.nmf" -o "${v8}.constant.nmo")
 readable("${v8}.constant.nmo" "${v8}.constant.readable" --lift)
 require_text("${v8}.constant.readable.nmf" "@[raw_name: \"Count\"] pin Duration: int = 3;")
 # An object reads as its name; no object as none.
-require_text("${v8}.constant.readable.nmf" "@[raw_name: \"Which\"] pin A: CKGroup = world;")
+require_text("${v8}.constant.readable.nmf" "@[raw_name: \"Which\"] pin A: CKGroup = &world;")
 require_text("${v8}.constant.readable.nmf" "@[raw_name: \"Other\"] pin B: CKGroup = none;")
 file(READ "${v8}.constant.readable.nmf" folded)
 if(folded MATCHES "value: 3")
@@ -967,7 +973,7 @@ file(WRITE "${v8}.logic.nmf" "${program}")
 run(0 "" compile --new "${v8}.logic.nmf" -o "${v8}.logic.nmo")
 run(0 "" decompile --objects --compact --lift "${v8}.logic.nmo" -o "${v8}.logic.src.nmf")
 foreach(fragment IN ITEMS "flow Check_12.out[0] -> Out_Yes_1;" "destinations: [&ParameterLocal_11];"
-        "wire ParameterOut_25: int = O.Addition(ParameterLocal_26, ParameterLocal_27);")
+        "wire ParameterOut_25: int = O.Addition(&ParameterLocal_26, &ParameterLocal_27);")
     require_text("${v8}.logic.src.nmf" "${fragment}")
 endforeach()
 file(READ "${v8}.logic.src.nmf" lifted)
@@ -975,9 +981,9 @@ reject_script("Check_12.out[0]" "Check_12.out[2]")
 string(REPLACE "destinations: [&ParameterLocal_11]" "destinations: [&Group_2]" invalid "${lifted}")
 reject("${invalid}" "parameter|type|destination")
 reject_script("ParameterOut_25: int" "ParameterOut_25: bool")
-reject_script("(ParameterLocal_26," "(Check_12,")
+reject_script("(&ParameterLocal_26," "(Check_12,")
 string(REPLACE "destinations: [&ParameterLocal_11]" "destinations: [&ParameterLocal_28]" edited "${lifted}")
-string(REPLACE "(ParameterLocal_26," "(ParameterLocal_27," edited "${edited}")
+string(REPLACE "(&ParameterLocal_26," "(&ParameterLocal_27," edited "${edited}")
 string(REPLACE "destinations:[&saved]" "destinations:[&another]" expected "${program}")
 string(REPLACE "source:&left}" "source:&right}" expected "${expected}")
 foreach(form IN ITEMS expected edited)
@@ -1094,7 +1100,7 @@ if(DISPATCH_TEST)
     endforeach()
     set(reference "${CMAKE_CURRENT_LIST_DIR}/document_counter.nmf")
     file(READ "${reference}" counter)
-    string(REPLACE "script AuditCounter {" "script AuditCounter for host {" counter "${counter}")
+    string(REPLACE "script AuditCounter {" "script AuditCounter for &host {" counter "${counter}")
     file(READ "${v8}.tree.readable.nmf" original)
     file(WRITE "${v8}.counter.nmf" "${original}\n${counter}")
     run(0 "" compile --new "${v8}.counter.nmf" -o "${v8}.counter.nmo")
@@ -1336,10 +1342,10 @@ reject_batch([=[overlay A for object("lens") {set id = 123;}]=] "immutable")
 reject_batch([=[overlay A for document() {set files = [];}]=] "E_FLOW_PRECONDITION")
 
 file(READ "${SCRATCH}/scenes.nmf" original)
-string(REPLACE "for platform = Relay" "for gameplay = Relay" expected "${original}")
+string(REPLACE "for &platform = Relay" "for &gameplay = Relay" expected "${original}")
 check_batch(scenes [=[overlay Host for object("PlatformMotion") { set owner = object("gameplay"); }]=] "${expected}")
 run(0 "" decompile --objects --compact --lift "${SCRATCH}/scenes.batch.cmo" -o "${SCRATCH}/rehosted.nmf")
-require_text("${SCRATCH}/rehosted.nmf" "script PlatformMotion for item_2")
+require_text("${SCRATCH}/rehosted.nmf" "script PlatformMotion for &item_2")
 
 # A v8 parameter shared by both rows must remain a single stored object.
 file(READ "${example}" original)
@@ -1460,7 +1466,7 @@ foreach(version IN ITEMS 8 9)
         require_text("${prefix}-${view}.nmf" "tag: 12, words: [4294967295, 3]")
         require_text("${prefix}-${view}.nmf" "rows: [[&ParameterOut_5], [&ParameterOut_5]]")
         if(view STREQUAL "lifted")
-            require_text("${prefix}-${view}.nmf" "script Pass_1 for Group_8")
+            require_text("${prefix}-${view}.nmf" "script Pass_1 for &Group_8")
         endif()
         run(0 "" compile --new "${prefix}-${view}.nmf" -o "${prefix}-${view}.nmo")
         same("${prefix}.nmo" "${prefix}-${view}.nmo")
@@ -1607,7 +1613,11 @@ run(0 "" compile --new "${SCRATCH}/refs.renamed.nmf" -o "${SCRATCH}/refs.renamed
 same("${SCRATCH}/refs.cmo" "${SCRATCH}/refs.renamed.cmo")
 foreach(bad IN ITEMS "&missing" "[3]" "[[&other]]" "false")
     string(REPLACE "[&other,none,&third]" "${bad}" invalid "${references}")
-    reject("${invalid}" "Invalid object field")
+    if(bad STREQUAL "&missing")
+        reject("${invalid}" "no declaration")
+    else()
+        reject("${invalid}" "Invalid object field")
+    endif()
 endforeach()
 set(redirect [=[overlay Patch for object("widget") {set sections[0].words[2][2]=object("other");}]=])
 file(WRITE "${SCRATCH}/refs.redirect.nmf" "${redirect}")
@@ -1659,7 +1669,7 @@ foreach(version IN ITEMS 8 9)
     run(0 "" compile --new "${prefix}-expected.nmf" -o "${prefix}-expected.cmo")
     same("${prefix}-removed.cmo" "${prefix}-expected.cmo")
     run(0 "" decompile --objects --compact --lift "${prefix}-removed.cmo" -o "${prefix}-lift.nmf")
-    require_text("${prefix}-lift.nmf" "script Pass_1 for Group_7")
+    require_text("${prefix}-lift.nmf" "script Pass_1 for &Group_7")
     require_text("${prefix}-lift.nmf" "\"words\": [3, &ParameterOut_5, [&ParameterOut_5, none, &Group_7], &Pass_1]")
     require_text("${prefix}-lift.nmf" "\"name\": \"Ready\"")
     run(0 "" compile --new "${prefix}-lift.nmf" -o "${prefix}-lift.cmo")
@@ -1889,10 +1899,10 @@ object hud: Panel {
     require_text("${file}.detached.nmf" "object hud: Panel")
     require_text("${file}.detached.nmf" "rootGroup: &host;")
     require_text("${file}.detached.nmf" "tint: [0.125, 0.25, 0.75, 1.0];")
-    require_text("${file}.detached.nmf" "transform: [\n        1.0, 0.0, 0.0, 0.0,")
+    require_text("${file}.detached.nmf" "transform: [1.0, 0.0, 0.0, 0.0,")
     # An Identity whose pin one assignment reads shows the pin's source
     # there, and its node says nothing more.
-    require_text("${file}.detached.nmf" "@[raw_name: \"Result\"] pout \"pOut 0\": int writes saved;")
+    require_text("${file}.detached.nmf" "@[raw_name: \"Result\"] pout \"pOut 0\": int writes &saved;")
     require_text("${file}.detached.nmf" "pin \"pIn 0\": int = sumOutput;")
     file(WRITE "${file}.edit.nmf" "${panel_schema}\noverlay Update for object(\"HUD\") {
         set tint[1] = 0.375;
@@ -1976,7 +1986,7 @@ same("${tex}.expected.nmo" "${tex}.edited.nmo")
 # Rendered identifiers and native strings live in different namespaces.
 require_text("${SCRATCH}/assets.exact.readable.nmf" "object coatingMaterial2: Material")
 require_text("${SCRATCH}/assets.exact.readable.nmf" "texture: &sharedTexture")
-require_text("${SCRATCH}/scenes.lift.readable.nmf" "script PlatformMotion for movingPlatform")
+require_text("${SCRATCH}/scenes.lift.readable.nmf" "script PlatformMotion for &movingPlatform")
 require_text("${SCRATCH}/scenes.lift.readable.nmf" "world_matrix: [\n        1, 0, 0, 0,")
 file(WRITE "${SCRATCH}/spelling.nmf" [=[
 object first: Entity3D { name: "case"; }
@@ -1994,7 +2004,7 @@ endforeach()
 foreach(doc IN ITEMS flow nested logic authored)
     readable("${v8}.${doc}.nmo" "${v8}.${doc}.readable" --lift)
 endforeach()
-require_text("${v8}.flow.readable.nmf" "script pass for world")
+require_text("${v8}.flow.readable.nmf" "script pass for &world")
 require_text("${v8}.flow.readable.nmf" "link start -> other;")
 require_text("${v8}.flow.readable.nmf" "link delayFinish =")
 require_text("${v8}.flow.readable.nmf" "mesh_flags: 0x0003C00A;")
@@ -2160,13 +2170,13 @@ native_tree(exposed_target)
 require_text("${v8}.exposed_target.readable.nmf" "node showTrafoRing: Show")
 # The script declares its own pin with its source; a source it cannot name,
 # or a type the catalog does not know, is refused.
-require_text("${v8}.exposed_target.readable.nmf" "    pin trafoRingInput: CKBeObject = Target;\n")
+require_text("${v8}.exposed_target.readable.nmf" "    pin trafoRingInput: CKBeObject = &Target;\n")
 file(READ "${v8}.exposed_target.readable.nmf" declared)
 foreach(case IN ITEMS "pin's source" "unknown type")
     if(case STREQUAL "pin's source")
-        string(REPLACE "CKBeObject = Target;" "CKBeObject = 5;" bad "${declared}")
+        string(REPLACE "CKBeObject = &Target;" "CKBeObject = 5;" bad "${declared}")
     else()
-        string(REPLACE "CKBeObject = Target;" "NoSuchType = Target;" bad "${declared}")
+        string(REPLACE "CKBeObject = &Target;" "NoSuchType = &Target;" bad "${declared}")
     endif()
     file(WRITE "${v8}.declared.bad.nmf" "${bad}")
     run(2 "${case}" compile --new "${v8}.declared.bad.nmf" -o "${v8}.declared.bad.nmo")
@@ -2179,11 +2189,11 @@ string(REPLACE [=[name:"L"]=] [=[name:"Pin 0"]=] reordered "${reordered}")
 string(REPLACE [=[name:"R"]=] [=[name:"Pin 1"]=] reordered "${reordered}")
 native_tree(reordered)
 set(view "${v8}.reordered.readable.nmf")
-require_text("${view}" "@[raw_name: \"Result\"] pout \"pOut 0\": int writes saved;")
+require_text("${view}" "@[raw_name: \"Result\"] pout \"pOut 0\": int writes &saved;")
 require_text("${view}" "pin \"pIn 0\": int = sumOutput;")
 require_text("${view}" "pout res: int as computedOutput;")
 require_text("${view}" "flow alt -> copy.in[0];")
-require_text("${view}" "wire sumOutput: int = O.Addition(left, right);")
+require_text("${view}" "wire sumOutput: int = O.Addition(&left, &right);")
 require_text("${view}" [=[name: "Pin 0";]=])
 file(READ "${view}" shown)
 # The binding leaves out the name the Op prototype gives, and its flags.
@@ -2201,10 +2211,10 @@ endif()
 string(REPLACE [=[name:"Left"]=] [=[name:"Current Platform Rotation Before Movement"]=] wide "${reordered}")
 string(REPLACE [=[name:"Right"]=] [=[name:"Current Platform Rotation After Movement"]=] wide "${wide}")
 native_tree(wide)
-require_text("${v8}.wide.readable.nmf" "wire sumOutput: int =\n        O.Addition(currentPlatformRotationBeforeMovement, currentPlatformRotationAfterMovement);")
+require_text("${v8}.wide.readable.nmf" "wire sumOutput: int =\n        O.Addition(&currentPlatformRotationBeforeMovement, &currentPlatformRotationAfterMovement);")
 require_text("${v8}.flow.readable.nmf" "link delayFinish = start -> finish {")
 require_text("${v8}.flow.readable.nmf" "link delayFinish2 = start -> finish { current_delay: 0, initial_delay: 0 };")
-require_text("${v8}.logic.readable.nmf" "wire sumOutput: int = O.Addition(left, right);")
+require_text("${v8}.logic.readable.nmf" "wire sumOutput: int = O.Addition(&left, &right);")
 require_text("${v8}.logic.readable.nmf" "flow go -> copy -> check.in[0];")
 require_text("${v8}.nested.readable.nmf" [=[flow Enter -> notify.in["Trigger"];]=])
 file(READ "${v8}.nested.readable.nmf" nested)
@@ -2264,49 +2274,53 @@ file(READ "${v8}.tree.readable.nmf" pulse_tree)
 # Expand positional inputs without replacing the binding's slots or Op GUID locals.
 string(REPLACE [=[node copy: Identity with {
         @[raw_name: "Value"] pin "pIn 0": int = sumOutput;
-        @[raw_name: "Result"] pout "pOut 0": int writes saved;
-    }]=] [=[node copy: Identity(sumOutput) writes saved with {
+        @[raw_name: "Result"] pout "pOut 0": int writes &saved;
+    }]=] [=[node copy: Identity(sumOutput) writes &saved with {
         @[raw_name: "Value"] pin "pIn 0": int;
         @[raw_name: "Result"] pout "pOut 0": int;
     }]=] positional "${pulse_tree}")
 string(REPLACE [=[node add: Op<Addition> with {
-        @[raw_name: "Left"] pin p1: int = left;
-        @[raw_name: "Right"] pin p2: int = right;
+        @[raw_name: "Left"] pin p1: int = &left;
+        @[raw_name: "Right"] pin p2: int = &right;
         @[raw_name: "Computed"] pout res: int as computedOutput;
-    }]=] [=[node add: Op(left + right) as computedOutput with {
+    }]=] [=[node add: Op(&left + &right) as computedOutput with {
         @[raw_name: "Left"] pin p1: int;
         @[raw_name: "Right"] pin p2: int;
         @[raw_name: "Computed"] pout res: int;
     }]=] positional "${positional}")
 build_pulse_variant(positional "${positional}")
 same("${v8}.tree.nmo" "${v8}.positional.nmo")
-string(REPLACE "Identity(sumOutput)" "Identity(sumOutput, right)" invalid "${positional}")
+string(REPLACE "Identity(sumOutput)" "Identity(sumOutput, &right)" invalid "${positional}")
 reject("${invalid}" "Wrong number of compact native inputs")
-string(REPLACE "Op(left + right)" "Op(left + right + 1)" invalid "${positional}")
+string(REPLACE "Op(&left + &right)" "Op(&left + &right + 1)" invalid "${positional}")
 reject("${invalid}" "A compact operand must be a single slot source")
-string(REPLACE "as computedOutput" "as duplicate" invalid "${positional}")
-reject("${invalid}" "as names the output")
+# The alias declares a lexical position independently of the saved object name.
+string(REPLACE "as computedOutput" "as renamed" renamed "${positional}")
+build_pulse_variant(renamed "${renamed}")
+same("${v8}.tree.nmo" "${v8}.renamed.nmo")
+string(REPLACE "as computedOutput" "as sumOutput" invalid "${positional}")
+reject("${invalid}" "duplicate storage position")
 # A bound add must restate an extra saved slot, never a prototype slot.
 string(REPLACE "pin Test: int = -1;" "add pin Test: int = -1;" invalid "${pulse_tree}")
 reject("${invalid}" "add cannot name a prototype slot")
 string(REPLACE [=[out "Out 1";]=] [=[add out "Out 1";]=] invalid "${pulse_tree}")
 reject("${invalid}" "add cannot name a prototype slot")
-string(REPLACE "add pin Second: int = right;" "add pin Second: bool;" invalid "${pulse_tree}")
+string(REPLACE "add pin Second: int = &right;" "add pin Second: bool;" invalid "${pulse_tree}")
 reject("${invalid}" "the added pin's type is not")
 # Shared switch labels and noncanonical fan-out stay in explicit slot form.
-foreach(expr IN ITEMS "node check: \"Binary Switch\"(true);" "add pin Second: int = right;"
+foreach(expr IN ITEMS "node check: \"Binary Switch\"(true);" "add pin Second: int = &right;"
         "flow pick.out[\"None\"] -> no;" "flow pick.out[\"First\"] -> add -> yes;"
         "pout res: int as computedOutput;" "flow go -> copy.in[0];")
     require_text("${v8}.tree.readable.nmf" "${expr}")
 endforeach()
-string(REPLACE "int = sumOutput;" "int = right;" edited "${pulse_tree}")
+string(REPLACE "int = sumOutput;" "int = &right;" edited "${pulse_tree}")
 string(REPLACE "\"Binary Switch\"(true)" "\"Binary Switch\"(false)" edited "${edited}")
-string(REPLACE "pin p1: int = left;" "pin p1: int = right;" edited "${edited}")
-string(REPLACE "pin p2: int = right;" "pin p2: int = left;" edited "${edited}")
+string(REPLACE "pin p1: int = &left;" "pin p1: int = &right;" edited "${edited}")
+string(REPLACE "pin p2: int = &right;" "pin p2: int = &left;" edited "${edited}")
 build_pulse_variant(slot_edit "${edited}")
 readable("${v8}.slot_edit.nmo" "${v8}.slot_edit.readable" --lift)
-foreach(expr IN ITEMS "pin \"pIn 0\": int = right;" "node check: \"Binary Switch\"(false);"
-        "pin p1: int = right;" "pin p2: int = left;")
+foreach(expr IN ITEMS "pin \"pIn 0\": int = &right;" "node check: \"Binary Switch\"(false);"
+        "pin p1: int = &right;" "pin p2: int = &left;")
     require_text("${v8}.slot_edit.readable.nmf" "${expr}")
 endforeach()
 string(REPLACE " -> add -> yes;" " -> add.in[0]; flow add.out[0] -> yes;" split "${pulse_tree}")
@@ -2317,7 +2331,7 @@ string(REPLACE "add.out[0]" "add.out[3]" invalid "${split}")
 reject("${invalid}" "unknown pulse")
 string(REPLACE "copy.in[0]" "nobody.in[0]" invalid "${pulse_tree}")
 reject("${invalid}" "unknown pulse")
-string(REPLACE "node copy: Identity with {" "node copy: Identity with { pin \"pIn 0\": int = right;" invalid "${pulse_tree}")
+string(REPLACE "node copy: Identity with {" "node copy: Identity with { pin \"pIn 0\": int = &right;" invalid "${pulse_tree}")
 reject("${invalid}" "no pin, or more than one")
 string(REPLACE [=[pick.out["First"]]=] "pick.out[1]" mixed "${pulse_tree}")
 string(REPLACE [=[check.out["True"]]=] "check.out[0]" mixed "${mixed}")
@@ -2332,8 +2346,8 @@ string(REPLACE [=[name:"Value"]=] [=[name:"1"]=] repeated_pin "${repeated_pin}")
 string(REPLACE [=[name:"Test"]=] [=[name:"pick \"one\""]=] repeated_pin "${repeated_pin}")
 native_tree(repeated_pin)
 set(view "${v8}.repeated_pin.readable.nmf")
-require_text("${view}" "pin p1: int = left;")
-require_text("${view}" "pin p2: int = left2;")
+require_text("${view}" "pin p1: int = &left;")
+require_text("${view}" "pin p2: int = &left2;")
 require_text("${view}" [=[@[raw_name: "1"] pin "pIn 0": int = sumOutput;]=])
 require_text("${view}" [=[@[raw_name: "pick \"one\""] pin Test: int = -1;]=])
 string(REPLACE "flow go ->" [=[flow "go" ->]=] events "${pulse_tree}")
@@ -2387,7 +2401,7 @@ string(REPLACE "flags:32776,prototype:guid\"eb506901-984afccc\"" "flags:0x48418,
 string(REPLACE "pins:[&condition]" "compatible_class:52,target:&arrayTarget,pins:[&row,&col],pouts:[&cell]" table "${table}")
 native_tree(table)
 require_text("${v8}.table.readable.nmf" [=[flow alt -> copy.in["Other"];]=])
-require_text("${v8}.table.readable.nmf" "@[raw_name: \"Result\"] pout Selected: int writes saved;")
+require_text("${v8}.table.readable.nmf" "@[raw_name: \"Result\"] pout Selected: int writes &saved;")
 # A node's outcomes are its outputs, as for any node; no method stands for one.
 require_text("${v8}.table.readable.nmf" [=[flow check.out["True"] -> yes;]=])
 file(READ "${v8}.table.readable.nmf" table_view)
