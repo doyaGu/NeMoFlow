@@ -4,6 +4,7 @@
  * wiring don't cause recursive expansion of unrelated members. */
 #include "native_effects.h"
 #include "static.h"
+#include "literal.h"
 #include <stdlib.h>
 
 typedef struct {
@@ -43,11 +44,28 @@ static const char *effect_text(summary_t *s, const char *format, ...)
     return "?";
 }
 
+/* A quoted name containing a dot is one component, even in the public
+ * view. Never merge it with a nested path or split an escaped tab into
+ * another column. */
+static const char *effect_name(summary_t *s, nmf_text_t name)
+{
+    if (nmf_literal_word(name))
+        return name.data;
+    nmf_buffer_t b = {0};
+    nmf_literal_write_string(&b, name);
+    const char *result = b.failed ? NULL : nmf_arena_text(s->link->arena, b.data, b.size).data;
+    free(b.data);
+    if (!result)
+        s->link->status = NMF_OUT_OF_MEMORY;
+    return result ? result : "?";
+}
+
 static const char *effect_path(summary_t *s, const char *prefix, nmf_text_t name)
 {
     if (!name.size)
         return prefix;
-    return prefix ? effect_text(s, "%s.%s", prefix, name.data) : name.data;
+    const char *part = effect_name(s, name);
+    return prefix ? effect_text(s, "%s.%s", prefix, part) : part;
 }
 
 /* Use the linked namespace, including module aliases in the callee's
@@ -123,7 +141,7 @@ static const expr_t *effect_actual(const effect_scope_t *f, nmf_text_t key, cons
 static effect_scope_t effect_script(summary_t *s, const root_t *r, size_t u)
 {
     return (effect_scope_t){.unit = u, .summary = s, .items = r->as.script.items,
-        .path = effect_text(s, "%s#%s", s->link->files->units[u].path, r->name.text.data)};
+        .path = effect_text(s, "%s#%s", s->link->files->units[u].path, effect_name(s, r->name.text))};
 }
 
 static const root_t *effect_identity(summary_t *s, nmf_text_t key)
@@ -150,7 +168,7 @@ static effect_target_t effect_resolve(const effect_scope_t *f, const expr_t *x, 
         if (!r)
             return unknown;
         return (effect_target_t){script(r) ? "script" : "object",
-            effect_text(s, "%s#%s", s->link->files->units[r->site->unit].path, r->name.text.data)};
+            effect_text(s, "%s#%s", s->link->files->units[r->site->unit].path, effect_name(s, r->name.text))};
     }
     if (x->kind != NMF_EXPR_PATH || x->as.path.base)
         return unknown;
@@ -194,7 +212,7 @@ static effect_target_t effect_resolve(const effect_scope_t *f, const expr_t *x, 
     if (d && (d->kind == NMF_DEP_SOURCE || d->kind == NMF_DEP_SINK))
         return (effect_target_t){0};
     if (d)
-        return (effect_target_t){nmf_dep_word(d->kind), effect_path(s, key.data, field)};
+        return (effect_target_t){nmf_dep_word(d->kind), effect_path(s, effect_name(s, key), field)};
     if (v && (v->kind == NMF_ITEM_REG || v->kind == NMF_ITEM_WIRE ||
               (v->kind == NMF_ITEM_PORT && !v->as.port.pulse)))
         return (effect_target_t){"slot", effect_path(s, f->path, key)};
@@ -239,9 +257,8 @@ static void effect_access(effect_use_t *use, const expr_t *x, const char *access
     }
     const char *member = "*";
     if (x && x->kind == NMF_EXPR_PATH && !x->as.path.base) {
-        member = x->as.path.name.text.data;
-        if (x->as.path.script_site)
-            member = x->as.path.script_site->spelling.data;
+        member = effect_name(use->scope->summary, x->as.path.script_site
+                             ? x->as.path.script_site->spelling : x->as.path.name.text);
         for (size_t i = 0; i < x->as.path.count; ++i)
             if (x->as.path.postfix[i].kind == NMF_POSTFIX_MEMBER)
                 member = effect_path(use->scope->summary, member, x->as.path.postfix[i].as.member.text);
@@ -437,7 +454,7 @@ static void summarize(linker_t *l, nmf_effects_t *out)
                 continue;
             s.work = 0;
             s.module = l->files->units[u].path;
-            s.definition = r->name.text.data;
+            s.definition = effect_name(&s, r->name.text);
             effect_scope_t f = {.unit = u, .summary = &s, .path = s.definition};
             effect_scope_t caller = f;
             if (r->kind == NMF_ROOT_SCRIPT)

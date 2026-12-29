@@ -83,6 +83,16 @@ script Main {
         self.assertIn('assign\tdata.score\tinout\tdata.score', result)
         self.assertIn('read\tdata.before\tread\tdata.before', result)
 
+    def test_effect_targets_preserve_quoted_components(self):
+        self.entry.write_text('''script Main {
+    graph "a.b" { local value: int = 1; node first: Identity(value); }
+    graph a { graph b {local value: int = 2; node second: Identity(value);} }
+}''')
+        output = self.invoke('effects', self.entry)
+        rows = [line.split('\t') for line in output.splitlines()[1:]]
+        self.assertEqual([row[5] for row in rows if row[2] == 'read'],
+                         ['main.nmf#Main."a.b".value', 'main.nmf#Main.a.b.value'])
+
     def test_effects_do_not_trust_a_display_name(self):
         definition = '''@[guid: guid"33b99f51-07d95c45", version: 65536]
 extern block Identity {}
