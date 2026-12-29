@@ -4,7 +4,7 @@
 typedef struct capture_scope {
     elaboration_t *e;
     size_t scope;
-    bool runtime, probing;
+    bool runtime, probing, block_wire;
     nmf_static_scope_t *env;
     nmf_text_t pending_name;
     nmf_guid_t pending_type;
@@ -108,6 +108,10 @@ static nmf_guid_t empty_name_type(capture_scope_t *c, nmf_ast_name_t name)
         return empty_type(c, d->as.wire.type);
     return (nmf_guid_t){0};
 }
+static const char *capture_context(const capture_scope_t *c)
+{
+    return c->block_wire ? "block wire" : "empty generator";
+}
 static bool empty_known(nmf_guid_t t) { return t.d1 || t.d2; }
 static nmf_guid_t empty_result(unsigned);
 static nmf_guid_t empty_result_type(capture_scope_t *, const nmf_ast_expr_t *);
@@ -167,8 +171,8 @@ static nmf_guid_t empty_runtime_type(capture_scope_t *c, const nmf_ast_expr_t *x
                 for (size_t j = 0; j < args.count; j++)
                     empty_runtime_type(c, args.items[j].value, set[0]->inputs[j]->guid, depth + 1);
             } else if (!probing)
-                fail(c->e, x->span, count ? "Ambiguous operation type in empty generator"
-                                        : "No matching operation type in empty generator");
+                fail(c->e, x->span, count ? "Ambiguous operation type in %s"
+                                        : "No matching operation type in %s", capture_context(c));
         }
         break;
     }
@@ -177,7 +181,7 @@ static nmf_guid_t empty_runtime_type(capture_scope_t *c, const nmf_ast_expr_t *x
                                     x->as.unary.op == '!' ? NMF_GUID_BOOL : (nmf_guid_t){0}, depth + 1);
         if (empty_known(result) && nmf_unary_result(nmf_unary_operator(x->as.unary.op),
                                                       nmf_expression_type(result)) == NMF_TYPE_INVALID)
-            fail(c->e, x->span, "Unary operator has no signature for this type in empty generator");
+            fail(c->e, x->span, "Unary operator has no signature for this type in %s", capture_context(c));
         break;
     case NMF_EXPR_BINARY: {
         const char *op = x->as.binary.op;
@@ -190,7 +194,7 @@ static nmf_guid_t empty_runtime_type(capture_scope_t *c, const nmf_ast_expr_t *x
             nmf_type_t signature = errors ? NMF_TYPE_BOOL : nmf_binary_result(nmf_binary_operator(op), nmf_expression_type(a),
                                                       nmf_expression_type(b));
             if (signature == NMF_TYPE_INVALID)
-                fail(c->e, x->span, "Binary operator has no signature for these types in empty generator");
+                fail(c->e, x->span, "Binary operator has no signature for these types in %s", capture_context(c));
             else
                 result = nmf_expression_type_guid(signature);
         }
@@ -206,7 +210,7 @@ static nmf_guid_t empty_runtime_type(capture_scope_t *c, const nmf_ast_expr_t *x
     default: break;
     }
     if (empty_known(result) && empty_known(expected) && !nmf_guid_equal(result, expected))
-        fail(c->e, x->span, "Expression has another type in empty generator");
+        fail(c->e, x->span, "Expression has another type in %s", capture_context(c));
     return result;
 }
 static bool empty_independent(nmf_static_scope_t *, const nmf_ast_expr_t *);
@@ -348,7 +352,7 @@ static bool invalid_capture(const nmf_ast_expr_t *expr, void *user)
             nmf_text_is(name.text, "str") ||
             nmf_scopes_resolve_type(scopes, c->scope, operation) != NMF_NO_TYPE)
             return false;
-        fail(c->e, name.span, "Unknown operation '%s' in empty generator", name.text.data);
+        fail(c->e, name.span, "Unknown operation '%s' in %s", name.text.data, capture_context(c));
         return true;
     }
     for (empty_local_t *v = c->locals; v; v = v->next)
@@ -361,6 +365,20 @@ static bool invalid_capture(const nmf_ast_expr_t *expr, void *user)
         nmf_scopes_find_extern(scopes, c->scope, name.text) ||
         (!expr->as.path.count && nmf_text_is(name.text, "self")))
         return false;
+    if (c->block_wire && !expr->as.path.count) {
+        nmf_ast_items_t items = scopes->items[c->scope].items;
+        for (size_t i = 0; i < items.count; i++) {
+            const nmf_ast_item_t *node = items.data[i];
+            if (node->kind != NMF_ITEM_NODE)
+                continue;
+            if (nmf_text_equal(name.text, node->as.node.alias.text))
+                return false;
+            nmf_ast_items_t body = node->as.node.body;
+            for (size_t j = 0; j < body.count; j++)
+                if (body.data[j]->kind == NMF_ITEM_PORT && nmf_text_equal(name.text, body.data[j]->as.port.alias.text))
+                    return false;
+        }
+    }
     nmf_ast_type_ref_t type = {.name = name};
     if (expr->as.path.count == 1 && expr->as.path.postfix[0].kind == NMF_POSTFIX_MEMBER) {
         type.qualifier = name;
@@ -370,6 +388,33 @@ static bool invalid_capture(const nmf_ast_expr_t *expr, void *user)
         return false;
     fail(c->e, name.span, c->runtime ? "'%s' is not declared" : "'%s' is not a constant", name.text.data);
     return true;
+}
+
+/* Ordinary blocks can also remain uninstantiated. Reuse the type-only
+ * checker without evaluating defaults or requiring a live input source. */
+static void check_block_wires(elaboration_t *e)
+{
+    const nmf_scopes_t *scopes = &e->blocks.scopes;
+    bool saved = e->st.type_only;
+    e->st.type_only = true;
+    for (size_t k = 0; k < scopes->block_count && !e->st.failed; k++) {
+        const nmf_scope_block_t *b = scopes->blocks + k;
+        nmf_ast_items_t items = b->root->as.block.items;
+        capture_scope_t c = {.e = e, .scope = b->body, .runtime = true, .block_wire = true};
+        const nmf_ast_search_t names = {.expression = invalid_capture, .user = &c, .values_only = true};
+        e->st.source = nmf_sources_text(e->sources, b->unit);
+        for (size_t i = 0; i < items.count && !e->st.failed; i++) {
+            const nmf_ast_item_t *v = items.data[i];
+            if (v->kind != NMF_ITEM_WIRE)
+                continue;
+            nmf_guid_t t = empty_type(&c, v->as.wire.type);
+            if (nmf_guid_equal(t, NMF_GUID_INT) || nmf_guid_equal(t, NMF_GUID_BOOL)) {
+                nmf_ast_search_expr(&names, v->as.wire.value);
+                empty_runtime_type(&c, v->as.wire.value, t, 0);
+            }
+        }
+    }
+    e->st.type_only = saved;
 }
 
 /* Only evaluate expressions independent of the absent iteration. A body

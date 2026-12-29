@@ -262,6 +262,9 @@ operation Triangle<A,B,C> { (a:Edge<A,B>,b:Edge<B,C>,c:Edge<C,A>)->int=1; }
     check("block B<T>{pin v:T; in A; on any(A,Missing) as go {}}" + script(""), "Unknown handler")
     check("block B<T>{pin v:T; on Missing as go {}}" + script(""), "Unknown handler")
     # No instance exists to catch these after erasure.
+    check("block Unused{wire w:int=true+false;}" + script(""), "signature")
+    check("block Unused{wire w:int=missing;}" + script(""), "not declared")
+    check("block Unused{wire w:int=1/0;}" + script(""))  # type checking does not run a wire
     template = "block Unused<T>{pin v:T;"
     for item, why in (
         ("in A; in A;", "Duplicate graph"),

@@ -4572,6 +4572,7 @@ static bool prepare_elaboration(elaboration_t *e, nmf_arena_t *arena,
     e->types = (nmf_static_types_t){elaborated_type, e};
     e->st.native_catalog = catalog ? catalog->native_catalog : NULL;
     e->st.types = &e->types;
+    check_block_wires(e);
     e->st.source = &entry->source;
     e->unit = 0;
     return !e->st.failed;
