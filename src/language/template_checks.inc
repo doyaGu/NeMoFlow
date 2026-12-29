@@ -105,7 +105,9 @@ static bool uses_parameter(const root_t *r, capture_t *state)
         }
     if (r->kind == NMF_ROOT_BLOCK) {
         for (size_t i = 0; i < r->as.block.parameter_count; i++)
-            if (mentions((ref_t){.name = r->as.block.parameters[i].type}, n))
+            if (mentions(r->as.block.parameters[i].dependency ?
+                         r->as.block.parameters[i].dependency->type :
+                         (ref_t){.name = r->as.block.parameters[i].type}, n))
                 return true;
         const nmf_ast_search_t search = {.user = state, .item = contract_item, .expression = type_use};
         return nmf_ast_search_items(&search, r->as.block.items);
@@ -174,7 +176,8 @@ static void check_block(def_t *d)
         const nmf_ast_search_t test = {.expression = invalid_default, .user = &scope, .values_only = true};
         if (p->fallback && nmf_ast_search_expr(&test, p->fallback))
             error(e, p->fallback->span, "Invalid static default or unknown parameter", p->name.text.data);
-        bind(&scope, p->name, term(simple(&scope, p->type), NULL), true, false);
+        type_t *t = p->dependency ? resolve(&scope, p->dependency->type) : simple(&scope, p->type);
+        bind(&scope, p->name, term(t, NULL), !p->dependency, false);
     }
     for (size_t j = 0; j < r->parameters.count; j++) {
         name_t n = r->parameters.items[j];

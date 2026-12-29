@@ -380,6 +380,65 @@ script Tutorial { in run; out done;
                 self.build(source.replace('export inout ' + field, 'export read ' + field),
                            'read-only view')
 
+    def test_generic_supplier_evidence(self):
+        source = '''block Supply<T>(seed: T) { export local value: T = seed; }
+block Copy<T>(read src: T, inout dst: T) { in go; out done; node copy: Identity(src) writes dst; flow go -> copy -> done; }
+script S { in go; out done; local result: int = 0;
+ node cp: Copy(src: later.value, dst: result);
+ node later: Supply(seed: 7);
+ flow go -> cp -> done;
+}'''
+        binary = self.build(source)
+        self.assertEqual(binary, self.build(source.replace('src: later.value, dst: result',
+                                                           'dst: result, src: later.value')))
+        self.assertEqual(binary, self.build(source.replace('Copy(src:', 'Copy<int>(src:')))
+        self.put('lib.nmf', '''export block Supply<T>(seed: T) { export local value: T = seed; }
+export block Copy<T>(read src: T, inout dst: T) { in go; out done; node copy: Identity(src) writes dst; flow go -> copy -> done; }''')
+        self.assertEqual(binary, self.build('''import "./lib.nmf" as Lib;
+script S { in go; out done; local result: int = 0;
+ node cp: Lib.Copy(src: later.value, dst: result);
+ node later: Lib.Supply(seed: 7);
+ flow go -> cp -> done;
+}'''))
+        self.build('''import "./lib.nmf" as Lib;
+script S { local result: int = 0; node copy: Lib.Copy(src: Other.value, dst: result); }
+script Other { export local value: int = 1; }''')
+        self.build('''block Supply<T> { pout value: T; }
+block Copy<T>(read src: T, inout dst: T) { node copy: Identity(src) writes dst; }
+script S { local result: int = 0;
+ node cp: Copy(src: later.value, dst: result);
+ node later: Supply with { pout value: int = 1; }
+}''')
+        self.build('''block Relay<T>(read x: T, inout outValue: T) {
+ graph inner(read a: T = x, inout b: T = outValue) { node copy: Identity(a) writes b; }
+}
+script Main { local n: int = 1; local b: bool = true; node alpha: Relay(outValue: n, x: n); node bravo: Relay(x: b, outValue: b); }''')
+        self.build('''block Send<T>(read src: T, seed: T) { local orig: T = seed; node a: Identity(src); }
+script Main { local x: float = 3.0; node cp: Send(src: x, seed: 0); }''')
+        self.build(source.replace('Copy(src:', 'Copy<bool>(src:'), 'Conflicting evidence')
+        self.build(source.replace('seed: 7', 'seed: true'), 'Conflicting evidence')
+        self.build(source.replace('src: later.value', 'src: 2'), 'Expected a position')
+        self.build('''block Cycle<T>(read src: T) { export local v: T; }
+script S { node a: Cycle(src: b.v); node b: Cycle(src: a.v); }''', 'Undetermined type argument')
+        missing = source.replace('(seed: T)', '').replace(' = seed;', ';').replace('(seed: 7)', '')
+        for text in (missing, missing.replace('Copy(src:', 'Copy<int>(src:')):
+            message = self.build(text, 'Undetermined type argument')
+            self.assertIn('main.nmf:5:', message)
+        ordered = source.replace('dst: T) {', 'dst: T) where Ordered<T> {')
+        self.build(ordered)
+        self.build(ordered.replace('seed: 7', 'seed: true').replace('int = 0', 'bool = false'),
+                   'Unsatisfied type constraint')
+
+    @unittest.skipUnless(ENGINE, 'requires native engine and Virtools prototypes')
+    def test_specializations_do_not_share_bindings(self):
+        self.build('''block Set<T>(read src: T, inout dst: T) { in go; out done; node set: Identity(src) writes dst; flow go -> set -> done; }
+script Main { in go; out done; local points: int = 4; local result: int = 0; local nine: int = 9;
+ node a: Set(src: points, dst: result);
+ node b: Set(src: nine, dst: points);
+ flow go -> a -> b -> done;
+}''')
+        subprocess.run([VERIFY, self.out, 'capture'], check=True)
+
     def test_cycles_and_publication(self):
         self.put('b.nmf', 'import "./main.nmf" as A; export const y: int = A.x;')
         msg = self.build('import "./b.nmf" as B; export const x: int = B.y; script S {}',

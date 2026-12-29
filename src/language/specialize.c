@@ -101,9 +101,16 @@ typedef struct context {
     env_t *units;
     type_t *types, *integer, *boolean, *time;
     instance_t *instances;
-    size_t work, specializations, depth, serial, salt;
+    size_t work, specializations, depth, supplier_depth, serial, salt;
     trial_t *trial;
 } context_t;
+
+typedef struct supplier {
+    item_t *node;
+    def_t *decl;
+    type_t **types;
+    bool active, complete;
+} supplier_t;
 
 struct env {
     context_t *c;
@@ -111,6 +118,8 @@ struct env {
     env_t *parent;
     def_t *defs;
     nmf_ast_items_t graph_items;
+    supplier_t *suppliers;
+    size_t supplier_count;
     nmf_static_scope_t constants;
     binding_t *names;
     bool unreachable, pure, symbolic;
@@ -408,6 +417,8 @@ static bool same_static_arguments(const root_t *r, expr_t **a, expr_t **b)
     if (r->kind != NMF_ROOT_BLOCK)
         return true;
     for (size_t i = 0; i < r->as.block.parameter_count; i++) {
+        if (r->as.block.parameters[i].dependency)
+            continue; /* Bindings belong to instances, never the specialization key. */
         if (!a[i] && !b[i])
             continue;
         if (!a[i] || !b[i] || a[i]->kind != NMF_EXPR_VALUE || b[i]->kind != NMF_EXPR_VALUE ||

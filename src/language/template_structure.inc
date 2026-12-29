@@ -16,6 +16,8 @@ static void template_endpoint(env_t *e, const expr_t *x, bool source, bool flow)
     else if (!nmf_static_string(x, &name))
         return;
     const item_t *a = graph_item(e, (name_t){.text = name});
+    if (!a && !flow && e->c->src->linked && find(e, (name_t){.text = name}, false))
+        return; /* Position rights are checked at the dependency boundary. */
     if (!a)
         error(e, x->span, "Unknown graph endpoint in generic block", name.data);
     if (a->kind == NMF_ITEM_NODE || a->kind == NMF_ITEM_GRAPH || a->kind == NMF_ITEM_GENERATE)

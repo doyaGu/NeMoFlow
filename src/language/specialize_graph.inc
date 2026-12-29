@@ -256,8 +256,10 @@ static void slot_evidence(env_t *e, const root_t *r, const item_t *node, type_t 
     }
 }
 
+#include "position_inference.inc"
+
 static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *args, args_t actual,
-                        item_t *node)
+                        item_t *node, supplier_t *supplier)
 {
     name_t *operation = node ? &node->as.node.operation : NULL;
     if (!name->count)
@@ -292,6 +294,8 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
             types[i] = resolve(e, args->items[i]);
     if (node)
         slot_evidence(e, r, node, types);
+    if (supplier)
+        supplier->types = types;
     expr_t **given = NEW(c, expr_t *, m);
     for (size_t i = 0; i < actual.count; i++) {
         expr_t *key = actual.items[i].key;
@@ -307,16 +311,26 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
         if (j == m || given[j])
             error(e, key->span, "Unknown or duplicate block argument", NULL);
         given[j] = actual.items[i].value;
+        const nmf_dependency_t *dep = r->as.block.parameters[j].dependency;
+        if (dep)
+            continue;
         if (!args && given[j]->kind != NMF_EXPR_VALUE) {
             term_t v = solve(e, given[j], NULL);
             unify(e, r, (ref_t){.name = r->as.block.parameters[j].type}, v.type, types, given[j]->span);
         }
+    }
+    for (size_t j = 0; j < m; ++j) {
+        const nmf_dependency_t *dep = r->as.block.parameters[j].dependency;
+        if (typed_position(dep) && given[j])
+            unify(e, r, dep->type, position_evidence(e, given[j]), types, given[j]->span);
     }
     /* Default a group of numeric literals together, after hard evidence.
      * Positional order must not turn Mix(0,1.5) into an int instance. */
     type_t **literals = NEW(c, type_t *, n);
     for (size_t j = 0; j < m; ++j) {
         const nmf_ast_parameter_t *p = &r->as.block.parameters[j];
+        if (p->dependency)
+            continue;
         expr_t *x = given[j] ? given[j] : p->fallback;
         size_t k = variable(r, (ref_t){.name = p->type});
         if (!x || x->kind != NMF_EXPR_VALUE || k == SIZE_MAX || types[k])
@@ -338,6 +352,8 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
     env_t defaults = child(d->env);
     nmf_ast_parameter_t *params = copy(c, r->as.block.parameters, m * sizeof(*params));
     for (size_t i = 0; i < m; i++) {
+        if (params[i].dependency)
+            continue;
         size_t k = variable(r, (ref_t){.name = params[i].type});
         if (given[i])
             params[i].fallback = NULL;
@@ -364,8 +380,11 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
         out->as.block.specialized = true;
         out->as.block.parameters = params;
         for (size_t i = 0; i < m; i++) {
-            type_t *t = slot(&scope, &params[i].type);
-            bind(&scope, params[i].name, term(t, NULL), true, false);
+            const nmf_dependency_t *dep = params[i].dependency;
+            if (dep)
+                params[i].dependency = specialize_position(&scope, dep);
+            type_t *t = dep ? slot_type(&scope, dep->type) : slot(&scope, &params[i].type);
+            bind(&scope, params[i].name, term(t, NULL), !dep, false);
         }
         out->as.block.items = graph(&scope, r->as.block.items);
         append(d->env, out);
@@ -379,6 +398,20 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
     if (operation)
         *operation = (name_t){0};
 }
+static void specialize_supplier(env_t *e, supplier_t *p)
+{
+    if (p->complete)
+        return;
+    item_t *a = p->node;
+    if (++e->c->supplier_depth > DEPTH)
+        error(e, a->span, "Position inference depth exhausted", a->as.node.name.text.data);
+    p->active = true;
+    instantiate(e, &a->as.node.type, a->as.node.suffix, a->as.node.arguments, a, p);
+    p->active = false;
+    p->complete = true;
+    --e->c->supplier_depth;
+}
+
 typedef nmf_ast_stmt_t stmt_t;
 typedef nmf_ast_block_t body_t;
 
@@ -765,6 +798,12 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
             if (!a->as.definition)
                 out.count--;
             break;
+        case NMF_ITEM_BINDING:
+            if (typed_position(&a->as.binding.declaration)) {
+                nmf_dependency_t *d = &a->as.binding.declaration;
+                bind(e, d->name, term(storage(e, &d->type), NULL), false, false);
+            }
+            break;
         case NMF_ITEM_REG:
         case NMF_ITEM_CONST: {
             type_t *t = slot(e, &a->as.variable.type);
@@ -795,6 +834,27 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
             break;
         }
     }
+    if (c->src->linked) {
+        size_t nodes = 0;
+        for (size_t i = 0; i < out.count; ++i)
+            nodes += out.data[i]->kind == NMF_ITEM_NODE && !out.data[i]->as.node.prototype_guid;
+        e->suppliers = NEW(c, supplier_t, nodes);
+        for (size_t i = 0; i < out.count; ++i) {
+            item_t *a = out.data[i];
+            if (a->kind != NMF_ITEM_NODE || a->as.node.prototype_guid)
+                continue;
+            nmf_ast_type_name_t name = a->as.node.type;
+            supplier_t *p = e->suppliers + e->supplier_count++;
+            p->node = a;
+            if (name.count && name.count <= 2) {
+                ref_t t = {.name = name.segments[name.count - 1]};
+                if (name.count == 2)
+                    t.qualifier = name.segments[0];
+                p->decl = definition(e, t, NMF_ROOT_BLOCK);
+            }
+        }
+    }
+    size_t supplier_index = 0;
     constant_facts(e);
     if (e->symbolic)
         template_structure(e, overrides);
@@ -802,15 +862,32 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
         item_t *a = out.data[i];
         switch (a->kind) {
         case NMF_ITEM_NODE:
-            if (!a->as.node.prototype_guid)
-                instantiate(e, &a->as.node.type, a->as.node.suffix, a->as.node.arguments, a);
+            if (!a->as.node.prototype_guid) {
+                if (c->src->linked)
+                    specialize_supplier(e, &e->suppliers[supplier_index++]);
+                else
+                    instantiate(e, &a->as.node.type, a->as.node.suffix, a->as.node.arguments, a, NULL);
+            }
             a->as.node.suffix = NULL;
             a->as.node.body = graph_body(e, a->as.node.body, true);
             break;
         case NMF_ITEM_GRAPH:
-        case NMF_ITEM_STATE:
-            a->as.graph.items = graph(e, a->as.graph.items);
+        case NMF_ITEM_STATE: {
+            nmf_dependencies_t *deps = &a->as.graph.bindings;
+            if (!deps->count) {
+                a->as.graph.items = graph(e, a->as.graph.items);
+                break;
+            }
+            env_t nested = child(e);
+            deps->items = copy(c, deps->items, deps->count * sizeof(*deps->items));
+            for (size_t j = 0; j < deps->count; ++j) {
+                nmf_dependency_t *d = deps->items + j;
+                type_t *t = typed_position(d) ? storage(e, &d->type) : NULL;
+                bind(&nested, d->name, term(t, NULL), false, false);
+            }
+            a->as.graph.items = graph(&nested, a->as.graph.items);
             break;
+        }
         case NMF_ITEM_GENERATE: {
             env_t generated = child(e);
             bind(&generated, a->as.generate.variable, term(c->integer, NULL), true, false);
@@ -836,6 +913,8 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
             break;
         }
         case NMF_ITEM_HANDLER: {
+            if (c->src->linked && a->as.handler.native_flow)
+                break; /* Flow expressions use native slot inference, not handler values. */
             ref_t name;
             args_t args;
             expr_t *event = a->as.handler.event;
@@ -925,7 +1004,7 @@ static root_t *transform(env_t *e, const root_t *root)
         r->as.script.records = records(e, r->as.script.records, r->as.script.record_count);
         break;
     case NMF_ROOT_INSTANCE:
-        instantiate(e, &r->as.script.type, r->type_args, r->as.script.arguments, NULL);
+        instantiate(e, &r->as.script.type, r->type_args, r->as.script.arguments, NULL, NULL);
         r->type_args = NULL;
         break;
     default:
