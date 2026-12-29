@@ -2,6 +2,7 @@
  * counts, compression sizes and checksum are always derived. */
 #include "internal.h"
 #include "structure.h"
+#include "lift.h"
 #include "src/language/literal.h"
 #include "src/documents/objects.h"
 #include "document/nmo_document_load.h"
@@ -621,6 +622,8 @@ nmo_status_t nmf_indexed_source(const nmf_buffer_t *input, const char *path, boo
     return st;
 }
 
+#include "lift_bound.inc"
+
 nmo_status_t nmf_indexed_export(nmo_document_t *doc, const char *path, const nmf_libraries_t *libraries,
                             const char *sha, bool lift, bool compact, bool geometry,
                             const nmf_readable_kept_t *kept, char **out, size_t *size, nmf_report_t *report)
@@ -649,7 +652,25 @@ nmo_status_t nmf_indexed_export(nmo_document_t *doc, const char *path, const nmf
             source = lifted;
         } else free(lifted.data);
     }
-    if (st == NMO_OK) st = nmf_prove_objects(doc, libraries, &source, sha, report);
+    bool verified = false;
+    if (st == NMO_OK && lift && roots == 1 && !compact && !geometry && !kept &&
+        source.data && strstr(source.data, "$flow.latch.")) {
+        nmf_report_t trial = {0};
+        nmf_buffer_t candidate = {0};
+        nmf_ast_t *view = NULL;
+        if (nmf_source_parse((nmf_source_t){path, source.data, source.size}, &view, &trial) == NMO_OK &&
+            lift_bound(doc, libraries, view, &candidate) &&
+            nmf_prove_objects(doc, libraries, &candidate, sha, &trial) == NMO_OK) {
+            free(source.data);
+            source = candidate;
+            verified = true;
+        } else
+            free(candidate.data);
+        nmf_ast_destroy(view);
+        nmf_report_release(&trial);
+    }
+    if (st == NMO_OK && !verified)
+        st = nmf_prove_objects(doc, libraries, &source, sha, report);
     if (st == NMO_OK) {
         if (report) {
             report->objects = nmo_object_repository_get_count(nmo_document_get_repository(doc));

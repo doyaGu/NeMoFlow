@@ -32,6 +32,7 @@ nmo_status_t nmf_lift_events(nmo_document_t *, const nmo_script_model_t *, const
                             const nmo_id_remap_t *, nmf_arena_t *, nmf_event_projection_t *);
 
 /* Candidate only. The document exporter must verify the complete file. */
-nmo_status_t nmf_graph_source(nmo_document_t *, const nmf_libraries_t *, nmf_arena_t *, nmf_buffer_t *);
+nmo_status_t nmf_graph_source(nmo_document_t *, const nmf_libraries_t *, nmf_arena_t *,
+                              const nmf_ast_root_t *bound, nmf_buffer_t *);
 
 #endif

@@ -202,7 +202,7 @@ static bool nested_graph(events_t *parent, nmf_arena_t *a, const nmo_object_t *o
 }
 
 nmo_status_t nmf_graph_source(nmo_document_t *doc, const nmf_libraries_t *libraries, nmf_arena_t *a,
-                              nmf_buffer_t *text)
+                              const nmf_ast_root_t *bound, nmf_buffer_t *text)
 {
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     if (!libraries || nmo_object_repository_get_count(repo) > EVENT_OBJECTS)
@@ -220,6 +220,22 @@ nmo_status_t nmf_graph_source(nmo_document_t *doc, const nmf_libraries_t *librar
                   .stop = 1, .standalone = &g};
     bool ok = root && root->class_id == NMO_CID_BEHAVIOR && g.scratch &&
               graph_body(&e, a, &script.as.script.items, &script.as.script.type);
+    if (ok && bound) {
+        /* The binding owns the physical slot shape of a native instance. */
+        bool handler = false;
+        for (size_t i = 0; i < script.as.script.items.count; i++) {
+            nmf_ast_item_t *item = script.as.script.items.data[i];
+            handler |= item->kind == NMF_ITEM_HANDLER;
+            if (item->kind == NMF_ITEM_NODE) {
+                item->as.node.exact = false;
+                item->as.node.body = (nmf_ast_items_t){0};
+            }
+        }
+        ok = handler && !g.count;
+        script.as.script.owner_symbol = bound->as.script.owner_symbol;
+        script.attribute_count = bound->attribute_count;
+        script.attributes = bound->attributes;
+    }
     if (ok) {
         if (g.imported)
             nmf_printf(text, "import types as Types;\n\n");
@@ -229,7 +245,7 @@ nmo_status_t nmf_graph_source(nmo_document_t *doc, const nmf_libraries_t *librar
             nmf_ast_write_root(text, &b->root);
             nmf_printf(text, "\n");
         }
-        script.name = event_name(a, root->name);
+        script.name = bound ? bound->name : event_name(a, root->name);
         if (script.as.script.type.count)
             script.kind = NMF_ROOT_INSTANCE;
         nmf_ast_write_root(text, &script);

@@ -40,6 +40,11 @@ def main():
             assert not re.search(r'(?m)^\s*(?:records\s*:|raw\s|// nmf raw sidecar|@\[file_id:)', text), name
             assert re.search(r"(?m)^script ", text), name
             assert not exported.with_suffix(".raw.nmf").exists(), name
+            if path.stem == "bound_handler":
+                assert "on Run as " in text and "emit n.in[" in text, name
+                assert "$flow." not in text and "routes:" not in text, name
+            if path.stem == "native-document":
+                assert "current_delay: 2, initial_delay: 7" in text, name
             if not document:
                 assert not re.search(r"(?m)^document |script_bindings:|sectioned:|@\[layout:|\$flow\.block", text), name
                 counts["plain"] += 1
