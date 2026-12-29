@@ -1005,6 +1005,7 @@ typedef struct nmf_ast_warning {
 } nmf_ast_warning_t;
 
 struct nmf_ast {
+    bool linked_document; /* Assembled from independently resolved units. */
     nmf_language_revision_t revision;
     bool extensions;
     const struct nmf_static_fact *facts;
@@ -1102,6 +1103,7 @@ bool nmf_ast_item_children(const nmf_ast_item_t *, nmf_ast_items_t *out);
 /* The name a declaration declares; NULL for one that declares none. */
 /* First match exposed through operators, ignoring the root's own grouping. */
 const nmf_ast_expr_t *nmf_ast_header_match(const nmf_ast_expr_t *);
+const char *nmf_position_role(const nmf_ast_item_t *);
 const nmf_ast_name_t *nmf_ast_item_name(const nmf_ast_item_t *);
 /* Descend through indexed lexical groups without evaluating their indices.
  * The remaining suffix starts at the selected declaration's interface. */

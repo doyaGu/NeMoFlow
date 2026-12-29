@@ -3438,7 +3438,13 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
     if (s->script && !owner)
         nmf_printf(p->out, "script %s {\n", name);
     else if (owner)
-        nmf_printf(p->out, "script %s for %s {\n", name, owner);
+        nmf_printf(p->out, "script %s for %s%s {\n", name,
+#ifdef NMF_UNIT_FRONTEND
+                   "&",
+#else
+                   "",
+#endif
+                   owner);
     else if (proto) {
         const char *selector = prototype_name(p, proto);
         const char *library = selector && p->imports ? setting_library(p, b, proto, selector) : NULL;
@@ -4345,6 +4351,8 @@ typedef struct {
     nmf_text_t scope; /* The path of the graph being restored. */
     /* A packed native node's records, placed where object_order names it. */
     nmf_set_t packed;
+    nmf_set_t positions, owners, supplies;
+    bool explicit_slots;
     size_t root_capacity;
     const uint32_t *expected_ids;
     size_t expected_count;
@@ -4545,10 +4553,14 @@ static const val *resolve(lowering *l, const val *id, nmf_ast_items_t items, con
     }
     return NULL;
 }
+#include "saved_slots.inc"
+
 /* A parameter a script names: as declared in the innermost graph around
  * it, under the graph's path, then as named in the document. */
 static size_t scoped_index(lowering *l, nmf_text_t name)
 {
+    if (l->explicit_slots)
+        return position_index(l, name);
     for (nmf_text_t s = l->scope; s.size; s = nmf_ref_parent(s)) {
         /* A graph's local parameter is declared as one dotted object
          * symbol. Flatten only at this explicit naming boundary. */
@@ -4572,7 +4584,8 @@ static nmf_text_t written_path(lowering *l, const nmf_ast_expr_t *e)
     for (size_t i = 0; i < e->as.path.count; i++) {
         if (e->as.path.postfix[i].kind != NMF_POSTFIX_MEMBER)
             return (nmf_text_t){0};
-        text = nmf_path_join(l->arena, text, e->as.path.postfix[i].as.member.text);
+        text = nmf_path_join_with(l->arena, text, e->as.path.postfix[i].as.member.text,
+                                  l->explicit_slots ? 0 : '.');
         if (!text.data)
             return (nmf_text_t){0};
     }
@@ -4581,6 +4594,8 @@ static nmf_text_t written_path(lowering *l, const nmf_ast_expr_t *e)
 /* The parameter a written path names, as scoped_index finds it. */
 static size_t path_index(lowering *l, const nmf_ast_expr_t *e)
 {
+    if (l->explicit_slots && e && e->kind == NMF_EXPR_VALUE && is(e->as.value, REF))
+        return nmf_doc_index(l->source, e->as.value->as.text);
     nmf_text_t text = written_path(l, e);
     return text.size ? scoped_index(l, text) : SIZE_MAX;
 }
@@ -5211,7 +5226,7 @@ static val *written_fields(lowering *l, const nmf_ast_expr_t *e, nmf_text_t type
             }
     }
     if (e->kind == NMF_EXPR_VALUE && is(e->as.value, NONE))
-        put(fields, "reference", e->as.value);
+        put(fields, "reference", l->explicit_slots ? copy_saved_value(l, e->as.value) : e->as.value);
     else if (e->kind == NMF_EXPR_VALUE && is(e->as.value, UNSIGNED) && e->as.value->as.unsigned_integer <= INT32_MAX &&
              c && c->type && c->type_info && named_guid(l, type, &saved_type) &&
              c->type_info(c->user, saved_type, &info) && (info.saved_by.d1 || info.saved_by.d2) &&
@@ -5289,7 +5304,7 @@ static val *written_fields(lowering *l, const nmf_ast_expr_t *e, nmf_text_t type
     } else if ((v = constructed(l->arena, e, type)))
         put(fields, "value", v);
     else if (e->kind == NMF_EXPR_VALUE && is(e->as.value, REF))
-        put(fields, "reference", e->as.value);
+        put(fields, "reference", l->explicit_slots ? copy_saved_value(l, e->as.value) : e->as.value);
     else if (script_symbol(l, e))
         put(fields, "reference", script_symbol(l, e));
     else if (e->kind == NMF_EXPR_PATH && !e->as.path.base && !e->as.path.count &&
@@ -5677,8 +5692,14 @@ static val *padded(lowering *l, val *value, const val *text_size, const nmf_ast_
         return NULL;
     memset(bytes, 0, n + 1);
     memcpy(bytes, v->as.text.data, v->as.text.size);
-    v->as.text = (nmf_text_t){bytes, n};
-    return copy_except(l->arena, value, (const char *[]){"text_size", NULL}, 0);
+    val *filled = nmf_static_alloc(l->st, sizeof(*filled));
+    if (!filled)
+        return NULL;
+    *filled = *v;
+    filled->as.text = (nmf_text_t){bytes, n};
+    val *result = copy_except(l->arena, value, (const char *[]){"value", "text_size", NULL}, 1);
+    put(result, "value", filled);
+    return result;
 }
 /* The constant of the local that feeds the pin `pin`, its fields. */
 static bool restore_value(lowering *l, const val *pin, const item *x)
@@ -6131,7 +6152,8 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
                 root *out = slot_record(l, get(settings, "pouts"), x);
                 if (!out)
                     return NULL;
-                size_t named = scoped_index(l, x->as.port.alias.text);
+                size_t named = l->explicit_slots ? position_at(l, nmf_ref_parent(l->scope), x->as.port.alias.text)
+                                                  : scoped_index(l, x->as.port.alias.text);
                 if (!type(out, "ParameterOut") || named == SIZE_MAX || l->source->roots[named] != out) {
                     reject(l, x->as.port.alias.span, "as names the output's own parameter");
                     return NULL;
@@ -6469,7 +6491,7 @@ static bool constant_line(lowering *l, const item *node, const char *name, size_
         if (x->as.port.override_index ? line_index(x) != place : !nmf_text_is(x->as.port.name.text, name))
             continue;
         const nmf_ast_expr_t *e = x->as.port.value;
-        if (e->kind == NMF_EXPR_VALUE)
+        if (e->kind == NMF_EXPR_VALUE && (!l->explicit_slots || !is(e->as.value, REF)))
             return !is(e->as.value, NONE);
         nmf_text_t text;
         if (constructed(l->arena, e, x->as.port.type.name.text) || call_text(e, "key", &text) ||
@@ -6524,7 +6546,7 @@ static bool fill_slots(lowering *l, nmf_ast_t *a, nmf_ast_items_t items, nmf_tex
         if (graph) {
             nmf_text_t scope = l->scope;
             l->scope = inner;
-            for (size_t j = 0; !pass && j < x->as.graph.items.count; j++)
+            for (size_t j = 0; pass == (l->explicit_slots ? 2 : 0) && j < x->as.graph.items.count; j++)
                 if (!fill_declared(l, x->as.graph.items.data[j]))
                     return false;
             l->scope = scope;
@@ -6532,6 +6554,8 @@ static bool fill_slots(lowering *l, nmf_ast_t *a, nmf_ast_items_t items, nmf_tex
                 return false;
             continue;
         }
+        if (pass == 2)
+            continue;
         binding *entry = find(l, inner);
         const val *proto = node_prototype(l, x), *settings = entry ? get(entry->data, "settings") : NULL;
         bool packed = packed_binding(entry);
@@ -6543,6 +6567,8 @@ static bool fill_slots(lowering *l, nmf_ast_t *a, nmf_ast_items_t items, nmf_tex
                 const val *v = at(list, j);
                 if (!is(v, REF))
                     return reject(l, v->span, "expected a parameter's name");
+                if (l->explicit_slots && !slot_supply(l, v))
+                    continue;
                 if (nmf_doc_index(l->source, v->as.text) == SIZE_MAX &&
                     !add_root(l, a, v->as.text, classes[kind - NMF_SLOT_IN], make(l->arena, NMF_VALUE_RECORD, 0),
                               v->span))
@@ -6570,12 +6596,13 @@ static bool fill_slots(lowering *l, nmf_ast_t *a, nmf_ast_items_t items, nmf_tex
                 root *r = k == SIZE_MAX ? NULL : a->roots[k];
                 /* A pin the source leaves out whose line gives a constant is
                  * fed by a local of its own, which it leaves out too. */
-                if (packed && kind == NMF_SLOT_IN && r && !r->as.object.fields->as.record.count && slot.name &&
-                    constant_line(l, x, slot.name, own)) {
-                    nmf_buffer_t b = {0};
-                    nmf_printf(&b, "%.*s#value", (int)r->name.text.size, r->name.text.data);
-                    nmf_text_t name = b.failed ? (nmf_text_t){0} : nmf_arena_text(l->arena, b.data, b.size);
-                    free(b.data);
+                const val *supply = l->explicit_slots ? slot_supply(l, at(list, j)) : NULL;
+                bool constant = packed && kind == NMF_SLOT_IN && r && !r->as.object.fields->as.record.count &&
+                                slot.name && (!l->explicit_slots || supply) && constant_line(l, x, slot.name, own);
+                if (!constant && get(supply, "constant"))
+                    return reject(l, supply->span, "constant requires a packed constant input");
+                if (constant) {
+                    nmf_text_t name = constant_key(l, supply, r->name.text);
                     val *direct = make(l->arena, NMF_VALUE_RECORD, 2), *f = make(l->arena, NMF_VALUE_RECORD, 1);
                     if (!name.data || !direct || !f ||
                         !add_root(l, a, name, "ParameterLocal", make(l->arena, NMF_VALUE_RECORD, 0), r->span))
@@ -6608,7 +6635,24 @@ static bool fill_slots(lowering *l, nmf_ast_t *a, nmf_ast_items_t items, nmf_tex
                 if (kind != NMF_SLOT_IN || !r)
                     continue;
                 const val *source = get(get(r->as.object.fields, "direct"), "source");
+                /* A graph declaration supplies its own type and initial value
+                 * after all native aliases are known. Never replace that type
+                 * with the type of a consumer. */
+                if (l->explicit_slots && is(source, REF) &&
+                    nmf_set_find(&l->owners, nmf_hash_text(source->as.text), &source->as.text))
+                    continue;
                 if (is(source, REF) && !fill_slot(l, source, &slot, NMF_SLOT_IN))
+                    return false;
+            }
+        }
+        if (l->explicit_slots) {
+            for (size_t n = 0; n < x->as.node.body.count; ++n) {
+                const item *line = x->as.node.body.data[n];
+                if (line->kind != NMF_ITEM_PORT || line->as.port.lane != NMF_PORT_OUT ||
+                    !line->as.port.alias.text.size)
+                    continue;
+                root *out = slot_record(l, get(settings, "pouts"), line);
+                if (!out || !remember_alias(l, path, line, out))
                     return false;
             }
         }
@@ -7062,7 +7106,7 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t
                                  size_t *count_out)
 {
     lowering state = {.document = doc, .source = a, .entry = entry, .st = st, .arena = st->arena}, *l = &state;
-    if (!restore_persistent(l) || !attach_layouts(l))
+    if ((a->linked_document && !copy_saved_inputs(l, a)) || !restore_persistent(l) || !attach_layouts(l))
         return false;
     const val *ids = get(doc->as.object.fields, "script_bindings");
     if (!declared_instances(l, &ids))
@@ -7103,6 +7147,9 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t
     for (size_t i = 1; i < l->size; i++)
         if (nmf_text_equal(l->bindings[i - 1].name, l->bindings[i].name))
             return reject(l, l->bindings[i].data->span, "duplicate instance binding");
+    l->explicit_slots = a->linked_document && !l->declared;
+    if (l->explicit_slots && !prepare_positions(l, a))
+        return false;
     l->packed = (nmf_set_t){.arena = l->arena, .same = nmf_set_same_text};
     l->root_capacity = a->root_count;
     for (size_t i = 0; i < a->root_count; i++)
@@ -7110,13 +7157,13 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t
             !saved_labels(l, a->roots[i]->as.script.items))
             return false;
     /* Create packed records before resolving slot references. */
-    for (int pass = 0; pass < 2; pass++)
+    for (int pass = 0; pass < (l->explicit_slots ? 3 : 2); pass++)
         for (size_t i = 0, n = a->root_count; i < n; i++) {
             root *s = a->roots[i];
             if (s->kind != NMF_ROOT_SCRIPT || !find(l, s->name.text))
                 continue;
             l->scope = s->name.text;
-            for (size_t j = 0; !pass && j < s->as.script.items.count; j++)
+            for (size_t j = 0; pass == (l->explicit_slots ? 2 : 0) && j < s->as.script.items.count; j++)
                 if (!fill_declared(l, s->as.script.items.data[j]))
                     return false;
             l->scope = (nmf_text_t){0};
@@ -7352,7 +7399,7 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t
                 return false;
         }
     doc->as.object.fields =
-        copy_except(l->arena, doc->as.object.fields, (const char *[]){"script_bindings", "object_order", NULL}, 0);
+        copy_except(l->arena, doc->as.object.fields, (const char *[]){"script_bindings", "object_order", "storage", NULL}, 0);
     if (!doc->as.object.fields)
         return false;
     size_t kept = 0;

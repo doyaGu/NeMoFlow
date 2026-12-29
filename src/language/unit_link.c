@@ -27,10 +27,11 @@ typedef struct linker {
     nmf_dependencies_t formals;
     size_t graph_depth;
     bool slot_overrides;
+    const nmf_ast_item_t *saved_line;
     size_t unit;
     bool mounted[NMF_SOURCE_UNITS];
     nmf_instance_view_t *plan;
-    nmf_set_t ids;
+    nmf_set_t ids, bound;
     struct {
         nmf_set_t paths, identities, saved;
     } names[NMF_SOURCE_UNITS];
@@ -258,6 +259,8 @@ static void include_instance(linker_t *l, size_t u, root_t *r)
     }
     size_t i = l->files->instance_count++;
     const char *path = l->files->units[u].path;
+    if (!path)
+        path = nmf_sources_text(l->files, u)->path;
     /* Length-prefix the path so punctuation inside a path or a quoted
      * identifier cannot merge two declarations. Neither aliases nor mount
      * order are part of identity. Only the document view sees this key. */
@@ -426,9 +429,10 @@ static void block_use(linker_t *l, nmf_ast_type_name_t path, bool flat)
         bad(l, path.segments[1], "cannot follow another module's import");
 }
 
-static bool available(linker_t *l, size_t u, const root_t *d, nmf_span_t use)
+static bool available(linker_t *l, size_t u, const root_t *d, nmf_span_t use, bool saved)
 {
-    if (l->graph_depth || l->owner->kind == NMF_ROOT_BLOCK || l->owner->kind == NMF_ROOT_OPERATION_DEFINITION ||
+    if ((l->graph_depth && !saved) ||
+        l->owner->kind == NMF_ROOT_BLOCK || l->owner->kind == NMF_ROOT_OPERATION_DEFINITION ||
         l->owner->kind == NMF_ROOT_CONST)
         return !fail(l, use, "NAME", "definition captures a concrete instance", d->name.text);
     if (d->site || !l->mounted[l->unit])
@@ -479,7 +483,7 @@ static const root_t *identity(linker_t *l, value_t *v, bool saved)
         return NULL;
     }
     const root_t *d = member(l, u, (name_t){.text = name, .span = v->span}, IDENTITY, external);
-    if (!d || !available(l, u, d, v->span))
+    if (!d || !available(l, u, d, v->span, saved))
         return NULL;
     if ((rest.size || v->port) && (!saved || !script(d))) {
         fail(l, v->span, "NAME", "only saved script paths may select structural members of", name);
@@ -510,7 +514,8 @@ static bool value(const value_t *v, void *ctx)
 {
     linker_t *l = ctx;
     if (v->kind == NMF_VALUE_REF)
-        identity(l, (value_t *)v, false);
+        identity(l, (value_t *)v, l->saved_line && v->span.begin >= l->saved_line->span.begin &&
+                                  v->span.end <= l->saved_line->span.end);
     if (v->kind == NMF_VALUE_TYPE)
         type(l, v->as.type, TYPE, false);
     return l->status != NMF_OK;
@@ -674,7 +679,7 @@ static void child_path(linker_t *l, expr_t *e)
 
 static void script_path(linker_t *l, expr_t *e, size_t u, const root_t *r, size_t offset)
 {
-    if (!available(l, u, r, e->span))
+    if (!available(l, u, r, e->span, false))
         return;
     if (e->as.path.count <= offset || r->kind != NMF_ROOT_SCRIPT) {
         bad(l, e->as.path.name, "script identity requires '&' or a public member of");
@@ -713,6 +718,11 @@ static bool expression(const expr_t *expr, void *user)
     if (e->kind != NMF_EXPR_PATH || e->as.path.base || !e->as.path.name.text.size)
         return l->status != NMF_OK;
     name_t first = e->as.path.name;
+    /* A local's native "is myself" bit is part of its saved value. */
+    if (l->saved_line && l->saved_line->kind == NMF_ITEM_PORT &&
+        l->saved_line->as.port.lane == NMF_PORT_LOCAL && l->saved_line->as.port.value == e &&
+        !e->as.path.count && nmf_text_is(first.text, "self"))
+        return false;
     if (!e->as.path.count && nmf_text_is(first.text, "self") &&
         (l->graph_depth || l->owner->kind == NMF_ROOT_BLOCK))
         return bad(l, first, "pass a host explicitly instead of capturing");
@@ -774,6 +784,9 @@ static void check_root(linker_t *, root_t *);
 static bool item(const nmf_ast_item_t *v, void *user)
 {
     linker_t *l = user;
+    l->saved_line = (v->kind == NMF_ITEM_PORT || v->kind == NMF_ITEM_WIRE) &&
+                            nmf_set_find(&l->bound, nmf_hash_pointer(l->owner), l->owner)
+                        ? v : NULL;
     const name_t *n = nmf_ast_item_name(v);
     if (n && !l->slot_overrides)
         local(n, l);
@@ -867,6 +880,7 @@ static void check_root(linker_t *l, root_t *r)
     l->formals = (nmf_dependencies_t){0};
     l->graph_depth = 0;
     l->owner = r;
+    l->saved_line = NULL;
     lexical_items_t outer = l->graph;
     l->graph = (lexical_items_t){0};
     nmf_ast_root_children(r, &l->graph.items);

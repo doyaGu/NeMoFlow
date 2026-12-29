@@ -66,6 +66,20 @@ static void register_bindings(linker_t *l, const value_t *list)
         return;
     for (size_t i = 0; i < list->as.array.count && !l->status; ++i) {
         const value_t *b = list->as.array.items[i];
+        /* Only explicitly bound scripts may have object constants inside
+         * saved graph records. No module or parent name is inferred. */
+        const value_t *instance = nmf_ast_record_field(b, "instance");
+        if (instance && instance->kind == NMF_VALUE_REF && !instance->port) {
+            nmf_text_t path = instance->as.text, head = segment(&path);
+            size_t u = imported(l, head);
+            if (u == SIZE_MAX)
+                u = 0;
+            else if (path.size)
+                head = segment(&path);
+            const root_t *r = !path.size ? lookup(l, u, head, SCRIPT) : NULL;
+            if (r && !nmf_set_add(&l->bound, nmf_hash_pointer(r), r))
+                l->status = NMF_OUT_OF_MEMORY;
+        }
         supply(l, nmf_ast_record_field(b, "symbol"), "Behavior");
         const value_t *settings = nmf_ast_record_field(b, "settings");
         static const struct { const char *key, *role; } lanes[] = {
@@ -102,6 +116,7 @@ static void register_saved(linker_t *l)
         }
     }
     l->unit = 0;
+    l->bound = (nmf_set_t){.arena = l->arena, .same = nmf_set_same_pointer};
     register_bindings(l, bindings);
     for (size_t u = 0; u < l->files->count && !l->status; ++u) {
         if (!l->mounted[u])

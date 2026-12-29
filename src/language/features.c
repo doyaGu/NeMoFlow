@@ -33,6 +33,24 @@ const nmf_ast_expr_t *nmf_ast_header_match(const nmf_ast_expr_t *e)
     return NULL;
 }
 
+const char *nmf_position_role(const nmf_ast_item_t *x)
+{
+    if (x->kind == NMF_ITEM_WIRE)
+        return "wire";
+    if (x->kind == NMF_ITEM_EXPOSE)
+        return "expose";
+    if (x->kind != NMF_ITEM_PORT || x->as.port.pulse)
+        return NULL;
+    switch (x->as.port.lane) {
+    case NMF_PORT_IN: return "pin";
+    case NMF_PORT_OUT: return "pout";
+    case NMF_PORT_LOCAL: return "local";
+    case NMF_PORT_SETTING: return "setting";
+    case NMF_PORT_TARGET: return "target";
+    default: return NULL;
+    }
+}
+
 const nmf_ast_name_t *nmf_ast_item_name(const nmf_ast_item_t *item)
 {
     switch (item->kind) {

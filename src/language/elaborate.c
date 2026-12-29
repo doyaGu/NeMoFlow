@@ -5129,6 +5129,7 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_che
     }
     if (!e.st.failed && !arena.failed) {
         ast->source = entry->source;
+        ast->linked_document = sources->linked;
         ast->roots = roots;
         ast->root_count = count;
         enter(&e, 0);
