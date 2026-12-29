@@ -225,7 +225,33 @@ object host: Group { id: 120; name: "Host"; members: []; }
 
     original = compile_new(fixture(), 'original')
     baseline = export(original)
-    free_source = standalone(export(original, '--lift'))
+    # File order, activation order, and the editor's drawing order are
+    # independent. The two parallel links even share the same endpoints.
+    view = export(original, '--lift')
+    assert 'edges: [40, 39, 31]' in view and 'id_ranges:' in view and 'editor:' in view
+    assert not re.search(r'script_bindings:|object_order:|&Behavior(?:Link|IO)?_', view)
+    assert view.count('current_delay: 2, initial_delay: 7') == 1
+    assert compile_new(view, 'isolated').read_bytes() == original.read_bytes()
+    for old_value, new_value in [('current_delay: 2', 'current_delay: 8'),
+                                 ('initial_delay: 7', 'initial_delay: 3'),
+                                 ('[39, 42]', '[67, 18]')]:
+        expected = compile_new(fixture().replace(old_value.replace(' ', ''), new_value.replace(' ', ''))
+                               if old_value.startswith('[') else fixture().replace(old_value, new_value), 'reference')
+        assert expected.read_bytes() != original.read_bytes()
+        assert compile_new(view.replace(old_value, new_value)).read_bytes() == expected.read_bytes()
+    for before, after, reason in (
+            ('[20, 20]', '[20, 23]', 'overlapping file ID'),
+            ('[20, 20]', '[20, 19]', 'invalid or excessive'),
+            ('[20, 20]', '[1, 4294967295]', 'invalid or excessive'),
+            ('[40, 39, 31]', '[40, 39, 39]', 'duplicate or misplaced'),
+            ('[20, 20]', '[20, 21]', 'unclaimed file ID'),
+            ('link: {ref: 39}', 'link: {ref: 9999}', 'invalid drawing'),
+            ('editor: [', 'editor: 7; unused: [', 'invalid drawing'),
+            ('    link start -> other;', '', 'fewer pulse edges'),
+            ('    link start -> other;', '    link start -> other; link start -> other;', 'more pulse edges')):
+        assert before in view
+        compile_new(view.replace(before, after, 1), error=reason)
+    free_source = standalone(view)
     assert not re.search(r'^    (script_bindings|object_order|layout):', free_source, re.M)
     free = compile_new(free_source, 'portable')
     assert behavior_graphs.compare(baseline, export(free)) == ([], [])

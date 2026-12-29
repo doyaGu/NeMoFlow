@@ -193,12 +193,27 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
             raise ValueError(f'{path}: lifted document has anchors, companions or unlifted behavior objects')
         script_text = lifted.split('\nobject ', 1)[0]
         counts = Counter(re.findall(r'^ *(script|graph|node|flow|link|case|wire) ', script_text, re.M))
-        counts['ports'] = len(re.findall(r'symbol: &BehaviorIO_\d+,', lifted))
+        if counts['script']:
+            if not '@[persist:' in lifted or re.search(
+                    r'^    (?:script_bindings|object_order|layout):|&Behavior(?:IO|Link)?_\d+\b', lifted, re.M):
+                raise ValueError(f'{path}: hosted document fell back to native bindings')
         counts['routes'] = counts['link'] + len(re.findall(r'^ *(?:(?:flow|case) .+|default) -> (?!_;)', script_text, re.M))
         counts['intermediates'] = len(re.findall(r' -> (\w+)(?= -> )', script_text))
         counts['routes'] += counts['intermediates']
         counts['choices'] = len(re.findall(r'^ *flow \w+ \{', script_text, re.M))
         rebuild('lifted', lifted)
+        # The executable source contains physical links, not edit groups.
+        # Ask the separate naming/editing projection for the group ledger
+        # only after the independent first compile.
+        ledger = lifted
+        if '@[persist:' in lifted:
+            run('decompile', '--objects', '--lift', '--bindings',
+                path, '-o', 'groups.nmf')
+            ledger = (directory / 'groups.nmf').read_text(encoding='utf-8')
+            if re.findall(r'^ *(?:flow|case|link|default) .+', ledger, re.M) != re.findall(
+                    r'^ *(?:flow|case|link|default) .+', lifted, re.M):
+                raise ValueError(f'{path}: graph differs from the editing projection')
+        counts['ports'] = len(re.findall(r'symbol: &BehaviorIO_\d+,', ledger))
         visibility = re.findall(r'^ *node (\w+): (Show|Hide)\b', script_text, re.M)
         counts['visibility'] = len(visibility)
         counts['visibility_named'] = sum(bool(re.match(verb.lower() + r'[A-Z_]', name))
@@ -219,7 +234,7 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
                     r'^object \w+: Group \{\s*id: \d+;\s*name: "([^"]+)";', typed, re.M))
         if counts['script']:
             if not dispatch:
-                handler_routes(typed, lifted, '', counts)
+                handler_routes(typed, ledger, '', counts)
             else:
                 result = subprocess.run([*dispatch, path, 'original', rebuilt],
                                         cwd=directory,
@@ -229,7 +244,7 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
                         observed.get('active') != counts['script'] or observed.get('frames') != 4 * counts['script']):
                     raise ValueError(f'{path}: original scripts: {result.stdout} {result.stderr}')
                 counts.update(observed)
-                handlers, routes, fired = handler_routes(typed, lifted, result.stdout, counts)
+                handlers, routes, fired = handler_routes(typed, ledger, result.stdout, counts)
                 counts['hits'] = hits(handlers, fired)
                 counts['owner'] = result.stdout.count('return 40964 ')
                 counts['parameter'] = result.stdout.count('return 40968 ')
@@ -237,8 +252,8 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
                     failures = re.findall(r'^return (-?\d+) (\d+) (\d+) (\d+) ([\da-f-]+)$', result.stdout, re.M)
                     if len(failures) != counts['errors'] or counts['unknown']:
                         raise ValueError(f'{path}: unclassified isolated error')
-                    coverage.update(sources=handler_sources(lifted, handlers), owners=trigger_edges(typed, lifted),
-                                    unwired=unwired_inputs(typed, lifted), handlers=handlers, routes=routes, isolated=fired,
+                    coverage.update(sources=handler_sources(ledger, handlers), owners=trigger_edges(typed, ledger),
+                                    unwired=unwired_inputs(typed, ledger), handlers=handlers, routes=routes, isolated=fired,
                                     failures=failures, project=set(), success=set())
                 counts['tt'] = ' terratools' in result.stdout
                 counts['physics'] = ' physics' in result.stdout
