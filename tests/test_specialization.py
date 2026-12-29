@@ -143,8 +143,8 @@ def check_frontend(folder):
     revision("generics", identity + script("output=Id(x);"))
     revision("generics", NOMINAL, "require --language values")
     revision("values", NOMINAL)
-    (folder / "external.nmf").write_text(identity)
-    imported = 'import "external.nmf" as Lib;' + script("output=Lib.Id(x);")
+    (folder / "external.nmf").write_text("export " + identity)
+    imported = 'import "./external.nmf" as Lib;' + script("output=Lib.Id(x);")
     revision("core", imported, "require --language")
     revision("generics", imported)
     chain = "".join(f"operation Depth{i}<T> {{ (x:T)->T=Depth{i-1}(x); }}" for i in range(1, 34))
@@ -237,8 +237,9 @@ operation Triangle<A,B,C> { (a:Edge<A,B>,b:Edge<B,C>,c:Edge<C,A>)->int=1; }
         check(f"block B<{name}>{{pin v:{name};}} script S=B<int>;", "shadowing")
         check(f"operation F<{name}>{{(x:{name})->{name}=x;}}" + script(""), "shadowing")
     for ty in ("Foo.int", "file.Missing", "Unknown"):
-        check(identity + script(f"output=Id::<{ty}>(1);"), "Unknown")
-        check(f"block B<T>{{pin v:T;}} script S=B<{ty}>;", "Unknown")
+        why = "unknown module alias" if ty == "Foo.int" else "no declaration" if ty.startswith("file.") else "Unknown"
+        check(identity + script(f"output=Id::<{ty}>(1);"), why)
+        check(f"block B<T>{{pin v:T;}} script S=B<{ty}>;", why)
     block = "block B<T>(x:T=0) { pin value:T=x; } script Main = "
     for tail in ("B;", "B<bool>(x:true);", "B(x:true);"):
         check(block + tail)
@@ -729,8 +730,8 @@ def check_restore(folder):
     original = folder / "original.nmf"
     result = folder / "restore.nmf"
     library = folder / "api.nmf"
-    library.write_text(KEEP)
-    for text in (SCORE, NOMINAL, 'import "api.nmf" as Lib;\n'
+    library.write_text(KEEP.replace("block Register", "export block Register"))
+    for text in (SCORE, NOMINAL, 'import "./api.nmf" as Lib;\n'
                  'script A=Lib.Register<int>(initial:1); script B=Lib.Register(initial:false);'):
         graph = compile_source(folder, original.stem, text)
         args = ("decompile", graph, "--lift", "--restore-source", original)
@@ -759,7 +760,7 @@ def check_restore(folder):
 
 def check_inverse(folder):
     path = folder / "Templates.nmf"
-    declaration = "block Entry<T>(tag:int) { pin value:T; pin code:int=tag; }"
+    declaration = "export block Entry<T>(tag:int) { pin value:T; pin code:int=tag; }"
     path.write_text(declaration)
     source = folder / "entry.nmf"
     source.write_text("import Templates as T; script Main = T.Entry<int>(tag:7);")
@@ -797,7 +798,7 @@ def check_inverse(folder):
         cli(*args, "decompile", graph, "--import", "Templates", "--lift", "-o", lifted)
         assert "script Main {" in lifted.read_text() and "Entry<int>" not in lifted.read_text()
         assert "script Other {" in lifted.read_text() and "Entry<bool>" not in lifted.read_text()
-    path.write_text("block Value<T>(x:T) {pin value:T=x;}")
+    path.write_text("export block Value<T>(x:T) {pin value:T=x;}")
     source.write_text("import Templates as T; script Main=T.Value<bool>(x:true);")
     cli(*args, "compile", "--new", source, "-o", graph)
     source.unlink()
@@ -815,7 +816,7 @@ def check_regions(folder):
     library = folder / "helpers.nmf"
     source = folder / "overlay.nmf"
     helpers = """operation Keep<T> { (x:T) -> T=x; }
-operation Copy<T> { (x:T) -> T=Keep(x); }
+export operation Copy<T> { (x:T) -> T=Keep(x); }
 """
     nominal = "refine Small=int[0..=9]; variant Maybe<U> { Empty(); Some(U); }"
     for order, body in enumerate((
@@ -825,7 +826,7 @@ operation Copy<T> { (x:T) -> T=Keep(x); }
         "n=Lib.Copy(match(v)=>{ Empty()=>n; Some(item)=>item; }); seen=Lib.Copy(p>2);",
     )):
         library.write_text(helpers)
-        source.write_text("""import "helpers.nmf" as Lib;
+        source.write_text("""import "./helpers.nmf" as Lib;
 block Worker<T>(initial:T) {
     in Start; in Stop; in Run; out Done;
     reg seen:bool=false; reg n:T=initial;
@@ -881,11 +882,11 @@ overlay Edit for script("Main") {
         # Replace the lifted graph with an independently supplied generic block.
         # Its imported definition has to re-close to the same four private operations.
         library.write_text(helpers + (nominal if order == 2 else "") +
-                           "block Worker" + worker.replace("Lib.Copy", "Copy"))
+                           "export block Worker" + worker.replace("Lib.Copy", "Copy"))
         compact, count = re.subn(r"graph task \{.*?\n        \}",
                                  "node task:Lib.Worker<int>(initial:42);", text, flags=re.S)
         assert count == 1
-        compact = 'import "helpers.nmf" as Lib;\n' + compact.split("operation Region", 1)[0]
+        compact = 'import "./helpers.nmf" as Lib;\n' + compact.split("operation Region", 1)[0]
         export.write_text(compact)
         if order == 2:
             valid = library.read_text()

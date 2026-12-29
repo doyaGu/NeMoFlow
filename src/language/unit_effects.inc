@@ -256,7 +256,9 @@ static void effect_access(effect_use_t *use, const expr_t *x, const char *access
         return;
     }
     const char *member = "*";
-    if (x && x->kind == NMF_EXPR_PATH && !x->as.path.base) {
+    /* match has a path-shaped carrier with no name. Its subject and
+     * arms are visited separately, just like constructor arguments. */
+    if (x && x->kind == NMF_EXPR_PATH && !x->as.path.base && !x->value_expr && x->as.path.name.text.size) {
         member = effect_name(use->scope->summary, x->as.path.script_site
                              ? x->as.path.script_site->spelling : x->as.path.name.text);
         for (size_t i = 0; i < x->as.path.count; ++i)
