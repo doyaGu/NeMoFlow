@@ -160,6 +160,17 @@ operation Deep { (v:Maybe<Maybe<int>>)->int = match (v) => { Empty()=>1; Some(k)
 """
     check(maybe + script("output=ReadOr(NoneOf());"))
     check(maybe + script("output=Deep(Id(NoneOf()));"))
+    bounded = maybe + """refine Small=int[0..=5];
+operation Wrap<T>{(x:T)->Maybe<T>=make Maybe<T>::Some(x);}
+operation Use{(x:Maybe<Small>)->int=match(x)=>{Empty()=>0;Some(v)=>v;};}
+"""
+    check(bounded + script("output=Use(Wrap(5));"))
+    check(bounded + script("output=Use(Wrap(6));"), "Cannot prove")
+    logical = "operation Logical<T>{(x:T)->bool=!x || (x && true);}"
+    check(logical + script("let b=Logical(false);"))
+    check(logical + script("let b=Logical(1);"), "constraint")
+    check(logical.replace("!x || (x && true)", "x") + script(""), "Incompatible")
+    check(logical.replace("x && true", "x%x == x") + script(""), "constraint")
     for a, b in [("NoneOf()", "make Maybe<int>::Some(x)"), ("Id(NoneOf())", "NoneOf::<int>()")]:
         for args in (a + "," + b, b + "," + a):
             check(maybe + script(f"let r=Choose(true,{args}); output=ReadOr(r);"))

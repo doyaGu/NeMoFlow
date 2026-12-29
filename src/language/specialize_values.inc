@@ -387,6 +387,19 @@ static term_t apply_operation(env_t *e, expr_t *x, def_t *d, size_t index, type_
     return term(result, call_expr(c, x, inst->root->name, argv, f->parameter_count));
 }
 
+/* A concrete nominal argument is itself an expected type, even when
+ * nested. Evidence from a sibling alone never permits a conversion. */
+static bool fixed_formal(const root_t *r, ref_t ref, type_t **fixed)
+{
+    size_t k = variable(r, ref);
+    if (k != SIZE_MAX)
+        return fixed[k] != NULL;
+    for (size_t i = 0; ref.args && i < ref.args->count; i++)
+        if (!fixed_formal(r, ref.args->items[i], fixed))
+            return false;
+    return true;
+}
+
 static term_t call(env_t *e, expr_t *x, def_t *d, args_t args, type_t *want)
 {
     context_t *c = e->c;
@@ -424,8 +437,7 @@ static term_t call(env_t *e, expr_t *x, def_t *d, args_t args, type_t *want)
         if (args.items[i].key)
             mismatch(e, arg->span, "Operation arguments must be positional");
         ref_t param = f->parameters[i].type;
-        size_t k = variable(r, param);
-        type_t *expected = k != SIZE_MAX ? fixed[k] : !param.args ? resolve(&scope, param) : NULL;
+        type_t *expected = fixed_formal(r, param, fixed) ? resolve(&scope, param) : NULL;
         values[i] = infer(&next, arg, expected);
         if (committing(e) && e->prefix)
             for (size_t j = i + 1; j < args.count; j++)
@@ -516,6 +528,21 @@ static term_t array_call(env_t *e, expr_t *x, args_t args)
     return result;
 }
 
+static term_t expression(env_t *, expr_t *, type_t *);
+
+static term_t logical_operand(env_t *e, expr_t *x)
+{
+    type_t *boolean = e->c->boolean;
+    term_t v = expression(e, x, boolean);
+    if (v.type && v.type->rigid) {
+        /* A logical operator imposes a capability on T. This is not
+         * permission to use T as a bool at arbitrary value boundaries. */
+        require_domain(e, v.type, BOOLEAN, x->span);
+        v.type = boolean;
+    }
+    return adapt(e, v, boolean, x->span);
+}
+
 static term_t expression(env_t *e, expr_t *x, type_t *want)
 {
     context_t *c = e->c;
@@ -574,7 +601,7 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
     }
     case NMF_EXPR_UNARY: {
         char op = x->as.unary.op;
-        term_t v = infer(e, x->as.unary.operand, op == '!' ? c->boolean : NULL);
+        term_t v = op == '!' ? logical_operand(e, x->as.unary.operand) : infer(e, x->as.unary.operand, NULL);
         if (refined(v.type))
             v.type = c->integer;
         if (v.type && op != '!')
@@ -592,7 +619,7 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
         bool logic = !strcmp(op, "&&") || !strcmp(op, "||");
         bool eq = !strcmp(op, "==") || !strcmp(op, "!=");
         bool compare = *op == '>' || *op == '<';
-        term_t a = infer(e, x->as.binary.left, logic ? c->boolean : NULL);
+        term_t a = logic ? logical_operand(e, x->as.binary.left) : infer(e, x->as.binary.left, NULL);
         env_t right = child(e);
         if (bottom(a.range))
             right.unreachable = true;
@@ -603,7 +630,7 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
             if (logic)
                 guard_path(&right, a.expr, *op == '&');
         }
-        term_t b = infer(&right, x->as.binary.right, logic ? c->boolean : NULL);
+        term_t b = logic ? logical_operand(&right, x->as.binary.right) : infer(&right, x->as.binary.right, NULL);
         if (r) {
             r->as.binary.left = a.expr;
             r->as.binary.right = b.expr;
@@ -615,7 +642,7 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
         if (a.type && b.type && !equate(e, a.type, b.type, x->span))
             mismatch(e, x->span, "Operator requires identical operand types");
         type_t *t = a.type ? a.type : b.type;
-        if (t && !logic && (e->pure || t->rigid || variant(t)))
+        if (t && !logic && (e->symbolic || e->pure || t->rigid || variant(t)))
             require_domain(e, t,
                            eq                                    ? INTEGER | BOOLEAN | TIME
                            : compare || *op == '+' || *op == '-' ? INTEGER | TIME
