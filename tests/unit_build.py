@@ -1306,6 +1306,44 @@ overlay Edit for script("Main") {
         self.assertEqual(original, patch('drop', changed).read_bytes())
         self.assertEqual(changed.read_bytes(), first)
 
+    def test_exposed_identity(self):
+        original = self.build('''script Main {
+    in go; out done;
+    node display: "Text Display";
+    expose display.pin[0] as pin offset;
+    flow go -> display.in[0];
+    flow display.out[0] -> done;
+}''')
+        text = self.native('decompile', self.out, '--objects', '--lift', '--no-import')
+        selector = 'display.pin["Offset"]'
+        self.assertIn('expose ' + selector, text)
+        for slot in (selector, 'display.pin[0]'):
+            self.assertEqual(original, self.build(text.replace(selector, slot)))
+        for slot in ('missing.pin[0]', 'display.pout[0]', 'display.pin[1]', 'display.pin["Text"]'):
+            with self.subTest(slot=slot):
+                self.build(text.replace(selector, slot), 'expose must select the same saved parameter')
+                self.assertEqual(original, self.out.read_bytes())
+
+    def test_standalone_lift(self):
+        original = self.build('''script Main {
+    in go; in start; in stop; out done;
+    reg n: int = 1;
+    lifecycle(start: start, stop: stop);
+    on go as tick { n = n + 1; emit done; }
+}''')
+        for flags in ([], ['--objects']):
+            def export():
+                self.native('decompile', self.out, '--lift', '--no-import', *flags, '-o', 'view.nmf')
+                (self.root / 'view.raw.nmf').unlink(missing_ok=True)
+                return (self.root / 'view.nmf').read_text()
+
+            text = export()
+            self.assertIn('on go as ', text)
+            self.assertNotIn('script_bindings', text)
+            self.out.unlink()
+            self.assertEqual(original, self.build(text))
+            self.assertEqual(text, export())
+
     def test_cycles_and_publication(self):
         self.put('b.nmf', 'import "./main.nmf" as A; export const y: int = A.x;')
         msg = self.build('import "./b.nmf" as B; export const x: int = B.y; script S {}',

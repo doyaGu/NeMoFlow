@@ -4914,6 +4914,45 @@ static bool restore_wire(lowering *l, const val *ops, size_t *cursor, const item
     return true;
 }
 
+/* Check both ends of the assertion. The parent inventory alone cannot
+ * distinguish a stale selector from a real alias. Prototype defaults are
+ * available here even when the exposed declaration precedes its child. */
+static bool check_exposure(lowering *l, const item *x)
+{
+    nmf_ast_expr_t e = *x->as.expose.parameter;
+    if (e.kind != NMF_EXPR_PATH || e.as.path.base)
+        return false;
+    if (l->expanded.count)
+        expanded_endpoint(l, &e);
+    if (e.as.path.count != 1)
+        return false;
+    const nmf_ast_postfix_t *p = e.as.path.postfix;
+    bool out = x->as.expose.output;
+    if (p->kind != NMF_POSTFIX_PORT || !nmf_text_is(p->as.port.lane.text, out ? "pout" : "pin"))
+        return false;
+    binding *child = find_child(l, e.as.path.name.text);
+    const nmf_ast_expr_t *index = p->as.port.index;
+    if (!child || !index || index->kind != NMF_EXPR_VALUE)
+        return false;
+    const val *slots = get(get(child->data, "settings"), out ? "pouts" : "pins");
+    const val *key = index->as.value;
+    size_t expected = position_at(l, l->scope, x->as.expose.name.text);
+    if (expected == SIZE_MAX || !type(l->source->roots[expected], out ? "ParameterOut" : "ParameterIn"))
+        return false;
+    size_t selected = SIZE_MAX;
+    each(i, slots) {
+        const val *slot = at(slots, i);
+        const val *name = get(source_fields(l, slot), "name");
+        if ((is(key, UNSIGNED) && key->as.unsigned_integer == i) ||
+            (is(key, STRING) && is(name, STRING) && nmf_text_equal(name->as.text, key->as.text))) {
+            if (selected != SIZE_MAX || !is(slot, REF))
+                return false;
+            selected = i;
+        }
+    }
+    return selected != SIZE_MAX && nmf_text_equal(at(slots, selected)->as.text, l->source->roots[expected]->name.text);
+}
+
 static val *parameter_ref(lowering *l, const nmf_ast_expr_t *e);
 /* A graph's own pin or local its body declares: the record the name gives,
  * when the graph's binding lists it among its pins or locals. */
@@ -5359,6 +5398,8 @@ static bool declared_guid(lowering *l, const item *x, nmf_guid_t *out)
  * pin's type and source, or the local's type and value. */
 static bool fill_declared(lowering *l, const item *x)
 {
+    if (l->explicit_slots && x->kind == NMF_ITEM_EXPOSE)
+        return check_exposure(l, x) || reject(l, x->span, "expose must select the same saved parameter");
     root *r = declared_slot(l, x);
     if (!r)
         return true;
