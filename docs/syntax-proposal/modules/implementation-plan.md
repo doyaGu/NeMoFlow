@@ -1,6 +1,6 @@
 # NeMoFlow 模块与对象依赖 0.2 迁移与实现计划
 
-**冻结提交 `958d0b47b6289e07eec2d081af82fdf7ec340ad7`。U0 已固定[参照清单](../../../tests/u0/reference.json)和[复跑入口](../../../tests/u0/verify.py)，U1 已完成，U2–U7 未启动。** [冻结规范](README.md)决定语言行为，[真实工程对照](examples.md)提供样例。本文只规定施工次序、验收和回退。U 编号独立于语法 M 系列和类型系统 S 系列。
+**冻结提交 `958d0b47b6289e07eec2d081af82fdf7ec340ad7`。U0 已固定[参照清单](../../../tests/u0/reference.json)和[复跑入口](../../../tests/u0/verify.py)，U1、U2 已完成，U3–U7 未启动。** [冻结规范](README.md)决定语言行为，[真实工程对照](examples.md)提供样例。本文只规定施工次序、验收和回退。U 编号独立于语法 M 系列和类型系统 S 系列。
 
 首个端到端目标是让一个脚本和一张表分属两个模块，表所在的世界又引用脚本。能够独立编译、重载并确认只有一份表，再把同一身份交给两个图。第二个目标是完整迁移选关和换球逻辑。最后处理保存布局、锚定编辑和整库切换。
 
@@ -33,7 +33,7 @@
 
 **退出条件**为语法树往返稳定、原文件诊断准确、旧残片不能单独冒充模块、生成声明清单无意外增删。暂不改维护工程的默认输入。
 
-**独立前端用法**　在单独的构建目录配置 `-DNMF_BUILD_UNITS=ON`，构建后用 `NMO_DATA_DIR` 指向 U0 的目录数据运行 CTest。当前文件系统适配器使用 POSIX。此配置只提供 [编译单元接口](../../../include/nmf/unit.h) 和 `nemoflow-unit`，不安装或切换发布工具。
+**独立前端用法**　在单独的构建目录配置 `-DNMF_BUILD_UNITS=ON`，构建后用 `NMO_DATA_DIR` 指向 U0 的目录数据运行 CTest。当前文件系统适配器使用 POSIX。[编译单元接口](../../../include/nmf/unit.h) 和 `nemoflow-unit` 独立构建，不安装或切换发布工具。可按 U2 的说明接入 libnmo。
 
 - `format FILE` 只解析并打印当前文件，保留注释，不打开依赖。
 - `generate DATA_DIR LIBRARY_DIR` 写入空目录。用同一构建生成的库测试导入，避免与发布版混用。
@@ -43,11 +43,25 @@
 
 依赖 U1。先建立声明表和循环导入组的公开签名，再在入口收集有序实例并核对引用。以 [base 的双向引用](examples.md#display) 为首条纵向用例。
 
-- [名称绑定](../../../src/language/elaborate.c)分别处理值、对象、类型、模块、脚本、结构端点。验证前向引用、别名冲突、私有成员、未声明对象、禁止转导出和接口私有类型泄漏。`O.Convert` 缺少公开声明必须在使用点失败。
+- [模块链接](../../../src/language/unit_link.c)与[定义展开](../../../src/language/elaborate.c)分别处理值、对象、类型、模块、脚本、结构端点。验证前向引用、别名冲突、私有成员、未声明对象、禁止转导出和接口私有类型泄漏。`O.Convert` 缺少公开声明必须在使用点失败。
 - `import` 和 `mount` 共用一套别名绑定。单独验证导入成功但漏装配时的链接错误，以及重复挂载、重复 ID、身份环、求值环和无限展开。按入口位置建立计划，检查私有直接实例也纳入。
 - 最小脚本、世界和数据表通过独立编译与重载。交换无关导入不改变产物。移动装配段只允许产生规范明确的次序差异。禁止从原件或另一文档取得缺失身份。
 
 **退出条件**为 O1、O2 通过，表只创建一次，双向引用指向同一装配实例，非法输入在正确阶段报告，失败不发布半成品。
+
+**检查和构建新文档**　在 U1 配置下运行 `nemoflow-unit link [--root DIR] [--library DIR]... FILE`，核对直接别名、公开签名和实例引用，按装配顺序列出实例的种类、声明文件和源码名。只导入的模块不会自动加入文档。此步无需原生运行环境。
+
+执行下列构建命令时，另启用 `-DNMF_WITH_LIBNMO=ON`，用 `libnmo_DIR` 指向配套的 CMake 包目录。将 `NMO_DATA_DIR` 设为同一版本的目录数据路径，首次生成库时使用空目录。入口文件放在命令末尾。
+
+```sh
+mkdir library-dir
+nemoflow-unit generate "$NMO_DATA_DIR" library-dir
+nemoflow-unit link --library library-dir --root project project/main.nmf
+nemoflow-unit check --library library-dir --root project project/main.nmf
+nemoflow-unit compile -o out.nmo --library library-dir --root project project/main.nmf
+```
+
+`check` 在链接后继续做类型检查、常量求值、积木展开和原生构建验证，不写产物。`compile` 成功后才发布文件。[装配用例](../../../tests/unit_build.py)与[独立重载检查](../../../tests/unit_instances.c)覆盖跨模块双向引用、同名脚本共享对象及 v8、v9 文档。后续阶段的位置传递与分组仍按下文分批接入。
 
 ### U3　位置传递、角色与类型推导
 
