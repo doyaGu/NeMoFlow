@@ -12,7 +12,7 @@ from document_handlers import (Handler, entry_edge, handler_report, handler_sour
 from document_project import missing_condition, project_report, unwired_inputs
 from document_replay import (CHAPTER_KEYS, EDITOR, INSTALLED, LOCKED_SCORE, NO_WRITE, ODD_VOLUME,
                              APPROACH, HELD_RETURN, PROJECT_CASES, PROJECT_LINKS, PROJECT_WINDOWS,
-                             SCORE_WAIT, SOUND_EVENTS, check_windows)
+                             SCORE_WAIT, SOUND_EVENTS, UNLOAD, check_windows)
 from document_route_hosts import CASES, CONTROLS, SITES, verify_returns
 from document_inventory import (COPY_PATH, GROUP_QUERIES, LEVEL_STEPS, check_fans, check_level_entry,
                                 group_controls, level_returns, rename_visibility)
@@ -567,17 +567,17 @@ class ProjectEvidence(unittest.TestCase):
                 with self.subTest(case=case.title, file=name), self.assertRaisesRegex(ValueError, 'missing'):
                     check_links(case, {**required, name: links - {min(links)}})
         entries = {(doc, e) for mapping in PROJECT_LINKS.values() for doc, ids in mapping.items() for e in ids}
-        self.assertEqual(len(entries), 125)
+        self.assertEqual(len(entries), 129)
         positions = {a[0]: (0, 0, 0) for _, a in SOUND_EVENTS.inputs if isinstance(a, tuple)}
         self.assertIn('3150 sound Ball_Off\n', SOUND_EVENTS.schedule(positions))
         self.assertEqual(len(CHAPTER_KEYS.returns), 3)
 
 
 class ProjectReplay(unittest.TestCase):
-    def test_tutorial_windows_reject_skips_duplicates_and_early_release(self):
-        for case in (APPROACH, HELD_RETURN):
+    def test_replay_windows_reject_skips_duplicates_and_early_release(self):
+        for case in (APPROACH, HELD_RETURN, UNLOAD):
             windows = PROJECT_WINDOWS[case][1]
-            pulses = {e: list(range(a, b + 1)) for e, (a, b) in windows.items()}
+            pulses = {e: list(frames) for e, frames in windows.items()}
             check_windows(case, pulses)
             for edge, frames in pulses.items():
                 for bad in (frames[1:], frames + frames[-1:], [f - 1 for f in frames]):

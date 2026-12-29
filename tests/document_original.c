@@ -1583,6 +1583,17 @@ static bool replay_input(nmo_engine_t **engines, replay_event *event, unsigned f
         for (int i = 0; i < 2; i++)
             if (!surface_event(engines[i], event))
                 return false;
+    } else if (!strcmp(event->action, "unload") && !strcmp(event->value, "all")) {
+        for (int i = 0; i < 2; ++i) {
+            nmo_engine_t *engine = engines[i];
+            nmo_object_id_t registry = nmo_engine_object_named(engine, "RegisterNMO", NMO_CID_DATAARRAY);
+            nmo_object_id_t script = nmo_engine_object_named(engine, "Delete_All_Loaded_NMO", NMO_CID_BEHAVIOR);
+            /* Request the level lifecycle script on the live menu. Only the
+             * player populates RegisterNMO and the two iterators supply all links. */
+            if (!registry || !script || nmo_engine_array_row_count(engine, registry) != 9 ||
+                nmo_engine_activate_script(engine, script, true, true) != NMO_OK)
+                return false;
+        }
     } else if (!strcmp(event->action, "drop")) {
         /* Supply a falling obstacle's pose at the physics boundary. The
          * saved depth check decides whether to remove and hide it. */
@@ -1820,6 +1831,14 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
                 const char *other = nmo_engine_message_type_name(engines[1], e->result);
                 if (!name || !other || strcmp(name, other))
                     goto done;
+                if (!strcmp(name, "Deleted_All")) {
+                    for (int side = 0; side < 2; ++side) {
+                        nmo_object_id_t registry =
+                            nmo_engine_object_named(engines[side], "RegisterNMO", NMO_CID_DATAARRAY);
+                        if (!registry || nmo_engine_array_row_count(engines[side], registry) != 0)
+                            goto done;
+                    }
+                }
                 printf("message %u %s\n", frame, name);
             }
             if (replay && e->kind == NMO_ENGINE_EVENT_ACTIVATE) {

@@ -38,7 +38,7 @@ class Replay:
                 name, height, dx = (*action, 0) if len(action) == 2 else action
                 x, y, z = positions[name]
                 lines.append(f'{frame} ball {x + dx},{y + height},{z}')
-            elif action.startswith(('hover ', 'down ', 'up ', 'touch ', 'hit ', 'separate ', 'fall ', 'sound ', 'drop ')):
+            elif action.startswith(('hover ', 'down ', 'up ', 'touch ', 'hit ', 'separate ', 'fall ', 'sound ', 'drop ', 'unload ')):
                 lines.append(f'{frame} {action}')
             else:
                 # Simulate a pointer arriving before the button goes down.
@@ -62,7 +62,7 @@ class Replay:
         # frame here. The engine trace comparison checks every delivery.
         events = dict.fromkeys((int(f), name) for f, name in re.findall(r'^message (\d+) (.+)$', trace, re.M)
                                if (int(f) > 2300 and name in WATCHED)
-                               or name in ('Tutorial Ready', 'EnterZone', 'ExitZone', 'Exit Game'))
+                               or name in ('Tutorial Ready', 'EnterZone', 'ExitZone', 'Exit Game', 'Deleted_All'))
         if tuple(events) != self.messages:
             raise ValueError(f'{self.title}: unexpected game messages {list(events)}')
 
@@ -578,29 +578,35 @@ APPROACH = Replay('教程分段接近生命、石球、加分与检查点', 7200
                       (6965, 'Checkpoint reached')),
     chapters=FIRST_CHAPTERS + ((3087, 4), (3922, 5), (4527, 6), (5532, 7), (6297, 8), (6992, 9)))
 
-# Each saved entry must fire once on every frame in its inclusive window.
+UNLOAD = Replay('主菜单宿主请求卸载已加载的全部文档', 1250, ((1240, 'unload all'),), (),
+                messages=((1241, 'Deleted_All'),),
+                returns=((1240, 'MenuLevel.nmo', 404, 40968, '36691920-3b261630', 'inactive-owner'),))
+
+# Require the complete frame sequence for each entry, including multiplicity.
 PROJECT_WINDOWS = {
-    HELD_RETURN: ('Gameplay.nmo', {9301: (2102, 2102), 9304: (2115, 2115), 10385: (2632, 2632),
-                                  10388: (2645, 2645), 9982: (3952, 3952), 9985: (3965, 3965),
-                                  10122: (7272, 7272), 10125: (7285, 7285)}),
-    POINTER_RETURN: ('Gameplay.nmo', {9483: (2142, 2142), 9486: (2160, 2160),
-                                     7665: (2602, 2602), 7668: (2615, 2615)}),
-    APPROACH: ('Gameplay.nmo', {9004: (3841, 3890), 9630: (4436, 4495),
-                               9790: (6206, 6264), 9904: (6911, 6960)}),
+    UNLOAD: ('base.cmo', {146: (1240,) * 9, 148: (1240,) * 589, 150: (1240,) * 9, 152: (1241,) * 9}),
+    HELD_RETURN: ('Gameplay.nmo', {9301: (2102,), 9304: (2115,), 10385: (2632,),
+                                  10388: (2645,), 9982: (3952,), 9985: (3965,),
+                                  10122: (7272,), 10125: (7285,)}),
+    POINTER_RETURN: ('Gameplay.nmo', {9483: (2142,), 9486: (2160,),
+                                     7665: (2602,), 7668: (2615,)}),
+    APPROACH: ('Gameplay.nmo', {9004: range(3841, 3891), 9630: range(4436, 4496),
+                               9790: range(6206, 6265), 9904: range(6911, 6961)}),
 }
 
 
 def check_windows(case, pulses):
     name, windows = PROJECT_WINDOWS[case]
-    for edge, (start, end) in windows.items():
-        if pulses.get(edge) != list(range(start, end + 1)):
-            raise ValueError(f'{case.title}: expected {name} link {edge} on frames {start}..{end}')
+    for edge, frames in windows.items():
+        if pulses.get(edge) != list(frames):
+            raise ValueError(f'{case.title}: expected {name} link {edge} {len(frames)} times '
+                             f'on frames {frames[0]}..{frames[-1]}')
 
 
 PROJECT_CASES = {
     'installed': (INSTALLED,), 'interface': (EDITOR,), 'reject': (REJECT_FIRST,),
     'reject-second': (REJECT_SECOND,), 'reject-change': (REJECT_CHANGE,), 'readonly': (NO_WRITE,),
-    'menu': (REOPEN, ODD_VOLUME, NO_MOVIE, MENU_HELD, CREDITS_ESC, CREDITS_TEXT, KEYS_HELD),
+    'menu': (REOPEN, ODD_VOLUME, NO_MOVIE, MENU_HELD, CREDITS_ESC, CREDITS_TEXT, KEYS_HELD, UNLOAD),
     'zone': (ZONE_HELD,), 'finale': (NO_MEDIA,), 'tutorial': (NO_TEXT, CHAPTER_KEYS, HELD_RETURN, POINTER_RETURN, APPROACH),
     'physics': (PIECES, PAPER_FLAP, HINGE, FANS, OBSTACLES), 'physics-3': (DOME,), 'physics-8': (SWING,),
     'locked-score': (LOCKED_SCORE,),
