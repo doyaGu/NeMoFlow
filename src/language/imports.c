@@ -1,5 +1,6 @@
 /* Bounded read-only source graph. The caller provides source bytes. */
 #include "frontend.h"
+#include "unit_link.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -102,25 +103,68 @@ static nmf_status_t read_library(nmf_sources_t *s, const nmf_libraries_t *librar
         return import_error(r, NMF_INVALID_SOURCE, name, "library source byte limit exceeded");
     return parse_unit(s, unit, (nmf_source_t){unit->path, text ? text : "", size}, r);
 }
+bool nmf_entry_only(const nmf_ast_root_t *r)
+{
+    return r->kind == NMF_ROOT_DOCUMENT || r->kind == NMF_ROOT_OVERLAY ||
+           r->kind == NMF_ROOT_OBJECT_OVERLAY || r->kind == NMF_ROOT_EXACT_DOCUMENT ||
+           r->kind == NMF_ROOT_EXACT_OBJECT || r->kind == NMF_ROOT_EXACT_SCRIPT ||
+           (r->kind == NMF_ROOT_IMPORT && r->as.import.mount);
+}
+
+bool nmf_resource_bytes(nmf_arena_t *arena, nmf_ast_value_t *literal, const void *bytes, size_t size)
+{
+    const unsigned char *data = bytes;
+    char *hex = size <= (SIZE_MAX - 1) / 2 ? nmf_arena_alloc(arena, 2 * size + 1) : NULL;
+    if (!hex)
+        return false;
+    for (size_t i = 0; i < size; ++i) {
+        hex[2 * i] = "0123456789abcdef"[data[i] >> 4];
+        hex[2 * i + 1] = "0123456789abcdef"[data[i] & 15];
+    }
+    hex[2 * size] = 0;
+    literal->as.text = (nmf_text_t){hex, 2 * size};
+    return true;
+}
+
+/* Load only resource literals recognized by the parser. Keep their source
+ * spans, and pin the bytes for the same pre-publication check as imports. */
+static nmf_status_t resources(nmf_source_unit_t *unit, const loader_t *l, nmf_diagnostic_t *d)
+{
+    nmf_arena_t *arena = &unit->tree->arena;
+    for (nmf_resource_t *ref = unit->tree->resources; ref; ref = ref->next) {
+        nmf_text_t name = ref->path.text;
+        char *path = unit->library ? NULL : library_path(unit->path, l->root_len, name.data, name.size);
+        if (!path)
+            return import_error(d, NMF_INVALID_SOURCE, name.data, "expected resource inside the source root");
+        nmf_resource_input_t *input = nmf_arena_alloc(arena, sizeof(*input));
+        if (input)
+            input->path = nmf_arena_text(arena, path, strlen(path)).data;
+        free(path);
+        if (!input || !input->path)
+            return NMF_OUT_OF_MEMORY;
+        nmf_buffer_t bytes = {0};
+        nmf_status_t status = l->read_source(l->reader, input->path, (SIZE_MAX - 1) / 2, &bytes, d);
+        if (status == NMF_OK && !nmf_resource_bytes(arena, ref->literal, bytes.data, bytes.size))
+            status = NMF_OUT_OF_MEMORY;
+        if (status == NMF_OK)
+            nmf_sha256(bytes.data ? bytes.data : "", bytes.size, input->sha);
+        free(bytes.data);
+        if (status != NMF_OK)
+            return status;
+        input->next = unit->resources;
+        unit->resources = input;
+    }
+    return NMF_OK;
+}
+
 static nmf_status_t load_imports(nmf_sources_t *s, size_t from, const loader_t *l,
                                  nmf_diagnostic_t *r)
 {
     nmf_source_unit_t *unit = &s->units[from];
     for (size_t i = 0; i < unit->tree->root_count; i++) {
         const nmf_ast_root_t *decl = unit->tree->roots[i];
-        if (decl->kind != NMF_ROOT_IMPORT) {
-            if (from &&
-#ifdef NMF_UNIT_FRONTEND
-                decl->kind != NMF_ROOT_BUNDLE &&
-#endif
-                decl->kind != NMF_ROOT_CONST && decl->kind != NMF_ROOT_BLOCK &&
-                decl->kind != NMF_ROOT_TYPE && decl->kind != NMF_ROOT_CLASS && decl->kind != NMF_ROOT_OPERATION &&
-                decl->kind != NMF_ROOT_OPERATION_DEFINITION)
-                return import_error(r, NMF_INVALID_SOURCE, unit->path,
-                                    "library may contain only imports, constants, blocks, classes, "
-                                    "types and operations");
+        if (decl->kind != NMF_ROOT_IMPORT)
             continue;
-        }
         const char *alias = decl->name.text.data;
         if (!strcmp(alias, "virtools") || !strcmp(alias, "file"))
             return import_error(r, NMF_INVALID_SOURCE, alias, "reserved namespace alias");
@@ -153,10 +197,9 @@ static nmf_status_t load_imports(nmf_sources_t *s, size_t from, const loader_t *
             ++to;
         if (to < s->count) {
             free(path);
-#ifndef NMF_UNIT_FRONTEND
-            if (s->units[to].loading)
-                return import_error(r, NMF_INVALID_SOURCE, name, "cyclic import");
-#endif
+            for (size_t j = 0; j < s->import_count; ++j)
+                if (s->imports[j].from == from && s->imports[j].to == to)
+                    return import_error(r, NMF_INVALID_SOURCE, name, "module already bound");
             s->imports[s->import_count++] = (nmf_import_t){alias, from, to};
             continue;
         }
@@ -181,7 +224,7 @@ static nmf_status_t load_imports(nmf_sources_t *s, size_t from, const loader_t *
             return status;
         imported->loading = false;
     }
-    return NMF_OK;
+    return resources(unit, l, r);
 }
 static nmf_status_t load_entry_imports(nmf_sources_t *sources, nmf_read_source_fn read_source,
                                        void *reader, const nmf_libraries_t *libraries,
@@ -193,6 +236,12 @@ static nmf_status_t load_entry_imports(nmf_sources_t *sources, nmf_read_source_f
                              (size_t)(strrchr(entry->path, '/') - entry->path), virtual_root};
     nmf_status_t status = load_imports(sources, 0, &loader, diagnostic);
     entry->loading = false;
+    for (size_t i = 0; status == NMF_OK && i < sources->import_count; ++i) {
+        const nmf_source_unit_t *unit = &sources->units[sources->imports[i].to];
+        for (size_t k = 0; k < unit->tree->root_count; ++k)
+            if (nmf_entry_only(unit->tree->roots[k]))
+                return import_error(diagnostic, NMF_INVALID_SOURCE, unit->path, "entry only declaration in imported file");
+    }
     return status;
 }
 
@@ -214,6 +263,9 @@ nmf_status_t nmf_sources_standard(nmf_sources_t *s, const nmf_libraries_t *libra
         if (unit->tree->roots[i]->kind != NMF_ROOT_TYPE)
             status = import_error(r, NMF_INVALID_SOURCE, NMF_LIBRARY_STANDARD,
                                   "the standard declaration declares types only");
+        else if (!unit->tree->roots[i]->exported)
+            status = import_error(r, NMF_INVALID_SOURCE, NMF_LIBRARY_STANDARD,
+                                  "expected public standard types, regenerate libraries");
     return status;
 }
 
@@ -298,10 +350,17 @@ nmf_status_t nmf_sources_load(const nmf_source_t *sources, size_t count,
         return NMF_OUT_OF_MEMORY;
     entry->path[0] = '/';
     memcpy(entry->path + 1, sources[0].path, len + 1);
-    if (!nmf_ast_has_imports(entry->tree))
-        return NMF_OK;
     source_set_t set = {.sources = sources, .count = count};
-    return load_entry_imports(parsed, read_memory, &set, libraries, true, diagnostic);
+    status = load_entry_imports(parsed, read_memory, &set, libraries, true, diagnostic);
+    if (status != NMF_OK)
+        return status;
+    for (size_t i = 0; i < entry->tree->root_count; ++i) {
+        nmf_root_kind_t kind = entry->tree->roots[i]->kind;
+        if (kind == NMF_ROOT_OVERLAY || kind == NMF_ROOT_OBJECT_OVERLAY || kind == NMF_ROOT_EXACT_SCRIPT)
+            return nmf_link_edit(parsed, diagnostic);
+    }
+    nmf_instance_view_t *instances = NULL;
+    return nmf_link_modules(parsed, &entry->tree->arena, &instances, NULL, diagnostic);
 }
 
 void nmf_sources_dispose(nmf_sources_t *s)
@@ -313,5 +372,5 @@ void nmf_sources_dispose(nmf_sources_t *s)
     nmf_source_unit_t *standard = &s->units[NMF_SOURCE_STANDARD];
     nmf_ast_destroy(standard->tree);
     free(standard->path);
-    *standard = (nmf_source_unit_t){0};
+    *s = (nmf_sources_t){0};
 }

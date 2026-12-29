@@ -250,7 +250,7 @@ static bool same_id(const void *x, const void *y)
     return explicit_id(x) == explicit_id(y);
 }
 
-static void include_instance(linker_t *l, size_t u, root_t *r)
+static void include_instance(linker_t *l, size_t u, root_t *r, bool qualify)
 {
     nmf_instance_site_t *site = nmf_arena_alloc(l->arena, sizeof(*site));
     if (!site) {
@@ -272,6 +272,10 @@ static void include_instance(linker_t *l, size_t u, root_t *r)
     }
     int n = snprintf(key, capacity, "%zu:%s%s", strlen(path), path, r->name.text.data);
     *site = (nmf_instance_site_t){u, i, r->name.text, {key, (size_t)n}};
+    /* The public behavior API addresses standalone scripts by source
+     * name. Only document assembly needs a cross-module key. */
+    if (!qualify)
+        site->key = r->name.text;
     r->site = site;
     l->plan[i] = (nmf_instance_view_t){path, r->name.text.data, script(r)};
     uint64_t id = explicit_id(r);
@@ -290,13 +294,18 @@ static void assemble(linker_t *l)
 {
     nmf_ast_t *entry = l->files->units[0].tree;
     const root_t *mount = NULL, *document = NULL;
-    bool objects = false;
+    bool objects = false, assembly = false;
+    for (size_t i = 0; i < entry->root_count && !assembly; ++i) {
+        const root_t *r = entry->roots[i];
+        assembly = r->kind == NMF_ROOT_DOCUMENT || r->kind == NMF_ROOT_OBJECT ||
+                   (r->kind == NMF_ROOT_IMPORT && r->as.import.mount);
+    }
     l->mounted[0] = true;
     l->ids = (nmf_set_t){.arena = l->arena, .same = same_id};
     for (size_t i = 0; i < entry->root_count && !l->status; ++i) {
         root_t *r = entry->roots[i];
         if (instance(r)) {
-            include_instance(l, 0, r);
+            include_instance(l, 0, r, assembly);
             objects |= !script(r);
         } else if (r->kind == NMF_ROOT_DOCUMENT) {
             if (document)
@@ -314,7 +323,7 @@ static void assemble(linker_t *l)
             size_t start = l->files->instance_count;
             for (size_t j = 0; j < tree->root_count && !l->status; ++j)
                 if (instance(tree->roots[j])) {
-                    include_instance(l, u, tree->roots[j]);
+                    include_instance(l, u, tree->roots[j], true);
                     objects |= !script(tree->roots[j]);
                 }
             if (start == l->files->instance_count)

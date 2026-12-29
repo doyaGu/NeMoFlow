@@ -15,7 +15,17 @@ enum {
 
 /* The entry file of a compilation, the files it imports and the libraries
  * they import by name. */
+typedef struct nmf_resource_input {
+    const char *path;
+    char sha[65];
+    struct nmf_resource_input *next;
+} nmf_resource_input_t;
+
+bool nmf_resource_bytes(nmf_arena_t *, nmf_ast_value_t *, const void *, size_t);
+bool nmf_entry_only(const nmf_ast_root_t *);
+
 typedef struct nmf_source_unit {
+    nmf_resource_input_t *resources;
     nmf_ast_t *tree;
     char *path; /* A file's canonical path; a library's name. */
     char sha[65];

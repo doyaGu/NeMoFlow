@@ -28,7 +28,7 @@ static nmf_status_t read_library(const nmf_fs_t *fs, const char *path, nmf_buffe
 {
     if (!regular_library(fs, path))
         return import_error(d, NMF_INVALID_ARGUMENT, path,
-                            "expected a regular file without symlinks");
+                            "cannot read file: expected a regular file without symlinks");
     nmf_status_t status = nmf_file_read_buffer(fs, path, limit, bytes);
     if (status == NMF_INVALID_SOURCE)
         return import_error(d, NMF_INVALID_SOURCE, path, "library source byte limit exceeded");
@@ -69,7 +69,7 @@ nmf_status_t nmf_file_sources_open(const nmf_fs_t *fs, nmf_sources_t *s, const c
     if (status != NMF_OK)
         return status;
     nmf_sha256(bytes->data, bytes->size, entry->sha);
-    if (!nmf_ast_has_imports(entry->tree))
+    if (!nmf_ast_has_imports(entry->tree) && !entry->tree->resources)
         return NMF_OK;
     entry->path = fs->canonical_path ? fs->canonical_path(fs->user, path) : NULL;
     if (!entry->path || !regular_library(fs, entry->path))
@@ -112,9 +112,20 @@ nmf_status_t nmf_file_sources_recheck(const nmf_fs_t *fs, const nmf_sources_t *s
             return import_error(diagnostic, NMF_HOST_FAILED, entry,
                                 "entry path changed during compilation");
     }
-    for (size_t i = 1; i < s->count; ++i) {
+    for (size_t i = 0; i < s->count; ++i) {
         const nmf_source_unit_t *unit = &s->units[i];
-        if (unit->library)
+        for (const nmf_resource_input_t *r = unit->resources; r; r = r->next) {
+            nmf_buffer_t bytes = {0};
+            status = read_library(fs, r->path, &bytes, (SIZE_MAX - 1) / 2, diagnostic);
+            if (status == NMF_OK)
+                nmf_sha256(bytes.data ? bytes.data : "", bytes.size, latest);
+            free(bytes.data);
+            if (status != NMF_OK)
+                return status;
+            if (strcmp(latest, r->sha))
+                return import_error(diagnostic, NMF_HOST_FAILED, r->path, "resource changed during compilation");
+        }
+        if (!i || unit->library)
             continue;
         nmf_buffer_t bytes = {0};
         status = read_library(fs, unit->path, &bytes, NMF_LIBRARY_SIZE, diagnostic);

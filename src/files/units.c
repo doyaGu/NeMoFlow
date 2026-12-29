@@ -1,4 +1,4 @@
-#include "unit_path.h"
+#include "../model/unit_path.h"
 #include "nmf/unit.h"
 #include "../language/unit_link.h"
 
@@ -233,10 +233,7 @@ static nmf_status_t imported(loader_t *l, size_t index)
     for (size_t k = 0; k < u->tree->root_count; ++k) {
         const nmf_ast_root_t *r = u->tree->roots[k];
         where.span = r->span;
-        if (r->kind == NMF_ROOT_DOCUMENT || r->kind == NMF_ROOT_OVERLAY ||
-            r->kind == NMF_ROOT_OBJECT_OVERLAY || r->kind == NMF_ROOT_EXACT_DOCUMENT ||
-            r->kind == NMF_ROOT_EXACT_OBJECT || r->kind == NMF_ROOT_EXACT_SCRIPT ||
-            (r->kind == NMF_ROOT_IMPORT && r->as.import.mount))
+        if (nmf_entry_only(r))
             return issue(&where, "entry only declaration in imported file", u->name);
         if (standard) {
             if (r->kind != NMF_ROOT_TYPE || !r->exported)
@@ -566,18 +563,10 @@ nmf_status_t nmf_units_refresh(const char *entry, const char *root, const char *
          * Materialize them in the object schema's byte domain, never as text. */
         for (size_t i = 0; i < g->resource_count; ++i) {
             const nmf_unit_resource_t *r = &g->resources[i].view;
-            const unsigned char *data = r->data;
-            char *hex = r->size <= (SIZE_MAX - 1) / 2 ? nmf_arena_alloc(&g->arena, 2 * r->size + 1) : NULL;
-            if (!hex) {
+            if (!nmf_resource_bytes(&g->arena, g->resources[i].literal, r->data, r->size)) {
                 status = NMF_OUT_OF_MEMORY;
                 break;
             }
-            for (size_t j = 0; j < r->size; ++j) {
-                hex[2 * j] = "0123456789abcdef"[data[j] >> 4];
-                hex[2 * j + 1] = "0123456789abcdef"[data[j] & 15];
-            }
-            hex[2 * r->size] = 0;
-            g->resources[i].literal->as.text = (nmf_text_t){hex, 2 * r->size};
         }
         if (status == NMF_OK)
             status = nmf_link_modules(&g->sources, &g->arena, &p->instances, &p->effects, d);

@@ -916,7 +916,7 @@ static nmf_status_t read_std_library(void *user, const char *name, const char **
 {
     (void)user;
     static const char std_decl[] =
-        "@[guid: guid\"5a5716fd-44e276d7\", size: 4]\nextern type int;\n";
+        "@[guid: guid\"5a5716fd-44e276d7\", size: 4]\nexport extern type int;\n";
     if (!strcmp(name, NMF_LIBRARY_STANDARD)) {
         *out_text = std_decl;
         *out_size = sizeof(std_decl) - 1;
@@ -945,6 +945,22 @@ static void test_local_imports_and_toctou(void)
                                 &diag) == NMF_OK);
     CHECK(sources.count == 2);
     CHECK(nmf_file_sources_recheck(&fs, &sources, "/work/entry.nmf", &diag) == NMF_OK);
+
+    /* Resource paths are relative to the declaring module. A change
+     * between loading and publication invalidates the same source set. */
+    nmf_sources_dispose(&sources);
+    const char *mesh = "object m: Mesh { geometry: bytes_file(\"mesh.bin\"); }";
+    CHECK(mem_put_file(&mem, "/work/lib.nmf", mesh, strlen(mesh)));
+    CHECK(mem_put_file(&mem, "/work/mesh.bin", "\0\xfe", 2));
+    CHECK(nmf_file_sources_open(&fs, &sources, "/work/entry.nmf", &entry_buf, &in, &out, &libs, &diag) == NMF_OK);
+    CHECK(sources.units[1].tree && sources.units[1].tree->resources &&
+          nmf_text_is(sources.units[1].tree->resources->literal->as.text, "00fe"));
+    CHECK(nmf_file_sources_recheck(&fs, &sources, "/work/entry.nmf", &diag) == NMF_OK);
+    CHECK(mem_put_file(&mem, "/work/mesh.bin", "xx", 2));
+    CHECK(nmf_file_sources_recheck(&fs, &sources, "/work/entry.nmf", &diag) == NMF_HOST_FAILED);
+    CHECK(diag.detail && strstr(diag.detail, "resource changed"));
+    nmf_diagnostic_release(&diag);
+    CHECK(mem_put_file(&mem, "/work/mesh.bin", "\0\xfe", 2));
 
     /* TOCTOU: mutate imported file -> recheck must fail. */
     const char *lib_mutated = "const N = 99;\n";
@@ -1039,7 +1055,7 @@ static void test_raw_source_companions(void)
     mem_fs_dispose(&mem);
 }
 
-static void test_raw_source_templates_and_geometry(void)
+static void test_source_bytes_and_geometry(void)
 {
     mem_fs_t mem;
     mem_fs_init(&mem);
@@ -1048,58 +1064,14 @@ static void test_raw_source_templates_and_geometry(void)
     char *text = NULL;
     size_t size = 0;
 
-    /* Block comments and multi-line comments must not trigger directives or
-     * substitute `$Undef` inside templates. */
-    const char *tpl = "/* header comment */\n"
-                      "template Ok(A) {\n"
-                      "    /* $NotAParam */\n"
-                      "    local $A: int = 1;\n"
-                      "}\n";
-    CHECK(mem_put_file(&mem, "/work/ok.nmf", tpl, strlen(tpl)));
-    const char *src = "/*\nuse \"missing.nmf\";\n*/\n"
-                      "script S {\n"
-                      "    use \"ok.nmf\"(A: x);\n"
-                      "}\n";
+    /* Reading a source never looks up files named by its contents. Only
+     * parsed declarations and expressions can introduce dependencies. */
+    const char *src = "include \"missing.nmf\";\n"
+                      "use \"missing.nmf\"(A: x);\n"
+                      "geometry: bytes_file(\"missing.bin\");\n";
     CHECK(mem_put_file(&mem, "/work/main.nmf", src, strlen(src)));
     CHECK(nmf_file_source_read(&fs, "/work/main.nmf", NULL, &text, &size, &diag) == NMF_OK);
-    CHECK(text && strstr(text, "local x: int = 1;") && strstr(text, "/* $NotAParam */") &&
-          strstr(text, "use \"missing.nmf\";"));
-    nmf_free(text);
-
-    /* Duplicate template parameter with extra unused argument must be rejected. */
-    const char *dup_tpl = "template Bad(A, A) {\n    local $A: int = 1;\n}\n";
-    CHECK(mem_put_file(&mem, "/work/dup.nmf", dup_tpl, strlen(dup_tpl)));
-    const char *dup_src = "use \"dup.nmf\"(A: x, B: y);\n";
-    CHECK(mem_put_file(&mem, "/work/dup_main.nmf", dup_src, strlen(dup_src)));
-    CHECK(nmf_file_source_read(&fs, "/work/dup_main.nmf", NULL, &text, &size, &diag) == NMF_INVALID_SOURCE);
-    nmf_diagnostic_release(&diag);
-
-    /* Missing comma between template parameters must be rejected. */
-    const char *nocomma_tpl = "template Bad(A B) {\n    local $A: int = $B;\n}\n";
-    CHECK(mem_put_file(&mem, "/work/nc.nmf", nocomma_tpl, strlen(nocomma_tpl)));
-    const char *nc_src = "use \"nc.nmf\"(A: x, B: 1);\n";
-    CHECK(mem_put_file(&mem, "/work/nc_main.nmf", nc_src, strlen(nc_src)));
-    CHECK(nmf_file_source_read(&fs, "/work/nc_main.nmf", NULL, &text, &size, &diag) == NMF_INVALID_SOURCE);
-    nmf_diagnostic_release(&diag);
-
-    /* Absolute template path and bytes_file inside template must be rejected. */
-    const char *abs_src = "use \"/etc/passwd\";\n";
-    CHECK(mem_put_file(&mem, "/work/abs.nmf", abs_src, strlen(abs_src)));
-    CHECK(nmf_file_source_read(&fs, "/work/abs.nmf", NULL, &text, &size, &diag) == NMF_INVALID_SOURCE);
-    nmf_diagnostic_release(&diag);
-
-    const char *bf_tpl = "template Bf() {\n    data: bytes_file(\"a.bin\");\n}\n";
-    CHECK(mem_put_file(&mem, "/work/bf.nmf", bf_tpl, strlen(bf_tpl)));
-    const char *bf_src = "use \"bf.nmf\"();\n";
-    CHECK(mem_put_file(&mem, "/work/bf_main.nmf", bf_src, strlen(bf_src)));
-    CHECK(nmf_file_source_read(&fs, "/work/bf_main.nmf", NULL, &text, &size, &diag) == NMF_INVALID_SOURCE);
-    nmf_diagnostic_release(&diag);
-
-    /* Trailing backslash in malformed use line must not consume/duplicate line 2. */
-    const char *bs_src = "use \"ok.nmf\"(A: \"\\\n);\" );\nlocal keep: int = 1;\n";
-    CHECK(mem_put_file(&mem, "/work/bs.nmf", bs_src, strlen(bs_src)));
-    CHECK(nmf_file_source_read(&fs, "/work/bs.nmf", NULL, &text, &size, &diag) == NMF_OK);
-    CHECK(text && !strcmp(text, bs_src));
+    CHECK(text && size == strlen(src) && !memcmp(text, src, size));
     nmf_free(text);
 
     /* split_geometry: quoted mesh name with colon, non-ASCII mesh name, clearing
@@ -1138,7 +1110,7 @@ int main(void)
     test_durable_group_publish_recover_and_patch();
     test_local_imports_and_toctou();
     test_raw_source_companions();
-    test_raw_source_templates_and_geometry();
+    test_source_bytes_and_geometry();
     if (failed) {
         fprintf(stderr, "%d test(s) failed\n", failed);
         return 1;
