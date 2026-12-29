@@ -43,6 +43,7 @@ typedef struct parser {
     size_t previous_end; /* End of the last consumed token. */
     unsigned field_depth;
     bool extensions;
+    bool persistent; /* Hosted script with a saved interface. */
     bool identified; /* Hosted script with declaration-local object IDs. */
     bool hosted; /* Inside a script for a named document object. */
     bool external; /* In an extern block's body. */
@@ -2528,6 +2529,7 @@ static const struct {
     unsigned on;
     bool type;
 } known_attributes[] = {
+    {"persist", ON_SCRIPT | ON_NODE | ON_GRAPH, false},
     {"id", ON_SCRIPT | ON_NODE | ON_GRAPH, false},
     {"file_id", ON_SCRIPT | ON_OBJECT, false}, {"base_sha256", ON_SCRIPT | ON_OBJECT | ON_DOCUMENT | ON_OVERLAY, false},
     {"guid", ON_BLOCK | ON_TYPE | ON_OPERATION, false}, {"version", ON_BLOCK, false},
@@ -2558,6 +2560,8 @@ static int known_attribute(nmf_text_t name)
 }
 
 /* Attribute groups before a declaration are one ordered set of keys. */
+static nmf_ast_value_t *saved_interface(parser_t *p);
+
 static bool attributes(parser_t *p, nmf_ast_root_t *root, bool anchor)
 {
     struct {
@@ -2608,7 +2612,8 @@ static bool attributes(parser_t *p, nmf_ast_root_t *root, bool anchor)
                 fail(p, "Expected a positive integer file_id");
                 return false;
             }
-            a.value = !anchor && known_attributes[known].type ? type_value(p) : value(p, 0);
+            a.value = nmf_text_is(a.name.text, "persist") ? saved_interface(p) :
+                      !anchor && known_attributes[known].type ? type_value(p) : value(p, 0);
             if (!a.value)
                 return false;
             if (nmf_text_is(a.name.text, "id") &&
@@ -2770,6 +2775,10 @@ static bool item_attributes(parser_t *p, nmf_ast_item_t *item, bool node)
     if (!attributes(p, &annotation, false))
         return false;
     const nmf_ast_value_t *id = attribute(&annotation, "id");
+    if (attribute(&annotation, "persist") && !p->persistent) {
+        fail_at(p, annotation.attributes[0].name.span, "Expected a persistent hosted script");
+        return false;
+    }
     if (id && !p->identified) {
         fail_at(p, id->span, "A node or graph id requires a hosted script with an id");
         return false;
@@ -3463,6 +3472,11 @@ static bool root_anchor(parser_t *p, const nmf_ast_root_t *root, const char *kin
 
 #include "objects_parse.inc"
 
+static nmf_ast_value_t *saved_interface(parser_t *p)
+{
+    return object_fields(p, 1, OBJECT_BODY);
+}
+
 /* `{key: value, ...}`: a record of values, as an object's fields are
  * written but without references. */
 static nmf_ast_expr_t *record_literal(parser_t *p)
@@ -3556,6 +3570,11 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
     }
     bool hosted = word(p, "for");
     const nmf_ast_value_t *id = attribute(root, "id");
+    const nmf_ast_value_t *persist = attribute(root, "persist");
+    if (persist && (!hosted || anchored || id || persist->kind != NMF_VALUE_RECORD)) {
+        fail_at(p, persist->span, "Expected persist on a hosted script with a saved interface");
+        return false;
+    }
     if (id && (!hosted || anchored || root->attribute_count != 1)) {
         fail_at(p, id->span, "Expected only id on a hosted script declaration");
         return false;
@@ -3587,8 +3606,8 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
         return false;
     file_id->as.unsigned_integer = owner;
     root->as.script.owner = file_id;
-    if (id && p->lex.kind != '{') {
-        fail_at(p, id->span, "A script with an id requires an explicit body");
+    if ((persist || id) && p->lex.kind != '{') {
+        fail_at(p, (id ? id : persist)->span, "A script with an id requires an explicit body");
         return false;
     }
     if (anchored) {
@@ -3609,8 +3628,10 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
     } else {
         root->kind = NMF_ROOT_SCRIPT;
         p->hosted = hosted;
+        p->persistent = persist != NULL;
         p->identified = id != NULL;
         root->as.script.items = items(p, 0, BODY_GRAPH);
+        p->persistent = false;
         p->identified = false;
         p->hosted = false;
     }

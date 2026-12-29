@@ -717,6 +717,17 @@ static void formats_saved_items(void)
     nmf_free(formatted);
     nmf_free(second_pass);
 
+    const char persisted[] =
+        "@[persist:{id:22,edges:[40,39]}] script S for host { "
+        "@[persist:{id:13,slots:{target:&camera},inputs:[\"In\"]}] node child:Hide; } "
+        "document { id_ranges:[[12,13],[22,22],[39,40]]; editor:[{id:13,position:[0,0],size:[40,20]}]; }";
+    REQUIRE(nmf_ast_format(persisted, sizeof(persisted) - 1, &formatted, NULL, NULL) == NMF_OK);
+    REQUIRE(strstr(formatted, "@[persist:") && strstr(formatted, "&camera"));
+    REQUIRE(nmf_ast_format(formatted, strlen(formatted), &second_pass, NULL, NULL) == NMF_OK);
+    REQUIRE(!strcmp(formatted, second_pass));
+    nmf_free(formatted);
+    nmf_free(second_pass);
+
 #define SAVED "@[file_id: 1, base_sha256: \"" \
               "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"] script S { "
     const char annotated[] = SAVED
