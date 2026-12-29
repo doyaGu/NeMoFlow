@@ -32,7 +32,7 @@ typedef struct linker {
     nmf_instance_view_t *plan;
     nmf_set_t ids;
     struct {
-        nmf_set_t paths, identities;
+        nmf_set_t paths, identities, saved;
     } names[NMF_SOURCE_UNITS];
 } linker_t;
 
@@ -207,7 +207,7 @@ static void declare_files(linker_t *l)
     for (size_t u = 0; u < l->files->count && !l->status; ++u) {
         l->unit = u;
         const nmf_ast_t *tree = l->files->units[u].tree;
-        l->names[u].paths = l->names[u].identities =
+        l->names[u].paths = l->names[u].identities = l->names[u].saved =
             (nmf_set_t){.arena = l->arena, .same = nmf_set_same_text};
         for (size_t i = 0; i < tree->root_count && !l->status; ++i) {
             const root_t *r = tree->roots[i];
@@ -227,7 +227,7 @@ static void declare_files(linker_t *l)
             /* A script is both an identity and a state path root. */
             if (instance(r))
                 insert(l, &l->names[u].identities, d);
-            if (r->kind != NMF_ROOT_OBJECT)
+            if (r->kind != NMF_ROOT_OBJECT && r->kind != NMF_ROOT_SAVED)
                 insert(l, &l->names[u].paths, d);
         }
     }
@@ -453,6 +453,8 @@ static nmf_text_t segment(nmf_text_t *path)
     return s;
 }
 
+#include "unit_saved.inc"
+
 static const root_t *identity(linker_t *l, value_t *v, bool saved)
 {
     nmf_text_t rest = v->as.text, name = segment(&rest);
@@ -464,6 +466,16 @@ static const root_t *identity(linker_t *l, value_t *v, bool saved)
         name = segment(&rest);
     else {
         fail(l, v->span, "NAME", "expected an instance after module", name);
+        return NULL;
+    }
+    const saved_symbol_t *symbol = saved_symbol(l, u, name);
+    if (symbol) {
+        if (!saved || rest.size || v->port)
+            fail(l, v->span, "LINK", "saved identity is not a value or structural path", name);
+        else if (!symbol->supply && l->mounted[l->unit])
+            fail(l, v->span, "LINK", "no supply for saved identity", name);
+        else
+            v->as.text = symbol->key;
         return NULL;
     }
     const root_t *d = member(l, u, (name_t){.text = name, .span = v->span}, IDENTITY, external);
@@ -982,6 +994,7 @@ nmf_status_t nmf_link_modules(nmf_sources_t *files, nmf_arena_t *arena, nmf_inst
                                 .values_only = true, .shallow = true};
     declare_files(&l);
     assemble(&l);
+    register_saved(&l);
     /* A malformed interface must be diagnosed in its defining file before
      * its first consumer, including across an import cycle. */
     for (unsigned pass = 0; pass < 2; ++pass)

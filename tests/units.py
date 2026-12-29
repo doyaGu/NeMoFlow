@@ -403,6 +403,34 @@ export inline block Save<T>(source sourcePin, sink sinkPin) {
         for bad in ('Wait', 'Other.f()', 'Other[1]', 'Other.pout[0].tail'):
             self.reject(body + f'link anchor({bad}) -> Pause.pin[0]; }}', 'main.nmf:')
 
+    def test_saved_interfaces(self):
+        self.put('params.nmf', '''export saved subString: ParameterOut;
+export object input: ParameterIn { direct: {source: &subString}; }
+export object "x.y": ParameterLocal {}''')
+        self.put('interface.nmf', 'export saved unused: ParameterIn;')
+        entry = '''import "./interface.nmf" as I;
+mount "./params.nmf" as P;
+document {
+    object_order: [&P.input, &P."x.y", &value, &P.subString, &nativeNode];
+    script_bindings: [{symbol: &nativeNode, settings: {
+        pins: [{packed: &input, constant: &value}], pouts: [{packed: &P.subString}]}}];
+}'''
+        self.link(entry)
+        for old, new, message in [
+            ('&P.subString}', '&subString}', 'no supply'),
+            ('&P.subString}', '&P.input}', 'requires export saved'),
+            ('&P.subString}', '&I.unused}', 'wrong saved role'),
+            ('&P.subString}', '&P.subString}, {packed: &P.subString}', 'duplicate supply'),
+            ('constant: &value', 'constant: &input', 'duplicate saved identity'),
+            ('&P."x.y"', '&P.x.y', 'no declaration'),
+            ('&P.subString,', '&P.subString.other,', 'structural path'),
+            ('&P.input,', '&I.unused,', 'no supply'),
+            ('document', 'script S for &P.subString {} document', 'not a value'),
+            ('document', 'object value: ParameterLocal {} document', 'duplicate saved identity'),
+        ]:
+            with self.subTest(new=new):
+                self.link(entry.replace(old, new), message)
+
     def test_storage(self):
         text = self.roundtrip("""document {
     storage: [{parameter: &Params.modeCell, local: &Boot.run.scan.installedMode}];
