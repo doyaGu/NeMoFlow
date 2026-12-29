@@ -55,6 +55,7 @@ typedef struct elaboration {
     const nmf_sources_t *sources;
     const nmf_document_hooks_t *documents;
     struct dependency_frame *frame;
+    unsigned projection_depth;
     const nmf_ast_t *document; /* Ordered instances, independent of lexical scopes. */
     const nmf_frontend_catalog_t *catalog;
     nmf_behavior_check_fn check_behavior; /* Set by nmf_elaborate. */
@@ -4110,7 +4111,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
     if (e->sources->linked) {
         for (size_t i = 0; i < input.count; ++i) {
             const nmf_ast_item_t *v = input.data[i];
-            if ((v->kind == NMF_ITEM_BINDING && v->as.binding.declaration.kind == NMF_DEP_BUNDLE) || v->flat) {
+            if (v->flat) {
                 fail(e, v->span, "Graph bindings and inline blocks cannot be lowered by this target yet");
                 return;
             }

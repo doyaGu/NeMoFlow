@@ -55,6 +55,9 @@ static type_t *position_evidence(env_t *e, const expr_t *x, position_cell_t *tar
 {
     if (!x || x->kind != NMF_EXPR_PATH || x->as.path.base)
         return NULL;
+    const nmf_dependency_t *field = x->as.path.field;
+    if (field)
+        return typed_position(field) ? slot_type(&e->c->units[field->schema_unit], field->type) : NULL;
     name_t name = x->as.path.name;
     if (!x->as.path.count) {
         binding_t *b = find(e, name, false);

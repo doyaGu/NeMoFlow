@@ -477,7 +477,8 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
             const nmf_dependency_t *dep = params[i].dependency;
             if (dep)
                 params[i].dependency = specialize_position(&scope, dep);
-            type_t *t = dep ? slot_type(&scope, dep->type) : slot(&scope, &params[i].type);
+            type_t *t = !dep ? slot(&scope, &params[i].type)
+                             : typed_position(dep) ? slot_type(&scope, dep->type) : NULL;
             bind(&scope, params[i].name, term(t, NULL), !dep, false);
         }
         out->as.block.items = graph(&scope, r->as.block.items);

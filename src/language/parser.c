@@ -2695,6 +2695,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             switch (item.kind) {
             case NMF_ITEM_NODE:
             case NMF_ITEM_WIRE:
+            case NMF_ITEM_BINDING:
             case NMF_ITEM_FLOW:
             case NMF_ITEM_CONNECT:
             case NMF_ITEM_GENERATE:

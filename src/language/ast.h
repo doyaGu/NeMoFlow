@@ -241,6 +241,7 @@ struct nmf_ast_expr {
         struct {
             nmf_ast_name_t name;
             const struct nmf_ast_item *bound_slot; /* Original physical declaration. */
+            const struct nmf_dependency *field; /* Selected nominal interface member. */
             const char *binding_chain; /* Diagnostic only. Not part of slot identity. */
             bool rooted; /* Path starts at this script, never a lexical lookup. */
             const struct nmf_instance_site *script_site; /* Resolved public script path. */
@@ -295,6 +296,8 @@ static inline const char *nmf_dep_word(nmf_dep_kind_t k)
 
 typedef struct nmf_dependency {
     nmf_dep_kind_t kind;
+    const struct nmf_ast_root *schema; /* Definition identity, independent of import alias. */
+    size_t schema_unit;
     nmf_ast_name_t name;
     nmf_ast_type_ref_t type;
     nmf_ast_expr_t *argument;

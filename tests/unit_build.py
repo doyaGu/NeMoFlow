@@ -441,8 +441,14 @@ script Tutorial { in run; out done;
         game, tutorial = source.split('\n', 1)
         self.put('game.nmf', 'export ' + game)
         entry = 'mount "./game.nmf" as G; document {}' + tutorial.replace('Game.taken', 'G.Game.taken')
-        self.build(entry)
+        first = self.build(entry)
+        via = entry.replace('graph lesson(inout curr: bool = G.Game.taken)', '''
+ bundle lessonState: Progress = {picked: G.Game.taken};
+ graph lesson(bundle curr: Progress = lessonState)''').replace('flag: bool = curr)', 'flag: bool = curr.picked)')
+        grouped = 'bundle Progress { inout picked: bool; }' + via
+        self.assertEqual(first, self.build(grouped))
         self.expect_locals('Tutorial', taken=1)
+        self.build(grouped.replace('inout picked', 'read picked'), 'read-only view')
         self.put('game.nmf', 'export ' + game.replace('inout ', ''))
         self.build(entry, 'read-only view')
         self.put('game.nmf', 'export ' + game.replace('export inout ', ''))
@@ -474,13 +480,25 @@ script Tutorial { in run; out done;
     }
     flow go -> apply -> done;
 }'''
-        self.build(source)
+        original = self.build(source)
+        fields = [('f', 'friction'), ('b', 'elasticity'), ('m', 'mass'), ('group', 'collisionGroup'),
+                  ('ld', 'linearDamping'), ('ad', 'angularDamping')]
+        header = 'bundle Physics { ' + ' '.join(
+            f'inout {k}: {"string" if k == "group" else "float"};' for k, _ in fields) + ' }'
+        grouped = header + source[:source.index('graph apply(')]
+        grouped += 'bundle plan: Physics = {' + ', '.join(f'{k}: birth.{v}' for k, v in fields) + '};'
+        body = source[source.index('in start; out done;'):]
+        for k, _ in fields:
+            body = body.replace(f' {k} =', f' values.{k} =')
+        grouped += 'graph apply(bundle values: Physics = plan) { ' + body
+        self.assertEqual(original, self.build(grouped))
         self.expect_locals('Main', mass=2.0, friction=0.5, elasticity=0.25, collisionGroup='Ball',
                            linearDamping=0.125, angularDamping=0.75)
         for field in ('mass', 'linearDamping', 'angularDamping', 'friction', 'elasticity', 'collisionGroup'):
             with self.subTest(field=field):
-                self.build(source.replace('export inout ' + field, 'export read ' + field),
-                           'read-only view')
+                for text in (source, grouped):
+                    self.build(text.replace('export inout ' + field, 'export read ' + field),
+                               'read-only view')
 
     def test_position_evidence_across_feedback(self):
         definitions = '''block A<T>(read later: T, read origin: T) { export local v: T; }
@@ -563,6 +581,121 @@ script Main { in go; out done; local points: int = 4; local result: int = 0; loc
  flow go -> a -> b -> done;
 }''')
         subprocess.run([VERIFY, self.out, 'capture'], check=True)
+
+    def test_bundle_contracts(self):
+        schema = 'export bundle Pair { read x: int; inout y: int; }'
+        self.put('left.nmf', schema)
+        self.put('right.nmf', schema)
+        source = '''import "./left.nmf" as L;
+import "./right.nmf" as R;
+script Main {
+    local n: int = 4;
+    bundle pair: L.Pair = { y: n, x: n };
+    graph child(bundle args: L.Pair = pair) { node copy: Identity(args.x) writes args.y; }
+}'''
+        first = self.build(source)
+        self.assertEqual(first, self.build(source.replace('y: n, x: n', 'x: n, y: n')))
+        for old, new, error in [
+                ('args: L.Pair', 'args: R.Pair', 'Expected Pair bundle'),
+                ('y: n, x: n', 'x: n', 'missing bundle field'),
+                ('y: n, x: n', 'x: n, y: n, z: n', 'unknown bundle field'),
+                ('y: n, x: n', 'x: n, y: n, y: n', 'duplicate bundle initializer'),
+                ('args.x', 'args.missing', 'unknown bundle member'),
+                ('args.x', 'args.x.y', 'exactly one bundle member'),
+                ('args.x', 'args', 'Select a member'),
+                ('writes args.y', 'writes args.x', 'read-only'),
+                ('y: n', 'y: pair.x', 'read-only view'),
+                ('x: n', 'x: pair.x', 'Cyclic')]:
+            with self.subTest(new=new):
+                msg = self.build(source.replace(old, new), error)
+                self.assertIn('main.nmf:', msg)
+        self.build(source.replace('x: n', 'x: pair.y'))
+        self.put('left.nmf', schema.replace('read x', 'read y'))
+        self.build(source, 'duplicate bundle field')
+
+    def test_bundle_forwarding_and_inference(self):
+        source = '''bundle Data { read before: int; inout score: int; inout answer: int; }
+block Copy<T>(read src: T, inout dst: T) {
+    in start; out done;
+    node cp: Identity(src) writes dst;
+    flow start -> cp -> done;
+}
+script Main {
+    in go; out done;
+    graph relay(bundle data: Data = storage.pair) {
+        in start; out done;
+        node copy: Copy(src: data.before, dst: data.answer);
+        node change: Identity(9) writes data.score;
+        flow start -> copy -> change -> done;
+    }
+    graph storage {
+        export bundle pair: Data = memory.pair;
+        graph memory {
+            local points: int = 4;
+            local result: int = 0;
+            export bundle pair: Data = {before: points, score: points, answer: result};
+        }
+    }
+    flow go -> relay -> done;
+}'''
+        first = self.build(source)
+        self.expect_locals('Main', points=9, result=4)
+        explicit = source.replace('Copy(src:', 'Copy<int>(src:')
+        regroup = 'bundle view: Data = {score: data.score, before: data.before, answer: data.answer};'
+        for text in (source, explicit):
+            self.assertEqual(first, self.build(text))
+            self.assertEqual(first, self.build(text.replace('data.', 'view.').replace('node copy:', regroup + ' node copy:')))
+            self.build(text.replace('inout answer', 'read answer'), 'read-only view')
+            self.build(text.replace('local result: int = 0', 'local result: bool = false'), 'requires exactly int')
+            self.build(text.replace('storage.pair', 'storage.memory.pair'), 'private graph member')
+        self.build(source.replace('export bundle pair: Data = memory', 'bundle pair: Data = memory'),
+                   'private graph member')
+        self.build('bundle F {read x: int;} script S {bundle a: F = b; bundle b: F = a;}', 'Cyclic')
+
+    def test_picker_dependencies(self):
+        # The hover pin belongs to the picker, outside the 35 external inputs.
+        levels = ['level%02d' % i for i in range(1, 13)]
+        groups = {
+            'controls': [(k, 'Entity2D', 'CK2dEntity') for k in levels + ['bonus', 'back']] +
+                        [(k, 'Material', 'CKMaterial') for k in ('normal', 'hover', 'locked')] +
+                        [('rows', 'DataArray', 'CKDataArray')],
+            'titles': [(k, None, 'string') for k in levels + ['back']],
+            'fonts': [(k, None, '"Font Type"') for k in ('normal', 'back', 'disabled')],
+        }
+        schemas, supplies, groups_in, singles, grouped, individual = [], [], [], [], [], []
+        shared = ['local lastRow: int = 3;']
+        objects = []
+        for group, members in groups.items():
+            fields, bindings = [], []
+            for field, cls, t in members:
+                name = group + '_' + field
+                role = 'object' if cls else 'read'
+                fields.append(f'{role} {field}: {cls or t};')
+                if cls:
+                    objects.append(f'object {name}: {cls} {{}}')
+                    value = '&' + name
+                    use = f'local view_{name}: {t} = %s;'
+                else:
+                    init = f' = "{name}"' if t == 'string' else ''
+                    shared.append(f'local {name}: {t}{init};')
+                    value = name
+                    use = f'node view_{name}: Identity(%s) with {{ pout "pOut 0": {t}; }}'
+                bindings.append(f'{field}: {value}')
+                singles.append(f'{role} arg_{name}: {cls or t} = {value}')
+                individual.append(use % ('arg_' + name))
+                grouped.append(use % (group + '.' + field))
+            schemas.append(f'bundle {group}Type {{ {" ".join(fields)} }}')
+            supplies.append(f'bundle {group}Source: {group}Type = {{ {", ".join(bindings)} }};')
+            groups_in.append(f'bundle {group}: {group}Type = {group}Source')
+        self.assertEqual(len(singles) + 1, 35)
+        def picker(arguments, body, bundles):
+            return '\n'.join(objects + (schemas if bundles else []) + ['script Main {'] + shared +
+                             (supplies if bundles else []) +
+                             ['graph picker(' + ', '.join(arguments + ['read last: int = lastRow']) + ') {',
+                              'pin hoveredRow: int;', 'node select: Identity(last);'] + body + ['} }'])
+        original = self.build(picker(singles, individual, False))
+        self.assertEqual(original, self.build(picker(groups_in, grouped, True)))
+        self.assertEqual(original, self.build(picker(list(reversed(groups_in)), grouped, True)))
 
     def test_cycles_and_publication(self):
         self.put('b.nmf', 'import "./main.nmf" as A; export const y: int = A.x;')

@@ -366,12 +366,39 @@ static void function(linker_t *l, nmf_ast_function_t f, bool public)
         type(l, f.inputs[i], TYPE, public);
 }
 
-static void dependency(linker_t *l, nmf_dependency_t d, bool public)
+static const root_t *bundle_schema(linker_t *l, size_t u, nmf_dependency_t *d)
 {
+    if (!d || d->kind != NMF_DEP_BUNDLE)
+        return NULL;
+    if (!d->schema) {
+        type_t t = d->type;
+        if (t.qualifier.text.size && !nmf_text_is(t.qualifier.text, "file")) {
+            size_t old = l->unit;
+            l->unit = u;
+            u = imported(l, t.qualifier.text);
+            l->unit = old;
+        }
+        if (u < l->files->count) {
+            d->schema = lookup(l, u, t.name.text, BUNDLE);
+            d->schema_unit = u;
+        }
+    }
+    return d->schema;
+}
+
+static void dependency(linker_t *l, nmf_dependency_t *decl, bool public)
+{
+    nmf_dependency_t d = *decl;
+    if (d.kind == NMF_DEP_BUNDLE)
+        bundle_schema(l, l->unit, decl);
+    else
+        decl->schema_unit = l->unit;
     space_t kind = d.kind == NMF_DEP_BUNDLE                             ? BUNDLE
                    : d.kind == NMF_DEP_OBJECT || d.kind == NMF_DEP_HOST ? CLASS
                                                                         : TYPE;
     type(l, d.type, kind, public);
+    if (kind == BUNDLE && !decl->schema)
+        bad(l, d.type.name, "expected a bundle declaration for");
     nmf_ast_search_expr(&l->walk, d.argument);
 }
 
@@ -492,15 +519,62 @@ static const nmf_ast_item_t *named_item(nmf_ast_items_t items, nmf_text_t name)
     return NULL;
 }
 
+static nmf_dependency_t *field_named(nmf_dependencies_t fields, nmf_text_t name)
+{
+    for (size_t i = 0; i < fields.count; ++i)
+        if (nmf_text_equal(fields.items[i].name.text, name))
+            return fields.items + i;
+    return NULL;
+}
+
+static void check_fields(linker_t *l, const nmf_ast_item_t *v)
+{
+    const nmf_dependency_t *d = &v->as.binding.declaration;
+    nmf_dependencies_t fields = v->as.binding.fields;
+    if (!fields.count || !d->schema)
+        return;
+    nmf_dependencies_t schema = d->schema->as.bundle;
+    for (size_t i = 0; i < fields.count; ++i) {
+        nmf_dependency_t *f = fields.items + i;
+        const nmf_dependency_t *member = field_named(schema, f->name.text);
+        if (!member)
+            bad(l, f->name, "unknown bundle field");
+        else if (field_named(fields, f->name.text) != f)
+            bad(l, f->name, "duplicate bundle initializer");
+        else if (member->kind == NMF_DEP_INOUT)
+            publication(l, f->argument);
+    }
+    for (size_t i = 0; i < schema.count; ++i)
+        if (!field_named(fields, schema.items[i].name.text))
+            fail(l, d->name.span, "INTERFACE", "missing bundle field", schema.items[i].name.text);
+}
+
+/* Link the member before specialization. Its declaration supplies the
+ * field type independently of the value or the order of the providers. */
+static void select_field(linker_t *l, expr_t *x, size_t u, const nmf_dependency_t *d, size_t offset)
+{
+    const root_t *schema = bundle_schema(l, u, (nmf_dependency_t *)d);
+    if (!schema || x->as.path.count <= offset)
+        return;
+    const nmf_ast_postfix_t *p = x->as.path.postfix + offset;
+    if (p->kind != NMF_POSTFIX_MEMBER || x->as.path.count != offset + 1)
+        bad(l, x->as.path.name, "expected exactly one bundle member of");
+    else if (!(x->as.path.field = field_named(schema->as.bundle, p->as.member.text)))
+        bad(l, p->as.member, "unknown bundle member");
+}
+
 /* A direct child's structural interface is distinct from its private
  * positions. Do not grant access to the child's children by path. */
-static void child_path(linker_t *l, const expr_t *e)
+static void child_path(linker_t *l, expr_t *e)
 {
     if (!e->as.path.count || e->as.path.postfix->kind != NMF_POSTFIX_MEMBER)
         return;
     const nmf_ast_item_t *v = named_item(l->graph, e->as.path.name.text);
-    if (!v)
+    size_t u = l->unit;
+    if (!v || v->kind == NMF_ITEM_BINDING) {
+        select_field(l, e, u, v ? &v->as.binding.declaration : formal(l, e->as.path.name.text), 0);
         return;
+    }
     nmf_ast_items_t body;
     if (v->kind == NMF_ITEM_GRAPH)
         body = v->as.graph.items;
@@ -510,13 +584,18 @@ static void child_path(linker_t *l, const expr_t *e)
                          : t.count == 2 ? qualified(l, t.segments[0], t.segments[1], BLOCK) : NULL;
         if (!b || b->as.block.external)
             return;
+        if (t.count == 2 && !nmf_text_is(t.segments[0].text, "file"))
+            u = imported(l, t.segments[0].text);
         body = b->as.block.items;
     } else
         return;
     name_t field = e->as.path.postfix->as.member;
     const nmf_ast_item_t *member = named_item(body, field.text);
-    if (!member || member->exported)
+    if (!member || member->exported) {
+        if (member && member->kind == NMF_ITEM_BINDING)
+            select_field(l, e, u, &member->as.binding.declaration, 1);
         return;
+    }
     if (member->kind == NMF_ITEM_PORT && member->as.port.lane != NMF_PORT_LOCAL &&
         member->as.port.lane != NMF_PORT_SETTING)
         return;
@@ -547,6 +626,8 @@ static void script_path(linker_t *l, expr_t *e, size_t u, const root_t *r, size_
         e->as.path.name.text = r->site->key;
         e->as.path.postfix = post;
         e->as.path.count -= offset;
+        if (found->kind == NMF_ITEM_BINDING)
+            select_field(l, e, u, &found->as.binding.declaration, 1);
     }
 }
 
@@ -657,12 +738,13 @@ static bool item(const nmf_ast_item_t *v, void *user)
             }
             if (d.kind == NMF_DEP_INOUT)
                 publication(l, d.argument);
-            dependency(l, d, false);
+            dependency(l, v->as.graph.bindings.items + i, false);
         }
         break;
     case NMF_ITEM_BINDING:
         shadow(l, v->as.binding.declaration.name, true);
-        dependency(l, v->as.binding.declaration, public);
+        dependency(l, (nmf_dependency_t *)&v->as.binding.declaration, public && !l->graph_depth);
+        check_fields(l, v);
         for (size_t i = 0; i < v->as.binding.fields.count; ++i)
             nmf_ast_search_expr(&l->walk, v->as.binding.fields.items[i].argument);
         break;
@@ -784,7 +866,7 @@ static void check_root(linker_t *l, root_t *r)
                     host = true;
                 }
                 if (p.dependency)
-                    dependency(l, *p.dependency, public);
+                    dependency(l, p.dependency, public);
                 else
                     type(l, (type_t){.name = p.type}, TYPE, public);
                 nmf_ast_search_expr(&l->walk, p.fallback);
@@ -798,8 +880,16 @@ static void check_root(linker_t *l, root_t *r)
             break;
         }
         case NMF_ROOT_BUNDLE:
-            for (size_t i = 0; i < r->as.bundle.count; ++i)
-                dependency(l, r->as.bundle.items[i], public);
+            for (size_t i = 0; i < r->as.bundle.count; ++i) {
+                nmf_dependency_t *field = &r->as.bundle.items[i];
+                field->schema_unit = l->unit;
+                for (size_t j = 0; j < i; ++j)
+                    if (nmf_text_equal(field->name.text, r->as.bundle.items[j].name.text))
+                        bad(l, field->name, "duplicate bundle field");
+                if (lookup(l, l->unit, field->type.name.text, BUNDLE) && !field->type.qualifier.text.size)
+                    bad(l, field->name, "nested bundle field");
+                dependency(l, field, public);
+            }
             break;
         default:
             break;
@@ -823,11 +913,15 @@ nmf_status_t nmf_link_modules(nmf_sources_t *files, nmf_arena_t *arena, nmf_inst
                                 .values_only = true, .shallow = true};
     declare_files(&l);
     assemble(&l);
-    for (l.unit = 0; l.unit < files->count && !l.status; ++l.unit) {
-        nmf_ast_t *t = files->units[l.unit].tree;
-        for (size_t j = 0; j < t->root_count && !l.status; ++j)
-            check_root(&l, t->roots[j]);
-    }
+    /* A malformed interface must be diagnosed in its defining file before
+     * its first consumer, including across an import cycle. */
+    for (unsigned pass = 0; pass < 2; ++pass)
+        for (l.unit = 0; l.unit < files->count && !l.status; ++l.unit) {
+            nmf_ast_t *t = files->units[l.unit].tree;
+            for (size_t j = 0; j < t->root_count && !l.status; ++j)
+                if ((t->roots[j]->kind == NMF_ROOT_BUNDLE) == (pass == 0))
+                    check_root(&l, t->roots[j]);
+        }
     /* All uses have been resolved against original spellings. Only now
      * project the declaration keys into the document builder's namespace. */
     for (size_t u = 0; u < files->count && !l.status; ++u) {

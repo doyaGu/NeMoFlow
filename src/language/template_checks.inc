@@ -176,7 +176,9 @@ static void check_block(def_t *d)
         const nmf_ast_search_t test = {.expression = invalid_default, .user = &scope, .values_only = true};
         if (p->fallback && nmf_ast_search_expr(&test, p->fallback))
             error(e, p->fallback->span, "Invalid static default or unknown parameter", p->name.text.data);
-        type_t *t = p->dependency ? resolve(&scope, p->dependency->type) : simple(&scope, p->type);
+        type_t *t = !p->dependency ? simple(&scope, p->type)
+                   : (p->dependency->kind == NMF_DEP_READ || p->dependency->kind == NMF_DEP_INOUT)
+                         ? resolve(&scope, p->dependency->type) : NULL;
         bind(&scope, p->name, term(t, NULL), !p->dependency, false);
     }
     for (size_t j = 0; j < r->parameters.count; j++) {
