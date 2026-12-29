@@ -294,6 +294,7 @@ def main():
             "Native.VM.Enqueue", "Native.VM.TailJump", "Native.VM.Publish",
             "Native.VM.Sample", "Native.VM.Sleep", "Native.VM.Expiry",
             "Native.VM.LastEdge", "Native.VM.DispatchEq", "Native.VM.BeginChild",
+            "Native.VM.ExpandStep", "Native.VM.ExpandRun", "Native.VM.Resume", "Native.VM.Correspondence",
             "Native.VM.KeyOp", "Native.VM.RefineStep", "Native.VM.Simulate",
             "Native.VM.Unreachable", "Native.VMVisit", "Native.VMBatch",
             "Native.Frames.ReturnQueued", "Native.Frames.PinClearsRisk",

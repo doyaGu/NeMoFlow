@@ -200,6 +200,10 @@ example : matchPacket demo [] choices (.ok [1, 0, 0, 6]) =
 #print axioms Flow.Native.VM.KeyOp
 #print axioms Flow.Native.VM.RefineStep
 #print axioms Flow.Native.VM.Simulate
+#print axioms Flow.Native.VM.ExpandStep
+#print axioms Flow.Native.VM.ExpandRun
+#print axioms Flow.Native.VM.Resume
+#print axioms Flow.Native.VM.Correspondence
 #print axioms Flow.Native.VM.Unreachable
 #print axioms Flow.Native.VMVisit
 #print axioms Flow.Native.VMBatch
