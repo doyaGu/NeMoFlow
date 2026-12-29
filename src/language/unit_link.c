@@ -911,6 +911,9 @@ static void check_root(linker_t *l, root_t *r)
             } else
                 nmf_ast_search_items(&l->walk, r->as.script.items);
             break;
+        case NMF_ROOT_OVERLAY:
+            nmf_ast_search_items(&l->walk, r->as.overlay.items);
+            break;
         case NMF_ROOT_CLASS:
         case NMF_ROOT_OBJECT:
         case NMF_ROOT_DOCUMENT:
@@ -994,7 +997,7 @@ static void check_root(linker_t *l, root_t *r)
 
 #include "unit_effects.inc"
 
-nmf_status_t nmf_link_modules(nmf_sources_t *files, nmf_arena_t *arena, nmf_instance_view_t **plan,
+static nmf_status_t link_units(nmf_sources_t *files, nmf_arena_t *arena, nmf_instance_view_t **plan,
                               nmf_effects_t *effects,
                               nmf_diagnostic_t *error)
 {
@@ -1007,8 +1010,23 @@ nmf_status_t nmf_link_modules(nmf_sources_t *files, nmf_arena_t *arena, nmf_inst
                                 .user = &l,
                                 .values_only = true, .shallow = true};
     declare_files(&l);
-    assemble(&l);
-    register_saved(&l);
+    if (plan) {
+        assemble(&l);
+        register_saved(&l);
+    } else {
+        /* An edit has an existing owner and no assembly sites. Its only
+         * imports are definitions. Neither imports nor saved assertions
+         * introduce ambient names into the region body. */
+        for (l.unit = 0; l.unit < files->count && !l.status; ++l.unit) {
+            const nmf_ast_t *t = files->units[l.unit].tree;
+            for (size_t i = 0; i < t->root_count && !l.status; ++i) {
+                const root_t *r = t->roots[i];
+                if ((r->kind == NMF_ROOT_IMPORT && r->as.import.mount) ||
+                    r->kind == NMF_ROOT_SAVED || r->kind == NMF_ROOT_DOCUMENT || script(r))
+                    fail(&l, r->span, "LINK", "edit cannot assemble a new document", r->name.text);
+            }
+        }
+    }
     /* A malformed interface must be diagnosed in its defining file before
      * its first consumer, including across an import cycle. */
     for (unsigned pass = 0; pass < 2; ++pass)
@@ -1018,7 +1036,7 @@ nmf_status_t nmf_link_modules(nmf_sources_t *files, nmf_arena_t *arena, nmf_inst
                 if ((t->roots[j]->kind == NMF_ROOT_BUNDLE) == (pass == 0))
                     check_root(&l, t->roots[j]);
         }
-    if (!l.status)
+    if (!l.status && effects)
         summarize(&l, effects);
     /* All uses have been resolved against original spellings. Only now
      * project the declaration keys into the document builder's namespace. */
@@ -1028,7 +1046,19 @@ nmf_status_t nmf_link_modules(nmf_sources_t *files, nmf_arena_t *arena, nmf_inst
             if (t->roots[j]->site)
                 t->roots[j]->name.text = t->roots[j]->site->key;
     }
-    *plan = l.plan;
+    if (plan)
+        *plan = l.plan;
     files->linked = l.status == NMF_OK;
     return l.status;
+}
+
+nmf_status_t nmf_link_modules(nmf_sources_t *files, nmf_arena_t *arena, nmf_instance_view_t **plan,
+                              nmf_effects_t *effects, nmf_diagnostic_t *error)
+{
+    return link_units(files, arena, plan, effects, error);
+}
+
+nmf_status_t nmf_link_edit(nmf_sources_t *files, nmf_diagnostic_t *error)
+{
+    return link_units(files, &files->units[0].tree->arena, NULL, NULL, error);
 }

@@ -3,7 +3,7 @@
  * bodies. Only its own concrete graph goes to the raw record comparison. */
 static bool helper_root(const nmf_ast_root_t *r)
 {
-    return r->kind == NMF_ROOT_OPERATION_DEFINITION || r->kind == NMF_ROOT_BLOCK ||
+    return r->kind == NMF_ROOT_OPERATION_DEFINITION || r->kind == NMF_ROOT_BLOCK || r->kind == NMF_ROOT_BUNDLE ||
            r->kind == NMF_ROOT_CONST || r->kind == NMF_ROOT_TYPE ||
            (r->kind == NMF_ROOT_IMPORT && !r->as.import.library);
 }

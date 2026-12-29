@@ -1226,6 +1226,70 @@ document {}''')
         self.native('check', 'pair.nmf', self.out, error='E_FLOW_')
         self.assertEqual(original, base.read_bytes())
 
+    def test_managed_module(self):
+        original = self.build('''script Main {
+    in Start;
+    node Source: Nop { in In; out Out; }
+    graph Target {
+        in In; out Out;
+        node inner: Nop { in In; out Out; }
+        link In -> inner.in[0]; link inner.out[0] -> Out;
+    }
+    link Start -> Source.in[0];
+    link timed = Source.out[0] -> Target.in[0] { current_delay: -2, initial_delay: 5 };
+    link other = Source.out[0] -> Target.in[0] { current_delay: 6, initial_delay: 5 };
+}''')
+        relay = '''export block Relay {
+    in Activate; out Done;
+    node relay: Nop { in In; out Out; }
+    link Activate -> relay.in[0]; link relay.out[0] -> Done;
+}'''
+        overlay = '''import "./logic.nmf" as R;
+overlay Edit for script("Main") {
+    ref src: node<Nop> = path("Source"); ref dst: graph = path("Target");
+    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 5, current_delay: -2); delete old;
+    node bridge: R.Relay;
+    link src.out[0] -> bridge.in[0]; link bridge.out[0] -> dst.in[0];
+}'''
+        self.put('edit.nmf', overlay)
+        self.put('logic.nmf', relay)
+        def patch(name, base):
+            target = self.root / (name + '.nms')
+            replay = self.root / (name + '.copy.nms')
+            self.native('compile', 'edit.nmf', base, '--managed', '-o', target,
+                        '--emit-patch', name + '.patch.json')
+            self.native('apply-patch', name + '.patch.json', base, '-o', replay)
+            self.assertEqual(target.read_bytes(), replay.read_bytes())
+            self.native('compare', target, replay)
+            return target
+
+        changed = patch('first', self.out)
+        first = changed.read_bytes()
+        self.assertNotEqual(original, first)
+        for mode in [[], ['--inline-raw']]:
+            self.native('decompile', changed, '--no-import', *mode, '-o', 'back.nmf')
+            path = self.root / ('inline.nms' if mode else 'side.nms')
+            self.native('compile', 'back.nmf', changed, '--managed', '-o', path)
+            self.assertEqual(first, path.read_bytes())
+        self.put('edit.nmf', overlay.split('\n', 1)[1].replace('node bridge: R.Relay;',
+                 relay.replace('export block Relay', 'graph bridge')))
+        self.assertEqual(first, patch('direct', self.out).read_bytes())
+        for body, definition, reason in [
+            (overlay, relay.replace('export ', ''), 'private module member'),
+            (overlay, relay.replace('relay.out[0]', 'Source.out[0]'), 'Source'),
+            (overlay.replace('import', 'mount'), relay, 'cannot assemble'),
+            (overlay.replace('current_delay: -2', 'current_delay: 2'), relay, 'edge'),
+        ]:
+            with self.subTest(reason=reason):
+                self.put('logic.nmf', definition)
+                self.put('edit.nmf', body)
+                self.native('compile', 'edit.nmf', self.out, '--managed', '-o', 'bad.nms', error=reason)
+                self.assertFalse((self.root / 'bad.nms').exists())
+                self.assertEqual(self.out.read_bytes(), original)
+        self.put('edit.nmf', 'overlay Edit for script("Main") { delete region "bridge"; }')
+        self.assertEqual(original, patch('drop', changed).read_bytes())
+        self.assertEqual(changed.read_bytes(), first)
+
     def test_cycles_and_publication(self):
         self.put('b.nmf', 'import "./main.nmf" as A; export const y: int = A.x;')
         msg = self.build('import "./b.nmf" as B; export const x: int = B.y; script S {}',

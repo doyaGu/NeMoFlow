@@ -440,6 +440,14 @@ nmo_status_t nmf_compile_with_views(nmo_context_t *ctx, const char *source_path,
      * their own. A source that does not parse is reported by the action. */
     nmf_ast_t *anchored = NULL;
     (void)nmf_source_parse(state.source, &anchored, NULL);
+#ifdef NMF_UNIT_FRONTEND
+    for (size_t i = 0; anchored && i < anchored->root_count; ++i)
+        if (anchored->roots[i]->kind == NMF_ROOT_IMPORT && anchored->roots[i]->as.import.mount) {
+            status = nmf_error(report, NMO_ERR_INVALID_FORMAT, "E_FLOW_LINK: edit cannot assemble a new document");
+            nmf_ast_destroy(anchored);
+            goto done;
+        }
+#endif
     if (nmf_object_batch(state.base, sha, anchored)) {
         if (state.require_schedule_preserved || out_expected || views)
             status = nmf_error(report,NMO_ERR_NOT_SUPPORTED,

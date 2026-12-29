@@ -109,7 +109,11 @@ static nmf_status_t load_imports(nmf_sources_t *s, size_t from, const loader_t *
     for (size_t i = 0; i < unit->tree->root_count; i++) {
         const nmf_ast_root_t *decl = unit->tree->roots[i];
         if (decl->kind != NMF_ROOT_IMPORT) {
-            if (from && decl->kind != NMF_ROOT_CONST && decl->kind != NMF_ROOT_BLOCK &&
+            if (from &&
+#ifdef NMF_UNIT_FRONTEND
+                decl->kind != NMF_ROOT_BUNDLE &&
+#endif
+                decl->kind != NMF_ROOT_CONST && decl->kind != NMF_ROOT_BLOCK &&
                 decl->kind != NMF_ROOT_TYPE && decl->kind != NMF_ROOT_CLASS && decl->kind != NMF_ROOT_OPERATION &&
                 decl->kind != NMF_ROOT_OPERATION_DEFINITION)
                 return import_error(r, NMF_INVALID_SOURCE, unit->path,
@@ -149,8 +153,10 @@ static nmf_status_t load_imports(nmf_sources_t *s, size_t from, const loader_t *
             ++to;
         if (to < s->count) {
             free(path);
+#ifndef NMF_UNIT_FRONTEND
             if (s->units[to].loading)
                 return import_error(r, NMF_INVALID_SOURCE, name, "cyclic import");
+#endif
             s->imports[s->import_count++] = (nmf_import_t){alias, from, to};
             continue;
         }

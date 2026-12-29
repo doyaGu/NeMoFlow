@@ -5014,6 +5014,10 @@ static const nmf_ast_t *document_view(nmf_arena_t *a, const nmf_sources_t *s)
     const nmf_ast_t *entry = s->units[0].tree;
     if (!s->linked)
         return entry;
+    for (size_t i = 0; !s->instance_count && i < entry->root_count; ++i)
+        if (entry->roots[i]->kind == NMF_ROOT_OVERLAY || entry->roots[i]->kind == NMF_ROOT_EXACT_SCRIPT ||
+            entry->roots[i]->kind == NMF_ROOT_OBJECT_OVERLAY)
+            return entry;
     nmf_ast_t *out = nmf_arena_alloc(a, sizeof(*out));
     if (!out)
         return NULL;
