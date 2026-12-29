@@ -697,6 +697,212 @@ script Main {
         self.assertEqual(original, self.build(picker(groups_in, grouped, True)))
         self.assertEqual(original, self.build(picker(list(reversed(groups_in)), grouped, True)))
 
+    def test_inline_button_routes(self):
+        self.put('ui.nmf', '''export inline block ArmButton(
+    source draw, sink testButton, source playable, source locked,
+    sink normal, sink inactive, source styled, sink paint,
+    source painted, sink drawn, sink arm,
+) {
+    enqueue playable -> normal;
+    flow locked -> inactive;
+    flow draw -> testButton;
+    flow styled -> paint;
+    flow painted -> drawn;
+    dispatch playable -> arm;
+}''')
+        route = '''inline route: Buttons.ArmButton(
+    draw: draw, testButton: ifButtonInactive,
+    playable: ifButtonInactive.False, locked: ifButtonInactive.True,
+    normal: selectGameFont03a.normal, inactive: selectGameFont03a.inactive,
+    styled: selectGameFont03a, paint: textSelected.On,
+    painted: textSelected."Exit On", drawn: drawn, arm: arm,
+);'''
+        original = '''enqueue ifButtonInactive.False -> selectGameFont03a.normal;
+    flow ifButtonInactive.True -> selectGameFont03a.inactive;
+    flow draw -> ifButtonInactive;
+    flow selectGameFont03a -> textSelected.On;
+    flow textSelected."Exit On" -> drawn;
+    dispatch ifButtonInactive.False -> arm;'''
+        switch = 'node ifButtonInactive: "Binary Switch"(buttonInactive);'
+        font = '''node selectGameFont03a: "Parameter Selector" with {
+        in "In 0" as inactive; in "In 1" as normal;
+        pin "pIn 0": "Font Type" = gameFont03a;
+        pin "pIn 1": "Font Type" = gameFont03;
+        pout Selected: "Font Type" = 0 as selectedOutput2;
+    }'''
+        label = '''node textSelected: "2D Text" with {
+        target Target: CK2dEntity = widget;
+        pin Font: "Font Type" = selectedOutput2;
+        pin Text: string = caption;
+        pin Alignment: Alignment = "Center";
+        pin Margins: rect = rect(2, 2, 2, 2);
+        pin Offset: vector2 = vector2(0, 0);
+        pin "Paragraph Indentation": vector2 = vector2(0, 0);
+        @[disabled: true] pin "Background Material": CKMaterial = none;
+        @[disabled: true] pin "Caret Size": percentage = 0.099999994;
+        @[disabled: true] pin "Caret Material": CKMaterial = none;
+        pout "Text Extents": rect = rect(228.40588, 87.890625, 266.59436, 99.609375);
+        pout "Line Count": int = 1;
+        setting "Text Properties": "Virtools Type 0x4157001D-0x4CC82922" =
+        "Screen Proportionnal";
+    }'''
+        header = '''import "./ui.nmf" as Buttons;
+script Main {
+    in draw; out arm; out drawn;
+    pin widget: CK2dEntity = none;
+    local buttonInactive: bool = false;
+    local gameFont03a: "Font Type" = 0;
+    local gameFont03: "Font Type" = 1;
+'''
+        # Three declaration orders in the ten levelList button graphs.
+        for names, order in [(('02', '01'), [switch, font, label]),
+                             (('05', '06'), [label, switch, font]),
+                             (('07', '09', '10', '11', '12', 'Bonus'), [font, label, switch])]:
+            for name in names:
+                with self.subTest(name=name):
+                    text = '  Twilight Zone' if name == 'Bonus' else 'Level ' + name
+                    code = header + f'pin caption: string = "{text}";' + '\n'.join(order)
+                    before = self.build(code + original + '}')
+                    trace = self.trace()
+                    self.assertEqual(before, self.build(code + route + '}'))
+                    self.assertEqual(trace, self.trace())
+        self.assertNotEqual(before, self.build(code.replace('  Twilight', 'Twilight') + route + '}'))
+        self.build(code + route.replace('ifButtonInactive.False', 'ifButtonInactive') + '}',
+                   'requires one pulse output')
+        self.build(code + route.replace('selectGameFont03a.normal', 'selectGameFont03a.missing') + '}',
+                   'out-of-range pulse input')
+
+    def test_inline_forwarding(self):
+        source = '''inline block Copy<T>(read src: T, inout dst: T, source begin, sink finish) {
+    node cp: Identity(src) writes dst;
+    flow begin -> cp -> finish;
+}
+inline block Wrap(read x: int, inout y: int, source start, sink end) {
+    inline inside: Copy(src: x, dst: y, begin: start, finish: end);
+}
+script Main {
+    in go; out done; local points: int = 4; local result: int = 0;
+    inline copy: Wrap(x: points, y: result, start: go, end: done);
+}'''
+        direct = '''script Main {
+    in go; out done; local points: int = 4; local result: int = 0;
+    node cp: Identity(points) writes result;
+    flow go -> cp -> done;
+}'''
+        self.assertEqual(self.build(direct), self.build(source))
+        self.expect_locals('Main', points=4, result=4)
+        self.build(source.replace('start: go', 'start: done'), 'Expected a graph pulse')
+        self.build(source.replace('finish: end', 'finish: start'), 'Invalid pulse direction')
+        self.build(source.replace('begin: start', 'begin: start.out[0]'), 'Invalid pulse direction')
+        self.build(source.replace('inline copy:', 'node copy:'), 'use inline')
+        self.build(source.replace('inline block Wrap', 'block Wrap').replace(
+            'source start, sink end', 'read start: int, read end: int'), 'expected an inline block')
+
+    def test_inline_instances(self):
+        source = '''inline block Make {
+    export inout local seed: int = 2;
+    export node n: Identity(seed) with {export pout "pOut 0": int as value;}
+}
+script Main {
+    in go; out done; local result: int = 0;
+    inline one: Make;
+    inline two: Make;
+    node setSeed: Identity(7) writes one.seed;
+    node cp: Identity(one.value) writes result;
+    flow go -> setSeed -> one.n -> two.n -> cp -> done;
+}'''
+        self.build(source)
+        self.expect_locals('Main', result=7)
+        self.build(source.replace('Identity(one.value)', 'Identity(two.value)'))
+        self.expect_locals('Main', result=2)
+        self.build(source.replace('export node', 'node'), 'private graph member')
+        self.build(source.replace('export pout', 'pout'), 'private inline member')
+        self.build(source.replace('export inout local', 'export local'), 'read-only')
+        self.build(source.replace('writes one.seed', 'writes one.value'), 'read-only')
+        self.build(source.replace('inline two: Make;', 'inline two: Nop;'), 'expected an inline block')
+        self.build('block B {} inline block X {node n: B;} script S {}', 'cannot create a physical graph')
+
+    def test_inline_delay_and_unused_endpoint(self):
+        code = '''inline block Later(source begin, sink finish) {
+    link pause = begin -> finish {current_delay: 1, initial_delay: 2};
+}
+script Main {in go;out done;inline later: Later(begin: go, finish: done);}'''
+        self.assertEqual(self.build(code), self.build('script Main {in go;out done;'
+            'link pause = go -> done {current_delay: 1, initial_delay: 2};}'))
+        self.build('inline block Ignore(source arg) {} script Main {out wrong;'
+                   'inline test: Ignore(arg: wrong);}', 'Expected a graph pulse')
+        self.build('inline block Bad(sink end) {node n: Nop; flow end -> n;} script S {}',
+                   'Invalid pulse direction')
+        self.build('inline block Bad(source start) {node n: Nop; flow start -> missing;} script S {}',
+                   'not declared in this graph')
+        self.build('inline block Bad(source start) {node n: Identity(start);}'
+                   'script S {in go;inline bad: Bad(start: go);}', 'cannot be used as data')
+
+    def trace(self):
+        if ENGINE:
+            return subprocess.check_output([VERIFY, self.out, 'trace'], text=True)
+
+    def test_inline_activation_and_failure(self):
+        for kind in ['Nop', '"Set Cell"']:
+            with self.subTest(kind=kind):
+                # An unbound Set Cell fails. Its continuation must not run.
+                body = f'''node first: {kind}; node last: Nop;
+    link wait = begin -> first.in[0] {{current_delay: 1, initial_delay: 2}};
+    link first.out[0] -> last.in[0];
+    link last.out[0] -> finish;'''
+                flat = 'script Main {in begin; out finish; ' + body + '}'
+                before = self.build(flat)
+                trace = self.trace()
+                inline = 'inline block Pair(source begin, sink finish) {' + body + '}'
+                after = self.build(inline + '''script Main {in begin;out finish;
+    inline pair: Pair(begin: begin, finish: finish);}''')
+                self.assertEqual(before, after)
+                self.assertEqual(trace, self.trace())
+                if ENGINE:
+                    executions = [row.split() for row in trace.splitlines()
+                                  if row.split()[1] == '3' and row.endswith(' 1')]
+                    self.assertEqual(len(executions), 2 if kind == 'Nop' else 1)
+                    self.assertEqual(executions[0][4] == '0', kind == 'Nop')
+                    self.assertNotEqual(executions[0][0], '0')
+
+    def test_inline_bundle_conflict(self):
+        code = '''bundle State { inout a: int; inout b: int; }
+inline block Write(bundle store: State, source start) {
+    node one: Identity(3) writes store.a;
+    node two: Identity(2) writes store.b;
+    flow start -> one;
+    flow start -> two;
+}
+script Main {
+    in go; local points: int = 4;
+    bundle pair: State = {a: points, b: points};
+    inline publish: Write(store: pair, start: go);
+}'''
+        conflict = self.build(code, 'Pulse conflict')
+        for path in ('a -> points', 'b -> points'):
+            self.assertIn(path, conflict)
+        self.build(code.replace('flow start -> two;', 'flow one -> two;'))
+        self.expect_locals('Main', points=2)
+        self.build(code.replace('inout b:', 'read b:'), 'read-only')
+
+    def test_grouped_object_and_script_identity(self):
+        source = '''bundle Roles { object table: DataArray; script page; }
+object world: Level {}
+object table: DataArray {}
+script Main for &world {
+    local here: CKBeObject = self;
+    bundle assets: Roles = {page: &Main, table: &table};
+    graph nested(host owner: BeObject = self, bundle args: Roles = assets) {
+        local data: CKDataArray = args.table;
+        local pageRef: Script = args.page;
+        local here: CKBeObject = owner;
+    }
+}'''
+        direct = source.replace('bundle args: Roles = assets', 'object modes: DataArray = &table, script active = &Main')
+        direct = direct.replace('args.table', 'modes').replace('args.page', 'active')
+        self.assertEqual(self.build(direct), self.build(source))
+        subprocess.run([VERIFY, self.out, 'roles'], check=True)
+
     def test_cycles_and_publication(self):
         self.put('b.nmf', 'import "./main.nmf" as A; export const y: int = A.x;')
         msg = self.build('import "./b.nmf" as B; export const x: int = B.y; script S {}',

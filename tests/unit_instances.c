@@ -170,6 +170,13 @@ static bool expected_local(const nmo_object_repository_t *repo, const nmo_engine
     return !strcmp(kind, "int") && size == sizeof(value) && !memcmp(data, &value, size);
 }
 
+static void record_event(const nmo_engine_event_t *event, void *user)
+{
+    (void)user;
+    printf("%llu %u %u %u %d %u\n", (unsigned long long)event->frame, (unsigned)event->kind,
+           (unsigned)event->behavior_id, (unsigned)event->object_id, event->result, event->depth);
+}
+
 static bool execute(nmo_document_t *doc, int argc, char **argv)
 {
     const char *mode = argv[2];
@@ -186,6 +193,19 @@ static bool execute(nmo_document_t *doc, int argc, char **argv)
               nmo_engine_create(doc, NULL, &engine) == NMO_OK &&
               nmo_bb_virtools_register(engine) == NMO_OK &&
               nmo_engine_start(engine, NMO_ENGINE_START_NONE) == NMO_OK;
+    if (ok && !strcmp(mode, "trace")) {
+        nmo_engine_set_trace(engine, record_event, NULL);
+        ok = nmo_engine_activate_script(engine, script, true, true) == NMO_OK &&
+             nmo_engine_behavior_activate_input(engine, script, 0);
+        for (int i = 0; ok && i < 4; ++i) {
+            nmo_status_t step = nmo_engine_step(engine, 16.0f);
+            printf("step %d %d\n", i, (int)step);
+            if (step != NMO_OK)
+                break;
+        }
+        nmo_engine_destroy(engine);
+        return ok;
+    }
     if (ok && !values)
         nmo_engine_set_trace(engine, observe_sample, &trace);
     ok = ok && nmo_engine_activate_script(engine, script, true, true) == NMO_OK &&
@@ -221,7 +241,7 @@ int main(int argc, char **argv)
 #ifdef NMF_UNIT_ENGINE
                (!strcmp(argv[2], "live") || !strcmp(argv[2], "capture") ||
                 !strcmp(argv[2], "skipped") || !strcmp(argv[2], "wire") ||
-                !strcmp(argv[2], "values")) ? execute(doc, argc, argv) :
+                !strcmp(argv[2], "values") || !strcmp(argv[2], "trace")) ? execute(doc, argc, argv) :
 #endif
                shared(doc, argv[2]));
     if (doc)
