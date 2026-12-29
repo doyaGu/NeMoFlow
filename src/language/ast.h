@@ -196,6 +196,7 @@ typedef struct nmf_ast_postfix {
         struct {
             nmf_ast_name_t lane;
             nmf_ast_expr_t *index;
+            bool short_pulse; /* Source spelled child.event or child.action. */
             bool resolve_label; /* Internal: resolve pre-label slot name after node expansion. */
         } port;
     } as;

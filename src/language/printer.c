@@ -454,6 +454,10 @@ static void expression_at(out_t *b, const nmf_ast_expr_t *e, int minimum)
                 break;
             case NMF_POSTFIX_PORT:
                 text(b, ".");
+                if (step->as.port.short_pulse) {
+                    name(b, (nmf_ast_name_t){.text = step->as.port.index->as.value->as.text});
+                    break;
+                }
                 raw(b, step->as.port.lane);
                 text(b, "[");
                 expression(b, step->as.port.index);

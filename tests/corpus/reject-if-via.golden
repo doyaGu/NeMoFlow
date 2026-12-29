@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=6 column=5 detail=E_FLOW_STATIC 6:5: Compact native inputs require a supported prototype, version and slot shape
 [damage]
-cases=276 diagnostics sha256=43eb751fb6851470ccdac64049ed3eed3ed770e8ad872203781779d7aa2dbbea size=24745
+cases=276 diagnostics sha256=55895c5c700c14cd36f973a0db31fdfcb1e228d94c853dee6eeca30c1bf03c0a size=24726

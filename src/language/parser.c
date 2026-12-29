@@ -1193,6 +1193,31 @@ static nmf_ast_range_t range(parser_t *p)
     return r;
 }
 
+/* Only structural pulse positions determine direction without consulting
+ * declarations. Leave data links, qualified values, generators and lifecycle
+ * events untouched. Reuse ordinary label lookup, including ambiguity checks. */
+static void named_pulse(parser_t *p, nmf_ast_expr_t *e, const char *lane)
+{
+    if (p->failed || !e || e->kind != NMF_EXPR_PATH || e->as.path.base ||
+        e->as.path.count != 1 || nmf_text_is(e->as.path.name.text, "lifecycle"))
+        return;
+    nmf_ast_postfix_t *step = e->as.path.postfix;
+    if (step->kind != NMF_POSTFIX_MEMBER)
+        return;
+    nmf_ast_name_t key = step->as.member;
+    if (!key.quoted && port_lane(key.text))
+        return;
+    nmf_ast_value_t *label = new_value(p, NMF_VALUE_STRING, key.span.begin);
+    if (!label)
+        return;
+    label->span = key.span;
+    label->as.text = key.text;
+    *step = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_PORT};
+    step->as.port.lane = (nmf_ast_name_t){.text = {lane, strlen(lane)}, .span = key.span};
+    step->as.port.index = value_expr(p, label);
+    step->as.port.short_pulse = true;
+}
+
 /* A pulse name, a generated pulse or a terminal sibling pulse port.
  * Names, ordinals and aliases are resolved during checking. */
 static bool pulse_path(const nmf_ast_expr_t *e, const char *lane)
@@ -1407,6 +1432,8 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
     } else if (word(p, "emit")) {
         s.kind = NMF_STMT_EMIT;
         s.as.emit = selector(p, 0);
+        if (p->native_flow)
+            named_pulse(p, s.as.emit, "in");
         if (!p->failed && !pulse_path(s.as.emit, "in"))
             fail_at(p, s.as.emit->span, "Expected a pulse output after emit");
         s.loops = word(p, "loops");
@@ -1624,6 +1651,10 @@ static void connection(parser_t *p, nmf_ast_item_t *item)
     item->as.connect.from = selector(p, 0);
     arrow(p);
     item->as.connect.to = selector(p, 0);
+    if (item->as.connect.delivery || (named && !item->as.connect.file_id)) {
+        named_pulse(p, item->as.connect.from, "out");
+        named_pulse(p, item->as.connect.to, "in");
+    }
     if (named && !p->failed) {
         const size_t begin = p->lex.span.begin;
         if (!need(p, '{'))
@@ -1703,6 +1734,9 @@ static nmf_span_t event_error_span(const parser_t *p, const nmf_ast_expr_t *e)
 
 static void flow_endpoint(parser_t *p, nmf_ast_expr_t *e, const char *lane)
 {
+    named_pulse(p, e, lane);
+    if (p->failed)
+        return;
     if (e->grouping || !pulse_path(e, lane)) {
         fail_at(p, event_error_span(p, e), "Expected a structural pulse endpoint, not an expression or event");
         return;
@@ -1887,6 +1921,10 @@ static void handler_item(parser_t *p, nmf_ast_item_t *item)
         return;
     }
     nmf_ast_expr_t *event = selector(p, 0);
+    if (p->failed)
+        return;
+    if (p->native_flow)
+        named_pulse(p, event, "out");
     if (p->failed)
         return;
     if (!event_shape(p, event)) {

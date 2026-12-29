@@ -40,6 +40,19 @@ equivalent(onlyLinks "link Go -> a; link a -> Done;" "link Go -> a.in[0]; link a
 reject(linkMulti "link t -> Done;" "one pulse output")
 reject(queueMulti "enqueue t -> Done; dispatch t -> Other;" "one pulse output")
 reject(linkNoInput "graph g { out Ok; } link Go -> g;" "one pulse input")
+set(door [=[graph door { in open; in "close door"; out closed; out opened; }]=])
+equivalent(actions [=[graph door { in open; in "close door"; out closed; out opened; }
+    flow Go -> door.open; flow Alt -> door."close door";
+    enqueue door.opened -> a; dispatch door.opened -> b;
+    link next = door.closed -> Done {current_delay: 1, initial_delay: 2};]=]
+    "${door} link Go -> door.in[0]; link Alt -> door.in[1];
+     link door.out[1] -> a.in[0]; link door.out[1] -> b.in[0];
+     link next = door.out[0] -> Done {current_delay: 1, initial_delay: 2};")
+equivalent(events "${door} local ready: bool; flow on door.closed as reopen { if ready { emit door.open; } }"
+    "${door} local ready: bool; node reopen: \"Binary Switch\"(ready); flow door.out[0] -> reopen; flow reopen.out[\"True\"] -> door.in[0];")
+reject(wrongInput "${door} flow Go -> door.closed;" "pulse input")
+reject(wrongOutput "${door} flow door.open -> Done;" "pulse output")
+reject(sameLabel "${door} flow [door.closed,door.out[0]] -> Done;" "Repeated pulse")
 reject(notLoop "flow Go -> a loops;" "nothing 'a' starts leads back")
 reject(unmarked "flow Go -> a; flow a -> b; flow b -> a;" "E_FLOW_ZERO_DELAY")
 equivalent(feedback "flow Go -> a; flow a -> b; flow b -> a loops;")

@@ -1002,6 +1002,15 @@ selection operations.
 
 ### Write a native pulse path as actions
 
+In a structural flow, read the left side as an event and the right side as
+an action. For example, `flow lookup.Found -> panel.open;` connects the
+output named `Found` to the input named `open`. Quote a label containing spaces,
+as in `flow button."Mouse Down" -> panel.open;`. The same notation works in
+`flow on`, its `emit` statements, explicit queues and named delayed links.
+Use a numeric port if labels repeat. Plain `link` also connects data, so it
+keeps explicit lanes for named ports. A value like `hud.score` in an
+assignment still refers to data.
+
 Use `flow on` when a pulse should run an existing sequence of native
 operations. This example adds a bonus and signals when the new total
 reaches a threshold.
