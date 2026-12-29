@@ -17,4 +17,4 @@ behavior S graph sha256=8518925c3b48e3d3bd7b2408af03764a8f5b8a2d0b99b524b74f371d
 [build]
 behavior S roles=178 wires=39 objects=178 calls sha256=23a53f7065264a679ef48b886598c5d19fd28d2242e4902491ca3fe9779fe73b size=8456
 [damage]
-cases=294 diagnostics sha256=b3fddb1f275bd5f0a312fdc6e8bd90b6375146c670cdc444dada4b49b97c449e size=27764
+cases=294 diagnostics sha256=5233b0fd5d246ed805d0e5ead8d0287e9649b986ee9be769f123d57ff72424cc size=27772

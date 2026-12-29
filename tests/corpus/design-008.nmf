@@ -8,7 +8,7 @@ block StateDemo {
 
     fsm Mode(initial: Idle) {
         state Idle {
-            on message("Custom Ping", target: self) as request { goto Busy; }
+            on message("Custom Ping") as request { goto Busy; }
             on all(Work, Abort) as manual { goto Busy; }
         }
         state Busy {

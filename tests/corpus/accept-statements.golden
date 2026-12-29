@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=17 column=8 detail=E_FLOW_STATIC 17:8: 'n' is not declared in this graph
 [damage]
-cases=458 diagnostics sha256=137697c222027470f3ac7af202c941cea23424e633275efeba561550810f389d size=43922
+cases=458 diagnostics sha256=fd5df904486504ce8e452835977b601b00360bb2b388c9ecc110c8915f91da8d size=43934

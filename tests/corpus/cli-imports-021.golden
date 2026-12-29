@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=0e728ba4f3d30b722fabb28823ddf60975371d8d4f13a06d83e89b8f9fad3a12 size=50
+tree sha256=73b5ec2f6f5d002e7176bff6c5d54461d522cbb2699898ed17fea5066e4f8c27 size=52
 [format]
 status=0
-text sha256=6901e35557c93b3a6c3f91d791fbf60839d5179ed643afd8ca0f4bb04b363d4d size=26
+text sha256=2d8bfc358a5c986837b99506cb9d7d7bd2e6681df654d027f99a74c958926f41 size=28
 stable=1
 faithful=1
 [analyze]
 status=5 line=0 column=0 detail=E_FLOW_IMPORT: source unavailable: leaf.nmf
 [damage]
-cases=50 diagnostics sha256=ba29ab9bbb8da6a3ade4abc01c98bca46a487b471fada4adec606e1f2b546b1c size=4410
+cases=54 diagnostics sha256=cf6f4cd6c61489b2b29f7d0f59837f1324adf038357e2a3e9e0d79a0ad3b1383 size=4858

@@ -6,7 +6,7 @@ block EventDemo {
     out Done;
     lifecycle(start: Start, stop: Stop);
 
-    on message("Custom Ping", target: self) as hit { emit Done; }
+    on message("Custom Ping") as hit { emit Done; }
     on all(Work, Abort) as join { emit Done; }
 }
 

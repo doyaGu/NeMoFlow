@@ -1,1 +1,1 @@
-import "wrapper.nmf" as lib;
+import "./wrapper.nmf" as lib;

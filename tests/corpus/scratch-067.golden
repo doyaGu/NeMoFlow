@@ -17,4 +17,4 @@ behavior worker has no native graph
 [build]
 behavior worker is not built: status=4 detail=E_FLOW_CAPABILITY: entity operations require the libnmo-entity-v1 profile
 [damage]
-cases=512 diagnostics sha256=355b7db3e8b40242107a2c154462af2ac6a1a1eaef5540eae44a64537c7ccb53 size=50137
+cases=512 diagnostics sha256=31b0b6287a61e7d1c71fb22ad3e2bca93c2ab1a1e83164c4567c9e4f00dade60 size=50071

@@ -1,6 +1,6 @@
 
 const Event: str = "Custom Ping";
-block Listener {
+export block Listener {
     in Activate; out Done;
     local payload: Buffer = bytes"010203";
     node listener: virtools."Wait Message" {

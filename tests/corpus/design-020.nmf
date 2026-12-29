@@ -1,4 +1,4 @@
-import "lib/relays.nmf" as relays;
+import "./lib/relays.nmf" as relays;
 
 overlay EditRoutes for script("Script") {
     ref src: node<Nop> = path("Source");

@@ -1,4 +1,4 @@
-block Relay {
+export block Relay {
     in Activate; out Done;
     node relay: Nop;
     link Activate -> relay.in[0]; link relay.out[0] -> Done;

@@ -81,7 +81,7 @@ cli-imports-010	open	E_FLOW_IMPORT	not-driven	reject	reserved namespace alias: v
 cli-imports-011	open	E_FLOW_IMPORT	not-driven	reject	reserved namespace alias: file
 cli-imports-012	open	E_FLOW_IMPORT	not-driven	import-reject	Recreate dependency and reject a symlink to leaf.nmf
 cli-imports-013	open	E_FLOW_IMPORT	not-driven	reject	expected a relative path inside the entry directory: ../escaped.nmf
-cli-imports-014	open	E_FLOW_IMPORT	not-driven	reject	expected a relative path inside the entry directory: /etc/hosts
+cli-imports-014	open	E_FLOW_SYNTAX	not-driven	reject	Expected a relative .nmf file starting with ./ or ../
 cli-imports-015	open	E_FLOW_IMPORT	not-driven	import-reject	Recreate dependency and detect a self-import through source.nmf
 cli-imports-016	open	E_FLOW_IMPORT	not-driven	import-reject	Recreate dependency and detect recursion inside loop.nmf
 cli-imports-017	open	E_FLOW_IMPORT	not-driven	import-reject	Recreate dependency and enforce the 1 MiB library limit

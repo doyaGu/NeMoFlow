@@ -1,3 +1,4 @@
+import "./lib/a b.nmf" as lib;
 block M(a: int, b: Entity3D = object("x"), c: time = 1.5s) {
  in Start; in Stop; out "Loop Out"; pin "": int = 3; pin Count: "Behavioral Object";
  local saved: int = -1; setting "One at a time ?": bool = false; target T: "Behavioral Object";
@@ -13,7 +14,7 @@ block M(a: int, b: Entity3D = object("x"), c: time = 1.5s) {
  extern object trap: Entity3D = object("Trap_01");
  extern array Energy = object("Energy") { column Points: int; column "Max Points": float; }
  on lifecycle.start as boot { }
- on message("PlayerHit", target: self) as hit { }
+ on message("PlayerHit") as hit { }
  on all(Start, Stop) as both { }
  fsm Trap(initial: Idle) {
   state Idle { on Start as go { goto Busy; } }
@@ -21,7 +22,7 @@ block M(a: int, b: Entity3D = object("x"), c: time = 1.5s) {
  }
 }
 script Main = M(a: 1);
-script Other for top = lib."Wrap It";
+script Other for &top = lib."Wrap It";
 overlay Edit for script("Gameplay_Energy") {
  ref delay: node<Delayer> = path("Delayer");
  ref wait:node<virtools."Wait Message">=path(["Inner", { name: "Wait", occurrence: 1 }]);
@@ -34,6 +35,5 @@ overlay Edit for script("Gameplay_Energy") {
 }
 extern object top: Entity3D = object("Top");
 extern array Table = object("Table") { }
-import "lib/a b.nmf" as lib;
 const Limit: int = 3;
 const Free = [1, 2];

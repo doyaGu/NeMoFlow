@@ -4,6 +4,6 @@ script Receive {
  lifecycle(start: Start, stop: Stop);
  on all(A,B) as join { emit Joined; }
  on all(B,C) as other { emit OtherJoin; }
- on message(" Custom Ping ", target: self) as heard { emit Heard; }
+ on message(" Custom Ping ") as heard { emit Heard; }
  on message(" Custom Ping ") as echo { emit Echo; }
 }

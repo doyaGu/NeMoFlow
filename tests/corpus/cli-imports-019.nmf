@@ -1,1 +1,1 @@
-import "overlay.nmf" as lib;
+import "./overlay.nmf" as lib;

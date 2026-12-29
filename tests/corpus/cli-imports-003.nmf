@@ -1,1 +1,1 @@
-import "native.nmf" as nodes;
+import "./native.nmf" as nodes;

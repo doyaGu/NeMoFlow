@@ -17,4 +17,4 @@ behavior worker has no native graph
 [build]
 behavior worker is not built: status=4 detail=E_FLOW_CAPABILITY: behavior.native-wall.v1 requires a verified native monotonic clock that advances during pause and is readable by the graph
 [damage]
-cases=416 diagnostics sha256=ff5d8af8b9d3ad44bca692e44de9741153deaebe88b796594f2a27b61d1a4e13 size=40101
+cases=416 diagnostics sha256=9a4e291bf513c3c9c11edb3230fe08857af4e68b77dd7420d5b6254217c73fe7 size=39973

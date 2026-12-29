@@ -1,12 +1,8 @@
 [parse]
-status=0
-tree sha256=ff75bd45c95917af7fa2c68a7a6cd3f31e225cbde3bf3fe529ab0201c2c5cded size=52
+status=3 line=1 column=8 detail=E_FLOW_SYNTAX 1:8: Expected a relative .nmf file starting with ./ or ../
 [format]
-status=0
-text sha256=3739d5334ef30a5c731f4bde448b5703ed2630c6adb0dfeffefbd2ce94cd0490 size=28
-stable=1
-faithful=1
+status=3 line=1 column=8 detail=E_FLOW_SYNTAX 1:8: Expected a relative .nmf file starting with ./ or ../
 [analyze]
-status=1 line=0 column=0 detail=E_FLOW_IMPORT: expected a relative path inside the entry directory: /etc/hosts
+status=3 line=1 column=8 detail=E_FLOW_SYNTAX 1:8: Expected a relative .nmf file starting with ./ or ../
 [damage]
-cases=54 diagnostics sha256=c5aa307362c7486cdb14b797706d506ef6ba24ec280b1f64a682ff09de5ab050 size=4636
+cases=54 diagnostics sha256=9211423445aa5ec2f89e7f4ffce2e9687e53db99d69126c1b7ffdd6c588bc4c5 size=5331

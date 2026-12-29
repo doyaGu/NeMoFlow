@@ -5,4 +5,4 @@ status=3 line=6 column=41 detail=E_FLOW_SYNTAX 6:41: Expected 'out' but found '{
 [analyze]
 status=3 line=6 column=41 detail=E_FLOW_SYNTAX 6:41: Expected 'out' but found '{'
 [damage]
-cases=272 diagnostics sha256=d057b08da3d6fb46a409c51afac44749ffc5593a8e0851339915ad340890be54 size=25097
+cases=272 diagnostics sha256=15cf774d11b6e5d203ef93a6a3823333bdbcd460c6adc09bf6202f99ba222c88 size=25110

@@ -1,1 +1,1 @@
-import "a.nmf" y;
+import "./a.nmf" y;

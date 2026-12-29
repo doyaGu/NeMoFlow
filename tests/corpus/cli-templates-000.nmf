@@ -1,4 +1,4 @@
-block Chain(count: int = 2) {
+export block Chain(count: int = 2) {
     in Activate;
     out Done;
     generate bank for i in 0..count { node relay: Nop; }

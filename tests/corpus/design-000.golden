@@ -17,4 +17,4 @@ behavior deduct_points has no native graph
 [build]
 behavior deduct_points is not built: status=4 detail=E_FLOW_CAPABILITY: checked arrays require libnmo-sync-v3
 [damage]
-cases=368 diagnostics sha256=abcdbfa18313168fb1cc74e0ba6d4437932b06fd008324eb66f4d3a7f2043570 size=34771
+cases=368 diagnostics sha256=7b0e8682bc6bc38992c56fb775621d89284bd2f4a468651577dcf172f7be3756 size=34779

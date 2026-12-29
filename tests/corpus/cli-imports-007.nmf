@@ -1,1 +1,1 @@
-import "lib.nmf" as lib;
+import "./lib.nmf" as lib;

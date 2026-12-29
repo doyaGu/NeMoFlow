@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=8 column=82 detail=E_FLOW_STATIC 8:82: This runs before the then above it, whose body waits for the whole handler; write the statement with then last
 [damage]
-cases=356 diagnostics sha256=a52d9802524a14f4f2fb0eea5f113a9c0fc8a3c928ae5aff3de094343e81a569 size=31265
+cases=356 diagnostics sha256=e4dbc0a9b7da052f2c049147c165d6ff0fab706ba9f5e9d4b35a5d681f0316e0 size=31273

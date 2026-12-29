@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=1 line=0 column=0 detail=E_FLOW_IMPORT: expected a relative path inside the entry directory: ../escaped.nmf
 [damage]
-cases=62 diagnostics sha256=b1bc96f1e1ba5c767d9eb75fcef2666a9b31d75012152cfd2a5cf08c4c6af691 size=5237
+cases=62 diagnostics sha256=bc84fda6763ff050ed3799541cef34ad8662620c3629742830ac99219e976186 size=5422
