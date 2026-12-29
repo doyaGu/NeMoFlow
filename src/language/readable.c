@@ -34,6 +34,50 @@ bool nmf_readable_reserve(nmf_set_t *names, nmf_text_t name)
     return reserve(names, name) != NULL;
 }
 
+#ifdef NMF_UNIT_FRONTEND
+static void reserve_local(const nmf_ast_name_t *name, void *user)
+{
+    if (name && name->text.size)
+        reserve(user, name->text);
+}
+
+static bool reserve_item(const nmf_ast_item_t *item, void *user)
+{
+    reserve_local(nmf_ast_item_name(item), user);
+    if (item->kind == NMF_ITEM_PORT)
+        reserve_local(&item->as.port.alias, user);
+    return false;
+}
+#endif
+
+/* A native script can have the same saved name as one of its members.
+ * Pick a fresh root identifier without changing the graph or its API. */
+void nmf_readable_standalone(nmf_buffer_t *out, nmf_arena_t *arena, const nmf_ast_root_t *root)
+{
+#ifdef NMF_UNIT_FRONTEND
+    nmf_set_t used = {.arena = arena, .same = nmf_set_same_text};
+    nmf_ast_search_t scan = {.item = reserve_item, .local = reserve_local, .user = &used};
+    nmf_ast_search_items(&scan, root->as.script.items);
+    nmf_text_t key = root->name.text;
+    if (nmf_set_find(&used, nmf_hash_text(key), &key)) {
+        nmf_ast_root_t fresh = *root;
+        fresh.name = (nmf_ast_name_t){.text = nmf_readable_name(&used, key, "", "Script")};
+        if (!fresh.name.text.data) {
+            out->failed = true;
+            return;
+        }
+        nmf_printf(out, "@[name: ");
+        nmf_literal_write_string(out, key);
+        nmf_printf(out, "]\n");
+        nmf_ast_write_root(out, &fresh);
+        return;
+    }
+#else
+    (void)arena;
+#endif
+    nmf_ast_write_root(out, root);
+}
+
 static bool upper(char c) { return c >= 'A' && c <= 'Z'; }
 static bool lower(char c) { return c >= 'a' && c <= 'z'; }
 static bool digit(char c) { return c >= '0' && c <= '9'; }

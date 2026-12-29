@@ -11,6 +11,7 @@
 #include "structure.h"
 #include "expand.h"
 #include "src/language/frontend.h"
+#include "src/language/readable.h"
 #include "src/language/block.h"
 #include "src/decompile/pulse.h"
 #include "src/language/expression.h"

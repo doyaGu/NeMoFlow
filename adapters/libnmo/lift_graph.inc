@@ -256,7 +256,10 @@ nmo_status_t nmf_graph_source(nmo_document_t *doc, const nmf_libraries_t *librar
         script.name = bound && !identified ? bound->name : event_name(a, root->name);
         if (script.as.script.type.count)
             script.kind = NMF_ROOT_INSTANCE;
-        nmf_ast_write_root(text, &script);
+        if (bound)
+            nmf_ast_write_root(text, &script);
+        else
+            nmf_readable_standalone(text, a, &script);
     }
     nmf_type_names_close(&g.types);
     nmo_script_model_destroy(model);

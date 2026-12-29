@@ -3808,9 +3808,11 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
     size_t begin = hosted ? p->lex.span.begin : root->name.span.end;
     uint64_t owner = 0;
     const nmf_ast_value_t *public_name = attribute(root, "name");
-    if (public_name && (!hosted || anchored || public_name->kind != NMF_VALUE_STRING ||
+    if (public_name && ((!NMF_UNIT_FRONTEND && !hosted) || anchored || public_name->kind != NMF_VALUE_STRING ||
                         !public_name->as.text.size || has_nul(public_name->as.text))) {
-        fail_at(p, public_name->span, "A public name requires a hosted script and a nonempty string without NUL");
+        fail_at(p, public_name->span, NMF_UNIT_FRONTEND
+                    ? "A public name requires an unanchored script and a nonempty string without NUL"
+                    : "A public name requires a hosted script and a nonempty string without NUL");
         return false;
     }
     if (NMF_UNIT_FRONTEND && hosted && !anchored) {

@@ -1374,6 +1374,22 @@ overlay Edit for script("Main") {
                 self.assertEqual(original, self.build(lifted))
                 self.assertEqual(lifted, self.native('decompile', self.out, '--objects', '--lift', '--no-import'))
 
+    def test_standalone_native_name(self):
+        # A saved root and input can share a name. The lexical root must
+        # still be fresh, including when the first proposed alias is taken.
+        fixture = Path(__file__).with_name('scenarios') / 'case-selection.nmf'
+        source = fixture.read_text().replace('out Low;', 'out pickScript; out Low;')
+        self.build(source, 'shadows a script root')
+        renamed = source.replace('script Pick', '@[name: "Pick"] script Choose')
+        self.build(renamed.replace('"Pick"', '""'), 'nonempty string')
+        original = self.build(renamed)
+        lifted = self.native('decompile', self.out, '--objects', '--lift', '--no-import')
+        self.assertIn('@[name: "Pick"]', lifted)
+        self.assertNotRegex(lifted, r'script (?:Pick|pickScript) \{')
+        self.assertIn('in Pick;', lifted)
+        self.assertIn('on Pick as ', lifted)
+        self.assertEqual(original, self.build(lifted))
+
     def test_cycles_and_publication(self):
         self.put('b.nmf', 'import "./main.nmf" as A; export const y: int = A.x;')
         msg = self.build('import "./b.nmf" as B; export const x: int = B.y; script S {}',

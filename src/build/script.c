@@ -221,11 +221,13 @@ nmf_status_t nmf_build_check_new(const nmf_ast_t *ast, bool multiple, nmf_diagno
             root->kind == NMF_ROOT_BLOCK || root->kind == NMF_ROOT_TYPE ||
             root->kind == NMF_ROOT_OPERATION || root->kind == NMF_ROOT_OPERATION_DEFINITION)
             continue;
+        size_t allowed = (nmf_ast_attribute(root, "behavior_state") != NULL) +
+                         (root->site && nmf_ast_attribute(root, "name"));
         const char *reason = NULL;
         if (root->kind != NMF_ROOT_SCRIPT && root->kind != NMF_ROOT_INSTANCE)
             reason = "--new requires a script without base bindings";
         else if (root->as.script.owner->as.unsigned_integer || root->as.script.owner_symbol.text.size ||
-                 root->attribute_count > (nmf_ast_attribute(root, "behavior_state") != NULL))
+                 root->attribute_count > allowed)
             reason = "use an unannotated script without a host";
         if (reason) {
             nmf_core_error(d, NMF_UNSUPPORTED, "E_FLOW_NEW: %s", reason);
