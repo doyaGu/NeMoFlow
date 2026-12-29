@@ -53,6 +53,24 @@ equivalent(events "${door} local ready: bool; flow on door.closed as reopen { if
 reject(wrongInput "${door} flow Go -> door.closed;" "pulse input")
 reject(wrongOutput "${door} flow door.open -> Done;" "pulse output")
 reject(sameLabel "${door} flow [door.closed,door.out[0]] -> Done;" "Repeated pulse")
+equivalent(pulseAliases [=[node latch: "Binary Memory" with {
+        in "In 0" as enable; in "In 1" as disable; out "Out 0" as enabled; out "Out 1" as disabled;
+    }
+    flow Go -> latch.enable; link Alt -> latch.in["disable"];
+    enqueue latch.enabled -> a; dispatch latch.enabled -> b;
+    link later = latch.disabled -> Done {current_delay: 1, initial_delay: 1};]=]
+    [=[node latch: "Binary Memory"; flow Go -> latch.in[0]; flow Alt -> latch.in[1];
+    link latch.out[0] -> a; link latch.out[0] -> b;
+    link later = latch.out[1] -> Done {current_delay: 1, initial_delay: 1};]=])
+equivalent(extraLane [=[node n: Nop with { add in again as repeatInput; }
+    flow Go -> n.repeatInput;]=]
+    "node n: Nop with { add in again; } flow Go -> n.in[1];")
+reject(samePulse [=[node n: Nop with { in "In 0" as activate; }
+    flow Go -> [n.activate,n.in[0]];]=] "Repeated pulse")
+reject(aliasTwice [=[node m: "Binary Memory" with { in "In 0" as setIt; in "In 1" as setIt; }]=]
+    "Duplicate pulse name")
+reject(shadowLabel [=[node m: "Binary Memory" with { in "In 0" as "In 1"; }]=] "Duplicate pulse name")
+reject(fakeInput [=[node m: "Binary Memory" with { in missing as enable; }]=] "has no input pulse")
 reject(notLoop "flow Go -> a loops;" "nothing 'a' starts leads back")
 reject(unmarked "flow Go -> a; flow a -> b; flow b -> a;" "E_FLOW_ZERO_DELAY")
 equivalent(feedback "flow Go -> a; flow a -> b; flow b -> a loops;")

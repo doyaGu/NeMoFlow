@@ -691,6 +691,8 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
             put_type_ref(t, o, v->as.port.type);
         if (v->as.port.value)
             put(t, o, "value", expression(t, v->as.port.value));
+        if (v->as.port.pulse && v->as.port.source_name.text.data)
+            put_name(t, o, "pulse_alias", v->as.port.source_name);
         if (v->as.port.alias.text.data)
             put_name(t, o, "alias", v->as.port.alias);
         if (v->as.port.destination)

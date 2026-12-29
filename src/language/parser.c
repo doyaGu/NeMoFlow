@@ -2103,6 +2103,14 @@ static bool slot(parser_t *p, nmf_ast_item_t *item, nmf_port_kind_t lane, bool p
             !item->as.port.alias.text.data && !item->as.port.destination)
             fail(p, "A slot override needs a type, value, output binding or saved name");
     }
+    if (pulse && in_with && word(p, "as")) {
+        if (item->as.port.label.text.data) {
+            fail_at(p, item->as.port.label.span, "A pulse cannot combine a source alias with raw_name");
+            return false;
+        }
+        if (!structural_name(p, &item->as.port.source_name))
+            return false;
+    }
     /* An extern block's slot may be one a setting adds. */
     if (p->external && !with_values && at_word(p, "when")) {
         advance(p);
@@ -2176,12 +2184,6 @@ static nmf_ast_items_t node_overrides(parser_t *p)
             PUSH(p, list, entry);
             continue;
         }
-        if (!added && pulse && !saved_active && !raw_name.text.data) {
-            fail_at(p, (nmf_span_t){begin, p->lex.span.end},
-                    "Write 'add %s ...;' to add a pulse to this node",
-                    lane == NMF_PORT_OUT ? "out" : "in");
-            break;
-        }
         nmf_ast_item_t *entry = allocate(p, sizeof(*entry));
         if (!entry)
             break;
@@ -2190,6 +2192,12 @@ static nmf_ast_items_t node_overrides(parser_t *p)
         entry->as.port.label = raw_name;
         if (!slot(p, entry, lane, pulse, !pulse, true))
             break;
+        if (!added && pulse && !saved_active && !raw_name.text.data && !entry->as.port.source_name.text.data) {
+            fail_at(p, (nmf_span_t){begin, p->lex.span.end},
+                    "Write 'add %s ...;' to add a pulse or use 'as' to name an existing pulse",
+                    lane == NMF_PORT_OUT ? "out" : "in");
+            break;
+        }
         entry->span = span_from(p, begin);
         if (!saved_port(p, entry, saved_active, disabled))
             break;

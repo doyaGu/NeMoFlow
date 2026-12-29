@@ -333,11 +333,33 @@ static void link_children(elaboration_t *e, nmf_ast_items_t items)
         nmf_ast_item_t *copy = NULL;
         for (int end = 0; end < 2; ++end) {
             nmf_ast_expr_t *x = end ? v->as.connect.to : v->as.connect.from;
-            if (!x || x->kind != NMF_EXPR_PATH || x->as.path.base || x->as.path.count)
+            if (!x || x->kind != NMF_EXPR_PATH || x->as.path.base)
                 continue;
-            const nmf_ast_item_t *child = flow_target(items, x);
+            nmf_text_t key = {0};
+            if (x->as.path.count && (!port_path(x, end ? "in" : "out") ||
+                                     !nmf_static_string(x->as.path.postfix[0].as.port.index, &key)))
+                continue;
+            nmf_ast_expr_t head = {.kind = NMF_EXPR_PATH, .as.path.name = x->as.path.name};
+            const nmf_ast_item_t *child = flow_target(items, &head);
             if (!child || (child->kind != NMF_ITEM_GRAPH && child->kind != NMF_ITEM_NODE))
                 continue;
+            /* Ordinary links also accept explicit lanes. Leave physical
+             * names to their binder unless this is a source-only name. */
+            if (key.data && !x->as.path.postfix[0].as.port.short_pulse) {
+                if (child->kind != NMF_ITEM_NODE)
+                    continue;
+                nmf_ast_items_t body = child->as.node.body;
+                size_t j = 0;
+                for (; j < body.count; ++j) {
+                    const nmf_ast_item_t *slot = body.data[j];
+                    if (slot->kind == NMF_ITEM_PORT && slot->as.port.pulse &&
+                        slot->as.port.lane == (end ? NMF_PORT_IN : NMF_PORT_OUT) &&
+                        nmf_text_equal(slot->as.port.source_name.text, key))
+                        break;
+                }
+                if (j == body.count)
+                    continue;
+            }
             nmf_ast_expr_t *port = flow_end(e, items, x, !end);
             if (!port)
                 return;

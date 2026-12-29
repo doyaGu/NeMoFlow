@@ -2030,8 +2030,13 @@ static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
             for (size_t j = 0; j < items.count; j++)
                 if (items.data[j]->kind == NMF_ITEM_PORT && items.data[j]->as.port.pulse &&
                     items.data[j]->as.port.lane == want->as.port.lane &&
-                    nmf_text_equal(items.data[j]->as.port.name.text, want->as.port.name.text))
+                    nmf_text_equal(items.data[j]->as.port.name.text, want->as.port.name.text)) {
+                    if (pulse_at != items.count && want->as.port.source_name.text.data) {
+                        fail(e, want->span, "Ambiguous pulse to alias");
+                        return;
+                    }
                     pulse_at = j;
+                }
             if (pulse_at == items.count) {
                 fail(e, want->span, "The node's block has no %s pulse '%s'; write 'add %s ...' to add one",
                      want->as.port.lane == NMF_PORT_OUT ? "output" : "input",
@@ -2051,6 +2056,7 @@ static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
                 return;
             if (want->as.port.label.text.data)
                 labelled->as.port.label = want->as.port.label;
+            labelled->as.port.source_name = want->as.port.source_name;
             labelled->as.port.saved_active = want->as.port.saved_active;
             items.data[pulse_at] = labelled;
             seen[pulse_at] = true;
@@ -2162,6 +2168,21 @@ static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
     }
     for (size_t j = 0; j < items.count; j++) {
         nmf_ast_item_t *slot = items.data[j];
+        if (slot->kind == NMF_ITEM_PORT && slot->as.port.pulse && slot->as.port.source_name.text.data) {
+            nmf_ast_name_t alias = slot->as.port.source_name;
+            for (size_t k = 0; k < items.count; k++) {
+                const nmf_ast_item_t *other = items.data[k];
+                if (other->kind != NMF_ITEM_PORT || !other->as.port.pulse ||
+                    other->as.port.lane != slot->as.port.lane)
+                    continue;
+                if (nmf_text_equal(alias.text, other->as.port.name.text) ||
+                    nmf_text_equal(alias.text, other->as.port.label.text) ||
+                    (j != k && nmf_text_equal(alias.text, other->as.port.source_name.text))) {
+                    fail(e, alias.span, "Duplicate pulse name '%s' in this direction", alias.text.data);
+                    return;
+                }
+            }
+        }
         if (slot->kind == NMF_ITEM_PORT && slot->as.port.label.text.data) {
             slot->as.port.source_name = slot->as.port.name;
             slot->as.port.name = slot->as.port.label;

@@ -1011,6 +1011,20 @@ Use a numeric port if labels repeat. Plain `link` also connects data, so it
 keeps explicit lanes for named ports. A value like `hud.score` in an
 assignment still refers to data.
 
+For a child with several numbered ports, give them names in its `with`
+block. These aliases are local to one direction on that child. They
+preserve the original slot labels, saved activation and link order.
+
+```nmf
+node steering: "Binary Memory" with {
+    in "In 0" as enable;
+    in "In 1" as disable;
+    out "Out 0" as enabled;
+}
+flow landed -> steering.enable;
+flow steering.enabled -> readKeys;
+```
+
 Use `flow on` when a pulse should run an existing sequence of native
 operations. This example adds a bonus and signals when the new total
 reaches a threshold.

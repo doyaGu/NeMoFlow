@@ -1236,6 +1236,10 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
                                       ? NMF_PREC_PRIMARY + 1 : NMF_PREC_CONDITIONAL);
             b->object_data = saved;
         }
+        if (v->as.port.pulse && v->as.port.source_name.text.data) {
+            text(b, " as ");
+            name(b, v->as.port.source_name);
+        }
         output_binding(b, v->as.port.alias, v->as.port.destination);
         if (v->as.port.when.text.data) {
             text(b, " when ");
