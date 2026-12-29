@@ -723,7 +723,7 @@ operation Copy<T> { (x:T) -> T=Keep(x); }
     for order, body in enumerate((
         "seen=Lib.Copy(!seen); n=Lib.Copy(n);",
         "n=Lib.Copy(n); seen=Lib.Copy(!seen);",
-        "let p:Small=3; let v=make Maybe<T>::Some(n); "
+        'let y=seen?10:3; if y>9 {return;} let p:Small=y; let v=make "Maybe"<T>::Some(n); '
         "n=Lib.Copy(match(v)=>{ Empty()=>n; Some(item)=>item; }); seen=Lib.Copy(p>2);",
     )):
         library.write_text(helpers)
@@ -748,8 +748,15 @@ overlay Edit for script("Main") {
 """.replace("BODY", body))
         if order == 2:
             original = source.read_text().replace("block Worker", nominal + " block Worker")
-            source.write_text(original.replace("p:Small=3", "p:Small=10"))
-            cli("compile", source, base, "-o", folder / "invalid.nms", "--managed", reject="Cannot prove")
+            standalone = original.split("overlay Edit", 1)[0] + "script Main=Worker<int>(initial:42);"
+            compile_source(folder, "standalone", standalone)
+            for old, new, why in (("y>9", "y>10", "Cannot prove"),
+                                  (" n=Lib.Copy", " let v=1; n=Lib.Copy", "shadowed"),
+                                  ("if y>9", "if !match(make Maybe<T>::Some(n))=>{"
+                                   "Some(_)=>true;Empty()=>false;}", "Parenthesize")):
+                compile_source(folder, "standalone-bad", standalone.replace(old, new), why)
+                source.write_text(original.replace(old, new))
+                cli("compile", source, base, "-o", folder / "invalid.nms", "--managed", reject=why)
             source.write_text(original)
         graph = folder / f"managed{order}.nms"
         patch = folder / f"change{order}.patch.json"
@@ -782,6 +789,13 @@ overlay Edit for script("Main") {
         assert count == 1
         compact = 'import "helpers.nmf" as Lib;\n' + compact.split("operation Region", 1)[0]
         export.write_text(compact)
+        if order == 2:
+            valid = library.read_text()
+            for old, new, why in (("y>9", "y>10", "Cannot prove"), (" n=Copy", " let v=1; n=Copy", "shadowed")):
+                library.write_text(valid.replace(old, new))
+                cli("compile", export, replay, "-o", rebuilt, "--managed", reject=why)
+                assert rebuilt.read_bytes() == replay.read_bytes()
+            library.write_text(valid)
         cli("compile", export, replay, "-o", rebuilt, "--managed")
         assert rebuilt.read_bytes() == replay.read_bytes()
         export.write_text(compact.replace("initial:42", "initial:43"))
