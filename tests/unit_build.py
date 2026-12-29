@@ -43,6 +43,13 @@ class Build(unittest.TestCase):
         if not check:
             return self.out.read_bytes()
 
+    def expect_locals(self, script, **values):
+        if ENGINE:
+            args = [VERIFY, self.out, 'values', script]
+            for name, value in values.items():
+                args.extend([name, type(value).__name__, str(value)])
+            subprocess.run(args, check=True)
+
     def test_boot_and_world(self):
         world = '''import "./scripts.nmf" as Boot;
 export object level: Level { name: "Level"; scene: &intro; }
@@ -307,6 +314,20 @@ script S for &world { node reader: Use(modes: &table, page: &S, owner: self); }'
                 self.build(source.replace(declared, wrong), 'Incompatible ' + role)
         self.build(source.replace('CKBeObject', 'CKLevel'), 'Incompatible host')
 
+    def test_same_class_does_not_imply_same_role(self):
+        message = self.build('''block Page(script page) { local current: Script = page; }
+object stub: Behavior {}
+script Main { node put: Page(page: &stub); }''', 'Expected script identity')
+        self.assertIn('main.nmf:3:36:', message)
+        self.build('''block Page(object page: DataArray) { local current: CKDataArray = page; }
+script Main { local data: CKDataArray = none; node put: Page(page: data); }''', 'Expected object identity')
+        camera = '''script Main {
+    local view: CKCamera = none;
+    graph display(inout o: CKCamera = view) {}
+}'''
+        self.build(camera)
+        self.build(camera.replace('o: CKCamera', 'o: CKBeObject'), 'requires exactly CKBeObject')
+
     def test_output_alias_is_a_readable_position(self):
         source = '''script S {
     in go; out done;
@@ -327,7 +348,7 @@ script S for &world { node reader: Use(modes: &table, page: &S, owner: self); }'
     in go; out done;
     local selected: int = 0;
     graph picker {
-        graph keyboard { export inout local activeRow: int = 0; export inout local oldRow: int = 0; }
+        graph keyboard { export inout local activeRow: int = 2; export inout local oldRow: int = 0; }
         export read selectedRow: int = keyboard.activeRow;
         in start; out done;
         flow on start as set { keyboard.oldRow = keyboard.activeRow; keyboard.activeRow = 4; emit done; }
@@ -336,6 +357,7 @@ script S for &world { node reader: Use(modes: &table, page: &S, owner: self); }'
     flow on picker.out[0] as select { selected = picker.selectedRow; emit done; }
 }'''
         first = self.build(source)
+        self.expect_locals('Main', activeRow=4, oldRow=2, selected=4)
         self.assertEqual(first, self.build(source.replace('selectedRow', 'row')))
         self.build(source.replace('selected = picker.selectedRow', 'picker.selectedRow = 9'),
                    "read-only 'picker'")
@@ -420,6 +442,7 @@ script Tutorial { in run; out done;
         self.put('game.nmf', 'export ' + game)
         entry = 'mount "./game.nmf" as G; document {}' + tutorial.replace('Game.taken', 'G.Game.taken')
         self.build(entry)
+        self.expect_locals('Tutorial', taken=1)
         self.put('game.nmf', 'export ' + game.replace('inout ', ''))
         self.build(entry, 'read-only view')
         self.put('game.nmf', 'export ' + game.replace('export inout ', ''))
@@ -447,11 +470,13 @@ script Tutorial { in run; out done;
     graph apply(inout f: float = birth.friction, inout b: float = birth.elasticity, inout m: float = birth.mass,
                 inout group: string = birth.collisionGroup, inout ld: float = birth.linearDamping, inout ad: float = birth.angularDamping) {
         in start; out done;
-        flow on start as change { f = 0.5; b = 0.25; m = 2.0; group = "Ball"; ld = 0.5; ad = 0.5; emit done; }
+        flow on start as change { f = 0.5; b = 0.25; m = 2.0; group = "Ball"; ld = 0.125; ad = 0.75; emit done; }
     }
     flow go -> apply -> done;
 }'''
         self.build(source)
+        self.expect_locals('Main', mass=2.0, friction=0.5, elasticity=0.25, collisionGroup='Ball',
+                           linearDamping=0.125, angularDamping=0.75)
         for field in ('mass', 'linearDamping', 'angularDamping', 'friction', 'elasticity', 'collisionGroup'):
             with self.subTest(field=field):
                 self.build(source.replace('export inout ' + field, 'export read ' + field),
@@ -515,7 +540,9 @@ script Main { local n: int = 1; local b: bool = true; node alpha: Relay(outValue
 script Main { local x: float = 3.0; node cp: Send(src: x, seed: 0); }''')
         self.build(source.replace('Copy(src:', 'Copy<bool>(src:'), 'Conflicting evidence')
         self.build(source.replace('seed: 7', 'seed: true'), 'Conflicting evidence')
-        self.build(source.replace('src: later.value', 'src: 2'), 'Expected a position')
+        bad = source.replace('src: later.value', 'src: 2')
+        message = self.build(bad, 'Expected a position')
+        self.assertIn('main.nmf:4:21:', message)
         self.build('''block Cycle<T>(read src: T) { export local v: T; }
 script S { node a: Cycle(src: b.v); node b: Cycle(src: a.v); }''', 'Undetermined type argument')
         missing = source.replace('(seed: T)', '').replace(' = seed;', ';').replace('(seed: 7)', '')

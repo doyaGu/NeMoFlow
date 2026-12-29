@@ -2,6 +2,7 @@
  * symbol table, load order, or knowledge of the assigned file IDs. */
 #include "nmo.h"
 #include "document/nmo_document_load.h"
+#include "object/builtin/nmo_behavior_schemas.h"
 #include "object/builtin/nmo_level_schemas.h"
 #include "object/builtin/nmo_scene_schemas.h"
 #include "object/builtin/nmo_parameterlocal_schemas.h"
@@ -79,12 +80,31 @@ static bool roles(nmo_document_t *doc)
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     nmo_object_id_t table = 0, script = 0, data = 0, page = 0;
     size_t locals = 0, hosts = 0;
+    nmo_object_id_t root_host = 0, nested_host = 0;
     for (size_t i = 0; i < nmo_object_repository_get_count(repo); ++i) {
         const nmo_object_t *o = nmo_object_repository_get_by_index(repo, i);
         if (o->class_id == NMO_CID_DATAARRAY)
             table = o->id;
         if (o->class_id == NMO_CID_BEHAVIOR && o->name && !strcmp(o->name, "Main"))
             script = o->id;
+        if (o->class_id == NMO_CID_BEHAVIOR && o->name) {
+            const nmo_behavior_state_t *b = o->state;
+            for (size_t j = 0; j < b->local_parameters.count; ++j) {
+                nmo_object_id_t id = nmo_behavior_ref_array_get_id(&b->local_parameters, j);
+                const nmo_object_t *p = nmo_object_repository_find_by_id(repo, id);
+                if (!p || p->class_id != NMO_CID_PARAMETERLOCAL)
+                    return false;
+                const nmo_parameterlocal_state_t *local = p->state;
+                if (!local->is_myself)
+                    continue;
+                if (!strcmp(o->name, "Main") && !root_host)
+                    root_host = id;
+                else if (!strcmp(o->name, "nested") && !nested_host)
+                    nested_host = id;
+                else
+                    return false;
+            }
+        }
         if (o->class_id != NMO_CID_PARAMETERLOCAL)
             continue;
         const nmo_parameterlocal_state_t *slot = o->state;
@@ -96,13 +116,13 @@ static bool roles(nmo_document_t *doc)
         else if (o->name && !strcmp(o->name, "pageRef"))
             page = nmo_parameter_object_id(&slot->base);
     }
-    return locals == 4 && hosts == 2 && table && script && data == table && page == script;
+    return locals == 4 && hosts == 2 && root_host && nested_host && root_host != nested_host &&
+           table && script && data == table && page == script;
 }
 
 #ifdef NMF_UNIT_ENGINE
 #include "engine_objects.h"
 #include "bb/nmo_bb_virtools.h"
-#include "object/builtin/nmo_behavior_schemas.h"
 #include "object/builtin/nmo_parameterin_schemas.h"
 
 typedef struct {
@@ -130,28 +150,60 @@ static void observe_sample(const nmo_engine_event_t *event, void *user)
     }
 }
 
-static bool execute(nmo_document_t *doc, const char *mode)
+/* Each named local must be unique in the entire reloaded document. */
+static bool expected_local(const nmo_object_repository_t *repo, const nmo_engine_t *engine,
+                           const char *name, const char *kind, const char *expected)
 {
+    nmo_object_id_t id = local_named(repo, name);
+    const void *data = NULL;
+    size_t size = 0;
+    nmo_guid_t type;
+    if (!id || nmo_engine_param_value(engine, id, &data, &size, &type) != NMO_OK || !data)
+        return false;
+    if (!strcmp(kind, "str"))
+        return size == strlen(expected) + 1 && !memcmp(data, expected, size);
+    if (!strcmp(kind, "float")) {
+        float value = strtof(expected, NULL);
+        return size == sizeof(value) && !memcmp(data, &value, size);
+    }
+    int32_t value = (int32_t)strtol(expected, NULL, 10);
+    return !strcmp(kind, "int") && size == sizeof(value) && !memcmp(data, &value, size);
+}
+
+static bool execute(nmo_document_t *doc, int argc, char **argv)
+{
+    const char *mode = argv[2];
+    bool values = !strcmp(mode, "values");
+    if (values && (argc < 7 || (argc - 4) % 3))
+        return false;
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
-    nmo_object_id_t script = behavior_named(repo, "Main");
+    nmo_object_id_t script = behavior_named(repo, values ? argv[3] : "Main");
     nmo_object_id_t points = local_named(repo, "points"), result = local_named(repo, "result");
     nmo_engine_t *engine = NULL;
     sample_trace_t trace = {.repo = repo, .source = points};
     int32_t before, after, sampled;
-    bool ok = points && result && bind_control_script(doc, script) &&
+    bool ok = bind_control_script(doc, script) &&
               nmo_engine_create(doc, NULL, &engine) == NMO_OK &&
               nmo_bb_virtools_register(engine) == NMO_OK &&
               nmo_engine_start(engine, NMO_ENGINE_START_NONE) == NMO_OK;
-    if (ok)
+    if (ok && !values)
         nmo_engine_set_trace(engine, observe_sample, &trace);
     ok = ok && nmo_engine_activate_script(engine, script, true, true) == NMO_OK &&
-         word(engine, points, &before) && before == 4 &&
+         (values || (points && result && word(engine, points, &before) && before == 4)) &&
          nmo_engine_behavior_activate_input(engine, script, 0) &&
-         nmo_engine_step(engine, 16.0f) == NMO_OK &&
-         word(engine, points, &after) && after == 9 &&
-         word(engine, result, &sampled) && sampled == (!strcmp(mode, "live") ? 9 : 4);
-    if (ok && strcmp(mode, "wire"))
-        ok = trace.pulls == (unsigned)(strcmp(mode, "skipped") != 0);
+         nmo_engine_step(engine, 16.0f) == NMO_OK;
+    if (values) {
+        for (int i = 4; ok && i < argc; i += 3) {
+            ok = expected_local(repo, engine, argv[i], argv[i + 1], argv[i + 2]);
+            if (!ok)
+                fprintf(stderr, "expected a unique local %s holding %s\n", argv[i], argv[i + 2]);
+        }
+    } else {
+        ok = ok && word(engine, points, &after) && after == 9 &&
+             word(engine, result, &sampled) && sampled == (!strcmp(mode, "live") ? 9 : 4);
+        if (ok && strcmp(mode, "wire"))
+            ok = trace.pulls == (unsigned)(strcmp(mode, "skipped") != 0);
+    }
     if (engine)
         nmo_engine_destroy(engine);
     return ok;
@@ -160,7 +212,7 @@ static bool execute(nmo_document_t *doc, const char *mode)
 
 int main(int argc, char **argv)
 {
-    if (argc != 3)
+    if (argc < 3 || (argc != 3 && strcmp(argv[2], "values")))
         return 2;
     nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = getenv("NMO_DATA_DIR")});
     nmo_document_t *doc = NULL;
@@ -168,7 +220,8 @@ int main(int argc, char **argv)
               (!strcmp(argv[2], "roles") ? roles(doc) :
 #ifdef NMF_UNIT_ENGINE
                (!strcmp(argv[2], "live") || !strcmp(argv[2], "capture") ||
-                !strcmp(argv[2], "skipped") || !strcmp(argv[2], "wire")) ? execute(doc, argv[2]) :
+                !strcmp(argv[2], "skipped") || !strcmp(argv[2], "wire") ||
+                !strcmp(argv[2], "values")) ? execute(doc, argc, argv) :
 #endif
                shared(doc, argv[2]));
     if (doc)
