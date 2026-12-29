@@ -6,6 +6,14 @@
  * comment before where it would have been saying what and why. */
 #include "nmf/export.h"
 
+/* All declarations emitted from the public catalog tables form the
+ * generated interface. Comments about omitted records remain comments. */
+#ifdef NMF_UNIT_FRONTEND
+#define PUBLIC_EXTERN "export extern "
+#else
+#define PUBLIC_EXTERN "extern "
+#endif
+
 #include "ast.h"
 #include "literal.h"
 #include "setting_slots.h"
@@ -376,7 +384,7 @@ static void type_declaration(nmf_buffer_t *b, const generating_t *g, const type_
         if (nmf_original_components(t->guid))
             nmf_printf(b, ", components: %zu", nmf_original_components(t->guid));
     }
-    nmf_printf(b, "] extern type ");
+    nmf_printf(b, "] " PUBLIC_EXTERN "type ");
     name(b, t->name);
     if (body) {
         nmf_printf(b, " = %s { ", body);
@@ -757,7 +765,7 @@ static void block_declaration(generating_t *g, nmf_buffer_t *out, const block_t 
         nmf_printf(&b, ", name: ");
         nmf_literal_write_string(&b, (nmf_text_t){block->name, strlen(block->name)});
     }
-    nmf_printf(&b, "] extern block ");
+    nmf_printf(&b, "] " PUBLIC_EXTERN "block ");
     nmf_buffer_t named = {0};
     if (block->shared)
         nmf_printf(&named, "%s%s%08X-%08X", block->name, block->name[0] ? " " : "", id.d1, id.d2);
@@ -994,7 +1002,7 @@ static void operation_declaration(nmf_buffer_t *b, nmf_buffer_t *notes, const ge
     nmf_guid_t id = guid_of(yyjson_obj_get(x, "guid"));
     nmf_printf(b, "@[guid: ");
     guid(b, id);
-    nmf_printf(b, "] extern operation ");
+    nmf_printf(b, "] " PUBLIC_EXTERN "operation ");
     name(b, called);
     nmf_printf(b, " {\n");
     for (size_t i = 0; i < count; i++) {

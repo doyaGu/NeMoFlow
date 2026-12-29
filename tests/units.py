@@ -34,6 +34,21 @@ class Units(unittest.TestCase):
         self.entry.write_text(source)
         return self.invoke('format', self.entry, error=reason)
 
+    def test_generated(self):
+        import os
+        data = os.environ.get("NMO_DATA_DIR")
+        if not data:
+            self.skipTest("requires NMO_DATA_DIR")
+        original = Path(__file__).resolve().parents[1] / "library"
+        self.invoke('generate', data, self.root)
+        self.assertEqual(sorted(p.name for p in original.glob("*.nmf")),
+                         sorted(p.name for p in self.root.glob("*.nmf")))
+        for src in original.glob("*.nmf"):
+            # Stronger than comparing declaration counts. All GUIDs, parent
+            # types, overloads, slot order and even comments must be intact.
+            expected = src.read_bytes().replace(b"\nextern ", b"\nexport extern ")
+            self.assertEqual((self.root / src.name).read_bytes(), expected, src.name)
+
     def test_file(self):
         for fragment in ('include "x.nmf";', 'use "x.nmf";', 'template T {}',
                          'graph Lone {}', 'script S {', '@[id: 7]', 'script S for old {}',
