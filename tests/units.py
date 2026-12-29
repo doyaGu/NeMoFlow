@@ -104,6 +104,29 @@ export script Tick { export local visible: int = 0; local secret: int = 1; }''')
         self.link('export object x: Group {} block B { local t: CKGroup = &x; }', 'captures')
         self.link('script Z {} script T for &Z {}', 'not a host')
 
+    def test_dependency_definition_rights(self):
+        # These definitions have no callers. Their contracts alone rule out each use.
+        for definition, reason in [
+            ('block Copy<T>(read src: T, read dst: T) { node cp: Identity(src) writes dst; }',
+             "read-only 'dst'"),
+            ('block Bad(read input: int) { in start; flow on start as reset { input = 7; } }',
+             "read-only 'input'"),
+            ('block Bad(read input: int) { graph nested(inout data: int = input) {} }',
+             "read-only 'input'"),
+            ('block Bad(host owner: BeObject) { graph nested { local me: CKBeObject = self; } }',
+             'pass a host explicitly'),
+            ('block Bad(read x: int) { local x: int = 0; }', 'shadows a dependency'),
+            ('block Bad(read x: int, inout x: int) {}', 'duplicate block parameter'),
+            ('block Bad(read x: int) { graph g(read a: int = x, read a: int = x) {} }',
+             'duplicate graph dependency'),
+            ('block Bad(host h: BeObject) { graph g(host a: BeObject = h, host b: BeObject = h) {} }',
+             'duplicate host dependency')]:
+            with self.subTest(definition=definition):
+                msg = self.link('script Main {}\n' + definition, reason)
+                self.assertIn('main.nmf:2:', msg)
+        self.link('block Copy<T>(read src: T, inout dst: T) { node cp: Identity(src) writes dst; }'
+                  'script Main {}')
+
     def test_private_signatures_and_shadowing(self):
         secret = 'refine Secret = int[1..=5]; '
         for signature in ('export operation F { (x: Secret) -> int = x; }',

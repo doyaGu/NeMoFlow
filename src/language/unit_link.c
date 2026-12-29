@@ -19,6 +19,7 @@ typedef struct linker {
     nmf_ast_search_t walk;
     const root_t *owner;
     nmf_ast_items_t graph;
+    nmf_dependencies_t formals;
     size_t graph_depth;
     bool slot_overrides;
     size_t unit;
@@ -144,9 +145,50 @@ static bool shadow(linker_t *l, name_t n, bool local)
     return false;
 }
 
+/* A definition can reject a forbidden write before there is any caller.
+ * Concrete owners and the remaining permission intersection are checked
+ * independently for each instance during elaboration. */
+static const nmf_dependency_t *formal(const linker_t *l, nmf_text_t name)
+{
+    if (!l->graph_depth && l->owner->kind == NMF_ROOT_BLOCK) {
+        for (size_t i = 0; i < l->owner->as.block.parameter_count; ++i) {
+            const nmf_ast_parameter_t *p = l->owner->as.block.parameters + i;
+            if (nmf_text_equal(name, p->name.text))
+                return p->dependency;
+        }
+    }
+    for (size_t i = 0; i < l->formals.count; ++i)
+        if (nmf_text_equal(name, l->formals.items[i].name.text))
+            return l->formals.items + i;
+    return NULL;
+}
+
+static void require_publication(linker_t *l, name_t n)
+{
+    const nmf_dependency_t *d = formal(l, n.text);
+    if (d && d->kind == NMF_DEP_READ)
+        bad(l, n, "cannot publish through read-only");
+    else if (d && d->kind != NMF_DEP_INOUT && d->kind != NMF_DEP_BUNDLE)
+        bad(l, n, "cannot rebind an identity");
+}
+
+static void publication(linker_t *l, const expr_t *x)
+{
+    if (!x || l->status)
+        return;
+    if (x->kind == NMF_EXPR_LIST) {
+        for (size_t i = 0; i < x->as.list.count; ++i)
+            publication(l, x->as.list.items[i]);
+    } else if (x->kind == NMF_EXPR_PATH && !x->as.path.base && !x->as.path.count)
+        require_publication(l, x->as.path.name);
+}
+
 static void local(const name_t *name, void *user)
 {
-    shadow(user, *name, true);
+    linker_t *l = user;
+    if (formal(l, name->text))
+        bad(l, *name, "local shadows a dependency");
+    shadow(l, *name, true);
 }
 
 static void declare_files(linker_t *l)
@@ -565,8 +607,12 @@ static bool statement(const nmf_ast_stmt_t *s, void *user)
     linker_t *l = user;
     if (s->kind == NMF_STMT_LET)
         type(l, s->as.let.annotation, TYPE, false);
-    if (s->kind == NMF_STMT_ASSIGN && s->as.assign.declares)
-        shadow(l, s->as.assign.name, true);
+    if (s->kind == NMF_STMT_ASSIGN) {
+        if (s->as.assign.declares)
+            local(&s->as.assign.name, l);
+        else if (!s->as.assign.qualified)
+            require_publication(l, s->as.assign.name);
+    }
     return l->status != NMF_OK;
 }
 
@@ -577,10 +623,11 @@ static bool item(const nmf_ast_item_t *v, void *user)
     linker_t *l = user;
     const name_t *n = nmf_ast_item_name(v);
     if (n && !l->slot_overrides)
-        shadow(l, *n, true);
+        local(n, l);
     bool public = l->owner->exported && v->exported;
     switch (v->kind) {
     case NMF_ITEM_PORT:
+        publication(l, v->as.port.destination);
         shadow(l, v->as.port.alias, true);
         type(l, v->as.port.type, TYPE, public);
         break;
@@ -588,7 +635,11 @@ static bool item(const nmf_ast_item_t *v, void *user)
         type(l, v->as.operation.operation, OPERATION, false);
         function(l, v->as.operation.function, false);
         break;
+    case NMF_ITEM_CONNECT:
+        publication(l, v->as.connect.to);
+        break;
     case NMF_ITEM_NODE:
+        publication(l, v->as.node.destination);
         block_use(l, v->as.node.type);
         shadow(l, v->as.node.alias, true);
         arguments(l, v->as.node.suffix, false);
@@ -597,6 +648,15 @@ static bool item(const nmf_ast_item_t *v, void *user)
         for (size_t i = 0; i < v->as.graph.bindings.count; ++i) {
             nmf_dependency_t d = v->as.graph.bindings.items[i];
             shadow(l, d.name, true);
+            for (size_t j = 0; j < i; ++j) {
+                const nmf_dependency_t *prior = &v->as.graph.bindings.items[j];
+                if (nmf_text_equal(d.name.text, prior->name.text))
+                    bad(l, d.name, "duplicate graph dependency");
+                if (d.kind == NMF_DEP_HOST && prior->kind == NMF_DEP_HOST)
+                    bad(l, d.name, "duplicate host dependency");
+            }
+            if (d.kind == NMF_DEP_INOUT)
+                publication(l, d.argument);
             dependency(l, d, false);
         }
         break;
@@ -622,15 +682,18 @@ static bool item(const nmf_ast_item_t *v, void *user)
     if (!l->status && nmf_ast_item_children(v, &children)) {
         nmf_ast_items_t outer = l->graph;
         bool overrides = l->slot_overrides;
+        nmf_dependencies_t formals = l->formals;
         l->slot_overrides = v->kind == NMF_ITEM_NODE;
         if (v->kind == NMF_ITEM_GRAPH) {
             l->graph = children;
+            l->formals = v->as.graph.bindings;
             ++l->graph_depth;
         }
         nmf_ast_search_items(&l->walk, children);
         if (v->kind == NMF_ITEM_GRAPH)
             --l->graph_depth;
         l->graph = outer;
+        l->formals = formals;
         l->slot_overrides = overrides;
     }
     return l->status != NMF_OK;
@@ -639,6 +702,10 @@ static bool item(const nmf_ast_item_t *v, void *user)
 static void check_root(linker_t *l, root_t *r)
 {
     const root_t *previous = l->owner;
+    nmf_dependencies_t formals = l->formals;
+    size_t depth = l->graph_depth;
+    l->formals = (nmf_dependencies_t){0};
+    l->graph_depth = 0;
     l->owner = r;
     nmf_ast_items_t outer = l->graph;
     if (!nmf_ast_root_children(r, &l->graph))
@@ -708,6 +775,9 @@ static void check_root(linker_t *l, root_t *r)
             for (size_t i = 0; i < r->as.block.parameter_count; ++i) {
                 nmf_ast_parameter_t p = r->as.block.parameters[i];
                 shadow(l, p.name, true);
+                for (size_t j = 0; j < i; ++j)
+                    if (nmf_text_equal(p.name.text, r->as.block.parameters[j].name.text))
+                        bad(l, p.name, "duplicate block parameter");
                 if (p.dependency && p.dependency->kind == NMF_DEP_HOST) {
                     if (host)
                         bad(l, p.name, "duplicate host dependency");
@@ -736,6 +806,8 @@ static void check_root(linker_t *l, root_t *r)
         }
     l->graph = outer;
     l->owner = previous;
+    l->formals = formals;
+    l->graph_depth = depth;
 }
 
 nmf_status_t nmf_link_modules(nmf_sources_t *files, nmf_arena_t *arena, nmf_instance_view_t **plan,
