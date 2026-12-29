@@ -1138,6 +1138,9 @@ static const char *failure_argument(const observation *obs, nmo_object_id_t id, 
     if (!node->file && node->object->file_id == 851 && !strcmp(name, "TT GetEnvironmentVariable") &&
         !nmo_engine_environment_variable(engine, "Gravity"))
         return "missing-Gravity";
+    if (node->object->file_id == 376 && !strcmp(name, "Set Diffuse") &&
+        read_word(engine, nmo_engine_behavior_target(engine, id), &ref) && !ref)
+        return "missing-shadow";
     if (!strcmp(name, "TT Sky")) {
         if (!node->succeeded || !nmo_engine_object_named(engine, "TT_Sky_Mesh", NMO_CID_MESH))
             return NULL;
@@ -1592,6 +1595,27 @@ static bool replay_input(nmo_engine_t **engines, replay_event *event, unsigned f
              * player populates RegisterNMO and the two iterators supply all links. */
             if (!registry || !script || nmo_engine_array_row_count(engine, registry) != 9 ||
                 nmo_engine_activate_script(engine, script, true, true) != NMO_OK)
+                return false;
+        }
+    } else if (!strcmp(event->action, "detach") &&
+               (!strcmp(event->value, "paper") || !strcmp(event->value, "wood"))) {
+        /* The saved base.cmo attribute manager assigns TrafoType slot 52.
+         * Remove it from the live object after dispatch, before ringOpen
+         * completes. Neither the selected material nor the graph is edited. */
+        const int32_t trafo_type = 52;
+        for (int i = 0; i < 2; ++i) {
+            nmo_engine_t *engine = engines[i];
+            nmo_object_id_t table = nmo_engine_object_named(engine, "IngameParameter", NMO_CID_DATAARRAY);
+            nmo_engine_cell_t cell = {0};
+            const void *value = NULL;
+            size_t size = 0, length = strlen(event->value);
+            if (!table || nmo_engine_array_get_cell(engine, table, 0, 0, &cell) != NMO_OK ||
+                cell.type != CKARRAYTYPE_OBJECT || !cell.value ||
+                nmo_engine_object_attribute_value(engine, cell.value, trafo_type, &value, &size, NULL) != NMO_OK ||
+                !value || size < length || memcmp(value, event->value, length) ||
+                (size > length && ((const char *)value)[length]) ||
+                !nmo_engine_object_remove_attribute(engine, cell.value, trafo_type) ||
+                nmo_engine_object_has_attribute(engine, cell.value, trafo_type))
                 return false;
         }
     } else if (!strcmp(event->action, "drop")) {

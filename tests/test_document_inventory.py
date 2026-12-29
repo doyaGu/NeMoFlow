@@ -11,7 +11,7 @@ from document_handlers import (Handler, entry_edge, handler_report, handler_sour
                                read_probes, trigger_edges)
 from document_project import missing_condition, project_report, unwired_inputs
 from document_replay import (CHAPTER_KEYS, EDITOR, INSTALLED, LOCKED_SCORE, NO_WRITE, ODD_VOLUME,
-                             APPROACH, HELD_RETURN, PROJECT_CASES, PROJECT_LINKS, PROJECT_WINDOWS,
+                             APPROACH, FIRST_DETACH, HELD_RETURN, SECOND_DETACH, PROJECT_CASES, PROJECT_LINKS, PROJECT_WINDOWS,
                              SCORE_WAIT, SOUND_EVENTS, UNLOAD, check_windows)
 from document_route_hosts import CASES, CONTROLS, SITES, verify_returns
 from document_inventory import (COPY_PATH, GROUP_QUERIES, LEVEL_STEPS, check_fans, check_level_entry,
@@ -138,6 +138,20 @@ class SkyLifecycle(unittest.TestCase):
         docs = [Path(name) for name in ('base.cmo', 'Levelinit.nmo', 'Gameplay.nmo', 'Menu.nmo')]
         return level_returns(0 if case == CLOUDS else 2, trace, docs, {'P_Box'}, {'P_Box'},
                              LEVEL_STEPS, case, set())
+
+    def test_only_first_missing_trafo_material_has_an_empty_target(self):
+        def audit(case, frames):
+            trace = self.startup + ''.join(
+                f'argument 0 {f} 11 missing-shadow\nargument 1 {f} 11 missing-shadow\n'
+                f'failure 1 376 {f} 11 40964 e1e1e1e1-1e1e1e1e\n' for f in frames)
+            return level_returns(2, trace, [Path('base.cmo'), Path('AnimTrafo.nmo')],
+                                 set(), set(), LEVEL_STEPS, case)
+
+        audit(FIRST_DETACH, range(3825, 3951))
+        with self.assertRaisesRegex(ValueError, 'missing native return'):
+            audit(FIRST_DETACH, range(3825, 3950))
+        with self.assertRaisesRegex(ValueError, 'unexpected return'):
+            audit(SECOND_DETACH, [5525])
 
     def test_debug_requires_font_and_both_info_panels(self):
         fired = {'base.cmo': {1369, 6123, 5584, 5592, 5625}, 'Gameplay.nmo': {4813, 4814, 4816, 4809}}
@@ -567,7 +581,7 @@ class ProjectEvidence(unittest.TestCase):
                 with self.subTest(case=case.title, file=name), self.assertRaisesRegex(ValueError, 'missing'):
                     check_links(case, {**required, name: links - {min(links)}})
         entries = {(doc, e) for mapping in PROJECT_LINKS.values() for doc, ids in mapping.items() for e in ids}
-        self.assertEqual(len(entries), 129)
+        self.assertEqual(len(entries), 130)
         positions = {a[0]: (0, 0, 0) for _, a in SOUND_EVENTS.inputs if isinstance(a, tuple)}
         self.assertIn('3150 sound Ball_Off\n', SOUND_EVENTS.schedule(positions))
         self.assertEqual(len(CHAPTER_KEYS.returns), 3)

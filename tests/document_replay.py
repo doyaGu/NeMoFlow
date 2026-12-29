@@ -38,7 +38,8 @@ class Replay:
                 name, height, dx = (*action, 0) if len(action) == 2 else action
                 x, y, z = positions[name]
                 lines.append(f'{frame} ball {x + dx},{y + height},{z}')
-            elif action.startswith(('hover ', 'down ', 'up ', 'touch ', 'hit ', 'separate ', 'fall ', 'sound ', 'drop ', 'unload ')):
+            elif action.startswith(('hover ', 'down ', 'up ', 'touch ', 'hit ', 'separate ', 'fall ', 'sound ', 'drop ',
+                                    'unload ', 'detach ')):
                 lines.append(f'{frame} {action}')
             else:
                 # Simulate a pointer arriving before the button goes down.
@@ -578,12 +579,24 @@ APPROACH = Replay('教程分段接近生命、石球、加分与检查点', 7200
                       (6965, 'Checkpoint reached')),
     chapters=FIRST_CHAPTERS + ((3087, 4), (3922, 5), (4527, 6), (5532, 7), (6297, 8), (6992, 9)))
 
+# If the very first selection fails, Set Diffuse has no target for the
+# entire progression. A previous successful selection retains its material.
+FIRST_DETACH = Replay('首次纸球变身途中丢失 TrafoType', TRANSFORM.frames,
+    TRANSFORM.inputs + ((3810, 'detach paper'),), TRANSFORM.menus, messages=TRANSFORM.messages,
+    returns=tuple((f, 'AnimTrafo.nmo', 376, 40964, 'e1e1e1e1-1e1e1e1e', 'missing-shadow')
+                  for f in range(3825, 3951)))
+SECOND_DETACH = Replay('石球变身成功后木球丢失 TrafoType', 5870,
+    tuple(item for item in TUTORIAL.inputs if item[0] <= 5500) + ((5510, 'detach wood'),),
+    TUTORIAL.menus, messages=TUTORIAL.messages[:10], chapters=TUTORIAL.chapters[:8])
+
 UNLOAD = Replay('主菜单宿主请求卸载已加载的全部文档', 1250, ((1240, 'unload all'),), (),
                 messages=((1241, 'Deleted_All'),),
                 returns=((1240, 'MenuLevel.nmo', 404, 40968, '36691920-3b261630', 'inactive-owner'),))
 
 # Require the complete frame sequence for each entry, including multiplicity.
 PROJECT_WINDOWS = {
+    FIRST_DETACH: ('AnimTrafo.nmo', {405: (3825,)}),
+    SECOND_DETACH: ('AnimTrafo.nmo', {405: (5525,)}),
     UNLOAD: ('base.cmo', {146: (1240,) * 9, 148: (1240,) * 589, 150: (1240,) * 9, 152: (1241,) * 9}),
     HELD_RETURN: ('Gameplay.nmo', {9301: (2102,), 9304: (2115,), 10385: (2632,),
                                   10388: (2645,), 9982: (3952,), 9985: (3965,),
@@ -607,10 +620,11 @@ PROJECT_CASES = {
     'installed': (INSTALLED,), 'interface': (EDITOR,), 'reject': (REJECT_FIRST,),
     'reject-second': (REJECT_SECOND,), 'reject-change': (REJECT_CHANGE,), 'readonly': (NO_WRITE,),
     'menu': (REOPEN, ODD_VOLUME, NO_MOVIE, MENU_HELD, CREDITS_ESC, CREDITS_TEXT, KEYS_HELD, UNLOAD),
-    'zone': (ZONE_HELD,), 'finale': (NO_MEDIA,), 'tutorial': (NO_TEXT, CHAPTER_KEYS, HELD_RETURN, POINTER_RETURN, APPROACH),
+    'zone': (ZONE_HELD,), 'finale': (NO_MEDIA,),
+    'tutorial': (NO_TEXT, CHAPTER_KEYS, HELD_RETURN, POINTER_RETURN, APPROACH, SECOND_DETACH),
     'physics': (PIECES, PAPER_FLAP, HINGE, FANS, OBSTACLES), 'physics-3': (DOME,), 'physics-8': (SWING,),
     'locked-score': (LOCKED_SCORE,),
-    'gameplay': (ROTATE, DEAD_BACK, END_HELD, SCORE_SPACE, SCORE_WAIT, SOUND_EVENTS),
+    'gameplay': (ROTATE, DEAD_BACK, END_HELD, SCORE_SPACE, SCORE_WAIT, SOUND_EVENTS, FIRST_DETACH),
 }
 
 PROJECT_LINKS = {
