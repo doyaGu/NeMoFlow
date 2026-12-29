@@ -80,6 +80,15 @@ export script defaultLevel for &World.level {
         self.build(entry, 'E_FLOW_STATIC')
         self.assertEqual(reversed_bytes, self.out.read_bytes())
 
+        # Two scripts can share both their spelling and their published name.
+        # Only the first is a scene member. Each graph must see the same table.
+        named = script.replace('export script', '@[name: "Default Level"] export script')
+        named = named.replace('    local same: CKDataArray = &World.displayModes;\n', '')
+        self.put('scripts.nmf', named)
+        self.put('other.nmf', named)
+        self.build(boot + data + 'mount "./other.nmf" as B; document {}')
+        subprocess.run([VERIFY, self.out, 'shared'], check=True)
+
     def test_indexed_boot(self):
         # The display table uses the original column schema and noncontiguous
         # IDs. A level embeds its initial scene in both supported formats.
@@ -128,6 +137,7 @@ document { format: %d; engine:318906370; mode:0; max_id:6200; product:0; build:0
 export const number: int = base + 1;
 operation Private { (x: int) -> int = x + 1; }
 export operation Inc { (x: int) -> int = Private(x); }
+export operation Id<T> { (x: T) -> T = x; }
 export block Pass { in i; out o; flow i -> o; }''')
         self.put('script.nmf', '''import "./math.nmf" as M;
 const base: int = 9;
@@ -144,12 +154,26 @@ export script Boot {
 script S { in i; in start; in stop; lifecycle(start: start, stop: stop);
            out o; reg n: int = 0; on i as go { n = T.Inc(n); emit o; } }'''
         self.build(behavior)
+        inferred = self.build(behavior.replace('T.Inc(n)', 'T.Id(n)'))
+        self.assertEqual(inferred, self.build(behavior.replace('T.Inc(n)', 'T.Id::<int>(n)')))
         self.build(behavior.replace('T.Inc(n)', 'T.Private(n)'), 'private module member')
         self.build(behavior.replace('T.Inc(n)', 'T.number'), check=True)
         self.build('import operations as O; script S { in x; out y; local n: int = 1; '
                    'wire y2: float = O.Convert(n); flow x -> y; }')
         self.build('import "./math.nmf" as O; script S { in x; out y; local n: int = 1; '
                    'wire y2: float = O.Convert(n); flow x -> y; }', 'required kind')
+
+    def test_class_interface_in_mounted_module(self):
+        schema = '@[class: 33] export extern class Model: BeObject { local_position: vec3; }'
+        self.put('models.nmf', schema)
+        self.put('heroes.nmf', 'import "./models.nmf" as Types;\n'
+                 'export object hero: Types.Model { local_position: vec3(1,2,3); }')
+        entry = 'mount "./heroes.nmf" as H; document {}'
+        first = self.build(entry)
+        self.put('models.nmf', schema.replace('export ', ''))
+        msg = self.build(entry, "private module member 'Model'")
+        self.assertIn('heroes.nmf:2:', msg)
+        self.assertEqual(self.out.read_bytes(), first)
 
     def test_distinct_private_instances_and_script_members(self):
         self.put('first.nmf', 'object dup: Group {} export script State { in i; out o; '
