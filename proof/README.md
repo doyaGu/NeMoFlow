@@ -20,9 +20,13 @@ ctest --test-dir "$BUILD" -R '^nmf_(kernel_proofs|file_kernel_conformance)$' --o
 
 [Schedule.lean](Schedule.lean) 以栈首表示下一个执行者。图入口使用加载器排好的子节点序。运行中激活按优先级插入，同级新激活者在前，在栈节点合并，出栈后可再次激活。输入脉冲锁存为位。延迟边只入队一次，图的一次执行结束时倒计时，到期后留待下次执行。首次排队优先使用非零的剩余延迟。
 
-[Listener.lean](Listener.lean) 把调度投影到一个 Key Event、待返回的父图反馈以及其他工作。教程的 Pressed 直接连到 Off，镜头的 Pressed 经父图回送。Off 先于 On 处理并停止轮询，重新收到 On 时先清除旧键态。监听器仍在轮询、保留按下状态且没有待处理的 On 或 Off 时，按键必然还按着，父图反馈仍在栈中。对任意优先级和任意有限输入序列，`RetailUnreachable` 排除首监听器发出 Released。[Replay.lean](Replay.lean) 中的 `NoReleaseLink` 将结论落实到保存的连线 ID。
+[KeyEvent.lean](KeyEvent.lean) 按 `controllers.c` 的 `bb_key_event` 顺序建模。Off 优先，保留尚未消费的 On 和私有状态。On 在采样前清除旧状态。对任意按键列表，`HostKeyPoll` 证明该过程等价于 [Listener.lean](Listener.lean) 的 `poll`。对单键绑定，`VMKeyPoll` 在空闲快路径没有待消费输入的前提下检查 `vm_exec.c` 的对应规则。状态按真假解释，真实轨迹还核对具体的 0 或 1。
 
-证明假设同帧内按键绑定和采样稳定、调度栈正常排空、反馈未被外部干预，停用后只能由输入重新激活。外部改写私有状态、直接启动节点、执行超限中止及任意插件回调超出该结论。文件解码、父子图归属和 C 引擎与投影的对应由[结构检查](../tests/document_listeners.py)和实际轨迹对照验证。
+[Frames.lean](Frames.lean) 对应 `schedule.c` 的父、子两层调度。每层用槽 0 代表关注的节点，其他工作可以插入。子图出栈并执行按键节点后，保留活动标志只使它在下次图入口参与排栈。图内再激活必须先收到输入。教程的 Pressed 直接锁存 Off。镜头的 Pressed 置图输出，子图返回时父图的 `eng_find_next` 锁存回送输入并调度同一子图。重入时 `eng_check_ios_activation` 在排栈前将该输入送往 Off。
+
+- `ReturnQueued` 和 `FrameDrained` 保证回送工作仍在栈中时不能结束该帧。`Prefix` 对任意有限执行前缀排除首监听器发出 Released，包括尚未排空的前缀。
+- `NestedUnreachable` 从所属图的实际端口、子节点和连线计算反馈，允许任意优先级、任意初始私有键态及每次调用不同的采样。旧的 `RetailUnreachable` 使用固定路径与帧内稳定采样，保留为独立回归。新定理不依赖它。
+- [Witness.lean](Witness.lean) 对同一份观察同时执行完整子图与双栈投影。每个保留的转移都携带合法性证明。只有模型预测的回送位、重入及帧边界与记录一致时才接受。
 
 具备本地工程和测试构建时，运行以下命令重建八份图的具体证明并核对执行顺序。
 
@@ -32,7 +36,9 @@ python3 -B tests/document_schedule.py --lean /path/to/lean \
   --dispatch "$BUILD/tests/test_nmf_document_dispatch" --root "$BALLANCE"
 ```
 
-[轨迹检查](../tests/document_schedule.py) 从工程输入取得键态，从父图取得入口脉冲，按实际端口次序读取其他节点发出的信号和继续执行标志。Lean 计算首监听器的输出与返回值、完整子图的出栈次序、连线触发、排队和到期。连续重复的观察仅在验证状态固定点后折叠，`ReplaySound` 保证逐次展开也能全部通过。其他节点内部逻辑和未采样工程的运行情况仍需单独验证。
+[轨迹检查](../tests/document_schedule.py) 使用原始工程回放输入计算键态。[引擎探针](../tests/document_original.c) 在 EXECUTE 回调中读取两侧的实际键码、键态、私有字、活动位和四个 IO 位。此时节点已返回，输出仍未清除。[Replay.lean](Replay.lean) 计算全部按键节点和同图调度。[NestedReplay.lean](NestedReplay.lean) 将镜头父图和左右两个子图一起运行，子图入口来自父图锁存位，子图的输出和后续活动由子图执行决定。`ReplaySound` 证明固定点折叠后逐次展开仍然成立。
+
+可信边界包括文件解码、端口和父子归属提取、C 事件观测与其到模型的映射。其他积木的返回位和已发出的端口来自实际事件。模型要求私有状态没有外部改写，节点仅由调度器和输入激活，图结构保持不变。模型覆盖正常执行和复位，不覆盖异常中止后从半途继续的行为。libnmo 开启跟踪时关闭 VM，实测对应普通执行路径。VM 优化和宿主的全部 C 实现未经过端到端形式化验证。
 
 ## 同步核心模型与结论
 
