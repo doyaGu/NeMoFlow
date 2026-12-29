@@ -14,6 +14,8 @@ typedef struct {
     unsigned char *occupied;
     nmf_arena_t *arena;
     val *bindings;
+    const nmf_ast_t *source;
+    const nmf_catalog_t *catalog;
 } saved_file;
 
 static int disk_cmp(const void *a, const void *b)
@@ -88,7 +90,62 @@ static val *saved_identity(saved_file *f, const val *id, const val *name, size_t
     return f->arena->failed ? NULL : v;
 }
 
-static bool load_interface(saved_file *f, const val *spec, nmf_text_t path, nmf_ast_items_t items)
+/* A packed instance owns its prototype's standard ports and parameters.
+ * Only a different lane, a separately saved port or a parameter shared
+ * with another declaration needs an explicit identity. */
+typedef struct {
+    nmf_prototype_info_t info;
+    nmf_entry_t entry;
+} saved_shape;
+
+static saved_shape instance_shape(saved_file *f, const item *node)
+{
+    saved_shape shape = {0};
+    if (node && node->kind == NMF_ITEM_NODE && f->catalog && f->catalog->slot) {
+        const val *proto = resolve_prototype(f->arena, f->source, f->catalog, node);
+        if (!describe_entry(f->catalog, proto, &shape.info, &shape.entry))
+            return (saved_shape){0};
+    }
+    return shape;
+}
+
+static const char *port_label(saved_file *f, const saved_shape *shape, int output, size_t i)
+{
+    nmf_slot_kind_t kind = output ? NMF_SLOT_PULSE_OUT : NMF_SLOT_PULSE_IN;
+    nmf_slot_info_t slot = {0};
+    if (i >= shape->info.slots[kind] || f->catalog->slot(f->catalog->user, shape->entry, kind, i, &slot))
+        return NULL;
+    return slot.name;
+}
+
+static val *instance_slots(saved_file *f, const saved_shape *shape, size_t pos, size_t pack, const val *slots)
+{
+    val *result = slots ? copy_except(f->arena, slots, (const char *[]){"pins", "pouts", "locals", NULL}, 3)
+                        : make(f->arena, NMF_VALUE_RECORD, 3);
+    for (int k = NMF_SLOT_IN; k < NMF_SLOT_KINDS; k++) {
+        const char *key = slot_list((nmf_slot_kind_t)k);
+        const val *list = get(slots, key);
+        if (list && !is(list, ARRAY))
+            return NULL;
+        if (!list && pack && shape->info.slots[k]) {
+            size_t n = shape->info.slots[k];
+            if (n > pack)
+                return NULL;
+            val *private = make(f->arena, NMF_VALUE_ARRAY, n);
+            for (size_t i = 0; i < n; ++i) {
+                char name[80];
+                int len = snprintf(name, sizeof(name), "$saved.%u.%s.%zu", (unsigned)f->ids[pos], key, i);
+                push(private, ref(f->arena, nmf_arena_text(f->arena, name, (size_t)len)));
+            }
+            list = private;
+        }
+        if (length(list))
+            put(result, key, list);
+    }
+    return f->arena->failed ? NULL : result;
+}
+
+static bool load_interface(saved_file *f, const item *node, const val *spec, nmf_text_t path, nmf_ast_items_t items)
 {
     if (!is(spec, RECORD) || !path.data || length(f->bindings) == f->count)
         return false;
@@ -104,16 +161,34 @@ static bool load_interface(saved_file *f, const val *spec, nmf_text_t path, nmf_
         return false;
     push(f->bindings, b);
     put(b, "instance", ref(f->arena, path));
-    put(b, "settings", slots ? slots : make(f->arena, NMF_VALUE_RECORD, 0));
+    saved_shape shape = instance_shape(f, node);
+    val *settings = instance_slots(f, &shape, pos, n, slots);
+    if (!settings)
+        return false;
+    put(b, "settings", settings);
     put(b, "activity", get(spec, "activity"));
     size_t fields = 1 + !!pack + !!slots + !!get(spec, "name") + !!get(spec, "activity");
     size_t cursor = pos - n;
     for (int k = 0; k < 3; k++) {
         const char *key = k == 2 ? "edges" : lane(k);
         const val *list = get(spec, key);
-        if (!list)
+        if (list)
+            ++fields;
+        else if (k != 2 && n && shape.info.slots[k]) {
+            if (shape.info.slots[k] > n)
+                return false;
+            val *ports = make(f->arena, NMF_VALUE_ARRAY, shape.info.slots[k]);
+            for (size_t i = 0; i < shape.info.slots[k]; ++i) {
+                const char *label = port_label(f, &shape, k, i);
+                if (!label)
+                    return false;
+                push(ports, string_value(f->arena, label));
+            }
+            list = ports;
+        } else
             continue;
-        ++fields;
+        if (k != 2 && is(list, ARRAY) && !length(list))
+            continue;
         if (k == 2 && is(list, RECORD)) {
             const val *start = get(list, "first"), *count = get(list, "count");
             if (list->as.record.count != 2 || !is(start, UNSIGNED) || !is(count, UNSIGNED) ||
@@ -135,6 +210,11 @@ static bool load_interface(saved_file *f, const val *spec, nmf_text_t path, nmf_
             const val *name = (is(v, STRING) || is(v, BYTES)) ? v : get(v, "name");
             if (is(v, RECORD) && v->as.record.count != !!key_id + !!name + (size_t)(k == 2 ? 0 : !!get(v, "flags")))
                 return false;
+            if (k != 2 && !name && is(v, UNSIGNED)) {
+                const char *label = port_label(f, &shape, k, i);
+                if (label)
+                    name = string_value(f->arena, label);
+            }
             if (k == 2 && !name)
                 name = string_value(f->arena, "");
             if (!name || (!key_id && (k == 2 || cursor == pos)))
@@ -159,7 +239,7 @@ static bool load_interface(saved_file *f, const val *spec, nmf_text_t path, nmf_
         if (x->kind != NMF_ITEM_GRAPH && x->kind != NMF_ITEM_NODE)
             continue;
         const val *child = persistent_item(x);
-        if (child && !load_interface(f, child, nmf_ref_join(f->arena, path, item_name(x)->text),
+        if (child && !load_interface(f, x, child, nmf_ref_join(f->arena, path, item_name(x)->text),
                                      x->kind == NMF_ITEM_GRAPH ? x->as.graph.items : (nmf_ast_items_t){0}))
             return false;
     }
@@ -310,13 +390,15 @@ static bool restore_persistent(lowering *l)
     saved_file f;
     if (!disk_init(&f, l->arena, ids, count))
         return reject(l, ranges->span, "overlapping file ID ranges");
+    f.source = l->entry;
+    f.catalog = l->st->native_catalog;
     f.bindings = make(l->arena, NMF_VALUE_ARRAY, count);
     for (size_t i = 0; i < a->root_count; ++i) {
         const root *r = a->roots[i];
         if (r->kind != NMF_ROOT_SCRIPT)
             continue;
         const nmf_ast_attribute_t *spec = nmf_ast_attribute(r, "persist");
-        if (spec && !load_interface(&f, spec->value, r->name.text, r->as.script.items))
+        if (spec && !load_interface(&f, NULL, spec->value, r->name.text, r->as.script.items))
             return reject(l, spec->value->span, "invalid saved interface, duplicate or misplaced file ID");
     }
     const val *empty = get(doc, "empty_drawings");

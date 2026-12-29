@@ -4599,17 +4599,16 @@ static const val *source_fields(void *ctx, const val *v)
         return NULL;
     return l->source->roots[i]->as.object.fields;
 }
-static const val *node_prototype(lowering *l, const item *x)
+static const val *resolve_prototype(nmf_arena_t *arena, const nmf_ast_t *source, const nmf_catalog_t *c, const item *x)
 {
     if (x->as.node.prototype_guid)
         return x->as.node.prototype_guid;
     nmf_ast_type_name_t t = x->as.node.type;
-    const nmf_catalog_t *c = l->st->native_catalog;
     /* A block named through the native catalog, or a library the source
      * imports, which declares the same prototype. */
     bool qualified = t.count == 2 && nmf_text_is(t.segments[0].text, "virtools");
-    for (size_t i = 0; t.count == 2 && !qualified && l->entry && i < l->entry->root_count; i++) {
-        const root *r = l->entry->roots[i];
+    for (size_t i = 0; t.count == 2 && !qualified && source && i < source->root_count; i++) {
+        const root *r = source->roots[i];
         qualified = r->kind == NMF_ROOT_IMPORT && r->as.import.library &&
                     nmf_text_equal(r->name.text, t.segments[0].text);
     }
@@ -4621,10 +4620,14 @@ static const val *node_prototype(lowering *l, const item *x)
         return NULL;
     char guid[18];
     snprintf(guid, sizeof(guid), "%08x-%08x", info.guid.d1, info.guid.d2);
-    val *result = make(l->arena, NMF_VALUE_GUID, 0);
+    val *result = make(arena, NMF_VALUE_GUID, 0);
     if (result)
-        result->as.text = nmf_arena_text(l->arena, guid, 17);
+        result->as.text = nmf_arena_text(arena, guid, 17);
     return result;
+}
+static const val *node_prototype(lowering *l, const item *x)
+{
+    return resolve_prototype(l->arena, l->entry, l->st->native_catalog, x);
 }
 static const item *child_node(nmf_ast_items_t items, nmf_text_t name)
 {

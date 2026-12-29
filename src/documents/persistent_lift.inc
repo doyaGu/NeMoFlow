@@ -4,7 +4,7 @@ typedef struct {
     saved_file file;
     nmf_ast_t *tree;
     nmf_buffer_t *out;
-    nmf_set_t names;
+    nmf_set_t names, seen, shared;
     size_t offset, next;
 } interface_writer;
 
@@ -20,7 +20,66 @@ static bool record_name(interface_writer *w, const val *row, size_t pos)
     return nmf_set_add(&w->names, nmf_hash_text(r->key), r) == r;
 }
 
-static bool write_interface(interface_writer *w, nmf_text_t path, nmf_ast_items_t items, size_t start)
+/* A symbol occurring only in its owning lane can be generated afresh.
+ * Count declarations too. A constant feeder may itself be shared even
+ * when nothing else references its pin. */
+static void remember_symbol(interface_writer *w, const nmf_text_t *name)
+{
+    uint64_t hash = nmf_hash_text(*name);
+    if (nmf_set_find(&w->seen, hash, name))
+        nmf_set_add(&w->shared, hash, name);
+    else
+        nmf_set_add(&w->seen, hash, name);
+}
+
+static void remember_refs(interface_writer *w, const val *v)
+{
+    if (is(v, REF))
+        remember_symbol(w, &v->as.text);
+    if (is(v, RECORD))
+        for (size_t i = 0; i < v->as.record.count; i++)
+            remember_refs(w, v->as.record.fields[i].value);
+    each(i, v)
+        remember_refs(w, at(v, i));
+}
+
+static bool private_lane(interface_writer *w, int kind, const val *list)
+{
+    each(i, list) {
+        const val *v = at(list, i);
+        /* Qualified symbols are visible to executable path expressions. */
+        if (!is(v, REF) || memchr(v->as.text.data, '.', v->as.text.size) ||
+            nmf_set_find(&w->shared, nmf_hash_text(v->as.text), &v->as.text))
+            return false;
+        if (kind == NMF_SLOT_IN) {
+            nmf_text_t pin = v->as.text;
+            char *s = nmf_arena_alloc(w->file.arena, pin.size + sizeof("#value"));
+            if (!s)
+                return false;
+            memcpy(s, pin.data, pin.size);
+            memcpy(s + pin.size, "#value", sizeof("#value"));
+            nmf_text_t source = word(s);
+            if (nmf_set_find(&w->seen, nmf_hash_text(source), &source))
+                return false;
+        }
+    }
+    return true;
+}
+
+static val *explicit_slots(interface_writer *w, const saved_shape *shape, const val *settings)
+{
+    nmf_arena_t *a = w->file.arena;
+    val *result = copy_except(a, settings, (const char *[]){"pins", "pouts", "locals", NULL}, 3);
+    for (int k = NMF_SLOT_IN; k < NMF_SLOT_KINDS; k++) {
+        const char *key = slot_list((nmf_slot_kind_t)k);
+        const val *list = get(settings, key);
+        if (length(list) != shape->info.slots[k] || !private_lane(w, k, list))
+            put(result, key, list ? list : make(a, NMF_VALUE_ARRAY, 0));
+    }
+    return result;
+}
+
+static bool write_interface(interface_writer *w, const item *node, nmf_text_t path, nmf_ast_items_t items, size_t start)
 {
     saved_file *f = &w->file;
     if (w->next >= length(f->bindings) || start < w->offset)
@@ -44,12 +103,20 @@ static bool write_interface(interface_writer *w, nmf_text_t path, nmf_ast_items_
     }
     put(spec, "activity", get(b, "activity"));
     const val *settings = get(b, "settings");
+    saved_shape shape = instance_shape(f, node);
+    bool packed = start_slot != pos;
+    if (packed && shape.entry && is(settings, RECORD))
+        settings = explicit_slots(w, &shape, settings);
     if (is(settings, RECORD) && settings->as.record.count)
         put(spec, "slots", settings);
     for (int k = 0; k < 3; ++k) {
         const val *list = get(b, k == 2 ? "routes" : lane(k));
-        if (!length(list))
+        bool standard = k < 2 && packed && length(list) == shape.info.slots[k];
+        if (!length(list)) {
+            if (k < 2 && packed && !standard)
+                put(spec, lane(k), make(f->arena, NMF_VALUE_ARRAY, 0));
             continue;
+        }
         val *dest = make(f->arena, NMF_VALUE_ARRAY, length(list));
         if (!dest)
             return false;
@@ -77,8 +144,13 @@ static bool write_interface(interface_writer *w, nmf_text_t path, nmf_ast_items_
                     put(edge, "name", name);
                 }
                 at(dest, rank) = edge;
-            } else if (k != 2 && !key && !get(v, "flags"))
-                push(dest, (val *)name);
+                continue;
+            }
+            const char *label = port_label(f, &shape, k, i);
+            bool matches = label && is(name, STRING) && nmf_text_is(name->as.text, label);
+            standard &= matches && !key && !get(v, "flags");
+            if (!get(v, "flags") && (!key || matches))
+                push(dest, (val *)(key ? key : name));
             else {
                 val *row = make(f->arena, NMF_VALUE_RECORD, 5);
                 put(row, "id", key);
@@ -87,6 +159,8 @@ static bool write_interface(interface_writer *w, nmf_text_t path, nmf_ast_items_
                 push(dest, row);
             }
         }
+        if (standard)
+            drop(spec, lane(k));
         if (k == 2 && length(dest) > 2 && is(at(dest, 0), UNSIGNED)) {
             uint64_t first = at(dest, 0)->as.unsigned_integer;
             size_t j = 1;
@@ -117,7 +191,7 @@ static bool write_interface(interface_writer *w, nmf_text_t path, nmf_ast_items_
         const item *x = items.data[i];
         if (x->kind != NMF_ITEM_GRAPH && x->kind != NMF_ITEM_NODE)
             continue;
-        if (!write_interface(w, nmf_ref_join(f->arena, path, item_name(x)->text),
+        if (!write_interface(w, x, nmf_ref_join(f->arena, path, item_name(x)->text),
                              x->kind == NMF_ITEM_GRAPH ? x->as.graph.items : (nmf_ast_items_t){0}, x->span.begin))
             return false;
     }
@@ -163,7 +237,7 @@ static val *write_editor(interface_writer *w, const val *layout, bool save_empty
     return editor;
 }
 
-bool nmf_persistent_source(nmf_ast_t *tree, const uint32_t *ids, size_t n, nmf_buffer_t *out)
+bool nmf_persistent_source(nmf_ast_t *tree, const nmf_catalog_t *catalog, const uint32_t *ids, size_t n, nmf_buffer_t *out)
 {
     size_t scripts = 0;
     const val *doc = NULL;
@@ -186,6 +260,10 @@ bool nmf_persistent_source(nmf_ast_t *tree, const uint32_t *ids, size_t n, nmf_b
     if (!disk_init(f, a, ids, n))
         return false;
     f->bindings = (val *)list;
+    f->source = tree;
+    f->catalog = catalog;
+    w.seen = w.shared = (nmf_set_t){.arena = a, .same = nmf_set_same_text};
+    remember_refs(&w, doc);
     nmf_set_t listed = {.arena = a, .same = nmf_set_same_text};
     each(i, order)
     {
@@ -195,6 +273,10 @@ bool nmf_persistent_source(nmf_ast_t *tree, const uint32_t *ids, size_t n, nmf_b
     }
     for (size_t i = 0; i < tree->root_count; ++i) {
         const root *r = tree->roots[i];
+        if (r->kind == NMF_ROOT_OBJECT) {
+            remember_symbol(&w, &r->name.text);
+            remember_refs(&w, r->as.object.fields);
+        }
         if (r->kind == NMF_ROOT_OBJECT && nmf_set_find(&listed, nmf_hash_text(r->name.text), &r->name.text)) {
             size_t pos = disk_pos(f, get(r->as.object.fields, "id"));
             if (pos >= n)
@@ -222,7 +304,7 @@ bool nmf_persistent_source(nmf_ast_t *tree, const uint32_t *ids, size_t n, nmf_b
     }
     for (size_t i = 0; i < tree->root_count; ++i) {
         const root *r = tree->roots[i];
-        if (r->kind == NMF_ROOT_SCRIPT && !write_interface(&w, r->name.text, r->as.script.items, r->span.begin))
+        if (r->kind == NMF_ROOT_SCRIPT && !write_interface(&w, NULL, r->name.text, r->as.script.items, r->span.begin))
             return false;
     }
     if (w.next != length(list))

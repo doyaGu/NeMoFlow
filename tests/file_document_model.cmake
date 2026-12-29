@@ -645,6 +645,26 @@ object twinLeaf: Behavior {
 file(WRITE "${v8}.packed.nmf" "${packed}")
 run(0 "" compile --new "${v8}.packed.nmf" -o "${v8}.packed.nmo")
 readable("${v8}.packed.nmo" "${v8}.packed.readable" --lift)
+# A complete private interface comes from the resolved prototype. No
+# generated pin names or pulse labels need to appear in the source.
+string(REPLACE [=[object twinLeaf: Behavior {
+    id: 46; name: "Notify";
+    behavior: {flags: 32776, prototype: guid"6bb8699a-29fb6a4b", version: 65541, inputs: [&twinTrigger]};
+}
+object twinTrigger: BehaviorIO { id: 47; name: "Trigger"; flags: 1; }]=] [=[object testIn: BehaviorIO { id: 71; name: "In"; flags: 1; }
+object yes: BehaviorIO { id: 72; name: "True"; flags: 2; }
+object no: BehaviorIO { id: 73; name: "False"; flags: 2; }
+object condition: ParameterLocal { id: 74; name: "Condition"; parameter: {type: guid"1ad52a8e-5e741920", value: false}; }
+object testPin: ParameterIn { id: 75; name: "Condition"; direct: {type: guid"1ad52a8e-5e741920", source: &condition}; }
+object twinLeaf: Behavior {
+    id: 76; name: "Binary Switch";
+    behavior: {flags: 32776, prototype: guid"eb506901-984afccc", version: 65536, pins: [&testPin], inputs: [&testIn], outputs: [&yes, &no]};
+}]=] private "${twins}")
+file(WRITE "${v8}.private.nmf" "${private}")
+run(0 "" compile --new "${v8}.private.nmf" -o "${v8}.private.nmo")
+readable("${v8}.private.nmo" "${v8}.private.readable" --lift)
+require_text("${v8}.private.readable.default.nmf" "@[persist: {id: 76, pack: 5}]")
+require_text("${v8}.packed.readable.default.nmf" [=[inputs: ["Trigger"]]=])
 file(READ "${v8}.packed.readable.nmf" packed_text)
 if(packed_text MATCHES "id: (46|49|50);|object (aInput|a|\"[^\"]*#value\"):")
     message(FATAL_ERROR "A packed node's records should be left out:\n${packed_text}")

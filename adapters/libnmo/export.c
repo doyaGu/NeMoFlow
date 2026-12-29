@@ -2339,7 +2339,8 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                         uint32_t *ids = nmf_arena_alloc(&view->arena, count * sizeof(*ids));
                         for (size_t j = 0; ids && j < count; ++j)
                             ids[j] = nmo_object_repository_get_by_index(repo, j)->file_id;
-                        if (ids && nmf_persistent_source(view, ids, count, &candidate) &&
+                        nmf_catalog_t catalog = nmf_libnmo_catalog(nmo_document_get_context(document));
+                        if (ids && nmf_persistent_source(view, &catalog, ids, count, &candidate) &&
                             nmf_prove_objects(document, libraries, &candidate, sha, &trial) == NMO_OK) {
                             free(pretty.data);
                             pretty = candidate;
