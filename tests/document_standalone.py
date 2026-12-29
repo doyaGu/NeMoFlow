@@ -2,7 +2,7 @@
 Virtools corpus, drop what only its bindings use, and compile the rest as a
 new document.
 
-The lift keeps `document.script_bindings`, `object_order` and `layout` so a
+The lift retains object identities, file order and editor drawings so a
 bound rebuild is byte-identical. Dropping the bindings subjects each graph to
 ordinary pulse conflict and prototype checks. Verify the exact retail refusals
 separately from portable scripts. With --compare verify physical order, and
@@ -269,7 +269,7 @@ def check(cli, path, compare, dispatch, retail, root, project_dir, paths, points
         source = isolated / 'only.nmf'
         built = isolated / 'only.nmo'
         free = standalone(text)
-        if re.search(r'^(?:    (?:script_bindings|object_order|layout|records):| +order )', free, re.M):
+        if re.search(r'^(?:    (?:script_bindings|object_order|layout|records|id_ranges|empty_drawings|editor):| *@\[persist:| +order )', free, re.M):
             return 'native tables retained', ''
         source.write_text(free, encoding='utf-8')
         result = run('compile', '--new', source, '-o', built)

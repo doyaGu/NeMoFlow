@@ -8,7 +8,44 @@ import re
 
 PARAMETER = re.compile(r'^object ("[^"]*"|[^ :]+): (ParameterIn|ParameterOut|ParameterLocal|ParameterOperation)\b')
 WORD = re.compile(r'("(?:[^"\\]|\\.)*"|[A-Za-z_][A-Za-z0-9_.]*)(?!\s*:)(?![A-Za-z0-9_."])')
-BOUND = re.compile(r'^    (script_bindings|object_order|layout):')
+BOUND = re.compile(r'^    (script_bindings|object_order|layout|editor|empty_drawings|id_ranges):')
+
+
+# Canonical persist attributes occupy their own lines. A nested field
+# closes at a deeper indentation than its declaration.
+PERSIST = re.compile(r'^( *)@\[persist: (\{(?:[^\n]*|\n.*?^\1)\})\]\n', re.M | re.S)
+
+
+def interfaces(text):
+    """Return declaration paths, saved names, slots and file positions."""
+    ranges = re.search(r'^    id_ranges: (\[.*?\]);', text, re.M | re.S)
+    if not ranges:
+        raise ValueError('missing file ID ranges')
+    runs, start = [], 0
+    for first, last in re.findall(r'\[(\d+), (\d+)\]', ranges[1]):
+        runs.append((int(first), int(last), start))
+        start += int(last) - int(first) + 1
+    stack, names, slots, ranks = [], {}, {}, {}
+    for m in PERSIST.finditer(text):
+        header = re.compile(r'(?: *@\[behavior_state: .*\]\n)* *(script|graph|node) (\w+)').match(text, m.end())
+        if not header:
+            raise ValueError('expected declaration after persist')
+        depth = len(m[1]) // 4
+        stack[depth:] = [header[2]]
+        path = '.'.join(stack)
+        spec = m[2]
+        head = re.match(r'\{\s*id: (\d+)(?:,\s*name: ("(?:[^"\\]|\\.)*"))?', spec)
+        if not head:
+            raise ValueError(f'{path}: missing file ID')
+        if head[2]:
+            names[path] = head[2]
+        lane = re.search(r'\bslots: \{([^{}]*)\}', spec)
+        if lane:
+            slots[path] = lane[1]
+        if header[1] == 'script':
+            file_id = int(head[1])
+            ranks[path] = next(offset + file_id - lo for lo, hi, offset in runs if lo <= file_id <= hi)
+    return names, slots, ranks
 
 
 def roots(text):
@@ -26,7 +63,7 @@ def roots(text):
 
 def unbound(text):
     """The source without its bindings and the records only they use."""
-    declared = roots(text)
+    declared = roots(PERSIST.sub("", text))
 
     def parameter(r):
         m = PARAMETER.match(r[0])
@@ -70,9 +107,11 @@ def unnamed_inputs(text, bindings):
         r'    direct: \{\s+type: guid"[^"]+",\s+source: &"([\w.]+)"', text, re.M))
     missing = defaultdict(list)
     if sources:
-        for owner, pins in re.findall(
+        lanes = ((key, lane[1]) for key, body in bindings.items()
+                 if (lane := re.search(r"pins: \[([^\]]*)\]", body))) if isinstance(bindings, dict) else re.findall(
                 r'^            instance: &([\w.]+),\n(?:            layout: none,\n)?'
-                r'            settings: \{\s+pins: \[([^\]]*)\]', bindings, re.M):
+                r'            settings: \{\s+pins: \[([^\]]*)\]', bindings, re.M)
+        for owner, pins in lanes:
             for i, ref in enumerate(re.findall(r'&("[^"]+"|\w+)', pins)):
                 if ref in sources:
                     missing[owner].append((i, sources[ref]))
@@ -126,7 +165,7 @@ def shared_storage(source, original, bindings):
     inline constants are interleaved with named storage, restore that
     sequence with ordinary declarations, including structured defaults.
     Only expand a complete lane with unique names."""
-    settings = dict(re.findall(
+    settings = bindings if isinstance(bindings, dict) else dict(re.findall(
         r'^            instance: &([\w.]+),\n(?:            layout: none,\n)?'
         r'            settings: \{([^{}]*)\}', bindings, re.M))
     direct = dict(re.findall(
@@ -271,7 +310,7 @@ def order_scripts(text, bindings):
         r'^(?:@\[[^\n]*\]\n)*script (\w+) for (\w+) \{\n.*?^\}', text, re.M | re.S))
     if len(scripts) < 2:
         return text
-    ranks = {name: int(index) for index, name in re.findall(
+    ranks = bindings if isinstance(bindings, dict) else {name: int(index) for index, name in re.findall(
         r'^            index: (\d+),\n(?:            (?:id|name): .*,\n)*            instance: &(\w+),',
         bindings, re.M)}
     if any(s[1] not in ranks for s in scripts):
@@ -292,10 +331,13 @@ def standalone(text):
     if not re.search(r'^script ', text, re.M):
         return text
     _, marker, bindings = text.partition('\n    script_bindings: [')
-    if not marker or not re.search(r'^script \w+ for \w+ \{', text, re.M):
+    if not (marker or PERSIST.search(text)) or not re.search(r'^script \w+ for \w+ \{', text, re.M):
         raise ValueError('expected a canonical lifted document with script bindings')
     names = {path: literal for literal, path in re.findall(
         r'^            name: ("(?:[^"\\]|\\.)*"),\n            instance: &([\w.]+),', bindings, re.M)}
+    ranks = bindings
+    if not marker:
+        names, bindings, ranks = interfaces(text)
     missing = unnamed_inputs(text, bindings)
     entities = set(re.findall(r'^object (\w+): Entity2D \{', text, re.M))
     lines = unbound(text).split('\n')
@@ -381,7 +423,7 @@ def standalone(text):
                 raise ValueError(f'cannot recover {path}.pin[{index}] from {source}')
             name = source.rpartition('.')[2]
             lines[start] += '\n' + ' ' * (4 * len(path.split('.'))) + f'pin[{index}]: {kind} = {name};'
-    return order_scripts(shared_storage('\n'.join(lines), text, bindings), bindings)
+    return order_scripts(shared_storage('\n'.join(lines), text, bindings), ranks)
 
 
 if __name__ == '__main__':
