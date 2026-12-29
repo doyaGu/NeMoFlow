@@ -587,7 +587,8 @@ def run_project(dispatch, root, rebuilt, mode, docs, points, replay=None, saved=
     args = [*dispatch, 'project', mode]
     for path in docs:
         args.extend((path.relative_to(root), rebuilt[path] if portable else path, rebuilt[path]))
-    if mode != 'hosted':
+    first_asset = len(args)
+    if mode.removeprefix('portable-') != 'hosted':
         # Only non-document assets are shared. Map the relative paths
         # used by the player and the texture search directory explicitly.
         assets = [root / 'Database.tdb']
@@ -608,10 +609,10 @@ def run_project(dispatch, root, rebuilt, mode, docs, points, replay=None, saved=
             for copy in copies:
                 copy.write_bytes(initial)
             # Replace both aliases, including the parent-relative request.
-            for k in range(len(dispatch) + 2, len(args), 3):
+            for k in range(first_asset, len(args), 3):
                 if args[k + 1] == database:
                     args[k + 1:k + 3] = copies
-                elif replay in HIDDEN_ASSETS and args[k + 1] not in rebuilt:
+                elif replay in HIDDEN_ASSETS:
                     asset = args[k + 1]
                     if re.search(HIDDEN_ASSETS[replay], asset.name, re.I):
                         # All aliases resolve to a nonexistent file in this run's private directory.
@@ -624,6 +625,15 @@ def run_project(dispatch, root, rebuilt, mode, docs, points, replay=None, saved=
             data = paired_saves(Path(cwd), len(replay.saves), initial)
             check_profile(replay, result.stdout, initial, data)
     return result, data
+
+
+def hosted_documents(entities, scripts):
+    dependencies = [entities / name for name in (
+        'Gameplay.nmo', 'Balls.nmo', 'Level/Level_01.NMO', 'Levelinit.nmo', 'Sound.nmo')]
+    hosts = [p for p in scripts if p.parent == entities / 'PH'] + [entities / 'Balls.nmo', entities / 'Sound.nmo']
+    for host in hosts:
+        others = [p for p in dependencies if p != host]
+        yield [host, *others]
 
 
 def project_audit(dispatch, root, rebuilt, coverage, ledger):
@@ -772,12 +782,9 @@ def project_audit(dispatch, root, rebuilt, coverage, ledger):
     play_suite({'gameplay': GAMEPLAY}, {'gameplay': 2})
     if set(rebuilt) != loaded:
         raise ValueError(f'not reached through the menu: {set(rebuilt) - loaded}')
-    dependencies = [entities / name for name in (
-        'Gameplay.nmo', 'Balls.nmo', 'Level/Level_01.NMO', 'Levelinit.nmo', 'Sound.nmo')]
-    hosts = [p for p in scripts if p.parent == entities / 'PH'] + [entities / 'Balls.nmo', entities / 'Sound.nmo']
-    for host in hosts:
-        others = [p for p in dependencies if p != host]
-        run('hosted', [host, *others], others)
+    hosts = list(hosted_documents(entities, scripts))
+    for hosted in hosts:
+        run('hosted', hosted, hosted[1:])
 
     # Freeze the previous suite's coverage before adding new inputs.
     baseline = {p: info['isolated'] | info['project'] for p, info in scripts.items()}
@@ -836,7 +843,7 @@ def project_audit(dispatch, root, rebuilt, coverage, ledger):
              f'另对 {len(hosts)} 份机关、球和声音文档分别运行 16 帧。'
              '宿主加载第一关依赖，绑定木球和位置对象，按组名表创建 DepthTest，先激活初始化脚本，第三帧激活其余脚本。'
              '这些场景未覆盖完整关卡、渲染和物理交互。', '',
-             '默认启动和上述 20 个宿主场景均无执行错误。另从菜单分别进入 13 关，每关重新启动并运行 2,300 帧。'
+             f'默认启动和上述 {len(hosts)} 个宿主场景均无执行错误。另从菜单分别进入 13 关，每关重新启动并运行 2,300 帧。'
              '对后续关卡，在引擎内存中模拟已有进度。第 13 关通过宿主拾取回调选中额外关卡。'
              '按执行顺序确认开始关卡、进入游戏、暂停、打开暂停菜单和恢复，'
              f'合计覆盖 {len(loaded)} 份工程文档（含入口）。表中加载数不含入口。', '', *level_table, '',

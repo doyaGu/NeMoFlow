@@ -88,6 +88,36 @@ class GameplayEntry(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_level_entry(trace + stop, bad)
 
+    def test_portable_activation_order_is_not_normalized(self):
+        from document_standalone import project_stream
+
+        docs = [Path('PH/P_Extra_Life.nmo')]
+        paths = {docs[0]: [{7: 'life', 8: 'particle'}, {19: 'life', 15: 'particle'}]}
+        expected = list(project_stream('active 1466 0 7 1\nactive 1466 0 8 1', docs, paths, 0))
+        events = ['active 1466 0 19 1', 'active 1466 0 15 1']
+        self.assertEqual(expected, list(project_stream('\n'.join(events), docs, paths, 1)))
+        for bad in (events[::-1], events[:1], events + events[:1]):
+            self.assertNotEqual(expected, list(project_stream('\n'.join(bad), docs, paths, 1)))
+
+    def test_hidden_media_does_not_hide_rebuilt_music_document(self):
+        from document_inventory import run_project
+        from document_replay import NO_MEDIA
+
+        with TemporaryDirectory() as tmp, patch('document_inventory.subprocess.run') as run:
+            root = Path(tmp)
+            document = root / '3D Entities/Musicfiles.nmo'
+            rebuilt = root / 'fresh/Musicfiles.nmo'
+            music = root / 'Sounds/Music.wav'
+            music.parent.mkdir()
+            music.touch()
+            run.return_value.returncode = 1  # inspect the host map without running an engine
+            run_project(['runner'], root, {document: rebuilt}, 'portable-finale', [document], {},
+                        NO_MEDIA, saved=(b'database',), portable=True)
+            args = run.call_args.args[0]
+            self.assertEqual(args[4:6], [rebuilt, rebuilt])
+            hidden = args.index(music.relative_to(root))
+            self.assertEqual([p.parent.name for p in args[hidden + 1:hidden + 3]], ['missing'] * 2)
+
     def test_portable_gain_comparison_keeps_wave_and_instance_identity(self):
         from document_standalone import project_stream
 
