@@ -2133,9 +2133,10 @@ static bool route_outputs(projection *p, const val *b, int depth)
                      nmf_literal_plain_name(out->object->name.text);
         bool plain = length(dest) > 0;
         each(j, dest) plain = plain && plain_parameter(p, at(dest, j));
-        /* One the node adds, or one saved holding a value, has its line
-         * here too: added slots come in the order of their lines. */
-        bool held = out->extra || out->value_text.size;
+        /* Zero is still typed. Without a line, a specialized output
+         * with no readers would revert to the prototype's slot type
+         * when the document is compiled without its bindings. */
+        bool held = out->extra || out->value_text.size || !out->derived;
         if (!usable || (!plain && !named && !held))
             continue;
         slot_head(p, "pout", out, name->as.text, type_name, depth);
@@ -2735,7 +2736,7 @@ static bool fold_constants(projection *p, const val *b, int depth)
             pin->name_shown = true;
         }
     }
-    return ok && !p->out->failed && route_outputs(p, b, depth);
+    return ok && !p->out->failed;
 }
 
 /* A graph is a behavior too: its own pins and locals read as declarations
@@ -3526,6 +3527,8 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
         return false;
     if (described)
         mark_derived(p, b, entry);
+    if (p->readable && proto && !route_outputs(p, b, depth + 4))
+        return false;
     if (described && (!show_locals(p, b, entry, depth + 4) || !show_formats(p, b, proto, depth + 4)))
         return false;
     if (!project_wires(p, b, depth + 4))

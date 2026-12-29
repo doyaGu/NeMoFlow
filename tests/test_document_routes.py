@@ -114,6 +114,11 @@ script controller for host {
         links = [order.index(r.name) for r in inner['links']]
         assert links == sorted(links) and links[-1] < order.index(interface)
 
+    lifted = export(original, '--lift')
+    assert 'pout "pOut 0": int;' in lifted  # An unconsumed, specialized zero still has a type.
+    assert 'pout Progression: percentage;' not in lifted  # Supplied by the prototype.
+    assert compile_new(lifted, 'nested-bound').read_bytes() == original.read_bytes()
+
     # Lift cannot depend on the old script's IDs to authorize the fork.
     source = """document { format: 8; engine: 318906370; mode: 0; max_id: 120; product: 0; build: 0;
     compression: [0,0,0,0]; managers: []; plugins: []; files: []; }
