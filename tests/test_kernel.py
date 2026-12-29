@@ -266,7 +266,7 @@ def main():
                                            cwd=directory, env=dict(os.environ, LEAN_PATH=tmp), text=True)
 
         for module in ("Source", "Effects", "Kernel", "Generic", "Inference", "Values", "Lowering",
-                       "Variants", "ValueEffects", "Range", "Folded", "Schedule", "Listener", "KeyEvent", "Replay", "Check"):
+                       "Variants", "ValueEffects", "Range", "Folded", "Schedule", "Listener", "KeyEvent", "Replay", "Frames", "Check"):
             path = PROOF / f"{module}.lean"
             (directory / path.name).write_bytes(path.read_bytes())
             output = check(module)
@@ -290,6 +290,11 @@ def main():
             "Native.DispatchSafe", "Native.WakeNodup", "Native.StepSafe", "Native.NoRelease",
             "Native.RetailUnreachable", "Native.RepeatVisit", "Native.ReplaySound",
             "Native.NoReleaseLink", "Native.HostKeyPoll", "Native.VMKeyPoll",
+            "Native.Frames.ReturnQueued", "Native.Frames.PinClearsRisk",
+            "Native.Frames.EnterValid", "Native.Frames.ResumeValid",
+            "Native.Frames.CallValid", "Native.Frames.FrameDrained",
+            "Native.Frames.MoveValid", "Native.Frames.Prefix",
+            "Native.Frames.NestedUnreachable",
         })
         audit(output, r"'Flow\.([\w.]+)'", required)
         print(f"{len(required)} theorem dependencies checked")

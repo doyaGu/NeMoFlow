@@ -80,6 +80,10 @@ class Scope:
         def links(edges):
             return array('⟨%d,%d,%d,%d,%d⟩' % e for e in edges)
 
+        parent, = (n for n in graph.path if self.graph in ports(n, 'nodes'))
+        self.boundary = (f"⟨{self.graph},{ports(scope, 'outputs')},{entries},{ports(parent, 'nodes')},"
+                         f"{links(map(edge, ports(parent, 'links')))}⟩")
+
         # Resolve the whole handoff, including the second Key Event and
         # the independent Esc watcher. Camera bindings come from the profile.
         self.codes = {}
@@ -170,6 +174,7 @@ class Scope:
         print(f'{release}: {len(visits)} visits')
         return f"""
 def g{release} : Graph := {self.term}
+def b{release} : Frames.Boundary := {self.boundary}
 def v{release} : List (Nat × Visit) := {runs}
 theorem checked{release} : ∃ t, (expand v{release}).foldlM (visit g{release}) {{}} = some t :=
   ReplaySound g{release} {{}} v{release} (by decide +kernel)
@@ -178,6 +183,11 @@ theorem unreachable{release} (p : Priority) (xs : List Input) :
     {release} ∉ g{release}.keyLinks p xs :=
   NoReleaseLink g{release} (by decide +kernel) p xs
 #print axioms unreachable{release}
+theorem nested{release} (p : Priority) (held : Bool) (xs : List Signal) (t : Frames.Stage)
+    (run : Frames.Run (Frames.connect g{release} b{release}) p (.parent {{held}} false []) xs t) :
+    {release} ∉ Frames.links g{release} xs :=
+  Frames.NestedUnreachable _ _ (by decide +kernel) p held xs t run
+#print axioms nested{release}
 """
 
 
@@ -203,7 +213,7 @@ CASES = (('gameplay', CAMERA_AFTER, {2147: 203, 2192: 205}),
          ('tutorial', POINTER_RETURN, {7663: 28, 9481: 16}),
          ('tutorial', HELD_RETURN, {9299: 28, 9980: 28, 10120: 28, 10383: 28}))
 
-HEADER = """import Replay
+HEADER = """import Frames
 open Flow.Native
 set_option maxRecDepth 16000
 set_option maxHeartbeats 10000000
@@ -213,6 +223,9 @@ set_option maxHeartbeats 10000000
 # Change only the mathematical input to the checker. No event is injected
 # into the live player. Each mutation must contradict the recorded run.
 NEGATIVES = """
+example : Frames.certified g2147 {b2147 with edges := b2147.edges.filter (fun e => e.id != 2236)} = false := by decide +kernel
+example : Frames.certified g2192 {b2192 with edges := b2192.edges.map (fun e => if e.id == 2237 then {e with initial := 1} else e)} =
+    false := by decide +kernel
 example : replay {g9299 with children := g9299.children.map (fun c => (c.1, 0))}
     {} v9299 = false := by decide +kernel
 example : replay {g9299 with edges := g9299.edges.map (fun e =>
@@ -226,7 +239,7 @@ example : replay {g2147 with edges := g2147.edges.filter (fun e => e.id != 2148)
 
 
 def prove(lean, work, source):
-    for module in ('Schedule', 'Listener', 'KeyEvent', 'Replay', 'Observed'):
+    for module in ('Schedule', 'Listener', 'KeyEvent', 'Replay', 'Frames', 'Observed'):
         path = work / f'{module}.lean'
         if module == 'Observed':
             path.write_text(source)
@@ -237,8 +250,8 @@ def prove(lean, work, source):
                                 stdout=subprocess.PIPE, text=True)
         if result.returncode:
             raise ValueError(f'{module}: {result.stdout[:2000]}')
-    audit(result.stdout, r"'((?:checked|unreachable)\d+)'",
-          {f'{name}{i}' for i in INITIAL_RELEASES for name in ('checked', 'unreachable')})
+    audit(result.stdout, r"'((?:checked|unreachable|nested)\d+)'",
+          {f'{name}{i}' for i in INITIAL_RELEASES for name in ('checked', 'unreachable', 'nested')})
 
 
 def main():

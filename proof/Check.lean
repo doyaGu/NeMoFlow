@@ -1,4 +1,4 @@
-import Replay
+import Frames
 import Folded
 import Inference
 import Variants
@@ -115,6 +115,15 @@ example : Tag.fault ∈ F (.act (.calc .div) .done) := by
 #print axioms Flow.Native.NoReleaseLink
 #print axioms Flow.Native.HostKeyPoll
 #print axioms Flow.Native.VMKeyPoll
+#print axioms Flow.Native.Frames.ReturnQueued
+#print axioms Flow.Native.Frames.PinClearsRisk
+#print axioms Flow.Native.Frames.EnterValid
+#print axioms Flow.Native.Frames.ResumeValid
+#print axioms Flow.Native.Frames.CallValid
+#print axioms Flow.Native.Frames.FrameDrained
+#print axioms Flow.Native.Frames.MoveValid
+#print axioms Flow.Native.Frames.Prefix
+#print axioms Flow.Native.Frames.NestedUnreachable
 
 -- S5. The declaration symbol and the ordered type arguments are nominal.
 private def percent : Ty := .bounded 11 0 100
