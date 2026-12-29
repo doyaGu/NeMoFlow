@@ -4351,7 +4351,7 @@ typedef struct {
     nmf_text_t scope; /* The path of the graph being restored. */
     /* A packed native node's records, placed where object_order names it. */
     nmf_set_t packed;
-    nmf_set_t positions, owners, supplies;
+    nmf_set_t positions, owners, supplies, expanded;
     bool explicit_slots;
     size_t root_capacity;
     const uint32_t *expected_ids;
@@ -4511,9 +4511,17 @@ static const val *named_pulse(const val *id, nmf_ast_items_t items, bool output,
     return match;
 }
 
+#include "saved_slots.inc"
+
 static const val *resolve(lowering *l, const val *id, nmf_ast_items_t items, const nmf_ast_expr_t *e,
                           bool dest)
 {
+    nmf_ast_expr_t expanded;
+    if (l->expanded.count && e && e->kind == NMF_EXPR_PATH && !e->as.path.base) {
+        expanded = *e;
+        if (expanded_endpoint(l, &expanded))
+            e = &expanded;
+    }
     if (!e || e->kind != NMF_EXPR_PATH || !e->as.path.count) {
         const val *own = named_pulse(id, items, dest, e, false);
         if (own || !e || e->kind != NMF_EXPR_PATH || e->as.path.base)
@@ -4553,7 +4561,6 @@ static const val *resolve(lowering *l, const val *id, nmf_ast_items_t items, con
     }
     return NULL;
 }
-#include "saved_slots.inc"
 
 /* A parameter a script names: as declared in the innermost graph around
  * it, under the graph's path, then as named in the document. */

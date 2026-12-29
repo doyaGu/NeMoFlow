@@ -1168,6 +1168,22 @@ document {}''')
         self.assertEqual(original, self.build(text.replace('graph screenModes {', 'graph scan {')
                                               .replace('screenModes.out[', 'scan.out[').replace('screenModes.in[', 'scan.in[')
                                               .replace('&defaultLevel.screenModes', '&defaultLevel.scan')))
+        # A lexical instance or generator contributes no physical graph.
+        # Only the two uses and the instance segment change, never the order.
+        for helper, site, call, path in [
+            ('inline block Helpers { export node relay: Nop; }',
+             'inline helpers: Helpers;', 'helpers.relay', 'helpers.relay'),
+            ('', 'generate bank for i in 0..1 { node relay: Nop; }',
+             'bank[0].relay', '"bank[0]".relay'),
+        ]:
+            moved = text.replace('import operations as O;', 'import operations as O;\n' + helper)
+            moved = moved.replace('    node nop: Nop;', '    ' + site, 1)
+            moved = moved.replace('switchOnMessageStartMenu.out[5] -> nop.in',
+                                  'switchOnMessageStartMenu.out[5] -> ' + call + '.in')
+            moved = moved.replace('flow nop.out[0] -> pauseLevel', 'flow ' + call + '.out[0] -> pauseLevel')
+            self.build(moved, 'route port outside this graph')
+            self.assertEqual(original, self.build(moved.replace('&eventHandler.nop,',
+                                                               '&eventHandler.' + path + ',')))
         for old, new, error in [
             (pair + ',', '', 'missing storage pair'),
             (pair, pair + ', ' + pair, 'duplicate storage position'),

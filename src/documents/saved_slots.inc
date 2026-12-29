@@ -9,9 +9,73 @@ typedef struct {
 static bool plain_ref(const val *);
 static const nmf_ast_items_t *bound_graph_items(const nmf_ast_t *, nmf_text_t);
 
+/* Inline/generator scopes have no records. Resolve their public structural
+ * paths against actual expansion sites; only the resulting declaration key
+ * participates in the codec. */
+static bool index_expansion(lowering *l, nmf_text_t scope, nmf_ast_items_t items)
+{
+    for (size_t i = 0; i < items.count; ++i) {
+        const item *x = items.data[i];
+        const nmf_ast_name_t *n = nmf_ast_item_name(x);
+        if (!n)
+            continue;
+        nmf_text_t key = nmf_ref_join(l->arena, scope, n->text);
+        if (x->saved_path.size) {
+            position *p = nmf_static_alloc(l->st, sizeof(*p));
+            if (!p || !key.data)
+                return false;
+            *p = (position){.path = nmf_ref_join(l->arena, scope, x->saved_path), .symbol = key};
+            if (!p->path.data || nmf_set_add(&l->expanded, nmf_hash_text(p->path), p) != p)
+                return reject(l, n->span, "ambiguous expanded storage path");
+        }
+        if (x->kind == NMF_ITEM_GRAPH && !index_expansion(l, key, x->as.graph.items))
+            return false;
+    }
+    return true;
+}
+
+static const position *expanded_path(lowering *l, nmf_text_t path)
+{
+    return l->expanded.count && path.data ? nmf_set_find(&l->expanded, nmf_hash_text(path), &path) : NULL;
+}
+
+static bool expanded_endpoint(lowering *l, nmf_ast_expr_t *e)
+{
+    nmf_text_t name = e->as.path.name.text;
+    size_t i = 0;
+    for (; i < e->as.path.count; ++i) {
+        const nmf_ast_postfix_t *step = e->as.path.postfix + i;
+        if (step->kind == NMF_POSTFIX_MEMBER)
+            name = nmf_ref_join(l->arena, name, step->as.member.text);
+        else if (step->kind == NMF_POSTFIX_INDEX && step->as.index->kind == NMF_EXPR_VALUE &&
+                 is(step->as.index->as.value, UNSIGNED)) {
+            char index[32];
+            int n = snprintf(index, sizeof index, "[%llu]", (unsigned long long)step->as.index->as.value->as.unsigned_integer);
+            char *p = nmf_static_alloc(l->st, name.size + (size_t)n + 1);
+            if (!p)
+                return false;
+            memcpy(p, name.data, name.size);
+            memcpy(p + name.size, index, (size_t)n + 1);
+            name = (nmf_text_t){p, name.size + (size_t)n};
+        } else
+            break;
+    }
+    const position *p = i ? expanded_path(l, nmf_ref_join(l->arena, l->scope, name)) : NULL;
+    if (!p)
+        return false;
+    size_t start = l->scope.size + 1;
+    e->as.path.name.text = (nmf_text_t){p->symbol.data + start, p->symbol.size - start};
+    e->as.path.postfix += i;
+    e->as.path.count -= i;
+    return true;
+}
+
 static size_t position_at(lowering *l, nmf_text_t scope, nmf_text_t name)
 {
     nmf_text_t path = nmf_ref_join(l->arena, scope, name);
+    const position *expanded = expanded_path(l, path);
+    if (expanded)
+        path = expanded->symbol;
     const position *p = path.data ? nmf_set_find(&l->positions, nmf_hash_text(path), &path) : NULL;
     return p ? nmf_doc_index(l->source, p->symbol) : SIZE_MAX;
 }
@@ -103,6 +167,11 @@ static val *copy_saved_value(lowering *l, const val *v)
     if (!copy)
         return NULL;
     *copy = *v;
+    if (is(v, REF)) {
+        const position *p = expanded_path(l, v->as.text);
+        if (p)
+            copy->as.text = p->symbol;
+    }
     if (is(v, ARRAY) && length(v)) {
         copy->as.array.items = nmf_static_alloc(l->st, length(v) * sizeof(val *));
         if (!copy->as.array.items)
@@ -146,6 +215,12 @@ static bool copy_saved_items(lowering *l, nmf_ast_items_t *body)
 
 static bool copy_saved_inputs(lowering *l, nmf_ast_t *a)
 {
+    l->expanded = (nmf_set_t){.arena = l->arena, .same = nmf_set_same_text};
+    for (size_t i = 0; i < a->root_count; ++i) {
+        const root *s = a->roots[i];
+        if (s->kind == NMF_ROOT_SCRIPT && !index_expansion(l, s->name.text, s->as.script.items))
+            return false;
+    }
     for (size_t i = 0; i < a->root_count; ++i) {
         root *r = a->roots[i];
         if (r->kind == NMF_ROOT_OBJECT || r->kind == NMF_ROOT_DOCUMENT) {

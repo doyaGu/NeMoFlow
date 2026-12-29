@@ -16,6 +16,7 @@
 #include "../model/behavior_flags.h"
 #include "../model/parameter_types.h"
 #include "../model/set.h"
+#include "../model/path.h"
 #include "static.h"
 
 #include <stdarg.h>
@@ -56,6 +57,7 @@ typedef struct elaboration {
     const nmf_document_hooks_t *documents;
     struct dependency_frame *frame;
     unsigned projection_depth;
+    bool binding_instances;
     const nmf_ast_t *document; /* Ordered instances, independent of lexical scopes. */
     const nmf_frontend_catalog_t *catalog;
     nmf_behavior_check_fn check_behavior; /* Set by nmf_elaborate. */
@@ -2400,6 +2402,22 @@ static const nmf_ast_item_t *op_node(elaboration_t *e, const nmf_ast_item_t *v, 
     return copy && op_values(e, copy, guid) ? copy : NULL;
 }
 
+/* The expansion prefix is a private graph key. Capture the source
+ * segments while the corresponding instance is still known. Never split
+ * a printed name or use a generated label to resolve an object. */
+static void record_instance(elaboration_t *e, nmf_ast_item_t *x, nmf_text_t segment, nmf_text_t prefix)
+{
+    const nmf_ast_name_t *n = nmf_ast_item_name(x);
+    if (!e->binding_instances || !n)
+        return;
+    nmf_text_t relative = x->saved_path;
+    if (!relative.size && n->text.size > prefix.size + 1 &&
+        !memcmp(n->text.data, prefix.data, prefix.size) && n->text.data[prefix.size] == '.')
+        relative = (nmf_text_t){n->text.data + prefix.size + 1, n->text.size - prefix.size - 1};
+    if (relative.size)
+        x->saved_path = nmf_ref_join(e->st.arena, segment, relative);
+}
+
 static void expand_node(elaboration_t *e, nmf_static_scope_t *env, symbols_t *symbols,
                         const nmf_ast_item_t *v,
                         nmf_text_t prefix, unsigned depth, item_list_t *output)
@@ -2424,10 +2442,14 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, symbols_t *sy
         }
         nmf_ast_items_t items = {0};
         const nmf_static_scope_t *instance = NULL;
-        if (instantiate(e, env, symbols, v->as.node.arguments, v->span, inline_key(e, v),
-                        block, depth, &items, &instance))
-            for (size_t i = 0; i < items.count; ++i)
+        nmf_ast_name_t key = inline_key(e, v);
+        if (instantiate(e, env, symbols, v->as.node.arguments, v->span, key, block, depth, &items, &instance)) {
+            nmf_text_t path = symbols->prefix.size ? scoped(e, symbols->prefix, key).text : key.text;
+            for (size_t i = 0; i < items.count; ++i) {
+                record_instance(e, items.data[i], v->as.node.name.text, path);
                 append(e, output, items.data[i]);
+            }
+        }
         return;
     }
     if (body && block->info.identity && e->catalog && e->catalog->realize_registered &&
@@ -2677,7 +2699,14 @@ static void generate(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms,
                               v->as.generate.variable.span,
                               nmf_static_make_int(&e->st, index, v->span)))
             return;
+        size_t first = output->count;
         expand(e, &loop, syms, v->as.generate.items, output, scope, depth + 1, overlay);
+        if (e->binding_instances) {
+            size_t start = prefix.size ? prefix.size + 1 : 0;
+            nmf_text_t segment = {scope.data + start, scope.size - start};
+            for (size_t j = first; j < output->count; ++j)
+                record_instance(e, output->items[j], segment, scope);
+        }
         if (e->st.failed)
             return;
     }
@@ -4956,7 +4985,7 @@ static void check_anchors(elaboration_t *e, const nmf_ast_t *ast)
  * Newly authored scripts in the same document still take the ordinary path. */
 static nmf_ast_items_t bound_inputs(elaboration_t *e, nmf_ast_items_t input, symbols_t *outer)
 {
-    nmf_static_scope_t env = {.parent = &e->globals[0]};
+    nmf_static_scope_t env = {.parent = &e->globals[e->unit]};
     activation_t a = {.scope = nmf_scopes_locate(&e->blocks.scopes, input), .env = &env, .outer = e->active};
     e->active = &a;
     native_math_t *math = NULL;
@@ -4966,6 +4995,24 @@ static nmf_ast_items_t bound_inputs(elaboration_t *e, nmf_ast_items_t input, sym
         if (nmf_ast_item_name(body.data[i]))
             declare_symbol(e, &scope, body.data[i]);
     native_warnings(e, &env, &scope, math);
+    for (size_t i = 0; e->sources->linked && i < body.count && !e->st.failed; ++i) {
+        if (!body.data[i]->flat && body.data[i]->kind != NMF_ITEM_GENERATE)
+            continue;
+        item_list_t expanded = {0};
+        e->binding_instances = true;
+        for (size_t j = 0; j < body.count && !e->st.failed; ++j) {
+            const nmf_ast_item_t *v = body.data[j];
+            if (v->kind == NMF_ITEM_NODE && v->flat)
+                expand_node(e, &env, &scope, v, (nmf_text_t){0}, 0, &expanded);
+            else if (v->kind == NMF_ITEM_GENERATE)
+                generate(e, &env, &scope, v, &expanded, (nmf_text_t){0}, 0, false);
+            else
+                append(e, &expanded, v);
+        }
+        e->binding_instances = false;
+        body = (nmf_ast_items_t){expanded.items, expanded.count};
+        break;
+    }
     for (size_t i = 0; i < body.count && !e->st.failed; i++) {
         nmf_ast_item_t *v = body.data[i];
         if (v->kind == NMF_ITEM_CONNECT && v->as.connect.delivery != NMF_LINK) {

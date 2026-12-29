@@ -524,6 +524,7 @@ typedef struct nmf_operation_binding {
 struct nmf_ast_item {
     nmf_item_kind_t kind;
     bool exported, writable, flat;
+    nmf_text_t saved_path; /* Lexical segments of a flattened saved declaration. */
     const char *inline_name; /* Authored label before lexical scoping. */
     nmf_span_t span;
     /* The source of this span, not of the children. An instantiated graph
