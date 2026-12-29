@@ -241,6 +241,15 @@ reg n:int; on Go as go { after job(2,v:Pick()); }
 timer job(v:int):frames { n=v; } }"""
     for extension in ("", identity, "variant V { A(); }"):
         check(extension + timed)
+    edge = """script Main { in Start; in Stop; lifecycle(start:Start,stop:Stop);
+    reg n:int=0; out Done; on rise(Id(n)>0) as go {emit Done;} }"""
+    check(identity + edge)
+    check(identity + edge.replace("Id(n)>0", "Id::<bool>(n)"), "Incompatible")
+    check("variant Extra{ B(); } operation Id{(v:int)->int=v;}" + edge)
+    sync = (Path(__file__).parent / "scenarios/sync-calls.nmf").read_text()
+    language.write_text(identity + sync.replace("actual: Actual", "actual: Id::<int>(Actual)"))
+    cli("compile", "--new", language, "--target", "nmo-ext", "--profile", "libnmo-sync-v3",
+        "-o", folder / "sync.nms")
     check(KEEP + "script A=Register<int>(initial:0); script B=Register(initial:false);")
     check("refine P=int[0..=1];" + block + "B<P>;", "Nominal block")
     check("refine P=int[0..=1];" + script("").replace("pin x:int", "pin x:P"), "native storage")

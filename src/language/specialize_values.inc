@@ -423,6 +423,51 @@ static term_t call(env_t *e, expr_t *x, def_t *d, args_t args, type_t *want)
     return out;
 }
 
+static args_t copy_call(context_t *c, expr_t *dst)
+{
+    size_t n = dst->as.path.count;
+    dst->as.path.postfix = copy(c, dst->as.path.postfix, n * sizeof(nmf_ast_postfix_t));
+    args_t *args = &dst->as.path.postfix[n - 1].as.call;
+    args->items = copy(c, args->items, args->count * sizeof(*args->items));
+    return *args;
+}
+
+/* The base and column are structural names. Only the row and the new
+ * value are evaluated. Keep row evaluation ahead of any payload captures. */
+static term_t array_call(env_t *e, expr_t *x, args_t args)
+{
+    context_t *c = e->c;
+    if (!args.count || args.count > 2)
+        return term(NULL, x);
+    expr_t *cell = args.items[0].value;
+    if (cell->kind != NMF_EXPR_PATH || cell->as.path.count != 2 ||
+        cell->as.path.postfix[0].kind != NMF_POSTFIX_INDEX)
+        return term(NULL, x);
+    expr_t *dst = committing(e) ? COPY(c, x) : NULL;
+    term_t result = term(NULL, dst);
+    env_t next = child(e);
+    expr_t *index = cell->as.path.postfix[0].as.index;
+    term_t row = infer(&next, index, c->integer);
+    next.unreachable |= bottom(row.range);
+    if (dst) {
+        args = copy_call(c, dst);
+        cell = args.items[0].value = COPY(c, cell);
+        cell->as.path.postfix = copy(c, cell->as.path.postfix, 2 * sizeof(nmf_ast_postfix_t));
+        if (args.count == 2 && needs_capture(e, args.items[1].value))
+            row = capture_value(e, row, index->span);
+        cell->as.path.postfix[0].as.index = row.expr;
+    }
+    if (args.count == 2) {
+        term_t value = infer(&next, args.items[1].value, c->integer);
+        next.unreachable |= bottom(value.range);
+        if (dst)
+            args.items[1].value = value.expr;
+    }
+    if (next.unreachable)
+        result.range = empty;
+    return result;
+}
+
 static term_t expression(env_t *e, expr_t *x, type_t *want)
 {
     context_t *c = e->c;
@@ -464,6 +509,9 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
             def_t *d = definition(e, name, NMF_ROOT_OPERATION_DEFINITION);
             if (d)
                 return call(e, x, d, args, want);
+            if (!e->pure && !name.qualifier.text.data && !x->type_args &&
+                (is(name.name, "read") || is(name.name, "write")))
+                return array_call(e, x, args);
             if (is(name.name, "vec3"))
                 return term(simple(e, name.name), x);
         }
@@ -477,7 +525,7 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
         if (refined(v.type))
             v.type = c->integer;
         if (v.type && op != '!')
-            require_domain(e, v.type, INTEGER, x->span);
+            require_domain(e, v.type, INTEGER | TIME, x->span);
         if (op == '-')
             v.range = bounds(-v.range.hi, -v.range.lo);
         if (r) {

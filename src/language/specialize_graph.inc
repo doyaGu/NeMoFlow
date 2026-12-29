@@ -185,9 +185,19 @@ static void check_definition(def_t *d)
     --c->depth;
 }
 
+/* Structural slots may use host catalog types. Their identity and layout
+ * are checked by the concrete graph elaborator, not the pure value grammar. */
+static type_t *slot_type(env_t *e, ref_t ref)
+{
+    if (ref.name.text.data && !ref.args && !ref.qualifier.text.data &&
+        (ref.name.quoted || !find(e, ref.name, true)) && !definition(e, ref, NMF_ROOT_TYPE))
+        return intern(e->c, ref.name, NULL, NULL);
+    return resolve(e, ref);
+}
+
 static type_t *storage(env_t *e, ref_t *ref)
 {
-    type_t *t = resolve(e, *ref);
+    type_t *t = slot_type(e, *ref);
     if (variant(t) || refined(t))
         error(e, ref->name.span, "Nominal values cannot enter native storage", ref->name.text.data);
     if (t && !ref->qualifier.text.data && find(e, ref->name, true))
@@ -221,7 +231,7 @@ static void slot_evidence(env_t *e, const root_t *r, const item_t *node, type_t 
                 continue;
             if (a->as.port.override_index ? index-- != 0 : !same(a->as.port.name, b->as.port.name))
                 continue;
-            unify(e, r, b->as.port.type, resolve(e, a->as.port.type), types, a->span);
+            unify(e, r, b->as.port.type, slot_type(e, a->as.port.type), types, a->span);
             break;
         }
     }
@@ -497,10 +507,42 @@ static body_t statements_result(env_t *outer, body_t input, bool *normal)
             }
             break;
         }
-        case NMF_STMT_IF_LET:
-            s->as.if_let.then = statements(e, s->as.if_let.then);
+        case NMF_STMT_CALL: {
+            ref_t name;
+            args_t args;
+            if (!nmf_operation_call_name(s->as.call, &name, &args))
+                break;
+            s->as.call = COPY(c, s->as.call);
+            args = copy_call(c, s->as.call);
+            for (size_t j = 0; j < args.count; ++j) {
+                expr_t *key = args.items[j].key;
+                if (key && key->kind == NMF_EXPR_PATH && is(key->as.path.name, "target"))
+                    continue;
+                type_t *want = key && key->kind == NMF_EXPR_PATH &&
+                                       (is(key->as.path.name, "actual") || is(key->as.path.name, "expected"))
+                                   ? c->integer : NULL;
+                expr_t *arg = args.items[j].value;
+                term_t v = solve(e, arg, want);
+                for (size_t k = j + 1; !e->symbolic && k < args.count; k++)
+                    if (needs_capture(e, args.items[k].value)) {
+                        v = capture_value(e, v, arg->span);
+                        break;
+                    }
+                args.items[j].value = v.expr;
+                e->unreachable |= bottom(v.range);
+            }
+            break;
+        }
+        case NMF_STMT_IF_LET: {
+            term_t value = solve(e, s->as.if_let.value, NULL);
+            s->as.if_let.value = value.expr;
+            e->unreachable |= bottom(value.range);
+            env_t yes = child(e);
+            bind(&yes, s->as.if_let.name, term(s->as.if_let.err ? NULL : c->integer, NULL), true, false);
+            s->as.if_let.then = statements(&yes, s->as.if_let.then);
             s->as.if_let.otherwise = statements(e, s->as.if_let.otherwise);
             break;
+        }
         case NMF_STMT_FOR: {
             nmf_ast_range_t *r = &s->as.loop.range;
             term_t a = solve(e, r->start, c->integer), b = solve(e, r->end, c->integer);
@@ -648,9 +690,18 @@ static nmf_ast_items_t graph(env_t *outer, nmf_ast_items_t items)
             a->as.timer.body = statements(&timer, a->as.timer.body);
             break;
         }
-        case NMF_ITEM_HANDLER:
+        case NMF_ITEM_HANDLER: {
+            ref_t name;
+            args_t args;
+            if (nmf_operation_call_name(a->as.handler.event, &name, &args) && !name.qualifier.text.data &&
+                args.count == 1 && (is(name.name, "rise") || is(name.name, "fall") || is(name.name, "change"))) {
+                a->as.handler.event = COPY(c, a->as.handler.event);
+                args = copy_call(c, a->as.handler.event);
+                args.items[0].value = solve(e, args.items[0].value, is(name.name, "change") ? NULL : c->boolean).expr;
+            }
             a->as.handler.body = statements(e, a->as.handler.body);
             break;
+        }
         case NMF_ITEM_REPLACE:
             a->as.replace.body = statements(e, a->as.replace.body);
             break;

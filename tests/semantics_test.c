@@ -28,6 +28,9 @@ typedef struct {
 #define OVERLOADS "operation F { ()->int=1; ()->bool=true; }" \
                   "operation Pick { (a:int,b:int)->int=a; (a:bool,b:bool)->bool=b; }"
 static const sample_t standalone[] = {
+    OK("extern array A=object(\"Data\"){column X:int;} operation Id<T>{(v:T)->T=v;}" SCRIPT
+       "in Go; pout outValue:int=0; on Go as go { if let Ok(n)=read(A[Id::<int>(0)].X) {"
+       "outValue=Id(n); let _=write(A[Id(0)].X,Id::<int>(n)); } }}"),
     RTL(SCRIPT "graph G{pout x:int;} expose G.pout[0] as pout p; in A; on A as go{let r=\vp;}}",
         "not a register, local, slot or constant"),
     RTL(SCRIPT "graph G{pout x:int;} expose G.pout[0] as pout p; in A; on A as go{\vp=1;}}",
