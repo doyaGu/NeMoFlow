@@ -336,6 +336,7 @@ int nmf_cli_execute(nmo_context_t *ctx, const nmf_cli_request_t *request)
             .lift = request->lift,
             .objects = request->objects,
             .compact = request->compact,
+            .bindings = request->bindings,
             .records = request->records,
             .view = request->view,
             .encoding = request->encoding,

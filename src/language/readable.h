@@ -39,4 +39,5 @@ nmf_text_t nmf_readable_kept_pulse(const nmf_readable_kept_t *, const nmf_ast_va
                                    size_t place);
 bool nmf_readable_document(nmf_ast_t *, nmf_buffer_t *, const nmf_readable_kept_t *, bool);
 
+void nmf_readable_value(nmf_buffer_t *, const char *, const nmf_ast_value_t *, int indent, bool inline_value);
 #endif

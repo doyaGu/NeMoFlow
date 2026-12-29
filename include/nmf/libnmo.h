@@ -150,6 +150,8 @@ typedef struct nmf_decompile_options {
     /* With lift, return this project entry only after a complete new build
      * reproduces the input bytes. Relative file imports remain project-local. */
     const char *restore_source;
+    /* Request explicit edit groups for replacing physical routes. */
+    bool bindings;
 } nmf_decompile_options_t;
 
 /** Owned text; free with nmf_free(). Exports all roots and raw records. A

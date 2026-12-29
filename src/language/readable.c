@@ -545,12 +545,50 @@ static bool keep_pulses(nmf_readable_kept_t *k, size_t capacity, nmf_arena_t *ar
     }
     return true;
 }
+/* The local interface travels with its declaration, so no path lookup
+ * is necessary when preserving names across an edit. */
+static size_t keep_interface(nmf_readable_kept_t *out, size_t capacity, const nmf_ast_value_t *spec,
+                             nmf_text_t name, nmf_ast_items_t items)
+{
+    const nmf_ast_value_t *id = nmf_ast_record_field(spec, "id");
+    if (out)
+        keep(out, capacity, id, name);
+    size_t count = 1, next[2] = {0};
+    for (size_t i = 0; i < items.count; ++i) {
+        const nmf_ast_item_t *x = items.data[i];
+        if (x->kind == NMF_ITEM_PORT && x->as.port.pulse) {
+            int output = x->as.port.lane == NMF_PORT_OUT;
+            const nmf_ast_value_t *ports = nmf_ast_record_field(spec, output ? "outputs" : "inputs");
+            size_t j = next[output]++;
+            if (out && ports && ports->kind == NMF_VALUE_ARRAY && j < ports->as.array.count) {
+                const nmf_ast_value_t *port = nmf_ast_record_field(ports->as.array.items[j], "id");
+                if (port)
+                    keep(out, capacity, port, x->as.port.name.text);
+                else if (pulse_key(output, j))
+                    keep_at(out, capacity, id, pulse_key(output, j), x->as.port.name.text);
+            }
+            ++count;
+        }
+        if ((x->kind == NMF_ITEM_NODE || x->kind == NMF_ITEM_GRAPH) && x->annotations) {
+            for (size_t j = 0; j < x->annotations->count; ++j) {
+                const nmf_ast_attribute_t *attr = x->annotations->items + j;
+                if (nmf_text_is(attr->name.text, "persist"))
+                    count += keep_interface(out, capacity, attr->value, nmf_ast_item_name(x)->text,
+                                            x->kind == NMF_ITEM_NODE ? x->as.node.body : x->as.graph.items);
+            }
+        }
+    }
+    return count;
+}
+
 bool nmf_readable_keep(const nmf_ast_t *source, nmf_arena_t *arena, nmf_readable_kept_t *out)
 {
     size_t capacity = 0;
     *out = (nmf_readable_kept_t){0};
     for (size_t i = 0; i < source->root_count; i++) {
         const nmf_ast_root_t *r = source->roots[i];
+        if (r->kind == NMF_ROOT_SCRIPT && nmf_ast_attribute(r, "persist"))
+            capacity += keep_interface(NULL, 0, nmf_ast_attribute(r, "persist")->value, r->name.text, r->as.script.items);
         if (r->kind == NMF_ROOT_OBJECT)
             capacity++;
         else if (r->kind == NMF_ROOT_DOCUMENT) {
@@ -569,6 +607,8 @@ bool nmf_readable_keep(const nmf_ast_t *source, nmf_arena_t *arena, nmf_readable
     for (size_t i = 0; i < source->root_count; i++) {
         const nmf_ast_root_t *r = source->roots[i];
         const nmf_ast_value_t *f = r->as.object.fields;
+        if (r->kind == NMF_ROOT_SCRIPT && nmf_ast_attribute(r, "persist"))
+            keep_interface(out, capacity, nmf_ast_attribute(r, "persist")->value, r->name.text, r->as.script.items);
         if (r->kind == NMF_ROOT_OBJECT)
             keep(out, capacity, nmf_ast_record_field(f, "id"), r->name.text);
         if (r->kind != NMF_ROOT_DOCUMENT)
@@ -804,6 +844,10 @@ static bool flat(writer *w, const nmf_ast_value_t *v, nmf_text_t key, size_t end
     } else if (w->indexed && v->kind == NMF_VALUE_UNSIGNED && v->as.unsigned_integer &&
                v->as.unsigned_integer <= UINT32_MAX && hex_field(key))
         nmf_printf(b, "0x%08X", (unsigned)v->as.unsigned_integer);
+    else if (!v->span.end && v->kind == NMF_VALUE_UNSIGNED)
+        nmf_printf(b, "%llu", (unsigned long long)v->as.unsigned_integer);
+    else if (!v->span.end && v->kind == NMF_VALUE_NONE)
+        nmf_printf(b, "none");
     else
         write_text(b, slice(w->source, v->span));
     return b->size <= end;
@@ -864,6 +908,19 @@ static void value(writer *w, const nmf_ast_value_t *v, nmf_text_t key, int inden
     nmf_printf(b, "\n%*s%s", indent, "", record ? "}" : v->vector_literal ? ")" : "]");
 }
 
+void nmf_readable_value(nmf_buffer_t *out, const char *source, const nmf_ast_value_t *v, int indent, bool inline_value)
+{
+    writer w = {.source = source, .out = out, .indexed = true};
+    size_t line = out->size;
+    while (line && out->data[line-1] != '\n')
+        --line;
+    size_t mark = out->size;
+    if (inline_value && flat(&w, v, (nmf_text_t){0}, line + 144))
+        return;
+    out->size = mark;
+    value(&w, v, (nmf_text_t){0}, indent, line);
+}
+
 bool nmf_readable_document(nmf_ast_t *tree, nmf_buffer_t *out, const nmf_readable_kept_t *kept, bool positional)
 {
     writer w = {.source = tree->source.text,
@@ -898,7 +955,7 @@ bool nmf_readable_document(nmf_ast_t *tree, nmf_buffer_t *out, const nmf_readabl
                 nmf_literal_write_name(out, alias(&w, r->name.text));
                 head = r->name.span.end;
             } else if (w.lifted)
-                nmf_printf(out, "// Document settings and native bindings\n");
+                nmf_printf(out, "// Document settings\n");
             nmf_append(out, w.source + head, fields->span.begin + 1 - head);
             /* A short object reads on one line: `object x: T { a: 1; b: 2; }`. */
             if (r->kind == NMF_ROOT_OBJECT && fields->as.record.count) {

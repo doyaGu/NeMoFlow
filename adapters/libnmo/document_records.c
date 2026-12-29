@@ -625,9 +625,10 @@ nmo_status_t nmf_indexed_source(const nmf_buffer_t *input, const char *path, boo
 #include "lift_bound.inc"
 
 nmo_status_t nmf_indexed_export(nmo_document_t *doc, const char *path, const nmf_libraries_t *libraries,
-                            const char *sha, bool lift, bool compact, bool geometry,
+                            const char *sha, const nmf_decompile_options_t *options,
                             const nmf_readable_kept_t *kept, char **out, size_t *size, nmf_report_t *report)
 {
+    bool lift = options->lift, compact = options->compact, geometry = options->geometry != NULL;
     nmf_buffer_t input = {0}, source = {0};
     nmf_ast_t *tree = NULL;
     size_t roots = 0;
@@ -656,7 +657,7 @@ nmo_status_t nmf_indexed_export(nmo_document_t *doc, const char *path, const nmf
     /* Try declaration-local identities before the saved binding view.
      * An irregular file order may still require the latter for a handler. */
     for (int pass = 0; st == NMO_OK && lift && roots == 1 && !compact && !geometry &&
-                       source.data && !kept && !verified && pass < 2; pass++) {
+                       source.data && !options->bindings && !kept && !verified && pass < 2; pass++) {
         if (pass && !strstr(source.data, "$flow.latch."))
             break;
         nmf_report_t trial = {0};

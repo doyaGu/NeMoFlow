@@ -19,7 +19,17 @@ endfunction()
 # Check the default presentation independently. Keep indexed spelling for the
 # older edit tests below that use a literal object or port ordinal as a needle.
 function(readable input output)
-    run(0 "" --library "${SCRATCH}/plugin-lib" decompile --objects ${ARGN} "${input}" -o "${output}.nmf")
+    # Route replacement tests below operate on explicit edit groups. Exercise
+    # the default independent first build before requesting the editing view.
+    set(edit_options ${ARGN})
+    list(FIND edit_options "--lift" lifting)
+    if(NOT lifting EQUAL -1)
+        run(0 "" --library "${SCRATCH}/plugin-lib" decompile --objects ${ARGN} "${input}" -o "${output}.default.nmf")
+        run(0 "" compile --new "${output}.default.nmf" -o "${output}.default.rebuilt")
+        same("${input}" "${output}.default.rebuilt")
+        list(APPEND edit_options --bindings)
+    endif()
+    run(0 "" --library "${SCRATCH}/plugin-lib" decompile --objects ${edit_options} "${input}" -o "${output}.nmf")
     run(0 "" compile --new "${output}.nmf" -o "${output}.rebuilt")
     same("${input}" "${output}.rebuilt")
 endfunction()
@@ -722,6 +732,23 @@ require_text("${v8}.kept.nmf" [=[-> alert.in["Trigger"];]=])
 require_text("${v8}.kept.nmf" "in begin;")
 require_text("${v8}.kept.nmf" [=[-> inner.in["begin"]]=])
 require_text("${v8}.kept.nmf" "in Enter;")
+
+# Persistent IDs are local to each declaration. Renaming two sibling
+# instances no longer needs synchronized path edits in a second table.
+file(READ "${v8}.twins.readable.default.nmf" direct)
+string(REPLACE "node notify:" "node alert:" direct "${direct}")
+string(REPLACE "notify.in[" "alert.in[" direct "${direct}")
+if(direct MATCHES "script_bindings:|object_order:|instance:" OR NOT direct MATCHES "id_ranges:")
+    message(FATAL_ERROR "Expected declaration-local file identities")
+endif()
+string(REGEX MATCH "object world: Group[^\n]*\n" owner "${direct}")
+string(REPLACE "${owner}" "" direct "${direct}")
+file(WRITE "${v8}.direct_names.nmf" "${owner}\n${direct}")
+run(0 "" compile --new "${v8}.direct_names.nmf" -o "${v8}.direct_names.nmo")
+same("${v8}.twins.nmo" "${v8}.direct_names.nmo")
+run(0 "" decompile --objects --lift --names-from "${v8}.direct_names.nmf"
+    "${v8}.twins.nmo" -o "${v8}.direct_kept.nmf")
+require_text("${v8}.direct_kept.nmf" "node alert:")
 
 # The lifted document lists its objects in saved order, so a source may
 # declare them in any order and still build the same file.
@@ -2032,6 +2059,11 @@ string(REPLACE [=[name:"Hide";behavior:]=]
                [=[name:"Hide";layout:[{node:&hide,style:512,index:1,position:[580,40],size:[60,20],
     expanded:[0,0],routes:[],operations:[],comments:[]}];behavior:]=] laid_out "${visibility}")
 native_tree(laid_out)
+require_text("${v8}.laid_out.readable.default.nmf" "editor: [{id: 13, position: [580, 40], size: [60, 20]}]")
+file(READ "${v8}.laid_out.readable.default.nmf" direct_view)
+string(REPLACE "position: [580, 40]" "position: [600, 40]" moved_direct "${direct_view}")
+file(WRITE "${v8}.direct_moved.nmf" "${moved_direct}")
+run(0 "" compile --new "${v8}.direct_moved.nmf" -o "${v8}.direct_moved.nmo")
 set(view "${v8}.laid_out.readable.nmf")
 file(READ "${view}" laid_text)
 string(FIND "${laid_text}" "\n    layout: [" layout_at)
@@ -2043,6 +2075,7 @@ require_text("${view}" "instance: &scene.hideSkyLayer,")
 string(REPLACE "position: [580, 40]" "position: [600, 40]" moved "${laid_text}")
 file(WRITE "${v8}.laid_out.moved.nmf" "${moved}")
 run(0 "" compile --new "${v8}.laid_out.moved.nmf" -o "${v8}.laid_out.moved.nmo")
+same("${v8}.direct_moved.nmo" "${v8}.laid_out.moved.nmo")
 run(0 "" decompile --objects --lift "${v8}.laid_out.moved.nmo" -o "${v8}.laid_out.moved.again.nmf")
 require_text("${v8}.laid_out.moved.again.nmf" "position: [600, 40]")
 # A top-level layout is no longer a declaration.

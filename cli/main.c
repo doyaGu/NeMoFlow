@@ -51,7 +51,7 @@ static void usage(FILE *out)
           "  compile SOURCE.nmf BASE -o OUTPUT [--managed] [--emit-patch PATCH]\n"
           "  compile --new SOURCE.nmf -o OUTPUT.nms\n"
           "  check SOURCE.nmf BASE [--managed]\n"
-          "  decompile GRAPH [-o SOURCE.nmf] [--import LIBRARY... | --no-import] [--inline-raw] [--lift] [--objects [--compact] [--geometry DIR] | --records]\n"
+          "  decompile GRAPH [-o SOURCE.nmf] [--import LIBRARY... | --no-import] [--inline-raw] [--lift] [--objects [--compact | --bindings] [--geometry DIR] | --records]\n"
           "            [--names-from EDITED.nmf | --lift --restore-source ORIGINAL.nmf]\n"
           "  decompile GRAPH --view [--encoding NAME] [-o VIEW.txt]\n"
           "  compare EXPECTED ACTUAL\n"
@@ -113,6 +113,7 @@ int main(int argc, char **argv)
         {"--lift", &request.lift},
         {"--objects", &request.objects},
         {"--compact", &request.compact},
+        {"--bindings", &request.bindings},
         {"--records", &request.records},
         {"--no-import", &no_import},
         {"--view", &request.view},
@@ -222,6 +223,7 @@ int main(int argc, char **argv)
         (request.options.dry_run && !writes && !recover) ||
         (request.create_new && command != NMF_CLI_COMPILE) || (all && !decompile) ||
         (request.compact && !request.objects) ||
+        (request.bindings && (!request.objects || !request.lift || request.compact || request.restore_source)) ||
         (request.geometry && (!request.objects || !request.output)) ||
         (request.records && (!decompile || request.objects || request.lift || request.inline_raw || import_count)) ||
         (no_import && (!decompile || import_count)) ||

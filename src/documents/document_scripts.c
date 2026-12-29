@@ -7050,6 +7050,7 @@ static bool stub_scripts(lowering *l, nmf_ast_t *a, root *doc)
 }
 
 #include "persistent.inc"
+#include "persistent_lift.inc"
 
 bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t *entry, root *doc, root ***scripts_out,
                                  size_t *count_out)

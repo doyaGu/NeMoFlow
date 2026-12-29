@@ -59,6 +59,7 @@ typedef struct nmf_loop_ports {
  * loops a lifted emit marks, or NULL. */
 bool nmf_indexed_lift_scripts(nmf_ast_t *, bool, const struct nmf_catalog *, const nmf_readable_kept_t *kept,
                               const nmf_loop_ports_t *loops, nmf_buffer_t *, size_t *);
+bool nmf_persistent_source(nmf_ast_t *, const uint32_t *, size_t, nmf_buffer_t *);
 bool nmf_indexed_restore_scripts(nmf_static_t *, nmf_ast_t *, const nmf_ast_t *entry, nmf_ast_root_t *,
                                  nmf_ast_root_t ***, size_t *);
 

@@ -26,7 +26,7 @@ typedef struct nmf_cli_request {
     /* The imports are the bundled libraries, chosen for want of any named:
      * if importing them fails, decompile without. */
     bool bundled_imports;
-    bool json, create_new, inline_raw, lift, objects, records, compact, view;
+    bool json, create_new, inline_raw, lift, objects, records, compact, bindings, view;
     const char *encoding; /* Of the text in a view that is not UTF-8; NULL: Windows-1252. */
     const char *restore_source;
     const char *names_from; /* decompile: a source whose names the new one keeps. */

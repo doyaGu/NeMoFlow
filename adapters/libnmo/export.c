@@ -2209,6 +2209,9 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
         (!strcmp(output_path, graph_path) || fs->same_file(fs->user, output_path, graph_path)))
         return nmf_error(report, NMO_ERR_INVALID_ARGUMENT,
                          "decompile output must not overwrite base");
+    if (options && options->bindings &&
+        (!options->objects || !options->lift || options->compact || options->restore_source))
+        return NMO_ERR_INVALID_ARGUMENT;
     if (options && options->restore_source) {
         if (!options->lift || options->names_from || options->geometry || options->compact ||
             options->view || options->records || options->import_count)
@@ -2264,7 +2267,7 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
             else if (status == NMO_OK && options && options->objects &&
                      nmo_document_get_file_state(document) &&
                      nmo_document_get_file_state(document)->info.file_version == 8)
-                status = nmf_indexed_export(document, graph_path, libraries, sha, lift, options->compact, options->geometry != NULL,
+                status = nmf_indexed_export(document, graph_path, libraries, sha, options,
                                             kept, &source, &size, report);
             else if (status == NMO_OK && options && options->objects) {
                 nmf_ast_t *tree = NULL;
@@ -2287,8 +2290,8 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                     nmo_document_get_file_state(document) &&
                     nmo_document_get_file_state(document)->info.file_version == 9) {
                     nmf_report_t trial = {0};
-                    nmo_status_t projected = nmf_indexed_export(document, graph_path, libraries, sha, lift, options->compact,
-                                                           options->geometry != NULL, kept, &source, &size, &trial);
+                    nmo_status_t projected = nmf_indexed_export(document, graph_path, libraries, sha, options,
+                                                           kept, &source, &size, &trial);
                     if (projected == NMO_OK) {
                         status = projected;
                         if (report) {
@@ -2325,6 +2328,28 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                     status = NMO_OK;
                 }
                 nmf_ast_destroy(tree);
+                if (status == NMO_OK && lift && !options->bindings && !options->geometry && pretty.data &&
+                    strstr(pretty.data, "script_bindings:")) {
+                    nmf_ast_t *view = NULL;
+                    nmf_report_t trial = {0};
+                    nmf_buffer_t candidate = {0};
+                    const nmo_object_repository_t *repo = nmo_document_get_repository(document);
+                    size_t count = nmo_object_repository_get_count(repo);
+                    if (nmf_source_parse((nmf_source_t){"scene.nmf", pretty.data, pretty.size}, &view, &trial) == NMO_OK) {
+                        uint32_t *ids = nmf_arena_alloc(&view->arena, count * sizeof(*ids));
+                        for (size_t j = 0; ids && j < count; ++j)
+                            ids[j] = nmo_object_repository_get_by_index(repo, j)->file_id;
+                        if (ids && nmf_persistent_source(view, ids, count, &candidate) &&
+                            nmf_prove_objects(document, libraries, &candidate, sha, &trial) == NMO_OK) {
+                            free(pretty.data);
+                            pretty = candidate;
+                            candidate.data = NULL;
+                        }
+                    }
+                    free(candidate.data);
+                    nmf_report_release(&trial);
+                    nmf_ast_destroy(view);
+                }
                 if (status == NMO_OK) {
                     nmf_free(source);
                     source = pretty.data;
