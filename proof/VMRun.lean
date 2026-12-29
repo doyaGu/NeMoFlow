@@ -97,3 +97,44 @@ theorem Unreachable (g : Graph) (b : Boundary) (valid : certified g b = true)
   NestedUnreachable g b valid p held xs t (Simulate run)
 
 end Flow.Native.VM
+
+namespace Flow.Native.VM
+
+-- Raw (dispatch kind, saved object) pairs from the read-only VM observer.
+-- In these small graphs the first pop uses the mask. Materializing the
+-- stack is irreversible until the next entry. No OSR marker is admissible.
+abbrev Mark := Nat × Nat
+
+def dispatches (first stack : Bool) : List Event → List Mark → Bool
+  | [], ms => ms.isEmpty
+  | .run n _ :: events, (3,m) :: ms =>
+      !stack && n == m && dispatches false false events ms
+  | .run n _ :: events, (4,m) :: ms =>
+      !first && n == m && dispatches false true events ms
+  | .sample n .. :: events, (5,m) :: ms =>
+      n == m && dispatches first stack events ms
+  | .run .. :: _, _ | .sample .. :: _, _ => false
+  | _ :: events, ms => dispatches first stack events ms
+
+def observed (scope : Nat) (v : Visit) : List Mark → Bool
+  | (1,n) :: ms => n == scope && dispatches true false v.expected ms
+  | (2,n) :: ms => n == scope && v.inputs.isEmpty && dispatches true false v.expected ms
+  | _ => false
+
+-- Each run-length group shares both the visit and its dispatch trace.
+def aligned (scope : Nat) : List (Nat × Visit) → List (List Mark) → Bool
+  | [], [] => true
+  | (count,v) :: vs, ms :: more =>
+      count != 0 && observed scope v ms && aligned scope vs more
+  | _, _ => false
+
+private def pollVisit : Visit :=
+  ⟨[],[],[],[.run 2 true,.sample 2 42 false false true 0],false,true⟩
+
+example : observed 1 pollVisit [(2,1),(3,2),(5,2)] = true := by decide
+example : observed 1 pollVisit [(1,1),(3,2)] = false := by decide
+example : observed 1 pollVisit [(1,1),(3,2),(5,2),(6,2)] = false := by decide
+example : observed 1 pollVisit [(1,1),(3,4),(5,2)] = false := by decide
+example : observed 1 pollVisit [(2,1),(4,2),(5,2)] = false := by decide
+
+end Flow.Native.VM

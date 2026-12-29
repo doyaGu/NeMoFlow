@@ -123,7 +123,7 @@ class Scope:
         self.term = (f'⟨⟨{route.node},{route.release},{pressed},{off},{links(map(edge, path))}⟩,'
                      f'{on},{released},{priorities},{inputs},{links(edges)},{array(keys)}⟩')
 
-    def visits(self, steps, down, readings):
+    def visits(self, steps, down, readings, dispatch):
         def render(call):
             obj, rc, fired = call
             if obj in self.codes or obj in self.nested:
@@ -167,7 +167,10 @@ class Scope:
                 if not self.route:
                     inner = array(self.nested[n].popleft() for n, _, _ in calls if n in self.nested)
                     term = f'⟨{term},{inner}⟩'
-                yield term
+                require(dispatch, f'missing VM entry {self.graph} at {frame}')
+                at, marks = dispatch.popleft()
+                require(at == frame, f'VM frame mismatch {self.graph} at {frame}')
+                yield term, array(marks)
                 pins, calls, expected = [], [], []
                 started = None
             elif kind == 3:
@@ -187,21 +190,26 @@ class Scope:
                 expected.append(('.fire ' if kind == 4 else '.arrive ') + str(obj))
         require(not (pins or calls or expected), f'unfinished visit for {self.graph}')
 
-    def collect(self, steps, case, readings, codes):
+    def collect(self, steps, case, readings, codes, dispatch):
         down = [[] for _ in range(case.frames)]
         for code in sorted(set(codes)):
             for frame, pressed in enumerate(samples(case, code)):
                 if pressed:
                     down[frame].append(code)
-        visits = list(self.visits(steps, down, readings))
+        stream = dispatch[self.graph]
+        require({op for _, row in stream for op, _ in row} == {1, 2, 3, 4, 5},
+                f'incomplete VM dispatch or side exit in graph {self.graph}')
+        visits = list(self.visits(steps, down, readings, stream))
+        require(not stream, f'extra VM entry for {self.graph}')
         require(not any(readings[n] for n in self.codes), f'extra key sample {self.graph}')
         require(visits, f'no visits for {self.graph}')
-        self.observed = deque(visits)
-        return array(f'({len(list(group))},{v})' for v, group in groupby(visits))
+        self.observed = deque(v for v, _ in visits)
+        groups = [(len(list(group)), v, marks) for (v, marks), group in groupby(visits)]
+        return array(f'({count},{v})' for count, v, _ in groups), array(m for _, _, m in groups)
 
-    def theorem(self, steps, case, readings):
+    def theorem(self, steps, case, readings, dispatch):
         release = self.route.release
-        runs = self.collect(steps, case, readings, self.codes.values())
+        runs, marks = self.collect(steps, case, readings, self.codes.values(), dispatch)
         print(f'{release}: {len(self.observed)} visits')
         return f"""
 def g{release} : Graph := {self.term}
@@ -210,6 +218,12 @@ def v{release} : List (Nat × Visit) := {runs}
 theorem checked{release} : ∃ t, (expand v{release}).foldlM (visit g{release}) {{}} = some t :=
   ReplaySound (visit g{release}) {{}} v{release} (by decide +kernel)
 #print axioms checked{release}
+theorem vmChecked{release} : VM.aligned b{release}.scope v{release} {marks} = true ∧
+    ∃ t, (expand v{release}).foldlM (visitWith VM.compiled g{release}) {{}} = some t := by
+  refine ⟨by decide +kernel, ?_⟩
+  rw [VMVisit]
+  exact checked{release}
+#print axioms vmChecked{release}
 theorem unreachable{release} (p : Priority) (xs : List Input) :
     {release} ∉ g{release}.keyLinks p xs :=
   NoReleaseLink g{release} (by decide +kernel) p xs
@@ -219,17 +233,22 @@ theorem nested{release} (p : Priority) (held : Bool) (xs : List Signal) (t : Fra
     {release} ∉ Frames.links g{release} xs :=
   Frames.NestedUnreachable _ _ (by decide +kernel) p held xs t run
 #print axioms nested{release}
+theorem vmSafe{release} (p : Priority) (held : Bool) (xs : List Signal) (t : Frames.Stage)
+    (run : VM.Execution (Frames.connect g{release} b{release}) p (.parent {{held}} false []) xs t) :
+    {release} ∉ Frames.links g{release} xs :=
+  VM.Unreachable _ _ (by decide +kernel) p held xs t run
+#print axioms vmSafe{release}
 def paired{release} := Frames.Correspondence g{release} b{release}
   (by decide +kernel) v{release} (by decide +kernel)
 #print axioms paired{release}
 """
 
 
-def camera(graph, routes, scopes, steps, case, readings):
+def camera(graph, routes, scopes, steps, case, readings, dispatch):
     parent = Scope(graph, routes[0], None, outer=True)
     parent.nested = {s.graph: s.observed for s in scopes}
     codes = {code for s in [parent, *scopes] for code in s.codes.values()}
-    runs = parent.collect(steps, case, readings, codes)
+    runs, marks = parent.collect(steps, case, readings, codes, dispatch)
     require(not any(parent.nested.values()), 'orphaned camera visits')
     subs = array(f'⟨{s.graph},g{s.route.release},{s.entries},{s.exits}⟩' for s in scopes)
     print(f'camera: {len(parent.observed)} parent visits')
@@ -240,7 +259,25 @@ def batches : List (Nat × Batch) := {runs}
 theorem cameraRun : ∃ t, (expand batches).foldlM (batch camera children) {{}} = some t :=
   ReplaySound (batch camera children) {{}} batches (by decide +kernel)
 #print axioms cameraRun
+theorem vmCamera : VM.aligned {parent.graph} (batches.map fun (n,b) => (n,b.caller)) {marks} = true ∧
+    ∃ t, (expand batches).foldlM (batchWith VM.compiled camera children) {{}} = some t := by
+  refine ⟨by decide +kernel, ?_⟩
+  rw [VMBatch]
+  exact cameraRun
+#print axioms vmCamera
 """
+
+
+def vm_dispatch(trace, file):
+    visits = defaultdict(deque)
+    for line in re.findall(rf'^vm (\d+) {file} (\d+) (\d+) (\d+)$', trace, re.M):
+        frame, scope, node, kind = map(int, line)
+        stream = visits[scope]
+        if kind in (1, 2):
+            stream.append((frame, []))
+        require(stream and stream[-1][0] == frame, f'VM dispatch outside graph {scope} at {frame}')
+        stream[-1][1].append((kind, node))
+    return visits
 
 
 def key_samples(trace, file):
@@ -265,7 +302,7 @@ CASES = (('gameplay', CAMERA_AFTER, {2147: 203, 2192: 205}),
          ('tutorial', POINTER_RETURN, {7663: 28, 9481: 16}),
          ('tutorial', HELD_RETURN, {9299: 28, 9980: 28, 10120: 28, 10383: 28}))
 
-HEADER = """import NestedReplay
+HEADER = """import VMRun
 open Flow.Native
 set_option maxRecDepth 16000
 set_option maxHeartbeats 10000000
@@ -309,7 +346,7 @@ example : replay {g2147 with edges := g2147.edges.filter (fun e => e.id != 2148)
 
 
 def prove(lean, work, source):
-    for module in ('Schedule', 'Listener', 'KeyEvent', 'Replay', 'Frames', 'Witness', 'NestedReplay', 'Observed'):
+    for module in ('Schedule', 'Listener', 'KeyEvent', 'VM', 'Replay', 'Frames', 'Witness', 'NestedReplay', 'VMRun', 'Observed'):
         path = work / f'{module}.lean'
         if module == 'Observed':
             path.write_text(source)
@@ -320,8 +357,36 @@ def prove(lean, work, source):
                                 stdout=subprocess.PIPE, text=True)
         if result.returncode:
             raise ValueError(f'{module}: {result.stdout[:2000]}')
-    audit(result.stdout, r"'((?:checked|unreachable|nested|paired)\d+|cameraRun)'",
-          {f'{name}{i}' for i in INITIAL_RELEASES for name in ('checked', 'unreachable', 'nested', 'paired')} | {'cameraRun'})
+    names = ('checked', 'unreachable', 'nested', 'paired', 'vmChecked', 'vmSafe')
+    audit(result.stdout, r"'((?:\w+)\d+|cameraRun|vmCamera)'",
+          {f'{name}{i}' for i in INITIAL_RELEASES for name in names} | {'cameraRun', 'vmCamera'})
+
+
+def paired_vm(dispatch, root, mode, docs, points, case):
+    # Both runs compare ordinary execution with VM snapshots in C. Only
+    # the first VM emits events; the second keeps all elision paths enabled.
+    def run(path):
+        result, saved = run_project(dispatch, root, {p: p for p in docs}, f'portable-{path}-{mode}',
+                                    docs, points, case, portable=True)
+        trace = result.stdout
+        require(result.returncode == 0 and 'missing=0 unresolved=0\n' in trace
+                and f'frames={case.frames} executions=' in trace,
+                f'{case.title} {path}: {result.stderr[-500:]} {trace[-250:]}')
+        summary = re.findall(rf'^vm_checked {case.frames} (\d+) (\d+) (\d+) (\d+)$', trace, re.M)
+        require(len(summary) == 1, f'{path}: missing VM snapshot checks')
+        graphs, calls, tails, exits = map(int, summary[0])
+        require(graphs and calls and (tails > 0) == (path == 'optimized'), f'{path}: wrong VM mode')
+        print(f'{path}: {case.frames} frames, {graphs} graphs, {calls} inline, {tails} tails, {exits} exits')
+        return trace, saved, graphs
+
+    observed, saved, count = run('schedule')
+    optimized, other, visits = run('optimized')
+    require(saved == other and count == visits and '\nvm ' not in optimized,
+            f'{case.title}: inconsistent VM runs')
+    # Match the ordinary reference across the two separate processes.
+    controls = re.compile(r'^(?:step|active|message) .*$', re.M)
+    require(controls.findall(observed) == controls.findall(optimized), f'{case.title}: reference drift')
+    return observed
 
 
 def main():
@@ -352,22 +417,18 @@ def main():
         terms = HEADER
         samples_checked = 0
         for mode, case, codes in CASES:
-            result, _ = run_project(dispatch, root, {p: p for p in docs}, 'portable-schedule-' + mode,
-                                    docs, points, case, portable=True)
-            trace = result.stdout
-            require(result.returncode == 0 and 'missing=0 unresolved=0\n' in trace
-                    and f'frames={case.frames} executions=' in trace,
-                    f'{case.title}: {result.stderr[-500:]} {trace[-250:]}')
+            trace = paired_vm(dispatch, root, mode, docs, points, case)
             case.check(trace, docs.index(entities / 'Menu.nmo'))
             routes = listener_routes(graph, codes)
             steps = observations(trace, docs.index(gameplay), routes)
             readings = key_samples(trace, docs.index(gameplay))
+            markers = vm_dispatch(trace, docs.index(gameplay))
             before = sum(map(len, readings.values()))
             scopes = [Scope(graph, route, codes[route.release]) for route in routes]
             for scope in scopes:
-                terms += scope.theorem(steps, case, readings)
+                terms += scope.theorem(steps, case, readings, markers)
             if case == CAMERA_AFTER:
-                terms += camera(graph, routes, scopes, steps, case, readings)
+                terms += camera(graph, routes, scopes, steps, case, readings, markers)
             samples_checked += before - sum(map(len, readings.values()))
         extracted = array(f'g{i}.route' for i in INITIAL_RELEASES)
         terms += f'example : {extracted} = retail := by decide +kernel\n'
