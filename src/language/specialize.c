@@ -95,6 +95,7 @@ typedef struct trial {
 typedef struct context {
     nmf_static_t st;
     jmp_buf stop;
+    const nmf_frontend_catalog_t *catalog;
     const nmf_sources_t *src;
     nmf_sources_t *out;
     env_t *units;
@@ -434,6 +435,7 @@ static instance_t *instance(env_t *e, def_t *d, size_t overload, type_t **types,
 }
 
 static void check_definition(def_t *);
+static const item_t *graph_item(env_t *, name_t);
 static term_t solve(env_t *, expr_t *, type_t *);
 static term_t infer(env_t *, expr_t *, type_t *);
 static nmf_ast_items_t graph(env_t *, nmf_ast_items_t);

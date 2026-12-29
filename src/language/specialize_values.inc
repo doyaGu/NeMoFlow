@@ -592,9 +592,18 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
             if (e->symbolic && !e->pure && (name.qualifier.text.data || !is(name.name, "position")))
                 mismatch(e, name.name.span, "Unknown operation in generic block");
         }
-        if (e->symbolic && !e->pure && !x->as.path.base && !x->as.path.count &&
-            !is(x->as.path.name, "NotFound"))
-            mismatch(e, x->span, "Unknown value in generic block");
+        if (e->symbolic && !e->pure && !x->as.path.base && !nmf_ast_callee(x).data &&
+            !is(x->as.path.name, "NotFound")) {
+            name_t head = x->as.path.name;
+            const item_t *a = graph_item(e, head);
+            if (!x->as.path.count) {
+                if (!a || (a->kind != NMF_ITEM_EXPOSE && a->kind != NMF_ITEM_OPERATION &&
+                           !(a->kind == NMF_ITEM_NODE && same(head, a->as.node.alias)) &&
+                           !(a->kind == NMF_ITEM_PORT && same(head, a->as.port.alias))))
+                    mismatch(e, x->span, "Unknown value in generic block");
+            } else if (!a && !find(e, head, false) && !qualified(e, head))
+                mismatch(e, x->span, "Unknown value path in generic block");
+        }
         if (x->type_args || e->pure)
             mismatch(e, x->span, "Unknown name or operation in pure expression");
         return term(NULL, x);

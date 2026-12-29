@@ -261,6 +261,31 @@ operation Triangle<A,B,C> { (a:Edge<A,B>,b:Edge<B,C>,c:Edge<C,A>)->int=1; }
           "on frame as go {emit Tick;}} script Main=B<int>;")
     check("block B<T>{pin v:T; in A; on any(A,Missing) as go {}}" + script(""), "Unknown handler")
     check("block B<T>{pin v:T; on Missing as go {}}" + script(""), "Unknown handler")
+    # No instance exists to catch these after erasure.
+    template = "block Unused<T>{pin v:T;"
+    for item, why in (
+        ("in A; in A;", "Duplicate graph"),
+        ("in A; flow A -> Missing;", "Unknown graph endpoint"),
+        ("in A; out B; flow B -> A;", "correct direction"),
+        ("in A; out B; link A -> missing.in[0];", "Unknown graph endpoint"),
+        ("pin a:int; pin b:bool; link a -> b;", "Incompatible link"),
+        ("in Go; pin a:int; link Go -> a;", "pulse and a data"),
+        ("in Go; lifecycle(start:Go,stop:Missing);", "Unknown graph endpoint"),
+        ("node n:UnknownPrototype;", "Unknown block"),
+        ("on missing.out[0] as go {}", "Unknown child"),
+        ("in Go; on Go as go {let x=missing.foo;}", "Unknown value path"),
+        ("wire bad:int=missing+1;", "Unknown value"),
+        ("wire bad:int=true+false;", "operator signature"),
+        ("pin bad:int=missing;", "Unknown value"),
+        ("local bad:int=false;", "Incompatible"),
+        ("wire bad:int=Id::<int>(1);", "Only handler values"),
+    ):
+        check(template + item + "}" + script(""), why)
+    check(template + "in A; out B; flow A -> B; wire add:T=v+v;}" + script(""))
+    check(template + "wire add:T=v+v;} script S=Unused<bool>;", "constraint")
+    check(template + "node n:Op(v+v) as sum; wire w:T=sum;}" + script(""))
+    check(template + "node n:Op<Addition> with {pin p1:int=2;pin p2:int=3;pout res:int as sum;}"
+          "wire w:int=sum;}" + script(""))
     check("block B<T>{pin v:T; node next:B<T>;}" + script(""), "Recursive")
     check("block A<T>{pin v:T; node b:B<T>;} block B<T>{pin v:T; node a:A<T>;}" + script(""), "Recursive")
     check(block.replace("x:T=0", "x:T=missing") + "B(x:true);", "default")

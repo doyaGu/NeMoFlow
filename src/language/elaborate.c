@@ -4840,7 +4840,7 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_che
                          nmf_blocks_t *blocks, nmf_diagnostics_t *diagnostics)
 {
     nmf_arena_t arena = {0};
-    sources = nmf_specialize(sources, &arena, diagnostics);
+    sources = nmf_specialize(catalog, sources, &arena, diagnostics);
     if (!sources) {
         nmf_arena_release(&arena);
         return NULL;
@@ -4944,7 +4944,7 @@ nmf_ast_t *nmf_elaborate_blocks(const nmf_sources_t *sources, nmf_blocks_t *bloc
                                 nmf_ast_items_t **bodies, nmf_diagnostics_t *diagnostics)
 {
     nmf_arena_t arena = {0};
-    sources = nmf_specialize(sources, &arena, diagnostics);
+    sources = nmf_specialize(NULL, sources, &arena, diagnostics);
     if (!sources) {
         nmf_arena_release(&arena);
         return NULL;

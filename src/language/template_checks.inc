@@ -168,6 +168,9 @@ static void check_block(def_t *d)
         const nmf_ast_parameter_t *p = r->as.block.parameters + i;
         if (find(&scope, p->name, true))
             error(e, p->name.span, "Value parameter shadows type parameter", p->name.text.data);
+        for (size_t j = 0; j < i; j++)
+            if (same(p->name, r->as.block.parameters[j].name))
+                error(e, p->name.span, "Duplicate block parameter", p->name.text.data);
         const nmf_ast_search_t test = {.expression = invalid_default, .user = &scope, .values_only = true};
         if (p->fallback && nmf_ast_search_expr(&test, p->fallback))
             error(e, p->fallback->span, "Invalid static default or unknown parameter", p->name.text.data);
@@ -192,7 +195,7 @@ static void check_block(def_t *d)
         if (!used)
             error(e, n.span, "Unused block type parameter", n.text.data);
     }
-    /* Check handler bodies before any instance can select concrete types.
+    /* Check graph structure and behavior before selecting concrete types.
      * Only the type requirements escape this pass, never generated slots. */
     scope.defs = NULL;
     graph(&scope, body);

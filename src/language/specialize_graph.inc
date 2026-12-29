@@ -267,6 +267,10 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
         ref.qualifier = name->segments[0];
     def_t *d = name->count <= 2 ? definition(e, ref, NMF_ROOT_BLOCK) : NULL;
     if (!d || !d->root->parameters.count) {
+        const nmf_frontend_catalog_t *catalog = e->c->catalog;
+        if (node && e->symbolic && !d && name->count == 1 && catalog &&
+            !catalog->find(catalog->user, last.text.data))
+            error(e, last.span, "Unknown block or native prototype", last.text.data);
         if (args && !(operation && operation->text.data && (!d || d->root->as.block.external)))
             error(e, last.span, "Type arguments require a generic block or native Op", last.text.data);
         return;
@@ -460,6 +464,14 @@ static const item_t *graph_item(env_t *e, name_t name)
             const name_t *n = nmf_ast_item_name(item);
             if (n && same(*n, name))
                 return item;
+            if (item->kind == NMF_ITEM_NODE && name.text.size) {
+                if (same(item->as.node.alias, name))
+                    return item;
+                nmf_ast_items_t body = item->as.node.body;
+                for (size_t j = 0; j < body.count; j++)
+                    if (body.data[j]->kind == NMF_ITEM_PORT && same(body.data[j]->as.port.alias, name))
+                        return body.data[j];
+            }
         }
     return NULL;
 }
@@ -467,8 +479,16 @@ static const item_t *graph_item(env_t *e, name_t name)
 static void check_pulse(env_t *e, const expr_t *x, nmf_port_kind_t lane)
 {
     nmf_text_t name;
-    if (!nmf_ast_endpoint_name(x, &name))
-        return; /* Composite events and native endpoints have separate contracts. */
+    if (!nmf_ast_endpoint_name(x, &name)) {
+        if (x->kind == NMF_EXPR_PATH && !x->as.path.base && x->as.path.count &&
+            !nmf_ast_callee(x).data && !is(x->as.path.name, "lifecycle")) {
+            const item_t *child = graph_item(e, x->as.path.name);
+            if (!child || (child->kind != NMF_ITEM_NODE && child->kind != NMF_ITEM_GRAPH &&
+                           child->kind != NMF_ITEM_GENERATE))
+                error(e, x->span, "Unknown child pulse endpoint", x->as.path.name.text.data);
+        }
+        return;
+    }
     if (lane == NMF_PORT_IN && x->kind == NMF_EXPR_PATH && nmf_text_is(name, "frame"))
         return;
     const item_t *item = graph_item(e, (name_t){.text = name});
@@ -707,7 +727,9 @@ static body_t statements_result(env_t *outer, body_t input, bool project)
 
 static root_t *transform(env_t *, const root_t *);
 
-static nmf_ast_items_t graph(env_t *outer, nmf_ast_items_t items)
+#include "template_structure.inc"
+
+static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool overrides)
 {
     context_t *c = outer->c;
     env_t scope = child(outer), *e = &scope;
@@ -760,6 +782,8 @@ static nmf_ast_items_t graph(env_t *outer, nmf_ast_items_t items)
         }
     }
     constant_facts(e);
+    if (e->symbolic)
+        template_structure(e, overrides);
     for (size_t i = 0; i < out.count; i++) {
         item_t *a = out.data[i];
         switch (a->kind) {
@@ -767,7 +791,7 @@ static nmf_ast_items_t graph(env_t *outer, nmf_ast_items_t items)
             if (!a->as.node.prototype_guid)
                 instantiate(e, &a->as.node.type, a->as.node.suffix, a->as.node.arguments, a);
             a->as.node.suffix = NULL;
-            a->as.node.body = graph(e, a->as.node.body);
+            a->as.node.body = graph_body(e, a->as.node.body, true);
             break;
         case NMF_ITEM_GRAPH:
         case NMF_ITEM_STATE:
@@ -841,6 +865,11 @@ static nmf_ast_items_t graph(env_t *outer, nmf_ast_items_t items)
         }
     }
     return out;
+}
+
+static nmf_ast_items_t graph(env_t *outer, nmf_ast_items_t items)
+{
+    return graph_body(outer, items, false);
 }
 
 static nmf_ast_record_t *records(env_t *e, nmf_ast_record_t *old, size_t n)
@@ -923,7 +952,8 @@ static bool coupled_overloads(context_t *c)
     return false;
 }
 
-const nmf_sources_t *nmf_specialize(const nmf_sources_t *sources, nmf_arena_t *arena,
+const nmf_sources_t *nmf_specialize(const nmf_frontend_catalog_t *catalog, const nmf_sources_t *sources,
+                                    nmf_arena_t *arena,
                                     nmf_diagnostics_t *diagnostics)
 {
     size_t n = sources->count, i = 0;
@@ -941,6 +971,7 @@ const nmf_sources_t *nmf_specialize(const nmf_sources_t *sources, nmf_arena_t *a
     if (!extensions && !overloaded)
         return sources;
     context_t ctx = {
+        .catalog = catalog,
         .src = sources,
         .st = {.arena = arena, .diagnostics = diagnostics, .source = nmf_sources_text(sources, 0)}};
     context_t *c = &ctx;
