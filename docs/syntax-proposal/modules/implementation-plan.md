@@ -1,6 +1,6 @@
 # NeMoFlow 模块与对象依赖 0.2 迁移与实现计划
 
-**冻结提交 `958d0b47b6289e07eec2d081af82fdf7ec340ad7`。U0 已固定[参照清单](../../../tests/u0/reference.json)和[复跑入口](../../../tests/u0/verify.py)，U1–U4 已完成，U5–U7 未启动。** [冻结规范](README.md)决定语言行为，[真实工程对照](examples.md)提供样例。本文只规定施工次序、验收和回退。U 编号独立于语法 M 系列和类型系统 S 系列。
+**冻结提交 `958d0b47b6289e07eec2d081af82fdf7ec340ad7`。U0 已固定[参照清单](../../../tests/u0/reference.json)和[复跑入口](../../../tests/u0/verify.py)，U1–U5 已完成，U6–U7 未启动。** [冻结规范](README.md)决定语言行为，[真实工程对照](examples.md)提供样例。本文只规定施工次序、验收和回退。U 编号独立于语法 M 系列和类型系统 S 系列。
 
 首个端到端目标是让一个脚本和一张表分属两个模块，表所在的世界又引用脚本。能够独立编译、重载并确认只有一份表，再把同一身份交给两个图。第二个目标是完整迁移选关和换球逻辑。最后处理保存布局、锚定编辑和整库切换。
 
@@ -118,6 +118,21 @@ script Score {
 3. **反编译和工具。** 覆盖独立源码、`--objects`、`--lift` 和锚定编辑，按声明身份[改名](../../../src/language/rename.c)。从单文件重建起步，仅在接口和顺序可证时分模块。比较首次重编译、再次导出、局部改名和增量编译。原生文件无法提供的模块划分不作为恢复目标。
 
 **退出条件**为 O7 通过。完整执行 §3 组合对照。无损版逐字节一致，维护版及编辑入口按各自契约验收。对原来可高层表达的图，禁止增加原始记录回退来取得字节一致。
+
+**候选入口**　在 U2 的原生构建配置下，`nemoflow-unit` 负责编译单元，`cli/nemoflow-unit-native` 负责原生文件、锚定编辑与补丁。两者使用同一份生成库和原生目录。下面假设两个命令都已在路径中，`NMO_DATA_DIR` 指向该目录。
+
+```sh
+nemoflow-unit-native --library library-dir decompile original.nmo --objects --lift -o detached.nmf
+nemoflow-unit compile --library library-dir -o rebuilt.nmo detached.nmf
+
+nemoflow-unit-native --library library-dir decompile original.nmo -o paired.nmf
+nemoflow-unit-native --library library-dir compile paired.nmf original.nmo -o edited.nmo
+
+nemoflow-unit-native --library library-dir compile region.nmf original.nmo --managed -o changed.nmo --emit-patch edit.patch.json
+nemoflow-unit-native --library library-dir apply-patch edit.patch.json original.nmo -o replay.nmo
+```
+
+独立导出优先使用普通脚本或声明 ID。显式保存的复杂图用 `document.storage` 关联源码位置和持久参数，`script_bindings` 保留真实槽序和边身份。重导时可加 `--names-from detached.nmf` 保留已改过的名称。锚定导出保留同目录的 `paired.raw.nmf`，重导正文与侧车时使用相同原件。区域补丁从原基图回放。见[装配与编辑回归](../../../tests/unit_build.py)及[保存接口反例](../../../tests/units.py)。
 
 ### U6　批量迁移与真实工程联验
 
