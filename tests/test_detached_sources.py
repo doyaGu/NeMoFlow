@@ -40,6 +40,13 @@ def main():
             assert not re.search(r'(?m)^\s*(?:records\s*:|raw\s|// nmf raw sidecar|@\[file_id:)', text), name
             assert re.search(r"(?m)^script ", text), name
             assert not exported.with_suffix(".raw.nmf").exists(), name
+            if path.stem == "scratch-087":
+                assert "script_bindings:" not in text and "graph Relay" in text
+                # Exercise the explicit document view's schema independently of lifting.
+                layout = stage / "layout.nmf"
+                result = run(stage, "decompile", "--objects", original, "-o", layout)
+                assert result.returncode == 0, result.stderr
+                structured = layout.read_text(encoding="utf-8")
             # Neither the graph nor any companion is available to the second process.
             before = original.read_bytes()
             original.unlink()
@@ -53,9 +60,9 @@ def main():
                     continue
                 counts["identical"] += 1
                 if path.stem == "scratch-087":
-                    assert "sectioned: true" in text and "flow " in text
+                    assert "sectioned: true" in structured and "flow " in structured
                     for mutation in ("sectioned: false", "sectioned: true, extra: 1"):
-                        source.write_text(text.replace("sectioned: true", mutation), encoding="utf-8")
+                        source.write_text(structured.replace("sectioned: true", mutation), encoding="utf-8")
                         invalid = run(empty, "compile", "--new", source, "--dry-run")
                         assert invalid.returncode == 2 and "E_FLOW_" in invalid.stderr, invalid.stderr
     print(f'{counts["identical"]}/{counts["new"]} independent first builds byte-identical')

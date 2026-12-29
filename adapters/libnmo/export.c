@@ -2189,6 +2189,8 @@ static nmo_status_t project_private(nmo_document_t *doc, const nmf_libraries_t *
     return st;
 }
 
+#include "detached_script.inc"
+
 nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_path,
                                        const char *output_path,
                                        const nmf_decompile_options_t *options, char **out_source,
@@ -2235,6 +2237,7 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
             char *source = NULL;
             size_t size = 0;
             /* Names an earlier object source gave, kept by file ID. */
+            bool standalone = false;
             edited_names_t edited = {0};
             nmf_readable_kept_t kept_names = {0};
             const nmf_readable_kept_t *kept = NULL;
@@ -2267,12 +2270,15 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                 status = decompile_tree(document, sha, libraries, imports, import_count, lift, &tree, report);
                 if (status == NMO_OK)
                     status = nmf_export_objects(document, tree, libraries, sha, &source, &size, report);
+                if (tree && lift && !options->compact && !kept && !options->geometry && detachable_failure(status)) {
+                    status = detached_script(document, tree, libraries, sha, &source, &size, report);
+                    standalone = status == NMO_OK;
+                }
                 nmf_ast_destroy(tree);
                 /* Prefer the editable creation view for ordinary v9 files.
                  * Preserved file IDs and legacy section layouts may require
                  * the indexed view. Both paths must prove byte identity. */
-                if ((status == NMO_ERR_INVALID_FORMAT || status == NMO_ERR_NOT_SUPPORTED ||
-                     status == NMO_ERR_VALIDATION_FAILED) &&
+                if (detachable_failure(status) &&
                     nmo_document_get_file_state(document) &&
                     nmo_document_get_file_state(document)->info.file_version == 9) {
                     nmf_report_t trial = {0};
@@ -2293,7 +2299,7 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                                         lift, &source, &size, report, &views, options ? options->names_from : NULL);
             if (status == NMO_OK && options && options->objects && import_count)
                 status = project_private(document,libraries,imports,import_count,sha,&source,&size,report);
-            if (status == NMO_OK && options && options->objects && !options->compact) {
+            if (status == NMO_OK && options && options->objects && !options->compact && !standalone) {
                 nmf_ast_t *tree = NULL;
                 nmf_buffer_t pretty = {0};
                 status = nmf_source_parse((nmf_source_t){"objects.nmf", source, size}, &tree, report);
