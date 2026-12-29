@@ -387,7 +387,15 @@ script S for &world { node reader: Use(modes: &table, page: &S, owner: self); }'
         self.build(source.replace('flow start -> two;', 'flow one -> two;'))
         other = 'script Store { export inout local points: int = 4; }'
         remote = other + source.replace('= points', '= Store.points')
-        self.build(remote, 'Pulse conflict')
+        conflict = self.build(remote, 'Pulse conflict')
+        self.assertIn('a -> points', conflict)
+        self.assertIn('b -> points', conflict)
+        nested = source.replace('graph child(', 'graph child(inout score: int = points) { graph lower(')
+        nested = nested.replace('= points,', '= score,').replace('= points) {\n', '= score) {\n')
+        nested = nested.replace('flow go -> child -> done;', ' }')
+        conflict = self.build(nested, 'Pulse conflict')
+        self.assertIn('a -> score -> points', conflict)
+        self.assertIn('b -> score -> points', conflict)
         self.build(remote.replace('flow start -> two;', 'flow one -> two;'))
         self.build(other.replace('Store', 'Other') + remote.replace('= Store.points', '= Other.points', 1))
         self.build('''script S {

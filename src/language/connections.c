@@ -25,6 +25,7 @@ typedef struct dependency {
     binding_t *slot;
     const nmf_ast_item_t *site;
     struct dependency *next;
+    const char *chain;
     bool skipped; /* Type-checked dependency unreachable at execution. */
 } dependency_t;
 typedef struct {
@@ -52,6 +53,7 @@ struct binding {
     binding_t *delivery;
     size_t epoch;
     binding_t *work;
+    const char *work_chain;
     const struct shared_slot *shared;
     bool complete[2];
     binding_t *ports;
@@ -188,7 +190,7 @@ static void depends(nmf_static_t *st, binding_t *reader, binding_t *source,
         return;
     dependency_t *edge = nmf_static_alloc(st, sizeof(*edge));
     if (edge) {
-        *edge = (dependency_t){source, site, reader->reads, false};
+        *edge = (dependency_t){.slot = source, .site = site, .next = reader->reads};
         reader->reads = edge;
     }
 }
@@ -345,6 +347,8 @@ static scalar_t evaluate(graph_t *g, const nmf_ast_expr_t *e, unsigned depth)
         if (g->active_wire) {
             binding_t *reader = g->active_wire;
             depends(g->st, reader, x.slot, reader->item);
+            if (x.slot && reader->reads)
+                reader->reads->chain = e->as.path.binding_chain;
             if (reader->fact) {
                 nmf_static_fact_t *read = nmf_fact(g->st, reader->fact->id, NMF_FACT_READ,
                                                   NULL, reader->item->origin, e->span);
@@ -605,7 +609,7 @@ static void connection(graph_t *g, binding_t *edge)
         if (b.kind == POUT && a.kind == POUT && a.slot && !why) {
             dependency_t *edge = nmf_static_alloc(g->st, sizeof(*edge));
             if (edge) {
-                *edge = (dependency_t){dst, v, a.slot->forward, false};
+                *edge = (dependency_t){.slot = dst, .site = v, .next = a.slot->forward};
                 a.slot->forward = edge;
             }
         }

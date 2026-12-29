@@ -22,6 +22,7 @@ typedef struct access {
     binding_t *action, *slot;
     bool write;
     struct access *next;
+    const char *chain;
 } access_t;
 
 static void arc(dependency_t **list, binding_t *b, const nmf_ast_item_t *site)
@@ -30,7 +31,7 @@ static void arc(dependency_t **list, binding_t *b, const nmf_ast_item_t *site)
         return;
     dependency_t *d = nmf_static_alloc(b->scope->st, sizeof(*d));
     if (d) {
-        *d = (dependency_t){b, site, *list, false};
+        *d = (dependency_t){.slot = b, .site = site, .next = *list};
         *list = d;
     }
 }
@@ -44,12 +45,26 @@ static void enqueue(binding_t **work, binding_t *b, size_t epoch)
     }
 }
 
+static void enqueue_access(binding_t **work, const dependency_t *d, size_t epoch,
+                           const char *chain, bool write)
+{
+    if (!d->slot || d->slot->epoch == epoch)
+        return;
+    if (d->site && d->site->kind == NMF_ITEM_CONNECT) {
+        const nmf_ast_expr_t *x = write ? d->site->as.connect.to : d->site->as.connect.from;
+        if (x && x->kind == NMF_EXPR_PATH && x->as.path.binding_chain)
+            chain = x->as.path.binding_chain;
+    }
+    d->slot->work_chain = d->chain ? d->chain : chain;
+    enqueue(work, d->slot, epoch);
+}
+
 static void accesses(propagation_t *p, access_t **out, binding_t *action, bool write)
 {
     binding_t *work = NULL;
     ++p->epoch;
     for (dependency_t *d = write ? action->publishes : action->reads; d; d = d->next)
-        enqueue(&work, d->slot, p->epoch);
+        enqueue_access(&work, d, p->epoch, NULL, write);
     while (work) {
         binding_t *slot = work;
         work = slot->work;
@@ -59,11 +74,11 @@ static void accesses(propagation_t *p, access_t **out, binding_t *action, bool w
         /* Pulling an active random result advances the shared generator,
          * even when the consumer only reads its own input parameter. */
         bool active_write = slot->shared && slot->shared->kind == RANDOM_SOURCE;
-        *a = (access_t){action, slot, write || active_write, *out};
+        *a = (access_t){action, slot, write || active_write, *out, slot->work_chain};
         *out = a;
         for (dependency_t *d = write ? slot->publishes : slot->reads; d; d = d->next)
             if (!d->skipped)
-                enqueue(&work, d->slot, p->epoch);
+                enqueue_access(&work, d, p->epoch, slot->work_chain, write);
     }
 }
 
@@ -200,9 +215,10 @@ static void competing(access_t *left, access_t *right, binding_t *source, nmf_sp
                     continue;
                 }
                 nmf_static_fail(source->scope->st, at,
-                                "Pulse conflict on '%s': '%s' and '%s' access '%s' without ordering",
-                                slot_name(source), slot_name(a->action), slot_name(b->action),
-                                slot_name(a->slot));
+                                "Pulse conflict on '%s': '%s'%s%s and '%s'%s%s access '%s' without ordering",
+                                slot_name(source), slot_name(a->action), a->chain ? " via " : "",
+                                a->chain ? a->chain : "", slot_name(b->action), b->chain ? " via " : "",
+                                b->chain ? b->chain : "", slot_name(a->slot));
                 return;
             }
 }

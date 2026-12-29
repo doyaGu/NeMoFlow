@@ -115,7 +115,8 @@ static bool dependency_type(elaboration_t *e, dependency_value_t v, size_t scope
     }
     if (d->kind == NMF_DEP_INOUT && v.role != NMF_DEP_INOUT) {
         fail(e, site, "Cannot grant inout '%s' through a read-only view of '%s'",
-             d->name.text.data, v.slot->as.port.name.text.data);
+             d->name.text.data, v.source->as.path.binding_chain ? v.source->as.path.binding_chain
+                                                               : v.slot->as.port.name.text.data);
         return false;
     }
     return true;
@@ -172,6 +173,22 @@ static dependency_value_t dependency_slot(elaboration_t *e, dependency_frame_t *
 static dependency_value_t dependency_place(elaboration_t *, dependency_frame_t *, const nmf_ast_expr_t *,
                                             bool, size_t);
 
+/* Keep the path to the original slot for identity and a separate,
+ * per-use chain of interface names for permission and conflict errors. */
+static void dependency_view(elaboration_t *e, dependency_value_t *v, const nmf_dependency_t *d)
+{
+    nmf_ast_expr_t *path = nmf_static_alloc(&e->st, sizeof(*path));
+    if (!path)
+        return;
+    *path = *v->source;
+    const char *origin = path->as.path.binding_chain;
+    if (!origin)
+        origin = v->slot->as.port.name.text.data;
+    path->as.path.binding_chain = formatted(e, "%s -> %s", d->name.text.data, origin).data;
+    v->source = path;
+    v->role = d->kind;
+}
+
 static dependency_value_t dependency_member(elaboration_t *e, dependency_frame_t *owner,
         nmf_ast_name_t name, bool public, nmf_span_t site, size_t hops)
 {
@@ -194,7 +211,7 @@ static dependency_value_t dependency_member(elaboration_t *e, dependency_frame_t
     }
     dependency_value_t place = dependency_place(e, owner, d->argument, true, hops + 1);
     if (place.slot && dependency_type(e, place, owner->scope, d, site))
-        place.role = d->kind;
+        dependency_view(e, &place, d);
     return place;
 }
 
@@ -319,7 +336,7 @@ static bool bind_dependency(elaboration_t *e, dependency_frame_t *child, const n
         }
         if (!dependency_type(e, v, child->scope, d, x->span))
             return false;
-        v.role = d->kind;
+        dependency_view(e, &v, d);
     } else {
         fail(e, x->span, "Dependency '%s' cannot be lowered by this target", name);
         return false;
