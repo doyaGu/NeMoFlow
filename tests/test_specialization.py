@@ -225,9 +225,15 @@ operation Triangle<A,B,C> { (a:Edge<A,B>,b:Edge<B,C>,c:Edge<C,A>)->int=1; }
     for default in ("!1", "1&&3", "1?true:false", "true?false:1", "-true"):
         check(block.replace("x:T=0", "x:T=" + default) + "B<bool>(x:true);", "default")
     for statement, why in (("let a=missing;", "Unknown value"), ("call missing();", "Unknown call"),
+                           ("let a=Missing(v);", "Unknown operation"), ("call v();", "Unknown call"),
+                           ("v=v;", "assignment target"), ("emit Run;", "Unknown emit"),
+                           ("after missing(1);", "Unknown timer"), ("cancel missing;", "Unknown timer"),
                            ("emit Missing;", "Unknown emit"), ("missing=1;", "assignment target"),
                            ("let a=1; let a=2;", "Duplicate")):
         check("block B<T>{pin v:T; in Run; on Run as go {" + statement + "}}" + script(""), why)
+    check("block B<T>{pin v:T; in Start; in Stop; out Tick; lifecycle(start:Start,stop:Stop); "
+          "on frame as go {emit Tick;}} script Main=B<int>;")
+    check("block B<T>{pin v:T; in A; on any(A,Missing) as go {}}" + script(""), "Unknown handler")
     check("block B<T>{pin v:T; on Missing as go {}}" + script(""), "Unknown handler")
     check("block B<T>{pin v:T; node next:B<T>;}" + script(""), "Recursive")
     check("block A<T>{pin v:T; node b:B<T>;} block B<T>{pin v:T; node a:A<T>;}" + script(""), "Recursive")

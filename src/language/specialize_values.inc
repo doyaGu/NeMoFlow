@@ -523,8 +523,10 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
             if (!e->pure && !name.qualifier.text.data && !x->type_args &&
                 (is(name.name, "read") || is(name.name, "write")))
                 return array_call(e, x, args);
-            if (is(name.name, "vec3"))
+            if (!name.qualifier.text.data && !x->type_args && is(name.name, "vec3"))
                 return term(simple(e, name.name), x);
+            if (e->symbolic && !e->pure && (name.qualifier.text.data || !is(name.name, "position")))
+                mismatch(e, name.name.span, "Unknown operation in generic block");
         }
         if (e->symbolic && !e->pure && !x->as.path.base && !x->as.path.count &&
             !is(x->as.path.name, "NotFound"))

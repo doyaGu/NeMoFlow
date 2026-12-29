@@ -464,6 +464,19 @@ static const item_t *graph_item(env_t *e, name_t name)
     return NULL;
 }
 
+static void check_pulse(env_t *e, const expr_t *x, nmf_port_kind_t lane)
+{
+    nmf_text_t name;
+    if (!nmf_ast_endpoint_name(x, &name))
+        return; /* Composite events and native endpoints have separate contracts. */
+    if (lane == NMF_PORT_IN && x->kind == NMF_EXPR_PATH && nmf_text_is(name, "frame"))
+        return;
+    const item_t *item = graph_item(e, (name_t){.text = name});
+    if (!item || (item->kind != NMF_ITEM_PULSE &&
+                  !(item->kind == NMF_ITEM_PORT && item->as.port.pulse && item->as.port.lane == lane)))
+        error(e, x->span, lane == NMF_PORT_IN ? "Unknown handler event" : "Unknown emit target", name.data);
+}
+
 static body_t statements_result(env_t *outer, body_t input, bool project)
 {
     env_t local = child(outer), *e = &local;
@@ -514,8 +527,15 @@ static body_t statements_result(env_t *outer, body_t input, bool project)
         }
         case NMF_STMT_ASSIGN: {
             binding_t *b = find(e, s->as.assign.name, false);
-            if (e->symbolic && (!b || b->stable))
-                error(e, s->span, "Unknown or immutable assignment target", s->as.assign.name.text.data);
+            if (e->symbolic) {
+                const item_t *item = graph_item(e, s->as.assign.name);
+                bool port = item && item->kind == NMF_ITEM_PORT && !item->as.port.pulse &&
+                            (item->as.port.lane == NMF_PORT_OUT || item->as.port.lane == NMF_PORT_LOCAL);
+                if (!b || b->stable || !item || (!port && item->kind != NMF_ITEM_REG))
+                    error(e, s->span, "Unknown or immutable assignment target", s->as.assign.name.text.data);
+                if (port && item->as.port.lane == NMF_PORT_OUT)
+                    require_domain(e, b->value.type, INTEGER | BOOLEAN, s->span);
+            }
             term_t v = solve(e, s->as.assign.value, b ? b->value.type : NULL);
             if (variant(v.type))
                 error(e, s->span, "Cannot store a variant", NULL);
@@ -547,17 +567,23 @@ static body_t statements_result(env_t *outer, body_t input, bool project)
             break;
         }
         case NMF_STMT_EMIT:
-            if (e->symbolic && s->as.emit->kind == NMF_EXPR_PATH &&
-                !graph_item(e, s->as.emit->as.path.name))
-                error(e, s->span, "Unknown emit target", s->as.emit->as.path.name.text.data);
+            if (e->symbolic)
+                check_pulse(e, s->as.emit, NMF_PORT_OUT);
+            break;
+        case NMF_STMT_CANCEL:
+            if (e->symbolic && !timer_named(e, s->as.target))
+                error(e, s->as.target.span, "Unknown timer", s->as.target.text.data);
             break;
         case NMF_STMT_CALL: {
             ref_t name;
             args_t args;
             if (!nmf_operation_call_name(s->as.call, &name, &args))
                 break;
-            if (e->symbolic && !graph_item(e, s->as.call->as.path.name))
-                error(e, s->span, "Unknown call target", s->as.call->as.path.name.text.data);
+            if (e->symbolic) {
+                const item_t *node = graph_item(e, s->as.call->as.path.name);
+                if (!node || node->kind != NMF_ITEM_NODE)
+                    error(e, s->span, "Unknown call target", s->as.call->as.path.name.text.data);
+            }
             s->as.call = COPY(c, s->as.call);
             args = copy_call(c, s->as.call);
             for (size_t j = 0; j < args.count; ++j) {
@@ -646,6 +672,8 @@ static body_t statements_result(env_t *outer, body_t input, bool project)
             args_t *args = &s->as.after.arguments;
             args->items = copy(c, args->items, args->count * sizeof(*args->items));
             const item_t *timer = timer_named(e, s->as.after.name);
+            if (e->symbolic && !timer)
+                error(e, s->as.after.name.span, "Unknown timer", s->as.after.name.text.data);
             for (size_t j = 0; j < args->count; j++) {
                 type_t *want = NULL;
                 if (timer && !j)
@@ -769,9 +797,13 @@ static nmf_ast_items_t graph(env_t *outer, nmf_ast_items_t items)
             ref_t name;
             args_t args;
             expr_t *event = a->as.handler.event;
-            if (e->symbolic && event && event->kind == NMF_EXPR_PATH && !event->as.path.count &&
-                !graph_item(e, event->as.path.name))
-                error(e, event->span, "Unknown handler event", event->as.path.name.text.data);
+            if (e->symbolic && event) {
+                check_pulse(e, event, NMF_PORT_IN);
+                if (nmf_operation_call_name(event, &name, &args) &&
+                    (is(name.name, "any") || is(name.name, "all")))
+                    for (size_t j = 0; j < args.count; ++j)
+                        check_pulse(e, args.items[j].value, NMF_PORT_IN);
+            }
             if (nmf_operation_call_name(a->as.handler.event, &name, &args) && !name.qualifier.text.data &&
                 args.count == 1 && (is(name.name, "rise") || is(name.name, "fall") || is(name.name, "change"))) {
                 a->as.handler.event = COPY(c, a->as.handler.event);
