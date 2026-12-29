@@ -1,4 +1,4 @@
-import Listener
+import Replay
 import Folded
 import Inference
 import Variants
@@ -110,6 +110,8 @@ example : Tag.fault ∈ F (.act (.calc .div) .done) := by
 #print axioms Flow.Native.StepSafe
 #print axioms Flow.Native.NoRelease
 #print axioms Flow.Native.RetailUnreachable
+#print axioms Flow.Native.RepeatVisit
+#print axioms Flow.Native.ReplaySound
 
 -- S5. The declaration symbol and the ordered type arguments are nominal.
 private def percent : Ty := .bounded 11 0 100

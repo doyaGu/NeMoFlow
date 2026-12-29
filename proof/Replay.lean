@@ -1,0 +1,162 @@
+import Listener
+
+/- A trace checker for one complete Key Event subgraph, from first entry.
+   Child order is the loader's order. Inputs are latched by parent links.
+   Opaque siblings supply their return bit and emitted ports, never the next
+   child, fan-out order, enqueue/arrival decisions or watched key outputs. -/
+namespace Flow.Native
+
+structure Graph where
+  route : Route
+  onIO : Nat
+  releaseIO : Nat
+  children : List (Nat × Int)
+  inputs : List (Nat × Nat)  -- destination IO → child
+  edges : List Edge
+
+inductive Event where
+  | run (node : Nat) (again : Bool)
+  | fire (id : Nat)
+  | queued (id delay : Nat)
+  | arrive (id : Nat)
+  deriving DecidableEq, Repr
+
+structure Machine where
+  active : List Nat := []
+  pins : List Nat := []
+  held : Bool := false
+  waiting : List Timer := []
+  spent : List Nat := []
+  stack : List Nat := []
+  events : List Event := []
+  deriving DecidableEq, Repr
+
+def Graph.priority (g : Graph) (n : Nat) : Int := (g.children.lookup n).getD 0
+
+def deliver (g : Graph) (s : Machine) (e : Edge) (now : Bool) : Machine :=
+  match g.inputs.lookup e.dst with
+  | none => s  -- graph output
+  | some n =>
+    {s with active := latch n s.active, pins := latch e.dst s.pins,
+            stack := if now then wake g.priority n s.stack else s.stack}
+
+def fireEdge (g : Graph) (s : Machine) (e : Edge) : Machine :=
+  if e.initial == 0 then
+    deliver g {s with events := s.events ++ [.fire e.id]} e true
+  else if s.waiting.any (fun t => t.edge.id == e.id) then s
+  else
+    let count := if e.id ∈ s.spent then 0 else e.current
+    {s with waiting := arm {e with current := count} s.waiting,
+            events := s.events ++ [.queued e.id e.initial]}
+
+def fanout (g : Graph) (ports : List Nat) (s : Machine) : Machine :=
+  (g.edges.filter fun e => ports.contains e.src).foldl (fireEdge g) s
+
+def enter (g : Graph) (s : Machine) (ports : List Nat) : Machine :=
+  let t := fanout g ports s
+  {t with stack := (g.children.map Prod.fst).filter fun n => t.active.contains n}
+
+def finish (g : Graph) (s : Machine) : Machine :=
+  let (pending, due) := tick s.waiting
+  due.foldl (fun t e => deliver g
+    {t with spent := latch e.id t.spent, events := t.events ++ [.arrive e.id]} e false)
+    {s with waiting := pending}
+
+structure Call where
+  again : Bool
+  ports : List Nat
+  deriving Repr
+
+def executeChild (g : Graph) (down : Bool) (s : Machine) (input : Call) : Option Machine := do
+  let n :: rest := s.stack | none
+  let pins := s.pins.filter fun io => g.inputs.lookup io != some n
+  let (again, ports, held, remaining) :=
+    if n == g.route.key then
+      let k : Key := ⟨true,s.held,s.pins.contains g.onIO,s.pins.contains g.route.offIO⟩
+      let (next, signal) := poll k down
+      let sent := match signal with
+        | .silent => []
+        | .pressed => [g.route.pressedIO]
+        | .released => [g.releaseIO]
+      (next.active, sent, next.held, if next.start then latch g.onIO pins else pins)
+    else (input.again, input.ports, s.held, pins)
+  let t : Machine :=
+    {s with stack := rest, held, pins := remaining,
+            active := if again then s.active else s.active.erase n,
+            events := s.events ++ [.run n again]}
+  -- Child output order precedes per-port link order (eng_find_next).
+  return ports.foldl (fun acc io => fanout g [io] acc) t
+
+structure Visit where
+  down : Bool
+  inputs : List Nat
+  calls : List Call
+  expected : List Event
+  deriving Repr
+
+def visit (g : Graph) (s : Machine) (v : Visit) : Option Machine := do
+  let t ← v.calls.foldlM (executeChild g v.down) (enter g s v.inputs)
+  guard t.stack.isEmpty
+  let endState := finish g t
+  guard (decide (endState.events = v.expected))
+  return {endState with events := []}
+
+-- Fold identical consecutive observations only after proving a fixed point.
+def replay (g : Graph) (s : Machine) : List (Nat × Visit) → Bool
+  | [] => true
+  | (count,v) :: more =>
+    match visit g s v with
+    | none => false
+    | some t => count > 0 && (count == 1 || decide (visit g t v = some t)) && replay g t more
+
+theorem RepeatVisit (g : Graph) (s t : Machine) (v : Visit)
+    (first : visit g s v = some t) (stable : visit g t v = some t) (n : Nat) :
+    (List.replicate (n+1) v).foldlM (visit g) s = some t := by
+  induction n with
+  | zero => simpa using first
+  | succ n ih =>
+    rw [List.replicate_succ', List.foldlM_append, ih]
+    simpa using stable
+
+
+def expand (runs : List (Nat × Visit)) :=
+  runs.flatMap fun (n,v) => List.replicate n v
+
+theorem ReplaySound (g : Graph) (s : Machine) (runs : List (Nat × Visit))
+    (ok : replay g s runs = true) :
+    ∃ t, (expand runs).foldlM (visit g) s = some t := by
+  induction runs generalizing s with
+  | nil => exact ⟨s, rfl⟩
+  | cons head more ih =>
+    rcases head with ⟨n,v⟩
+    cases h : visit g s v with
+    | none => simp [replay, h] at ok
+    | some t =>
+      simp only [replay, h, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq,
+                 beq_iff_eq] at ok
+      obtain ⟨⟨pos, one | stable⟩, tail⟩ := ok
+      · subst n
+        simpa [expand, h] using ih t tail
+      · cases n with
+        | zero => contradiction
+        | succ n =>
+          unfold expand
+          rw [List.flatMap_cons, List.foldlM_append, RepeatVisit g s t v h stable n]
+          exact ih t tail
+
+-- Two initial pulses latch one child. Its outputs wake both a delayed
+-- destination and an immediate one. Arrival cannot run before the next pass.
+private def sample : Graph :=
+  ⟨⟨99,100,101,102,[]⟩,103,104,[(2,10),(1,0),(3,0)],[(11,1),(12,2),(13,3)],
+   [⟨1,10,11,0,0⟩,⟨2,10,11,0,0⟩,⟨3,20,12,0,0⟩,⟨4,20,13,3,1⟩]⟩
+private def firstPass : Visit :=
+  ⟨false,[10],[⟨false,[20]⟩,⟨false,[]⟩],
+   [.fire 1,.fire 2,.run 1 false,.fire 3,.queued 4 3,.run 2 false,.arrive 4]⟩
+
+example : replay sample {} [(1,firstPass),(1,⟨false,[],[⟨false,[]⟩],[.run 3 false]⟩)] =
+    true := by decide
+example : replay sample {} [(2,firstPass)] = false := by decide
+example : replay sample {} [(1,{firstPass with expected := firstPass.expected.reverse})] =
+    false := by decide
+
+end Flow.Native
