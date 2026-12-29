@@ -1,6 +1,7 @@
 """Convert the canonical output of decompile --objects --lift into standalone NMF."""
 
 import argparse
+import json
 from collections import defaultdict
 from pathlib import Path
 import re
@@ -19,12 +20,16 @@ PERSIST = re.compile(r'^( *)@\[persist: (\{(?:[^\n]*|\n.*?^\1)\})\]\n', re.M | r
 def interfaces(text):
     """Return declaration paths, saved names, slots and file positions."""
     ranges = re.search(r'^    id_ranges: (\[.*?\]);', text, re.M | re.S)
-    if not ranges:
-        raise ValueError('missing file ID ranges')
+    spans = json.loads(ranges[1]) if ranges else [1]
+    if isinstance(spans[0], int):
+        last = int(re.search(r'^    max_id: (\d+);', text, re.M)[1])
+        starts = sorted(spans)
+        ends = dict(zip(starts, [i - 1 for i in starts[1:]] + [last]))
+        spans = [(i, ends[i]) for i in spans]
     runs, start = [], 0
-    for first, last in re.findall(r'\[(\d+), (\d+)\]', ranges[1]):
-        runs.append((int(first), int(last), start))
-        start += int(last) - int(first) + 1
+    for first, last in spans:
+        runs.append((first, last, start))
+        start += last - first + 1
     stack, names, slots, ranks = [], {}, {}, {}
     for m in PERSIST.finditer(text):
         header = re.compile(r'(?: *@\[behavior_state: .*\]\n)* *(script|graph|node) (\w+)').match(text, m.end())

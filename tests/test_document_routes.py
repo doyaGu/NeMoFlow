@@ -87,6 +87,24 @@ script Compute for host {
     simple = export(graph, '--lift')
     assert 'inputs: ["Start"], outputs: ["Finish"]' in simple and 'edges:' not in simple
     assert compile_new(simple).read_bytes() == graph.read_bytes()
+    # File order follows the runs, independently of the script owner and
+    # the declaration order. The final allocation ends at max_id.
+    dense = sequential
+    for i, key in enumerate([20, 18, 19, 17, 45, 48, 58, 60], 1):
+        dense = dense.replace(f'id: {key};', f'id: {i};')
+    dense = dense.replace('max_id: 65;', 'max_id: 8;')
+    packed = compile_new(dense, 'dense')
+    packed_view = export(packed, '--lift')
+    assert '@[persist:' in packed_view and 'id_ranges:' not in packed_view
+    assert compile_new(packed_view).read_bytes() == packed.read_bytes()
+    reordered = dense.replace('id: 1;', 'id: 9;').replace('id: 4;', 'id: 1;').replace('id: 9;', 'id: 4;')
+    split = compile_new(reordered, 'split')
+    split_view = export(split, '--lift')
+    assert 'id_ranges: [4, 2, 1, 5]' in split_view
+    assert compile_new(split_view).read_bytes() == split.read_bytes()
+    assert standalone(split_view).rstrip() == standalone(packed_view).rstrip()
+    for invalid in ('[4, 2, 2, 5]', '[0]', '[9]', '[4, [1, 3]]'):
+        compile_new(split_view.replace('[4, 2, 1, 5]', invalid), error='distinct allocation starts')
     direct = """@[id: 20]
 script Pass for world {
     @[id: 23] in Start;

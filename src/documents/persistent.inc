@@ -402,6 +402,43 @@ static bool load_editor(saved_file *f, const val *editor, bool save_empty)
     return !f->arena->failed;
 }
 
+/* Dense files partition the allocation space at each run start. The
+ * numeric successor determines the end, independently of visit order. */
+static const val *allocation_ranges(lowering *l, const val *doc, const val *ranges)
+{
+    const val *max = get(doc, "max_id");
+    if (ranges && (!length(ranges) || !is(at(ranges, 0), UNSIGNED)))
+        return ranges;
+    if (!is(max, UNSIGNED) || !max->as.unsigned_integer || max->as.unsigned_integer > UINT32_MAX)
+        return NULL;
+    size_t n = ranges ? length(ranges) : 1;
+    disk_id *starts = nmf_arena_alloc(l->arena, n * sizeof(*starts));
+    val *runs = make(l->arena, NMF_VALUE_ARRAY, n);
+    if (!starts || !runs)
+        return NULL;
+    runs->span = ranges ? ranges->span : doc->span;
+    runs->as.array.count = n;
+    for (size_t i = 0; i < n; ++i) {
+        const val *v = ranges ? at(ranges, i) : number(l->arena, 1);
+        if (!is(v, UNSIGNED) || !v->as.unsigned_integer || v->as.unsigned_integer > max->as.unsigned_integer)
+            return NULL;
+        starts[i] = (disk_id){(uint32_t)v->as.unsigned_integer, i};
+    }
+    qsort(starts, n, sizeof(*starts), disk_cmp);
+    for (size_t i = 0; i < n; ++i) {
+        if (i && starts[i - 1].id == starts[i].id)
+            return NULL;
+        val *run = make(l->arena, NMF_VALUE_ARRAY, 2);
+        if (!run)
+            return NULL;
+        run->span = ranges ? at(ranges, starts[i].pos)->span : doc->span;
+        push(run, number(l->arena, starts[i].id));
+        push(run, number(l->arena, i + 1 < n ? starts[i + 1].id - 1 : max->as.unsigned_integer));
+        at(runs, starts[i].pos) = run;
+    }
+    return l->arena->failed ? NULL : runs;
+}
+
 static bool restore_persistent(lowering *l)
 {
     const nmf_ast_t *a = l->source;
@@ -412,6 +449,9 @@ static bool restore_persistent(lowering *l)
             scripts++;
     if (!scripts && !ranges)
         return true;
+    ranges = allocation_ranges(l, doc, ranges);
+    if (!ranges)
+        return reject(l, doc->span, "expected distinct allocation starts within max_id");
     if (!scripts || !length(ranges) || get(doc, "script_bindings") || get(doc, "object_order") || get(doc, "layout"))
         return reject(l, doc->span, "expected persistent scripts and id_ranges without native binding tables");
     /* Bound expansion by the source, including omitted prototype slots.

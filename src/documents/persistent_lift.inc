@@ -335,13 +335,17 @@ bool nmf_persistent_source(nmf_ast_t *tree, const nmf_catalog_t *catalog, const 
     if (end < w.offset || end > tree->source.size)
         return false;
     nmf_append(out, s + w.offset, end - w.offset);
+    uint32_t last = f->sorted[n - 1].id;
+    bool dense = last - f->sorted[0].id + 1 == n && same_number(get(doc, "max_id"), last);
     val *runs = make(a, NMF_VALUE_ARRAY, n);
     for (size_t i = 0; i < n; ++i) {
-        val *r = make(a, NMF_VALUE_ARRAY, 2);
-        push(r, number(a, ids[i]));
+        val *r = dense ? number(a, ids[i]) : make(a, NMF_VALUE_ARRAY, 2);
+        if (!dense)
+            push(r, number(a, ids[i]));
         while (i + 1 < n && ids[i + 1] == ids[i] + 1)
             ++i;
-        push(r, number(a, ids[i]));
+        if (!dense)
+            push(r, number(a, ids[i]));
         push(runs, r);
     }
     /* No drawing section and a saved empty one encode different files. */
@@ -351,14 +355,18 @@ bool nmf_persistent_source(nmf_ast_t *tree, const nmf_catalog_t *catalog, const 
     val *views = editor ? write_editor(&w, layout, save_empty) : NULL;
     if (a->failed || (editor && !views))
         return false;
-    nmf_printf(out, "\n    id_ranges: ");
-    nmf_readable_value(out, s, runs, 4, false);
-    if (save_empty)
-        nmf_printf(out, ";\n    empty_drawings: true");
-    if (views) {
-        nmf_printf(out, ";\n    editor: ");
-        nmf_readable_value(out, s, views, 4, false);
+    if (!dense || length(runs) != 1 || ids[0] != 1) {
+        nmf_printf(out, "\n    id_ranges: ");
+        nmf_readable_value(out, s, runs, 4, false);
+        nmf_printf(out, ";");
     }
-    nmf_printf(out, ";\n}\n");
+    if (save_empty)
+        nmf_printf(out, "\n    empty_drawings: true;");
+    if (views) {
+        nmf_printf(out, "\n    editor: ");
+        nmf_readable_value(out, s, views, 4, false);
+        nmf_printf(out, ";");
+    }
+    nmf_printf(out, "\n}\n");
     return !out->failed;
 }
