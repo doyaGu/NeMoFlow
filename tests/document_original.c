@@ -58,14 +58,18 @@ static void record(const nmo_engine_event_t *e, void *user)
 
 static bool same_events(const nmo_object_repository_t *repos[2], const event_log *a, const event_log *b)
 {
-    if (a->failed || b->failed || a->count != b->count)
+    if (a->failed || b->failed)
         return false;
-    for (size_t i = 0; i < a->count; ++i) {
+    for (size_t i = 0; i < a->count && i < b->count; ++i) {
         const nmo_engine_event_t *x = &a->events[i], *y = &b->events[i];
         if (x->kind != y->kind || x->frame != y->frame || x->time != y->time ||
             x->behavior_id != y->behavior_id || x->object_id != y->object_id || x->result != y->result ||
-            x->depth != y->depth)
+            x->depth != y->depth) {
+            fprintf(stderr, "event %zu: kind/node/object/result %d/%u/%u/%d != %d/%u/%u/%d\n",
+                    i, x->kind, x->behavior_id, x->object_id, x->result,
+                    y->kind, y->behavior_id, y->object_id, y->result);
             return false;
+        }
         if (repos && (x->kind == NMO_ENGINE_EVENT_LINK || x->kind == NMO_ENGINE_EVENT_LINK_ARRIVED)) {
             const nmo_object_t *left = nmo_object_repository_find_by_id(repos[0], x->object_id);
             const nmo_object_t *right = nmo_object_repository_find_by_id(repos[1], y->object_id);
@@ -76,7 +80,7 @@ static bool same_events(const nmo_object_repository_t *repos[2], const event_log
                 return false;
         }
     }
-    return true;
+    return a->count == b->count;
 }
 
 static bool same_array(nmo_engine_t *a, nmo_engine_t *b, nmo_object_id_t id)
@@ -229,9 +233,17 @@ static bool filtered_modes(nmo_engine_t *engine)
     return true;
 }
 
+static bool make_executor(nmo_document_t *doc, nmo_engine_t **out, uint32_t flags);
+
 static bool make_engine(nmo_document_t *doc, nmo_engine_t **out)
 {
+    return make_executor(doc, out, 0);
+}
+
+static bool make_executor(nmo_document_t *doc, nmo_engine_t **out, uint32_t flags)
+{
     nmo_engine_options_t opts = nmo_engine_options_default();
+    opts.exec_flags |= flags;
     opts.random_seed = 42;
     if (nmo_engine_create(doc, &opts, out) != NMO_OK || nmo_bb_virtools_register(*out) != NMO_OK)
         return false;
@@ -1414,6 +1426,16 @@ static void project_control(const observation *obs, const nmo_engine_event_t *e)
 static void portable_event(const nmo_engine_event_t *e, void *user)
 {
     observation *obs = user;
+    if (e->kind == NMO_ENGINE_EVENT_VM_DISPATCH) {
+        const live_object *node = obs->map->count ? live(obs->map, e->behavior_id) : NULL;
+        const live_object *graph = obs->map->count ? live(obs->map, e->object_id) : NULL;
+        if (!obs->side)
+            obs->log->failed = true;
+        if (node && graph)
+            printf("vm %u %d %u %u %d\n", (unsigned)e->frame + 1, node->file,
+                   graph->object->file_id, node->object->file_id, e->result);
+        return;
+    }
     record(e, obs->log);
     nmo_engine_t *engine = obs->engine;
     /* EXECUTE is after the block return and before eng_find_next clears
@@ -1849,8 +1871,9 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
     if (portable)
         mode += 9;
     bool sample_keys = portable && !strncmp(mode, "schedule-", 9);
-    if (sample_keys)
-        mode += 9;
+    bool optimized = portable && !strncmp(mode, "optimized-", 10);
+    if (sample_keys || optimized)
+        mode += optimized ? 10 : 9;
     bool locked_score = !strcmp(mode, "locked-score");
     bool deny_write = !strcmp(mode, "readonly") || locked_score;
     bool evaluation = !strcmp(mode, "evaluation"), trial = !strcmp(mode, "trial");
@@ -1912,8 +1935,12 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
     unsigned frame = 0, executions = 0, links = 0, errors = 0, missed = 0;
     for (int i = 0; i < 2; ++i) {
         files[i] = (project_files){.files = paths, .count = count, .side = i};
+        uint32_t flags = 0;
+        if (sample_keys || optimized)
+            flags = NMO_ENGINE_EXEC_VERIFY_VM |
+                    (!i ? NMO_ENGINE_EXEC_DISABLE_VM : optimized ? 0 : NMO_ENGINE_EXEC_TRACE_VM);
         if (nmo_document_load_file(ctx, paths[1 + i], NULL, &docs[i]) != NMO_OK ||
-            !make_engine(docs[i], &engines[i]))
+            !make_executor(docs[i], &engines[i], flags))
             goto done;
         if (machine && !register_machine(engines[i]))
             goto done;
@@ -1937,10 +1964,8 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
             nmo_engine_set_player_render_size(engines[i], 800, 600) != NMO_OK)
             goto done;
         observations[i] = (observation){engines[i], &logs[i], &map, i, 0, which && !replay, gameplay && which == 2};
-        if (portable)
-            nmo_engine_set_trace(engines[i], portable_event, &observations[i]);
-        else
-            nmo_engine_set_trace(engines[i], project_event, &observations[i]);
+        if (!optimized || !i)
+            nmo_engine_set_trace(engines[i], portable ? portable_event : project_event, &observations[i]);
         if (nmo_engine_start(engines[i], boot ? NMO_ENGINE_START_SCENE_DEFAULT : NMO_ENGINE_START_NONE) !=
             NMO_OK)
             goto done;
@@ -2040,7 +2065,22 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
             if (nmo_engine_step(engines[i], 16) != NMO_OK)
                 goto done;
         }
-        if (!same_events(NULL, &logs[0], &logs[1]) ||
+        if (sample_keys || optimized) {
+            nmo_engine_vm_frame_t a, b;
+            if (!nmo_engine_vm_frame(engines[0], &a) || !nmo_engine_vm_frame(engines[1], &b) ||
+                a.graphs || !a.size || a.size != b.size || memcmp(a.bytes, b.bytes, a.size)) {
+                fprintf(stderr, "VM state mismatch at %u\n", frame);
+                goto done;
+            }
+            if (frame == limit) {
+                if (!b.graphs || !b.inline_calls)
+                    goto done;
+                printf("vm_checked %u %llu %llu %llu %llu\n", frame, (unsigned long long)b.graphs,
+                       (unsigned long long)b.inline_calls, (unsigned long long)b.tails,
+                       (unsigned long long)b.osr_exits);
+            }
+        }
+        if ((!optimized && !same_events(NULL, &logs[0], &logs[1])) ||
             !same_events(NULL, &files[0].requests, &files[1].requests) ||
             nmo_engine_screen_mode(engines[0]) != nmo_engine_screen_mode(engines[1]) ||
             nmo_engine_render_camera(engines[0]) != nmo_engine_render_camera(engines[1]) ||
