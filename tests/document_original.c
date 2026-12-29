@@ -1871,9 +1871,11 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
     if (portable)
         mode += 9;
     bool sample_keys = portable && !strncmp(mode, "schedule-", 9);
-    bool optimized = portable && !strncmp(mode, "optimized-", 10);
-    if (sample_keys || optimized)
-        mode += optimized ? 10 : 9;
+    bool physical = portable && !strncmp(mode, "physical-", 9);
+    bool untraced = portable && !strncmp(mode, "optimized-", 10);
+    bool verify_vm = sample_keys || physical || untraced;
+    if (verify_vm)
+        mode += untraced ? 10 : 9;
     bool locked_score = !strcmp(mode, "locked-score");
     bool deny_write = !strcmp(mode, "readonly") || locked_score;
     bool evaluation = !strcmp(mode, "evaluation"), trial = !strcmp(mode, "trial");
@@ -1936,9 +1938,13 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
     for (int i = 0; i < 2; ++i) {
         files[i] = (project_files){.files = paths, .count = count, .side = i};
         uint32_t flags = 0;
-        if (sample_keys || optimized)
-            flags = NMO_ENGINE_EXEC_VERIFY_VM |
-                    (!i ? NMO_ENGINE_EXEC_DISABLE_VM : optimized ? 0 : NMO_ENGINE_EXEC_TRACE_VM);
+        if (verify_vm) {
+            flags = NMO_ENGINE_EXEC_VERIFY_VM;
+            if (!i)
+                flags |= NMO_ENGINE_EXEC_DISABLE_VM;
+            else if (!untraced)
+                flags |= NMO_ENGINE_EXEC_TRACE_VM;
+        }
         if (nmo_document_load_file(ctx, paths[1 + i], NULL, &docs[i]) != NMO_OK ||
             !make_executor(docs[i], &engines[i], flags))
             goto done;
@@ -1964,8 +1970,10 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
             nmo_engine_set_player_render_size(engines[i], 800, 600) != NMO_OK)
             goto done;
         observations[i] = (observation){engines[i], &logs[i], &map, i, 0, which && !replay, gameplay && which == 2};
-        if (!optimized || !i)
+        if (!untraced || !i)
             nmo_engine_set_trace(engines[i], portable ? portable_event : project_event, &observations[i]);
+        if (physical && i)
+            nmo_engine_set_trace_events(engines[i], UINT64_C(1) << NMO_ENGINE_EVENT_VM_DISPATCH);
         if (nmo_engine_start(engines[i], boot ? NMO_ENGINE_START_SCENE_DEFAULT : NMO_ENGINE_START_NONE) !=
             NMO_OK)
             goto done;
@@ -2065,7 +2073,7 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
             if (nmo_engine_step(engines[i], 16) != NMO_OK)
                 goto done;
         }
-        if (sample_keys || optimized) {
+        if (verify_vm) {
             nmo_engine_vm_frame_t a, b;
             if (!nmo_engine_vm_frame(engines[0], &a) || !nmo_engine_vm_frame(engines[1], &b) ||
                 a.graphs || !a.size || a.size != b.size || memcmp(a.bytes, b.bytes, a.size)) {
@@ -2080,7 +2088,8 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
                        (unsigned long long)b.osr_exits);
             }
         }
-        if ((!optimized && !same_events(NULL, &logs[0], &logs[1])) ||
+        if (logs[0].failed || logs[1].failed ||
+            (!(physical || untraced) && !same_events(NULL, &logs[0], &logs[1])) ||
             !same_events(NULL, &files[0].requests, &files[1].requests) ||
             nmo_engine_screen_mode(engines[0]) != nmo_engine_screen_mode(engines[1]) ||
             nmo_engine_render_camera(engines[0]) != nmo_engine_render_camera(engines[1]) ||

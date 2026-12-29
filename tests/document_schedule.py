@@ -1,7 +1,7 @@
 """Recheck retail Key Event schedules with Lean and live libnmo project runs."""
 import argparse
 from collections import defaultdict, deque
-from itertools import groupby
+from itertools import groupby, zip_longest
 import os
 from pathlib import Path
 import re
@@ -167,10 +167,13 @@ class Scope:
                 if not self.route:
                     inner = array(self.nested[n].popleft() for n, _, _ in calls if n in self.nested)
                     term = f'⟨{term},{inner}⟩'
-                require(dispatch, f'missing VM entry {self.graph} at {frame}')
-                at, marks = dispatch.popleft()
-                require(at == frame, f'VM frame mismatch {self.graph} at {frame}')
-                yield term, array(marks)
+                rows = []
+                for stream in dispatch:
+                    require(stream, f'missing VM entry {self.graph} at {frame}')
+                    at, marks = stream.popleft()
+                    require(at == frame, f'VM frame mismatch {self.graph} at {frame}')
+                    rows.append(array(marks))
+                yield term, f'({rows[0]},{rows[1]})'
                 pins, calls, expected = [], [], []
                 started = None
             elif kind == 3:
@@ -196,11 +199,18 @@ class Scope:
             for frame, pressed in enumerate(samples(case, code)):
                 if pressed:
                     down[frame].append(code)
-        stream = dispatch[self.graph]
-        require({op for _, row in stream for op, _ in row} == {1, 2, 3, 4, 5},
+        streams = [d[self.graph] for d in dispatch]
+        logical, physical = ({op for _, row in stream for op, _ in row} for stream in streams)
+        require(logical == {1, 2, 3, 4, 5} and 6 not in physical and {5, 7, 9, 10, 11} <= physical,
                 f'incomplete VM dispatch or side exit in graph {self.graph}')
-        visits = list(self.visits(steps, down, readings, stream))
-        require(not stream, f'extra VM entry for {self.graph}')
+        if self.route:
+            transitions = [(op, node) for _, row in streams[1] for op, node in row]
+            require((9, self.route.node) in transitions and (10, self.route.node) not in transitions,
+                    f'wrong physical key handoff {self.route.node}')
+        else:
+            require(8 in physical, 'no direct jump in camera graph')
+        visits = list(self.visits(steps, down, readings, streams))
+        require(not any(streams), f'extra VM entry for {self.graph}')
         require(not any(readings[n] for n in self.codes), f'extra key sample {self.graph}')
         require(visits, f'no visits for {self.graph}')
         self.observed = deque(v for v, _ in visits)
@@ -218,9 +228,11 @@ def v{release} : List (Nat × Visit) := {runs}
 theorem checked{release} : ∃ t, (expand v{release}).foldlM (visit g{release}) {{}} = some t :=
   ReplaySound (visit g{release}) {{}} v{release} (by decide +kernel)
 #print axioms checked{release}
-theorem vmChecked{release} : VM.aligned b{release}.scope v{release} {marks} = true ∧
+def marks{release} : List (List VM.Mark × List VM.Mark) := {marks}
+theorem vmChecked{release} : VM.aligned b{release}.scope v{release} marks{release} = true ∧
+    (marks{release}.all fun row => !row.2.contains (10,g{release}.route.key)) = true ∧
     ∃ t, (expand v{release}).foldlM (visitWith VM.compiled g{release}) {{}} = some t := by
-  refine ⟨by decide +kernel, ?_⟩
+  refine ⟨by decide +kernel, by decide +kernel, ?_⟩
   rw [VMVisit]
   exact checked{release}
 #print axioms vmChecked{release}
@@ -238,7 +250,7 @@ theorem vmSafe{release} (p : Priority) (held : Bool) (xs : List Signal) (t : Fra
     {release} ∉ Frames.links g{release} xs :=
   VM.Unreachable _ _ (by decide +kernel) p held xs t run
 #print axioms vmSafe{release}
-def paired{release} := Frames.Correspondence g{release} b{release}
+def paired{release} := VM.Correspondence g{release} b{release}
   (by decide +kernel) v{release} (by decide +kernel)
 #print axioms paired{release}
 """
@@ -273,7 +285,7 @@ def vm_dispatch(trace, file):
     for line in re.findall(rf'^vm (\d+) {file} (\d+) (\d+) (\d+)$', trace, re.M):
         frame, scope, node, kind = map(int, line)
         stream = visits[scope]
-        if kind in (1, 2):
+        if kind in (1, 2, 7):
             stream.append((frame, []))
         require(stream and stream[-1][0] == frame, f'VM dispatch outside graph {scope} at {frame}')
         stream[-1][1].append((kind, node))
@@ -363,8 +375,8 @@ def prove(lean, work, source):
 
 
 def paired_vm(dispatch, root, mode, docs, points, case):
-    # Both runs compare ordinary execution with VM snapshots in C. Only
-    # the first VM emits events; the second keeps all elision paths enabled.
+    # Compare each VM with ordinary execution in C. Match physical
+    # counters with tracing disabled to catch observer-induced changes.
     def run(path):
         result, saved = run_project(dispatch, root, {p: p for p in docs}, f'portable-{path}-{mode}',
                                     docs, points, case, portable=True)
@@ -375,18 +387,23 @@ def paired_vm(dispatch, root, mode, docs, points, case):
         summary = re.findall(rf'^vm_checked {case.frames} (\d+) (\d+) (\d+) (\d+)$', trace, re.M)
         require(len(summary) == 1, f'{path}: missing VM snapshot checks')
         graphs, calls, tails, exits = map(int, summary[0])
-        require(graphs and calls and (tails > 0) == (path == 'optimized'), f'{path}: wrong VM mode')
+        require(graphs and calls and (tails > 0) == (path != 'schedule'), f'{path}: wrong VM mode')
         print(f'{path}: {case.frames} frames, {graphs} graphs, {calls} inline, {tails} tails, {exits} exits')
-        return trace, saved, graphs
+        return trace, saved, (graphs, calls, tails, exits)
 
     observed, saved, count = run('schedule')
-    optimized, other, visits = run('optimized')
-    require(saved == other and count == visits and '\nvm ' not in optimized,
-            f'{case.title}: inconsistent VM runs')
-    # Match the ordinary reference across the two separate processes.
+    physical, data, stats = run('physical')
+    optimized, other, untraced = run('optimized')
+    require(saved == data == other and stats == untraced and count[0] == stats[0]
+            and '\nvm ' not in optimized, f'{case.title}: inconsistent VM runs')
     controls = re.compile(r'^(?:step|active|message) .*$', re.M)
-    require(controls.findall(observed) == controls.findall(optimized), f'{case.title}: reference drift')
-    return observed
+    def events(text):
+        return (m[0] for m in controls.finditer(text))
+
+    for logical, fast, plain in zip_longest(events(observed), events(physical), events(optimized)):
+        if logical != fast or logical != plain:
+            raise ValueError(f'{case.title}: reference drift {logical} / {fast} / {plain}')
+    return observed, physical
 
 
 def main():
@@ -417,12 +434,12 @@ def main():
         terms = HEADER
         samples_checked = 0
         for mode, case, codes in CASES:
-            trace = paired_vm(dispatch, root, mode, docs, points, case)
+            trace, physical = paired_vm(dispatch, root, mode, docs, points, case)
             case.check(trace, docs.index(entities / 'Menu.nmo'))
             routes = listener_routes(graph, codes)
             steps = observations(trace, docs.index(gameplay), routes)
             readings = key_samples(trace, docs.index(gameplay))
-            markers = vm_dispatch(trace, docs.index(gameplay))
+            markers = [vm_dispatch(log, docs.index(gameplay)) for log in (trace, physical)]
             before = sum(map(len, readings.values()))
             scopes = [Scope(graph, route, codes[route.release]) for route in routes]
             for scope in scopes:
