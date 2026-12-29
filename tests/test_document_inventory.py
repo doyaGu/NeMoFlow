@@ -646,6 +646,73 @@ class ProjectEvidence(unittest.TestCase):
         self.assertEqual(len(CHAPTER_KEYS.returns), 3)
 
 
+class ListenerSchedule(unittest.TestCase):
+    def test_shutdown_proof_needs_private_state_and_an_immediate_self_off(self):
+        from behavior_graphs import Graphs
+        from document_listeners import listener_routes
+        source = """
+            object owner: Group { scripts: [&root] }
+            object root: Behavior { behavior: { nodes: [&key, &other], links: [&press, &release, &stop, &arm] } }
+            object key: Behavior { id: 9282; behavior: {
+                prototype: guid"1af2274b-6b8c1524", flags: 0x8208, pouts: [&state],
+                inputs: [&on, &off], outputs: [&down, &up] } }
+            object other: Behavior { behavior: {
+                prototype: guid"1af2274b-6b8c1524", outputs: [&otherDown, &otherUp] } }
+            object on: BehaviorIO { flags: 1 }
+            object off: BehaviorIO { flags: 1 }
+            object down: BehaviorIO { flags: 2 }
+            object up: BehaviorIO { flags: 2 }
+            object state: ParameterOut { parameter: { value: false } }
+            object press: BehaviorLink { id: 9298; connection: {
+                from: &down, to: &action, current_delay: 0, initial_delay: 0 } }
+            object release: BehaviorLink { id: 9299; connection: {
+                from: &up, to: &off, current_delay: 0, initial_delay: 0 } }
+            object stop: BehaviorLink { id: 9300; connection: {
+                from: &down, to: &off, current_delay: 0, initial_delay: 0 } }
+            object arm: BehaviorLink { id: 9304; connection: {
+                from: &otherUp, to: &on, current_delay: 0, initial_delay: 0 } }
+        """
+        self.assertEqual(listener_routes(Graphs(source), (9299,))[0].shutdown, (9300,))
+        for old, new in (('value: false', 'value: true'), ('0x8208', '0x8209'),
+                         ('&down, to: &off', '&down, to: &on'), ('&up, to: &off', '&up, to: &on'),
+                         ('&otherUp, to:', '&up, to:'), ('initial_delay: 0', 'initial_delay: 1'),
+                         ('current_delay: 0', 'current_delay: 1')):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                listener_routes(Graphs(source.replace(old, new)), (9299,))
+
+    def test_camera_off_needs_its_own_parent_feedback(self):
+        from document_listeners import Listener, check_listener_steps
+        routes = [Listener(2141, 2147, (2152, 2145), (2236, 2148))]
+        trace = ('step 2830 4 4 2152 0 2\nstep 2850 3 4 2141 1 3\nstep 2850 4 4 2146 0 2\n'
+                 'step 2850 4 4 2233 0 1\nstep 2850 4 4 2236 0 1\nstep 2850 4 4 2148 0 2\n'
+                 'step 2850 3 4 2141 0 3\n')
+        self.assertEqual(check_listener_steps(trace, 4, routes), {2146: 1})
+        for bad in (trace.replace('2236', '2233'), trace.replace('2148', '2193'),
+                    trace.replace('4 4 2236', '5 4 2236')):
+            with self.assertRaisesRegex(ValueError, '2147'):
+                check_listener_steps(bad, 4, routes)
+
+    def test_off_must_execute_after_the_press_before_the_frame_ends(self):
+        from document_listeners import Listener, check_listener_steps
+        routes = [Listener(9282, 9299, (9304, 9305), (9300,))]
+        start = 'step 10 4 4 9305 0 3\nstep 10 3 4 9282 1 4\n'
+        press = 'step 10 4 4 9298 0 3\n'
+        off = 'step 10 4 4 9300 0 3\n'
+        stop = 'step 10 3 4 9282 0 4\n'
+        poll = 'step 11 3 4 9282 1 4\n'
+        with self.assertRaisesRegex(ValueError, 'without a new On'):
+            check_listener_steps(poll, 4, routes)
+        self.assertEqual(check_listener_steps(start + press + off + stop, 4, routes), {9298: 1})
+        rearm = start.replace('10 ', '11 ').replace('9305', '9304')
+        self.assertEqual(check_listener_steps(start + press + off + stop + rearm, 4, routes), {9298: 1, 9304: 1})
+        for suffix in (off, off + stop.replace('10 ', '11 '), off + poll, off + stop + poll,
+                       off + stop.replace(' 4 9282 ', ' 5 9282 '), off + stop + press.replace('9298', '9299')):
+            with self.subTest(suffix=suffix), self.assertRaisesRegex(ValueError, '9299'):
+                check_listener_steps(start + press + suffix, 4, routes)
+        with self.assertRaisesRegex(ValueError, '9299'):
+            check_listener_steps(start + off + press + stop, 4, routes)
+
+
 class ProjectReplay(unittest.TestCase):
     def test_missing_controls_and_wrong_frame_are_not_evidence(self):
         for case, required in REPLAY_CONTROLS.items():
