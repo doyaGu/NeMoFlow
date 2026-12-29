@@ -1,3 +1,4 @@
+import Listener
 import Folded
 import Inference
 import Variants
@@ -92,6 +93,23 @@ example : Tag.fault ∈ F (.act (.calc .div) .done) := by
 #print axioms Flow.Introduce
 #print axioms Flow.NoNormal
 #print axioms Flow.RegisteredSimulation
+#print axioms Flow.Native.memberInsert
+#print axioms Flow.Native.memberWake
+#print axioms Flow.Native.WakeOrdered
+#print axioms Flow.Native.WakeUnique
+#print axioms Flow.Native.Coalesce
+#print axioms Flow.Native.EqualPriority
+#print axioms Flow.Native.Reactivate
+#print axioms Flow.Native.PulseOnce
+#print axioms Flow.Native.DelayCoalesce
+#print axioms Flow.Native.Countdown
+#print axioms Flow.Native.Arrival
+#print axioms Flow.Native.PulseSafe
+#print axioms Flow.Native.DispatchSafe
+#print axioms Flow.Native.WakeNodup
+#print axioms Flow.Native.StepSafe
+#print axioms Flow.Native.NoRelease
+#print axioms Flow.Native.RetailUnreachable
 
 -- S5. The declaration symbol and the ordered type arguments are nominal.
 private def percent : Ty := .bounded 11 0 100
