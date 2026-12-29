@@ -265,6 +265,33 @@ typedef struct nmf_ast_qualified_name {
 /* A dotted catalog or template name. Only the last segment may be quoted. */
 typedef nmf_ast_qualified_name_t nmf_ast_type_name_t;
 
+/* A dependency records a role, never a new slot. Bindings keep the
+ * caller expression separate from the name introduced in the callee. */
+typedef enum {
+    NMF_DEP_NONE, NMF_DEP_OBJECT, NMF_DEP_SCRIPT, NMF_DEP_READ, NMF_DEP_INOUT,
+    NMF_DEP_HOST, NMF_DEP_BUNDLE, NMF_DEP_SOURCE, NMF_DEP_SINK
+} nmf_dep_kind_t;
+
+static inline const char *nmf_dep_word(nmf_dep_kind_t k)
+{
+    static const char *const names[] = {
+        "", "object", "script", "read", "inout", "host", "bundle", "source", "sink"
+    };
+    return names[k];
+}
+
+typedef struct nmf_dependency {
+    nmf_dep_kind_t kind;
+    nmf_ast_name_t name;
+    nmf_ast_type_ref_t type;
+    nmf_ast_expr_t *argument;
+} nmf_dependency_t;
+
+typedef struct nmf_dependencies {
+    nmf_dependency_t *items;
+    size_t count;
+} nmf_dependencies_t;
+
 typedef struct nmf_ast_range {
     nmf_ast_expr_t *start, *end, *step; /* step is optional */
     bool inclusive;
@@ -427,6 +454,7 @@ typedef enum nmf_item_kind {
     NMF_ITEM_TIMER,        /* timer name(params): clock { ... } */
     NMF_ITEM_EXPOSE,       /* expose child.pin[k] as pin Name; */
     NMF_ITEM_PULSE,        /* pulse name; */
+    NMF_ITEM_BINDING,       /* Bundle instance or public place forwarding. */
     NMF_ITEM_WIRE          /* wire name: type = expr; */
 } nmf_item_kind_t;
 
@@ -479,6 +507,7 @@ typedef struct nmf_operation_binding {
 
 struct nmf_ast_item {
     nmf_item_kind_t kind;
+    bool exported, writable, flat;
     nmf_span_t span;
     /* The source of this span, not of the children. An instantiated graph
      * names the call site; its items name the definition. NULL if synthetic. */
@@ -492,6 +521,10 @@ struct nmf_ast_item {
     const struct nmf_operation_context *operations;
     size_t operation_scope;
     union {
+        struct {
+            nmf_dependency_t declaration;
+            nmf_dependencies_t fields;
+        } binding;
         struct {
             nmf_port_kind_t lane;
             nmf_ast_name_t name;
@@ -593,6 +626,7 @@ struct nmf_ast_item {
         struct {
             nmf_ast_name_t name;
             nmf_ast_items_t items;
+            nmf_dependencies_t bindings;
             struct nmf_ast_record *records; /* A graph in an anchored script. */
             size_t record_count;
         } graph; /* GRAPH and STATE. */
@@ -714,6 +748,7 @@ typedef struct nmf_ast_attribute {
 typedef struct nmf_ast_parameter {
     nmf_ast_name_t name, type;
     nmf_ast_expr_t *fallback; /* Optional default. */
+    nmf_dependency_t *dependency;
 } nmf_ast_parameter_t;
 
 typedef struct nmf_ast_behavior_state {
@@ -795,6 +830,7 @@ typedef enum nmf_root_kind {
     NMF_ROOT_EXACT_OBJECT, /* object and relation assertions anchored to a base */
     NMF_ROOT_EXACT_DOCUMENT, /* saved objects outside script roots */
     NMF_ROOT_OBJECT_OVERLAY,
+    NMF_ROOT_BUNDLE, NMF_ROOT_SAVED,
     NMF_ROOT_CLASS, NMF_ROOT_OBJECT, NMF_ROOT_DOCUMENT
 } nmf_root_kind_t;
 
@@ -855,6 +891,8 @@ typedef struct nmf_ast_root {
             bool mount;
             bool library;    /* Written as a name: a library, found by its name. */
         } import;
+        nmf_dependencies_t bundle;
+        nmf_ast_name_t saved_kind;
         struct {
             nmf_ast_name_t type; /* Optional. */
             nmf_ast_expr_t *value;

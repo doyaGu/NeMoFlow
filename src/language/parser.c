@@ -51,6 +51,7 @@ typedef struct parser {
     bool native_flow;
     bool identified; /* Hosted script with declaration-local object IDs. */
     bool hosted; /* Inside a script for a named document object. */
+    bool flat, node_slots;
     bool external; /* In an extern block's body. */
     bool failed;
 } parser_t;
@@ -2033,6 +2034,8 @@ static bool next_word(const parser_t *p, const char *text)
     return nmf_lexer_is(&ahead, text);
 }
 
+#include "dependencies_parse.inc"
+
 /* Find the declaration before validating its attributes. Malformed lists
  * are left to the attribute parser. */
 typedef enum item_annotation {
@@ -2060,6 +2063,8 @@ static item_annotation_t item_annotation(const parser_t *p, nmf_span_t *span)
         span->end = ahead.span.end;
         nmf_lexer_next(&ahead);
     } while (ahead.kind == '@');
+    if (NMF_UNIT_FRONTEND && nmf_lexer_is(&ahead, "export"))
+        nmf_lexer_next(&ahead);
     if (nmf_lexer_is(&ahead, "node"))
         return ANNOTATION_NODE;
     if (nmf_lexer_is(&ahead, "graph"))
@@ -2178,6 +2183,11 @@ static nmf_ast_items_t node_overrides(parser_t *p)
          * `without out NAME;` a pulse; `without target;` says it has no
          * target and works on its script's owner. `add` adds a dynamic slot
          * after the block's own. */
+        bool exported = NMF_UNIT_FRONTEND && word(p, "export");
+        if (exported && (!p->flat || !at_word(p, "pout"))) {
+            fail(p, "Only a node output in an inline block can be exported");
+            break;
+        }
         bool without = word(p, "without");
         bool added = !without && word(p, "add");
         if (!slot_kind(p, &lane, &pulse)) {
@@ -2223,11 +2233,14 @@ static nmf_ast_items_t node_overrides(parser_t *p)
         nmf_ast_item_t *entry = allocate(p, sizeof(*entry));
         if (!entry)
             break;
+        entry->exported = exported;
         entry->as.port.added = added;
         entry->as.port.spelling = spelling;
         entry->as.port.label = raw_name;
         if (!slot(p, entry, lane, pulse, !pulse, true))
             break;
+        if (exported && !entry->as.port.alias.text.data)
+            fail_at(p, span_from(p, begin), "An exported output requires an alias");
         if (!added && pulse && !saved_active && !raw_name.text.data && !entry->as.port.source_name.text.data) {
             fail_at(p, (nmf_span_t){begin, p->lex.span.end},
                     "Write 'add %s ...;' to add a pulse or use 'as' to name an existing pulse",
@@ -2394,7 +2407,41 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             fail(p, "An enter or exit block belongs inside a state");
             break;
         }
-        if (word(p, "fsm")) {
+        if (NMF_UNIT_FRONTEND && word(p, "export")) {
+            item.exported = true;
+            item.writable = at_word(p, "inout") && next_word(p, "local");
+            if (item.writable)
+                advance(p);
+            bool allowed = p->node_slots ? p->flat && at_word(p, "pout") :
+                at_word(p, "local") || at_word(p, "bundle") || at_word(p, "read") ||
+                at_word(p, "inout") || (p->flat && at_word(p, "node"));
+            if (!allowed || body != BODY_GRAPH || p->external) {
+                fail(p, "Invalid export in this body");
+                break;
+            }
+        }
+        if (NMF_UNIT_FRONTEND && (at_word(p, "bundle") ||
+            (item.exported && (at_word(p, "read") || at_word(p, "inout"))))) {
+            if (body != BODY_GRAPH || p->node_slots || p->external)
+                fail(p, "A binding belongs in a graph");
+            else
+                binding_item(p, &item);
+        } else if (NMF_UNIT_FRONTEND && word(p, "inline")) {
+            if (body != BODY_GRAPH || p->node_slots || p->external)
+                fail(p, "An inline instance belongs in a graph");
+            item.kind = NMF_ITEM_NODE;
+            item.flat = true;
+            structural_name(p, &item.as.node.name);
+            need(p, ':');
+            item.as.node.type = type_name(p);
+            if (p->lex.kind == '<')
+                item.as.node.suffix = type_list(p, false, 0);
+            if (p->lex.kind == '(') {
+                item.as.node.has_arguments = true;
+                item.as.node.arguments = type_arguments(p, NULL);
+            }
+            need(p, ';');
+        } else if (word(p, "fsm")) {
             machine_fields(p, &item, depth);
         } else if (word(p, "state")) {
             item.kind = NMF_ITEM_STATE;
@@ -2532,6 +2579,8 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
         } else if (word(p, "graph")) {
             item.kind = NMF_ITEM_GRAPH;
             structural_name(p, &item.as.graph.name);
+            if (NMF_UNIT_FRONTEND && p->lex.kind == '(')
+                item.as.graph.bindings = dependencies(p, true);
             item.as.graph.items = items(p, depth + 1, BODY_GRAPH);
         } else if (word(p, "operation")) {
             operation_item(p, &item);
@@ -2573,7 +2622,10 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
                 }
                 /* A body is the node's exact slots. */
                 item.as.node.exact = true;
+                bool outer_slots = p->node_slots;
+                p->node_slots = true;
                 item.as.node.body = items(p, depth + 1, BODY_GRAPH);
+                p->node_slots = outer_slots;
                 slots_only(p, item.as.node.body, "A node's body lists");
                 for (size_t i = 0; !p->failed && i < item.as.node.body.count; i++)
                     item.as.node.body.data[i]->as.port.given = true;
@@ -2581,6 +2633,8 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
         } else if (slot_kind(p, &lane, &pulse)) {
             if (!slot(p, &item, lane, pulse, false, false))
                 break;
+            if (item.exported && p->node_slots && !item.as.port.alias.text.data)
+                fail_at(p, span_from(p, begin), "An exported output requires an alias");
             item.span = span_from(p, begin);
             if (!saved_port(p, &item, saved_active, disabled))
                 break;
@@ -2933,13 +2987,20 @@ static void parameters(parser_t *p, nmf_ast_root_t *root)
     }
     while (!p->failed) {
         nmf_ast_parameter_t parameter = {0};
-        identifier(p, &parameter.name);
-        need(p, ':');
-        single_type(p, &parameter.type);
-        if (take(p, '='))
-            parameter.fallback = selector(p, 0);
+        if (NMF_UNIT_FRONTEND && dependency_kind(p)) {
+            parameter.dependency = allocate(p, sizeof(*parameter.dependency));
+            if (!parameter.dependency || !dependency(p, parameter.dependency, DEP_PARAM, root->flat))
+                break;
+            parameter.name = parameter.dependency->name;
+        } else {
+            identifier(p, &parameter.name);
+            need(p, ':');
+            single_type(p, &parameter.type);
+            if (take(p, '='))
+                parameter.fallback = selector(p, 0);
+        }
         PUSH(p, list, parameter);
-        if (!take(p, ','))
+        if (!take(p, ',') || (NMF_UNIT_FRONTEND && p->lex.kind == ')'))
             break;
     }
     need(p, ')');
@@ -3758,7 +3819,10 @@ static bool block_declaration(parser_t *p, nmf_ast_root_t *root, bool external, 
         parameters(p, root);
     constraints(p, root);
     p->external = external;
+    bool outer_flat = p->flat;
+    p->flat = root->flat;
     root->as.block.items = items(p, depth, BODY_GRAPH);
+    p->flat = outer_flat;
     p->external = false;
     if (external)
         slots_only(p, root->as.block.items, "An extern block declares");
@@ -3960,6 +4024,19 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
             external(p, out->as.item);
         return true;
     }
+    if (NMF_UNIT_FRONTEND && word(p, "inline")) {
+        out->flat = true;
+        return need_word(p, "block") && block_declaration(p, out, false, 0);
+    }
+    if (NMF_UNIT_FRONTEND && word(p, "bundle")) {
+        out->kind = NMF_ROOT_BUNDLE;
+        if (!identifier(p, &out->name))
+            return false;
+        out->as.bundle = dependencies(p, false);
+        return !p->failed;
+    }
+    if (NMF_UNIT_FRONTEND && word(p, "saved"))
+        return saved_declaration(p, out);
     bool mount = NMF_UNIT_FRONTEND && word(p, "mount");
     if (mount || word(p, "import")) {
         if (annotated) {

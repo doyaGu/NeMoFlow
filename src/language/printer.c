@@ -913,6 +913,17 @@ static bool object_edit_value(const nmf_ast_value_t *v)
     }
 }
 
+static void dependency(out_t *b, const nmf_dependency_t *d)
+{
+    text(b, nmf_dep_word(d->kind));
+    text(b, " ");
+    raw(b, d->name);
+    if (d->type.name.text.data) {
+        text(b, ": ");
+        type_reference(b, d->type);
+    }
+}
+
 static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_ast_record_t *record)
 {
     static const char *const lanes[] = {"in", "out", "local", "setting", "target"};
@@ -933,7 +944,30 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         attribute_group(b, a->items, a->count, a->joins, depth + 1);
         text(b, " ");
     }
+    if (v->exported && v->kind != NMF_ITEM_PORT)
+        text(b, "export ");
     switch (v->kind) {
+    case NMF_ITEM_BINDING: {
+        const nmf_dependency_t *d = &v->as.binding.declaration;
+        dependency(b, d);
+        text(b, " = ");
+        if (d->argument)
+            expression(b, d->argument);
+        else {
+            text(b, "{\n");
+            for (size_t i = 0; i < v->as.binding.fields.count; ++i) {
+                const nmf_dependency_t *f = &v->as.binding.fields.items[i];
+                indent(b, depth + 1);
+                raw(b, f->name);
+                text(b, ": ");
+                expression(b, f->argument);
+                text(b, ",\n");
+            }
+            indent(b, depth);
+            text(b, "}");
+        }
+        break;
+    }
     case NMF_ITEM_REPLACE:
         text(b, "replace ");
         raw(b, v->as.replace.old);
@@ -1061,6 +1095,18 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
     case NMF_ITEM_GRAPH:
         text(b, "graph ");
         name(b, v->as.graph.name);
+        if (v->as.graph.bindings.count) {
+            text(b, "(");
+            for (size_t i = 0; i < v->as.graph.bindings.count; ++i) {
+                const nmf_dependency_t *d = &v->as.graph.bindings.items[i];
+                if (i)
+                    text(b, ", ");
+                dependency(b, d);
+                text(b, " = ");
+                expression(b, d->argument);
+            }
+            text(b, ")");
+        }
         if (record && !record->region_lift)
             records(b, v->as.graph.records, v->as.graph.record_count, depth + 1);
         else
@@ -1075,7 +1121,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
             priority_attribute(b, v->as.node.priority);
             text(b, "] ");
         }
-        text(b, "node ");
+        text(b, v->flat ? "inline " : "node ");
         name(b, v->as.node.name);
         text(b, ": ");
         prototype_ref(b, v->as.node.type, v->as.node.prototype_guid, depth);
@@ -1202,6 +1248,8 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
             }
             text(b, "] ");
         }
+        if (v->exported)
+            text(b, v->writable ? "export inout " : "export ");
         if (v->as.port.absent)
             text(b, "without ");
         else if (v->as.port.added)
@@ -1569,6 +1617,8 @@ static void definition(out_t *b, const nmf_ast_root_t *r, unsigned depth)
         operation_declaration(b, r, depth);
         return;
     }
+    if (r->flat)
+        text(b, "inline ");
     text(b, r->as.block.external ? "extern block " : "block ");
     name(b, r->name);
     type_params(b, &r->parameters);
@@ -1578,6 +1628,10 @@ static void definition(out_t *b, const nmf_ast_root_t *r, unsigned depth)
             const nmf_ast_parameter_t *parameter = &r->as.block.parameters[i];
             if (i)
                 text(b, ", ");
+            if (parameter->dependency) {
+                dependency(b, parameter->dependency);
+                continue;
+            }
             raw(b, parameter->name);
             text(b, ": ");
             name(b, parameter->type);
@@ -1601,6 +1655,26 @@ static void owner(out_t *b, const nmf_ast_value_t *file_id)
 static void root(out_t *b, const nmf_ast_root_t *r)
 {
     switch (r->kind) {
+    case NMF_ROOT_BUNDLE:
+        attributes(b, r);
+        text(b, "bundle ");
+        raw(b, r->name);
+        text(b, " {\n");
+        for (size_t i = 0; i < r->as.bundle.count; ++i) {
+            indent(b, 1);
+            dependency(b, &r->as.bundle.items[i]);
+            text(b, ";\n");
+        }
+        text(b, "}\n");
+        break;
+    case NMF_ROOT_SAVED:
+        attributes(b, r);
+        text(b, "saved ");
+        name(b, r->name);
+        text(b, ": ");
+        raw(b, r->as.saved_kind);
+        text(b, ";\n");
+        break;
     case NMF_ROOT_IMPORT:
         text(b, r->as.import.mount ? "mount " : "import ");
         if (r->as.import.library)
