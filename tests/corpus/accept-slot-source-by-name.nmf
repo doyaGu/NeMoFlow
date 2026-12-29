@@ -1,15 +1,15 @@
 // A pin's value says where its value comes from: a constant is the value,
 // the name of a parameter is its source. An output names the parameters it
-// writes after ->. In a node's body and in a graph's own pins and outputs,
+// writes after the writes keyword. In a node's body and in a graph's own pins and outputs,
 // a name becomes a link.
 script S {
     in Start; out Done;
     local flag: bool = true;
     local seen: bool = false;
-    graph inner {
+    graph inner(read source: bool = flag, inout destination: bool = seen) {
         in Go; out Finished;
-        pin Open: bool = flag;
-        pout Result: bool writes seen;
+        pin Open: bool = source;
+        pout Result: bool writes destination;
         link Go -> Finished;
     }
     link Start -> inner.in[0];

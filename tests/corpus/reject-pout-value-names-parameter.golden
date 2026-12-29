@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=4a1ff0b0edaf9a267701c066623430f8e9a02c667d36c9d11c2805daa88f88d7 size=589
+tree sha256=58260633154cea933bbecc0a420b77a383432bb072bd63c14c7e4c6d3d1a3096 size=681
 [format]
 status=0
-text sha256=381a485784df153e708f25fa8f9ccf98db750585b9c8ad8b198cb30705aaa6a7 size=327
+text sha256=aa96290046a729f3de074bb6c210b80cbab7331a7b2aeca204f914c7e6539ae2 size=363
 stable=1
 faithful=1
 [analyze]
 status=3 line=7 column=29 detail=E_FLOW_STATIC 7:29: An output names the parameter it writes after writes, as in pout x: T writes p
 [damage]
-cases=316 diagnostics sha256=69575e6f73880cb7c8ad623ad2376c24e3dfae06633dd29229e03acdbf1686da size=28376
+cases=352 diagnostics sha256=bf981859009145bcf50bf870e49620567632e9a0eeda20b47f07a70709aa0cdb size=31623

@@ -753,11 +753,14 @@ static nmf_ast_items_t dependency_uses(elaboration_t *e, nmf_ast_items_t items)
                 dependency_entry_t *p = dependency_entry(e->frame, x->as.path.name.text);
                 if (p && (p->value.role == NMF_DEP_SOURCE || p->value.role == NMF_DEP_SINK))
                     continue;
-                if (item && item->flat && x->as.path.count && x->as.path.postfix->kind == NMF_POSTFIX_MEMBER) {
+                if (item && x->as.path.count && x->as.path.postfix->kind == NMF_POSTFIX_MEMBER) {
                     dependency_frame_t child = {0};
                     if (dependency_child(e, e->frame, item, &child)) {
                         const nmf_ast_item_t *member = dependency_item(child.items, x->as.path.postfix->as.member.text);
-                        if (member && member->kind == NMF_ITEM_NODE)
+                        /* A named pulse is routed by the original connection,
+                         * never converted to a read or write of a value slot. */
+                        if (member && ((item->flat && member->kind == NMF_ITEM_NODE) ||
+                                       (member->kind == NMF_ITEM_PORT && member->as.port.pulse)))
                             continue;
                     }
                 }

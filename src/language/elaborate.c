@@ -3137,10 +3137,34 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
         nmf_ast_name_t owner = node ? v->as.node.name : v->kind == NMF_ITEM_GRAPH ? v->as.graph.name : (nmf_ast_name_t){0};
         item_list_t kept = {0};
         bool edited = false;
+        dependency_frame_t child = {0};
         for (size_t j = 0; j < slots.count && !e->st.failed; j++) {
             const nmf_ast_item_t *port = slots.data[j];
+            /* Pin sources and publication targets on a graph are linked
+             * here, before expanding its body. Resolve the graph's own
+             * formals first, including aliases passed through its parent. */
+            if (!node && e->frame && connectable(port) &&
+                (port->as.port.value || port->as.port.destination)) {
+                if (!child.parent && (!dependency_child(e, e->frame, v, &child) ||
+                                      !bind_graph(e, &child, v->as.graph.bindings)))
+                    break;
+                e->frame = &child;
+                port = dependency_port(e, port);
+                e->frame = child.parent;
+                if (!port || e->st.failed)
+                    break;
+            }
             bool out = port->kind == NMF_ITEM_PORT && port->as.port.lane == NMF_PORT_OUT;
-            if (out && connectable(port) && named_slot(env, syms, port->as.port.value)) {
+            const nmf_ast_expr_t *value = connectable(port) ? port->as.port.value : NULL;
+            if (!node && e->frame && value && value->kind == NMF_EXPR_PATH &&
+                !value->as.path.base && !value->as.path.bound_slot &&
+                (named_slot(env, syms, value) ||
+                 (value->as.path.count && find_symbol(syms, value->as.path.name.text)))) {
+                fail(e, value->span, "Pass '%s' as an explicit graph dependency", value->as.path.name.text.data);
+                break;
+            }
+            if (out && value && (named_slot(env, syms, value) ||
+                                 (value->kind == NMF_EXPR_PATH && value->as.path.bound_slot))) {
                 fail(e, port->as.port.value->span,
                      "An output names the parameter it writes after writes, as in pout x: T writes p");
                 break;
@@ -3160,6 +3184,11 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
                             break;
                     }
                     const nmf_ast_item_t *place = named_slot(env, syms, one);
+                    if (!node && e->frame && one->kind == NMF_EXPR_PATH && !one->as.path.base &&
+                        !one->as.path.bound_slot && (place || find_symbol(syms, one->as.path.name.text))) {
+                        fail(e, one->span, "Pass '%s' as an explicit graph dependency", one->as.path.name.text.data);
+                        break;
+                    }
                     if (place && place->kind == NMF_ITEM_REG) {
                         fail(e, one->span, "Only the handlers write register '%s'; a local is written by "
                                            "nodes and handlers", place->as.variable.name.text.data);
@@ -3464,7 +3493,7 @@ static bool wire_call(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms
         }
         operands[i] = a;
         const nmf_ast_item_t *slot = a && a->kind == NMF_EXPR_PATH && !a->as.path.base && !a->as.path.count &&
-                                             !arguments.items[i].key
+                                             !a->as.path.bound_slot && !arguments.items[i].key
                                          ? symbol_item(syms, a->as.path.name.text) : NULL;
         nmf_ast_type_ref_t type = {0};
         if (slot && slot->kind == NMF_ITEM_PORT && !slot->as.port.pulse)
@@ -3480,7 +3509,7 @@ static bool wire_call(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms
             const nmf_ast_item_t *first = NULL;
             for (const symbols_t *s = syms; s && !first; s = s->parent ? s->parent : s->around)
                 first = find_symbol(s, a->as.path.name.text);
-            const nmf_ast_item_t *d = qualified_member(e, first, a);
+            const nmf_ast_item_t *d = a->as.path.bound_slot ? a->as.path.bound_slot : qualified_member(e, first, a);
             if (d && d->kind == NMF_ITEM_PORT && !d->as.port.pulse)
                 type = d->as.port.type;
             else if (d && d->kind == NMF_ITEM_WIRE)
@@ -3560,7 +3589,8 @@ static bool wire_call(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms
         link->origin = v->origin;
         /* A node's output its with names is read from that node. */
         const nmf_ast_expr_t *a = operands[i];
-        const nmf_ast_item_t *slot = a->kind == NMF_EXPR_PATH && !a->as.path.base && !a->as.path.count
+        const nmf_ast_item_t *slot = a->kind == NMF_EXPR_PATH && !a->as.path.base && !a->as.path.count &&
+                                             !a->as.path.bound_slot
                                          ? symbol_item(syms, a->as.path.name.text) : NULL;
         bool remote = !slot && qualified_slot(e, env, syms, a);
         link->as.connect.from = slot && slot->kind == NMF_ITEM_PORT && slot->as.port.alias_owner.text.data
@@ -4388,7 +4418,9 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
                 /* A graph body is a scope of its own, not prefixed by its name. */
                 item_list_t body = {0};
                 e->around = e->sources->linked ? NULL : &syms;
-                nmf_static_scope_t *parent_scope = e->sources->linked ? &e->globals[e->unit] : env;
+                /* An overlay explicitly binds read-only saved references in
+                 * its own environment. It is not a parent graph. */
+                nmf_static_scope_t *parent_scope = e->sources->linked && !overlay ? &e->globals[e->unit] : env;
                 dependency_frame_t child = {.parent = e->frame, .unit = e->unit,
                     .name = scoped(e, prefix, v->as.graph.name), .items = v->as.graph.items};
                 if (e->frame) {
@@ -4518,8 +4550,8 @@ static void expand(elaboration_t *e, nmf_static_scope_t *parent, symbols_t *oute
     /* Items an earlier pass rewrote are no scope of their own; they see the
      * names of the scope around them. */
     size_t scope = nmf_scopes_locate(&e->blocks.scopes, input);
-    if (scope == NMF_NO_SCOPE && e->active)
-        scope = e->active->scope;
+    if (scope == NMF_NO_SCOPE)
+        scope = e->active ? e->active->scope : nmf_scopes_top_of(&e->blocks.scopes, e->unit);
     activation_t a = {.scope = scope, .env = &env, .outer = e->active};
     e->active = &a;
     expand_items(e, &env, outer, input, output, prefix, depth, overlay);
@@ -4664,7 +4696,13 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
         return NULL;
     *out = *root;
     dependency_frame_t frame = {.unit = e->unit, .script = root};
-    if (e->sources->linked && (root->kind == NMF_ROOT_SCRIPT || root->kind == NMF_ROOT_INSTANCE)) {
+    /* Single-text analysis also has explicit graph parameters. Only the
+     * document identity and import tables require a linked assembly. */
+    bool dependencies = e->sources->linked;
+#ifdef NMF_UNIT_FRONTEND
+    dependencies = true;
+#endif
+    if (dependencies && (root->kind == NMF_ROOT_SCRIPT || root->kind == NMF_ROOT_INSTANCE)) {
         if (root->kind == NMF_ROOT_SCRIPT)
             frame.items = root->as.script.items;
         frame.scope = dependency_scope(e, &frame);

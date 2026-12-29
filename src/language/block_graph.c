@@ -80,6 +80,7 @@ typedef struct graph {
     /* Reading. */
     const nmf_ast_search_t *search;
     size_t scope;      /* Whose items are read. */
+    bool flow_handler;
     bool runtime;      /* The item read runs: its names mean what behavior code sees. */
     nmf_set_t skipped; /* References that are none: argument keys, ends of connections. */
     nmf_text_t *locals; /* Names statements brought in, innermost last. */
@@ -232,6 +233,10 @@ static bool missing_pulse(graph_t *g, const nmf_ast_expr_t *e, bool event, bool 
     const nmf_dependency_t *pulse = pulse_formal(g, name);
     if (!path && pulse && pulse->kind == (input ? NMF_DEP_SOURCE : NMF_DEP_SINK))
         return false;
+    /* A native flow action may use a child's unique pulse by its
+     * instance name. Resolve the actual lane and arity at expansion. */
+    if (item && !path && g->flow_handler && (item->kind == NMF_ITEM_NODE || item->kind == NMF_ITEM_GRAPH))
+        return false;
     if (item && (path ? (item->kind == NMF_ITEM_NODE || item->kind == NMF_ITEM_GRAPH ||
                          item->kind == NMF_ITEM_GENERATE)
                       : (item->kind == NMF_ITEM_PULSE ||
@@ -279,6 +284,7 @@ static bool scan_endpoint(graph_t *g, const nmf_ast_expr_t *e, bool source, bool
 static bool scan_item(const nmf_ast_item_t *v, void *user)
 {
     graph_t *g = user;
+    g->flow_handler = v->kind == NMF_ITEM_HANDLER && v->as.handler.native_flow;
     if (v->kind == NMF_ITEM_HANDLER && missing_pulse(g, v->as.handler.event, true, true))
         return true;
     const char *word = foreign_word(v->kind);

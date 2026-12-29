@@ -183,7 +183,7 @@ static void expands_sibling_scopes(void)
 static void expands_imported_templates(void)
 {
     char entry[] =
-        "import \"lib/wrapper.nmf\" as templates;\n"
+        "import \"./lib/wrapper.nmf\" as templates;\n"
         "script Example = templates.Wrap;\n";
     char wrapper[] =
         "import \"../worker parts.nmf\" as parts;\n"
@@ -394,7 +394,7 @@ static void checks_operation_declarations(void)
     rejects("operation F { () -> int = 1; } @[guid: guid\"00000001-00000002\"] "
             "extern operation F { () -> int; }", NMF_INVALID_SOURCE, "'F' is declared twice");
 
-    const char entry[] = "import \"defs.nmf\" as lib;\n"
+    const char entry[] = "import \"./defs.nmf\" as lib;\n"
                          "operation Local { (a: int, b: bool) -> int = a;"
                          " (a: bool, b: int) -> int = b; }\n"
                          "@[guid: guid\"00000001-00000002\"] extern operation Native { (int) -> int; }\n"
@@ -417,7 +417,7 @@ static void checks_operation_declarations(void)
     nmf_free(expanded);
     nmf_program_destroy(program);
 
-    const char exact[] = "import \"defs.nmf\" as lib;\n"
+    const char exact[] = "import \"./defs.nmf\" as lib;\n"
                          "script Sample { operation n: lib.Pick(int) -> int; }\n";
     const nmf_source_t instance[] = {SOURCE("main.nmf", exact), SOURCE("defs.nmf", definitions)};
     REQUIRE(nmf_program_analyze(instance, 2, test_libraries(), &program, &diagnostic)
@@ -425,7 +425,7 @@ static void checks_operation_declarations(void)
     REQUIRE(!program && diagnostic.detail &&
             strstr(diagnostic.detail, "Source operation 'Pick' cannot be instantiated"));
 
-    const char duplicate[] = "import \"defs.nmf\" as left;\nimport \"defs.nmf\" as right;\n"
+    const char duplicate[] = "import \"./defs.nmf\" as left;\nimport \"./defs.nmf\" as right;\n"
                              "operation Duplicate {\n"
                              "    (x: left.Code) -> left.Code = x;\n"
                              "    (other: right.Code) -> right.Code = other;\n"
@@ -448,9 +448,9 @@ static void checks_operation_declarations(void)
 
 static void checks_types_and_bounds(void)
 {
-    rejects("import \"missing.nmf\" as library;\n", NMF_SOURCE_UNAVAILABLE,
+    rejects("import \"./missing.nmf\" as library;\n", NMF_SOURCE_UNAVAILABLE,
             "source unavailable");
-    rejects("import \"main.nmf\" as again;\n", NMF_INVALID_SOURCE, "cyclic import");
+    rejects("import \"./main.nmf\" as again;\nimport \"./main.nmf\" as again;", NMF_INVALID_SOURCE, "duplicate namespace alias");
     rejects("import \"../outside.nmf\" as library;\n", NMF_INVALID_ARGUMENT,
             "inside the entry directory");
     rejects("block Chain(count: int) { generate lanes for i in 0..count { node b: Nop; } }\n"
@@ -632,7 +632,7 @@ static void checks_edit_placement(void)
             " ref x: graph = path(\"X\"); delete x; delete region \"old\"; } }");
 
     const nmf_source_t sources[] = {
-        SOURCE("main.nmf", "import \"defs.nmf\" as D; script S {}"),
+        SOURCE("main.nmf", "import \"./defs.nmf\" as D; script S {}"),
         SOURCE("defs.nmf", "block Unused { block Nested {\n    ref x: graph = path(\"X\");\n} }")};
     nmf_program_t *program = NULL;
     nmf_diagnostic_t diagnostic = {0};
@@ -688,7 +688,7 @@ static void checks_operation_bodies(void)
     rejects("operation F { () -> int = G(); } operation G { () -> int = F(); }",
             NMF_INVALID_SOURCE, "Recursive source operation call");
 
-    const char entry[] = "import \"defs.nmf\" as lib;\n"
+    const char entry[] = "import \"./defs.nmf\" as lib;\n"
                          "const Bias = false; const CallerOnly = 2;\n"
                          "operation Top { () -> int = lib.Apply(1); }\n";
     const char good[] = "const Bias = 4;\n"
@@ -1263,7 +1263,7 @@ static void checks_review_regressions(void)
 #define LIFTED "@[file_id:1, base_sha256:\"" \
                "0000000000000000000000000000000000000000000000000000000000000000\"]" \
                " script Saved { @[file_id:2,region_lift:\"events.v15\"] graph R { in Go; out Done;"
-#define ID_PAIR " local y: float = 0.0; graph g { local x: float = 0.0; local z: float = 0.0; }" \
+#define ID_PAIR " local y: float = 0.0; graph g { export inout local x: float = 0.0; export local z: float = 0.0; }" \
                 " node a: L.Identity(1.0) writes g.x;"
 #define RACE " node b: L.Identity(g.x) writes y; flow Go -> [a, b];"
     rejects("import Logics as L; script S { in Go;" ID_PAIR RACE "}",
@@ -1290,7 +1290,7 @@ static void checks_review_regressions(void)
 #undef WRITE_INT
 #define BOUND_NODE(slots) \
     "object host: Group { id: 1; name: \"Host\"; scripts: []; members: []; }" \
-    "script Compute for host { in Run; node n: prototype<guid\"6bb8699a-29fb6a4b\"> with {" slots "} }" \
+    "script Compute for &host { in Run; node n: prototype<guid\"6bb8699a-29fb6a4b\"> with {" slots "} }" \
     "document { format:8; engine:318906370; mode:8; max_id:10; product:3; build:33619982;" \
     " compression:[5,2,6,2]; managers:[]; plugins:[]; files:[];" \
     " script_bindings: [{instance:&Compute, symbol:&saved, index:0, id:2, name:\"Compute\"," \
@@ -1313,7 +1313,7 @@ static void checks_review_regressions(void)
     /* The authored part of a bound script is printed by the corpus dumper. */
     check_expanded_source(
         "object host: Group { id: 1; name: \"Host\"; scripts: []; members: []; }\n"
-        "script Compute for host { in Run; on Run as hit {} }\n"
+        "script Compute for &host { in Run; on Run as hit {} }\n"
         "document { format:8; engine:318906370; mode:8; max_id:10; product:3; build:33619982;"
         " compression:[5,2,6,2]; managers:[]; plugins:[]; files:[];"
         " script_bindings: [{instance:&Compute, symbol:&saved, index:0, id:2, name:\"Compute\","
