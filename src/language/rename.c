@@ -292,8 +292,13 @@ static void walk_expr(renaming_t *r, const scope_t *scope, nmf_ast_expr_t *e, bo
     case NMF_EXPR_PATH:
         if (e->as.path.base)
             walk_expr(r, scope, e->as.path.base, false);
-        else
-            resolve(r, scope, &e->as.path.name.text, e->as.path.postfix, e->as.path.count, NULL);
+        else {
+            const scope_t *start = scope;
+            if (e->saved_anchor)
+                while (start && start->parent)
+                    start = start->parent;
+            resolve(r, start, &e->as.path.name.text, e->as.path.postfix, e->as.path.count, NULL);
+        }
         for (size_t i = 0; i < e->as.path.count; i++) {
             nmf_ast_postfix_t *step = &e->as.path.postfix[i];
             if (step->kind == NMF_POSTFIX_CALL)

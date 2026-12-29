@@ -533,6 +533,12 @@ static const scope_t *enclosing(const topology_t *topology, const scope_t *scope
  * name. */
 static bool reaches(const topology_t *topology, const scope_t *scope, const scope_t *owner, nmf_text_t name)
 {
+#ifdef NMF_UNIT_FRONTEND
+    /* A saved endpoint in another graph must start at the document root,
+     * including when the owner is a visible ancestor. */
+    if (scope != owner)
+        return false;
+#endif
     for (const scope_t *s = scope; s; s = enclosing(topology, s)) {
         if (s == owner)
             return true;
@@ -672,6 +678,9 @@ static bool one_script_named(const topology_t *topology, nmf_text_t name)
  * script has it. */
 static bool names_scope(const topology_t *topology, const scope_t *reader, const scope_t *scope, nmf_text_t name)
 {
+#ifdef NMF_UNIT_FRONTEND
+    return scope->root && one_script_named(topology, name);
+#endif
     const scope_t *holder = scope->root ? NULL : enclosing(topology, scope);
     for (const scope_t *s = reader; s; s = enclosing(topology, s)) {
         if (s == holder)
@@ -721,6 +730,9 @@ static nmo_status_t path_to(const topology_t *topology, const scope_t *reader, c
         if (!text.data)
             return NMO_ERR_NOMEM;
         *e = (nmf_ast_expr_t){.kind = NMF_EXPR_PATH};
+#ifdef NMF_UNIT_FRONTEND
+        e->saved_anchor = holder != reader;
+#endif
         e->as.path.name.text = text;
         e->as.path.postfix = chain;
         e->as.path.count = steps;

@@ -231,67 +231,7 @@ run_cli(0 "" compile --new "${SCRATCH}/pins-input.nmf" -o "${SCRATCH}/pins-input
 # sibling graph's Mark, and Borrow and Echo the other script's Shared, which
 # the node Elsewhere hides from Echo. Parameter operations read Wait and the
 # nested Delay and write Label and the nested Shown.
-file(WRITE "${SCRATCH}/outer-input.nmf" [=[
-import Logics as L;
-import Narratives as R;
-import operations as O;
-import types as T;
-script Ready {
-    in Start;
-    out Done;
-    local Wait: time = 250ms;
-    local Back: str = bytes"5a7572fc636b00";
-    local Deps: T."Delete Dependencies";
-    local Outer: float = 3.5;
-    local Label: str = "";
-    operation describe: O.Convert(time) -> str;
-    link Wait -> describe.pin[0];
-    link describe.pout[0] -> Label;
-    graph Inner {
-        in Go;
-        out Went;
-        local Pending: time = 0ms;
-        local Seed: float = 0.0;
-        local Delay: time = 5ms;
-        local Shown: str = "";
-        node Pause: L.Delayer;
-        node Total: L.Identity;
-        node Hold: L.Delayer;
-        node Peek: L.Delayer;
-        node Echo: L.Delayer;
-        node Elsewhere: L.Identity;
-        operation show: O.Convert(time) -> str;
-        link Go -> Pause.in[0];
-        link Pause.out[0] -> Total.in[0];
-        link Total.out[0] -> Went;
-        link Pending -> Pause.pin[0];
-        link Seed -> Total.pin[0];
-        link Delay -> Hold.pin[0];
-        link Delay -> show.pin[0];
-        link show.pout[0] -> Shown;
-        link Pending -> Peek.pin[0];
-        link Pending -> Echo.pin[0];
-    }
-    graph Other {
-        local Mark: time = 7ms;
-        node Keep: L.Delayer;
-        link Mark -> Keep.pin[0];
-    }
-    node Borrow: L.Delayer;
-    node Drop: R."Object Delete";
-    node Say: L."Array Save";
-    link Wait -> Borrow.pin[0];
-    link Deps -> Drop.pin[1];
-    link Back -> Say.pin[0];
-    link Start -> Inner.in[0];
-    link Inner.out[0] -> Done;
-}
-script Elsewhere {
-    local Shared: time = 9ms;
-    node Lend: L.Delayer;
-    link Shared -> Lend.pin[0];
-}
-]=])
+configure_file("${CMAKE_CURRENT_LIST_DIR}/outer-input.nmf.in" "${SCRATCH}/outer-input.nmf" COPYONLY)
 run_cli(0 "" compile --new "${SCRATCH}/outer-input.nmf" -o "${SCRATCH}/outer-input.nms")
 
 set(wait_seed [=[

@@ -1182,6 +1182,50 @@ document {}''')
                 self.build(text.replace(old, new), error)
                 self.assertEqual(self.out.read_bytes(), original)
 
+    def test_absolute_anchors(self):
+        # Same-spelled script and child are legal in an anchored view only.
+        seed = Path(__file__).with_name('outer-input.nmf.in').read_text()
+        self.build(seed, 'shadows a script root')
+        self.build(seed.replace('node Elsewhere:', 'node Shadow:'))
+        fixture = TOOL.with_name('make_nmf_multiple_roots' + TOOL.suffix)
+        base = self.root / 'outer.nms'
+        subprocess.run([fixture, DATA, self.out, 'outer', base], check=True)
+        original = base.read_bytes()
+        imports = ['--import', 'Logics', '--import', 'Narratives', '--import', 'operations']
+        self.native('decompile', base, *imports, '-o', 'pair.nmf')
+        source = (self.root / 'pair.nmf').read_text()
+        raw = self.root / 'pair.raw.nmf'
+        sidecar = raw.read_bytes()
+        for link in ('anchor(Ready.Wait) -> Pause.pin[0]', 'anchor(Ready.Total) -> Total.pin[0]',
+                     'anchor(Ready.Other.Mark) -> Peek.pin[0]', 'anchor(Elsewhere.Shared) -> Echo.pin[0]',
+                     'anchor(Elsewhere.Shared) -> Borrow.pin[0]', 'anchor(Ready.Borrow.pout[0]) -> Lend.pin[0]'):
+            self.assertIn('link ' + link + ';', source)
+        renamed = source.replace('Shadow', 'Elsewhere').replace('Wait', 'Sleep')
+        self.put('pair.nmf', renamed)
+        self.native('compile', 'pair.nmf', base, '-o', self.out)
+        self.assertEqual(original, self.out.read_bytes())
+        self.native('decompile', self.out, *imports, '--names-from', 'pair.nmf', '-o', 'back.nmf')
+        back = (self.root / 'back.nmf').read_text()
+        self.assertIn('anchor(Ready.Sleep)', back)
+        self.assertIn('anchor(Elsewhere.Shared) -> Echo', back)
+        self.native('compile', 'back.nmf', base, '-o', self.out)
+        self.assertEqual(original, self.out.read_bytes())
+        for change in ('Sleep', 'Ready.Sleep', 'anchor(Elsewhere.Shared)', 'anchor(Ready.Total)'):
+            self.put('pair.nmf', renamed.replace('anchor(Ready.Sleep)', change))
+            self.native('compile', 'pair.nmf', base, '-o', self.out, error='E_FLOW_')
+            self.assertEqual(original, self.out.read_bytes())
+        for port in ['pout[1]', 'pin[0]']:
+            self.put('pair.nmf', renamed.replace('Borrow.pout[0]', 'Borrow.' + port))
+            self.native('check', 'pair.nmf', base, error='E_FLOW_PRECONDITION')
+        self.put('pair.nmf', renamed.replace('250ms', '300ms'))
+        raw.write_bytes(sidecar + b' ')
+        self.native('check', 'pair.nmf', base, error='SHA-256 mismatch')
+        raw.write_bytes(sidecar)
+        self.native('compile', 'pair.nmf', base, '-o', self.out)
+        self.assertIn('300ms', self.native('decompile', self.out, *imports, '--inline-raw'))
+        self.native('check', 'pair.nmf', self.out, error='E_FLOW_')
+        self.assertEqual(original, base.read_bytes())
+
     def test_cycles_and_publication(self):
         self.put('b.nmf', 'import "./main.nmf" as A; export const y: int = A.x;')
         msg = self.build('import "./b.nmf" as B; export const x: int = B.y; script S {}',

@@ -173,7 +173,7 @@ bool nmf_ast_expr_equal(const nmf_ast_expr_t *a, const nmf_ast_expr_t *b)
 {
     if (!a || !b)
         return a == b;
-    if (a->kind != b->kind || !same_types(a->type_args, b->type_args) ||
+    if (a->kind != b->kind || a->saved_anchor != b->saved_anchor || !same_types(a->type_args, b->type_args) ||
         !same_algebraic(a->value_expr, b->value_expr))
         return false;
     switch (a->kind) {
@@ -603,11 +603,26 @@ static bool same_postfix_ref(const comparison_t *c, const nmf_ast_postfix_t *x,
 static bool same_reference(const comparison_t *c, const nmf_ast_expr_t *a, const nmf_ast_expr_t *b,
                            bool endpoint)
 {
+    if (a && b && a->saved_anchor != b->saved_anchor)
+        return false;
     reference_t p, q;
     if (reference_of(a, endpoint, &p) && reference_of(b, endpoint, &q)) {
         const void *x = NULL, *y = NULL;
-        const size_t used = resolve(c->base, &c->base_names, &p, &x),
-                     other = resolve(c->source, &c->source_names, &q, &y);
+        const scope_t *left = c->base, *right = c->source;
+        if (a->saved_anchor) {
+            if (!endpoint || !left || !right)
+                return false;
+            while (left->parent)
+                left = left->parent;
+            while (right->parent)
+                right = right->parent;
+            if (!find(left, p.name, false) || !find(right, q.name, false))
+                return false;
+        }
+        const size_t used = resolve(left, &c->base_names, &p, &x),
+                     other = resolve(right, &c->source_names, &q, &y);
+        if (a->saved_anchor && (!used || !other))
+            return false;
         if (!used && !other) {
             if (a->kind == NMF_EXPR_PATH && b->kind == NMF_EXPR_PATH &&
                 same_text(a->as.path.name.text, b->as.path.name.text) &&
@@ -1038,14 +1053,23 @@ static void write_name(nmf_buffer_t *out, nmf_text_t name)
 
 /* A record as a reader finds it: a link by its ends, anything else by what
  * it declares and its name. */
+static void write_endpoint(nmf_buffer_t *out, const nmf_ast_expr_t *e)
+{
+    if (e && e->saved_anchor)
+        nmf_printf(out, "anchor(");
+    nmf_ast_write_expr(out, e);
+    if (e && e->saved_anchor)
+        nmf_printf(out, ")");
+}
+
 static void write_record(nmf_buffer_t *out, const nmf_ast_record_t *record)
 {
     const nmf_ast_item_t *item = record->item;
     if (item && item->kind == NMF_ITEM_CONNECT) {
         nmf_printf(out, "link ");
-        nmf_ast_write_expr(out, item->as.connect.from);
+        write_endpoint(out, item->as.connect.from);
         nmf_printf(out, " -> ");
-        nmf_ast_write_expr(out, item->as.connect.to);
+        write_endpoint(out, item->as.connect.to);
         return;
     }
     if (record->data)
