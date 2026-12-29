@@ -683,7 +683,10 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             expression(b, s->as.let.value);
             break;
         case NMF_STMT_ASSIGN:
-            name(b, s->as.assign.name);
+            if (s->as.assign.place)
+                expression(b, s->as.assign.place);
+            else
+                name(b, s->as.assign.name);
             if (s->as.assign.compound)
                 nmf_printf(b->text, " %c= ", s->as.assign.compound);
             else
@@ -984,7 +987,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         text(b, "}\n");
         return;
     case NMF_ITEM_HANDLER:
-        text(b, "on ");
+        text(b, v->as.handler.native_flow ? "flow on " : "on ");
         expression(b, v->as.handler.event);
         text(b, " as ");
         name(b, v->as.handler.name);

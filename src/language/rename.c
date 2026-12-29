@@ -320,6 +320,7 @@ static void walk_block(renaming_t *r, const scope_t *scope, nmf_ast_block_t *blo
             walk_expr(r, scope, s->as.let.value, false);
             break;
         case NMF_STMT_ASSIGN:
+            walk_expr(r, scope, s->as.assign.place, false);
             walk_expr(r, scope, s->as.assign.value, false);
             walk_expr(r, scope, s->as.assign.via, false);
             break;

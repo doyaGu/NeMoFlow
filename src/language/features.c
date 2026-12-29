@@ -340,7 +340,8 @@ static bool search_statements(const nmf_ast_search_t *s, nmf_ast_block_t body)
                 s->local(&v->as.let.name, s->user);
             break;
         case NMF_STMT_ASSIGN:
-            found = nmf_ast_search_expr(s, v->as.assign.value) ||
+            found = nmf_ast_search_expr(s, v->as.assign.place) ||
+                    nmf_ast_search_expr(s, v->as.assign.value) ||
                     (v->as.assign.via && nmf_ast_search_expr(s, v->as.assign.via));
             break;
         case NMF_STMT_IF:
@@ -549,6 +550,9 @@ bool nmf_ast_behavior_items(nmf_ast_items_t items)
     for (size_t i = 0; i < items.count; i++)
         switch (items.data[i]->kind) {
         case NMF_ITEM_HANDLER:
+            if (!items.data[i]->as.handler.native_flow)
+                return true;
+            break;
         case NMF_ITEM_REG:
         case NMF_ITEM_LIFECYCLE:
         case NMF_ITEM_ORDER:

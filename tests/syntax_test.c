@@ -834,6 +834,7 @@ static void contextual_names(void)
         "    node add: flow with { pin add: int = 2; add pin add2: int = 3; }\n"
         "    in Run; in flow; out Done;\n"
         "    flow flow -> add -> Done;\n"
+        "    flow on Run as choose { let value = hud.score; if value > 0 { hud.score = value - 1; emit Done; } }\n"
         "    on Run as run { for this in step..step { emit Done; } }\n"
         "}\n";
     char *once = NULL, *twice = NULL;
@@ -845,6 +846,8 @@ static void contextual_names(void)
     REQUIRE(strstr(once, "pin add: int = 2;"));
     REQUIRE(strstr(once, "add pin add2: int = 3;"));
     REQUIRE(strstr(once, "flow flow ->"));
+    REQUIRE(strstr(once, "flow on Run as choose"));
+    REQUIRE(strstr(once, "hud.score = value - 1;"));
     REQUIRE(strstr(once, "in step - 2 ..= step /* stride */ step step"));
     REQUIRE(strstr(once, "node exact: file.module;"));
     REQUIRE(strstr(once, "node complete: templates.Worker;"));

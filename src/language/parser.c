@@ -44,6 +44,7 @@ typedef struct parser {
     unsigned field_depth;
     bool extensions;
     bool persistent; /* Hosted script with a saved interface. */
+    bool native_flow;
     bool identified; /* Hosted script with declaration-local object IDs. */
     bool hosted; /* Inside a script for a named document object. */
     bool external; /* In an extern block's body. */
@@ -1446,7 +1447,13 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
         need(p, ';');
     } else {
         s.kind = NMF_STMT_ASSIGN;
-        structural_name(p, &s.as.assign.name);
+        if (structural_name(p, &s.as.assign.name) && p->native_flow && p->lex.kind == '.') {
+            nmf_ast_expr_t *place = path(p, 0, s.as.assign.name, NULL, true);
+            for (size_t i = 0; place && i < place->as.path.count; ++i)
+                if (place->as.path.postfix[i].kind != NMF_POSTFIX_MEMBER)
+                    fail_at(p, place->span, "Expected a graph parameter path");
+            s.as.assign.place = place;
+        }
         if (p->lex.kind == NMF_TOKEN_COMPOUND_ASSIGN) {
             s.as.assign.compound = *token_text(p);
             advance(p);
@@ -2349,7 +2356,15 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
                 fail(p, "A state holds no links; use a named 'on' handler inside a state");
                 break;
             }
-            flow_item(p, &item);
+            if (word(p, "on")) {
+                p->native_flow = true;
+                handler_item(p, &item);
+                p->native_flow = false;
+                item.as.handler.native_flow = true;
+                if (!p->failed && !pulse_path(item.as.handler.event, "out"))
+                    fail_at(p, item.as.handler.event->span, "A flow action needs a pulse source");
+            } else
+                flow_item(p, &item);
         } else if (word(p, "on")) {
             handler_item(p, &item);
         } else if (word(p, "const")) {

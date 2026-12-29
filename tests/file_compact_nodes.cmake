@@ -174,3 +174,49 @@ endif()
 reject(qualifiedPin "node n: Identity(x) writes inner.readOnly;" "Local or graph output")
 reject(qualifiedRepeat [=[node n: Identity(x) writes [inner.dst, inner."dst"];]=] "duplicate publication")
 reject(qualifiedLink "node n: Identity(x) writes inner.dst; ${remote}" "duplicate publication")
+
+# Structural actions must emit exactly the existing slots, outputs and links,
+# including the stack order of a fork. A behavior dispatcher would change all three.
+set(imports "")
+set(pre "in Run; out Yes; out No; local score: int = 0; local lives: int = 2; local active: bool;")
+equivalent(actionBranch [=[
+    flow on Run as choose { let ready = active; if !ready { emit No; } else { emit Yes; } }
+]=] [=[
+    node choose: "Binary Switch"(active);
+    flow Run -> choose.in[0]; flow choose.out["False"] -> No; flow choose.out["True"] -> Yes;
+]=])
+equivalent(actionWrite [=[
+    flow on Run as award {
+        let bonus = lives * 100;
+        score = score + bonus;
+        if score > 0 { emit Yes; emit No; }
+    }
+]=] [=[
+    node award: Op(lives * 100) as award_value_1;
+    node award_step_2: Op(score + award_value_1) writes score;
+    node award_step_3: Test(score > 0);
+    flow Run -> award -> award_step_2 -> award_step_3.in[0];
+    flow award_step_3.out["True"] -> [Yes, No];
+]=])
+equivalent(actionCapture [=[
+    flow on Run as swap { let old = lives; lives = score; score = old; emit Yes; }
+]=] [=[
+    node swap: Identity(lives) as swap_value_1;
+    node swap_step_2: Identity(score) writes lives;
+    node swap_step_3: Identity(swap_value_1) writes score;
+    flow Run -> swap -> swap_step_2 -> swap_step_3 -> Yes;
+]=])
+set(pre "${pre} graph hud { local total: int; }")
+equivalent(actionRemote "flow on Run as copy { hud.total = score; }"
+                        "node copy: Identity(score) writes hud.total; flow Run -> copy.in[0];")
+reject(actionScope "flow on Run as bad { let n = lives; n = 1; }" "cannot be reassigned")
+reject(actionJoin "flow on Run as bad { if active { emit Yes; } emit No; }" "must end its path")
+reject(actionAfterEmit "flow on Run as bad { emit No; lives = 1; }" "may follow")
+reject(actionValue "flow on Run as bad { if lives { emit Yes; } }" "Conflicting types")
+reject(actionEmpty "flow on Run as bad {}" "Empty flow action")
+reject(actionUpdate "flow on Run as bad { update { lives = 0; } }" "terminal if")
+reject(actionGate "flow on rise(active) as bad { emit Yes; }" "pulse source")
+reject(actionCompound "flow on Run as bad { score += 1; }" "plain assignment")
+reject(actionShadow "flow on Run as bad { let lives = score; emit Yes; }" "cannot hide")
+reject(actionEscape "flow on Run as bad { let x = lives; score = x; } node leak: Identity(bad_value_1) writes score;" "private flow output")
+reject(actionForward "flow on Run as bad { emit Yes; }" "direct flow")

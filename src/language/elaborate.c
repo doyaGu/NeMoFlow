@@ -260,7 +260,8 @@ static bool block_uses(nmf_ast_block_t block, nmf_text_t name)
                 return true;
             break;
         case NMF_STMT_ASSIGN:
-            if ((!s->as.assign.qualified && nmf_text_equal(s->as.assign.name.text, name)) ||
+            if (expr_uses(s->as.assign.place, name) ||
+                (!s->as.assign.qualified && nmf_text_equal(s->as.assign.name.text, name)) ||
                 expr_uses(s->as.assign.value, name))
                 return true;
             break;
@@ -4050,6 +4051,7 @@ static const nmf_ast_item_t *flow_target(nmf_ast_items_t items, const nmf_ast_ex
 }
 
 #include "forwarding.inc"
+#include "flow_actions.inc"
 
 static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *outer,
                          nmf_ast_items_t input, item_list_t *output, nmf_text_t prefix,
@@ -4063,6 +4065,9 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
     /* A graph body sees the graph around it, which `around` gives when it
      * is not expanded inside it. */
     native_math_t *math = NULL;
+    input = flow_actions(e, input);
+    if (e->st.failed)
+        return;
     input = compact_nodes(e, env, input, outer ? outer : e->around, false, &math);
     if (e->st.failed)
         return;
