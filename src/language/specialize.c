@@ -101,7 +101,7 @@ typedef struct context {
     env_t *units;
     type_t *types, *integer, *boolean, *time;
     instance_t *instances;
-    size_t work, specializations, depth, supplier_depth, serial, salt;
+    size_t work, specializations, depth, serial, salt;
     trial_t *trial;
 } context_t;
 
@@ -109,7 +109,9 @@ typedef struct supplier {
     item_t *node;
     def_t *decl;
     type_t **types;
-    bool active, complete;
+    expr_t **given;
+    nmf_ast_parameter_t *params;
+    struct position_cell *cells;
 } supplier_t;
 
 struct env {

@@ -1,7 +1,38 @@
-/* Position evidence flows strictly from provider to consumer. Demand a
- * sibling's own instantiation before reading a type variable on its public
- * interface. Never add the consumer's expected type to the supplier. */
-static void specialize_supplier(env_t *, supplier_t *);
+/* A graph has one cell per type parameter per instance. Edges point
+ * strictly from a public slot to its users, even through a cycle. The
+ * consumer never contributes a constraint to its supplier. */
+typedef struct position_cell {
+    type_t **type;
+    type_t *fallback;
+    struct position_edge *users;
+    struct position_cell *next;
+} position_cell_t;
+
+typedef struct position_edge {
+    position_cell_t *target;
+    nmf_span_t site;
+    struct position_edge *next;
+} position_edge_t;
+
+static void propagate_positions(env_t *e, position_cell_t *work)
+{
+    while (work) {
+        position_cell_t *cell = work;
+        work = cell->next;
+        for (position_edge_t *edge = cell->users; edge; edge = edge->next) {
+            charge(e, edge->site);
+            position_cell_t *target = edge->target;
+            if (*target->type) {
+                if (!equate(e, *target->type, *cell->type, edge->site))
+                    mismatch(e, edge->site, "Conflicting evidence for type parameter");
+                continue;
+            }
+            *target->type = *cell->type;
+            target->next = work;
+            work = target;
+        }
+    }
+}
 
 static bool typed_position(const nmf_dependency_t *d)
 {
@@ -20,7 +51,7 @@ static ref_t position_field(nmf_ast_items_t items, name_t n)
     return (ref_t){0};
 }
 
-static type_t *position_evidence(env_t *e, const expr_t *x)
+static type_t *position_evidence(env_t *e, const expr_t *x, position_cell_t *target)
 {
     if (!x || x->kind != NMF_EXPR_PATH || x->as.path.base)
         return NULL;
@@ -30,8 +61,22 @@ static type_t *position_evidence(env_t *e, const expr_t *x)
         if (b && !b->stable)
             return b->value.type;
         const item_t *a = graph_item(e, name);
-        if (a && a->kind == NMF_ITEM_PORT && !a->as.port.pulse)
+        if (a && a->kind == NMF_ITEM_PORT && !a->as.port.pulse && a->as.port.type.name.text.size)
             return slot_type(e, a->as.port.type);
+        if (a && a->kind == NMF_ITEM_NODE && same(a->as.node.alias, name)) {
+            nmf_ast_items_t body = a->as.node.body;
+            const item_t *out = NULL;
+            for (size_t i = 0; i < body.count; ++i) {
+                const item_t *p = body.data[i];
+                if (p->kind != NMF_ITEM_PORT || p->as.port.pulse || p->as.port.lane != NMF_PORT_OUT)
+                    continue;
+                if (out)
+                    return NULL;
+                out = p;
+            }
+            if (out && out->as.port.type.name.text.size)
+                return slot_type(e, out->as.port.type);
+        }
         return NULL;
     }
     if (x->as.path.count != 1 || x->as.path.postfix->kind != NMF_POSTFIX_MEMBER)
@@ -61,9 +106,13 @@ static type_t *position_evidence(env_t *e, const expr_t *x)
         size_t k = variable(r, t);
         if (k == SIZE_MAX)
             return slot_type(p->decl->env, t);
-        if (!p->active)
-            specialize_supplier(e, p);
-        return p->types ? p->types[k] : NULL;
+        if (target) {
+            position_cell_t *from = &p->cells[k];
+            position_edge_t *edge = NEW(e->c, position_edge_t, 1);
+            *edge = (position_edge_t){target, x->span, from->users};
+            from->users = edge;
+        }
+        return NULL;
     }
     return NULL;
 }

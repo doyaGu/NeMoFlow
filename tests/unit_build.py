@@ -457,6 +457,27 @@ script Tutorial { in run; out done;
                 self.build(source.replace('export inout ' + field, 'export read ' + field),
                            'read-only view')
 
+    def test_position_evidence_across_feedback(self):
+        definitions = '''block A<T>(read later: T, read origin: T) { export local v: T; }
+block B<T>(read input: T) { export local v: T; }
+script S { local root: int = 2;'''
+        a = 'node a: A(later: b.v, origin: root);'
+        b = 'node b: B(input: a.v);'
+        for first, second in ((a, b), (b, a)):
+            with self.subTest(first=first):
+                text = definitions + first + second + '}'
+                explicit = text.replace('A(later:', 'A<int>(later:').replace('B(input:', 'B<int>(input:')
+                self.assertEqual(self.build(text), self.build(explicit))
+                literal = text.replace('read origin:', 'origin:').replace('origin: root', 'origin: 2')
+                self.assertEqual(self.build(literal), self.build(explicit))
+                self.build(text.replace('B(input:', 'B<bool>(input:'), 'Conflicting evidence')
+        alias = '''block Use<T>(read x: T) { node cp: Identity(x); }
+script S {
+    node make: Identity(2) as value with { pout "pOut 0": int; }
+    node child: Use(x: value);
+}'''
+        self.assertEqual(self.build(alias), self.build(alias.replace('Use(x:', 'Use<int>(x:')))
+
     def test_generic_supplier_evidence(self):
         source = '''block Supply<T>(seed: T) { export local value: T = seed; }
 block Copy<T>(read src: T, inout dst: T) { in go; out done; node copy: Identity(src) writes dst; flow go -> copy -> done; }

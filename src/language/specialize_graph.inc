@@ -258,28 +258,11 @@ static void slot_evidence(env_t *e, const root_t *r, const item_t *node, type_t 
 
 #include "position_inference.inc"
 
-static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *args, args_t actual,
-                        item_t *node, supplier_t *supplier)
+static void collect_block_arguments(env_t *e, supplier_t *p, name_t last,
+                                    nmf_type_args_t *args, args_t actual)
 {
-    name_t *operation = node ? &node->as.node.operation : NULL;
-    if (!name->count)
-        return;
-    name_t last = name->segments[name->count - 1];
-    ref_t ref = {.name = last};
-    if (name->count == 2)
-        ref.qualifier = name->segments[0];
-    def_t *d = name->count <= 2 ? definition(e, ref, NMF_ROOT_BLOCK) : NULL;
-    if (!d || !d->root->parameters.count) {
-        if (d && e->symbolic && !d->root->as.block.external)
-            check_definition(d);
-        const nmf_frontend_catalog_t *catalog = e->c->catalog;
-        if (node && e->symbolic && !d && name->count == 1 && catalog &&
-            !catalog->find(catalog->user, last.text.data))
-            error(e, last.span, "Unknown block or native prototype", last.text.data);
-        if (args && !(operation && operation->text.data && (!d || d->root->as.block.external)))
-            error(e, last.span, "Type arguments require a generic block or native Op", last.text.data);
-        return;
-    }
+    def_t *d = p->decl;
+    item_t *node = p->node;
     context_t *c = e->c;
     const root_t *r = d->root;
     size_t n = r->parameters.count, m = r->as.block.parameter_count;
@@ -294,9 +277,8 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
             types[i] = resolve(e, args->items[i]);
     if (node)
         slot_evidence(e, r, node, types);
-    if (supplier)
-        supplier->types = types;
-    expr_t **given = NEW(c, expr_t *, m);
+    p->types = types;
+    expr_t **given = p->given = NEW(c, expr_t *, m);
     for (size_t i = 0; i < actual.count; i++) {
         expr_t *key = actual.items[i].key;
         if (!key)
@@ -319,11 +301,15 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
             unify(e, r, (ref_t){.name = r->as.block.parameters[j].type}, v.type, types, given[j]->span);
         }
     }
-    for (size_t j = 0; j < m; ++j) {
-        const nmf_dependency_t *dep = r->as.block.parameters[j].dependency;
-        if (typed_position(dep) && given[j])
-            unify(e, r, dep->type, position_evidence(e, given[j]), types, given[j]->span);
-    }
+}
+
+static nmf_ast_parameter_t *block_defaults(env_t *e, supplier_t *s, type_t **types)
+{
+    context_t *c = e->c;
+    def_t *d = s->decl;
+    const root_t *r = d->root;
+    size_t n = r->parameters.count, m = r->as.block.parameter_count;
+    expr_t **given = s->given;
     /* Default a group of numeric literals together, after hard evidence.
      * Positional order must not turn Mix(0,1.5) into an int instance. */
     type_t **literals = NEW(c, type_t *, n);
@@ -362,6 +348,114 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
         bind(&defaults, params[i].name,
              term(k == SIZE_MAX ? simple(&defaults, params[i].type) : types[k], NULL), true, false);
     }
+    return params;
+}
+
+/* Collect every provider before following the first position edge. Hard
+ * evidence reaches a fixed point before defaulting numeric literals. A
+ * float default can contextualize a downstream integer spelling, never
+ * the reverse. Every populated cell enters the work list exactly once. */
+static void infer_positions(env_t *e)
+{
+    context_t *c = e->c;
+    for (size_t i = 0; i < e->supplier_count; ++i) {
+        supplier_t *p = &e->suppliers[i];
+        if (!p->decl || !p->decl->root->parameters.count)
+            continue;
+        item_t *a = p->node;
+        nmf_ast_type_name_t name = a->as.node.type;
+        collect_block_arguments(e, p, name.segments[name.count - 1], a->as.node.suffix, a->as.node.arguments);
+        size_t n = p->decl->root->parameters.count;
+        p->cells = NEW(c, position_cell_t, n);
+        for (size_t k = 0; k < n; ++k)
+            p->cells[k].type = &p->types[k];
+    }
+    position_cell_t *work = NULL;
+    for (size_t i = 0; i < e->supplier_count; ++i) {
+        supplier_t *p = &e->suppliers[i];
+        if (!p->cells)
+            continue;
+        const root_t *r = p->decl->root;
+        for (size_t j = 0; j < r->as.block.parameter_count; ++j) {
+            const nmf_dependency_t *dep = r->as.block.parameters[j].dependency;
+            if (!typed_position(dep) || !p->given[j])
+                continue;
+            size_t k = variable(r, dep->type);
+            if (k == SIZE_MAX)
+                continue;
+            type_t *t = position_evidence(e, p->given[j], &p->cells[k]);
+            unify(e, r, dep->type, t, p->types, p->given[j]->span);
+        }
+        for (size_t k = 0; k < r->parameters.count; ++k)
+            if (p->types[k]) {
+                p->cells[k].next = work;
+                work = &p->cells[k];
+            }
+    }
+    propagate_positions(e, work);
+    for (size_t i = 0; i < e->supplier_count; ++i) {
+        supplier_t *p = &e->suppliers[i];
+        if (!p->cells)
+            continue;
+        size_t n = p->decl->root->parameters.count;
+        type_t **defaults = copy(c, p->types, n * sizeof(*defaults));
+        p->params = block_defaults(e, p, defaults);
+        for (size_t k = 0; k < n; ++k)
+            p->cells[k].fallback = defaults[k];
+    }
+    for (int integer = 0; integer <= 1; ++integer) {
+        work = NULL;
+        for (size_t i = 0; i < e->supplier_count; ++i) {
+            supplier_t *p = &e->suppliers[i];
+            if (!p->cells)
+                continue;
+            for (size_t k = 0; k < p->decl->root->parameters.count; ++k) {
+                position_cell_t *cell = &p->cells[k];
+                if (*cell->type || !cell->fallback || (cell->fallback == c->integer) != integer)
+                    continue;
+                *cell->type = cell->fallback;
+                cell->next = work;
+                work = cell;
+            }
+        }
+        propagate_positions(e, work);
+    }
+}
+
+static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *args, args_t actual,
+                        item_t *node, supplier_t *supplier)
+{
+    name_t *operation = node ? &node->as.node.operation : NULL;
+    if (!name->count)
+        return;
+    name_t last = name->segments[name->count - 1];
+    ref_t ref = {.name = last};
+    if (name->count == 2)
+        ref.qualifier = name->segments[0];
+    def_t *d = name->count <= 2 ? definition(e, ref, NMF_ROOT_BLOCK) : NULL;
+    if (!d || !d->root->parameters.count) {
+        if (d && e->symbolic && !d->root->as.block.external)
+            check_definition(d);
+        const nmf_frontend_catalog_t *catalog = e->c->catalog;
+        if (node && e->symbolic && !d && name->count == 1 && catalog &&
+            !catalog->find(catalog->user, last.text.data))
+            error(e, last.span, "Unknown block or native prototype", last.text.data);
+        if (args && !(operation && operation->text.data && (!d || d->root->as.block.external)))
+            error(e, last.span, "Type arguments require a generic block or native Op", last.text.data);
+        return;
+    }
+    context_t *c = e->c;
+    const root_t *r = d->root;
+    size_t n = r->parameters.count, m = r->as.block.parameter_count;
+    supplier_t direct = {.node = node, .decl = d};
+    if (!supplier) {
+        supplier = &direct;
+        collect_block_arguments(e, supplier, last, args, actual);
+        supplier->params = block_defaults(e, supplier, supplier->types);
+    }
+    type_t **types = supplier->types;
+    expr_t **given = supplier->given;
+    nmf_ast_parameter_t *params = supplier->params;
     constraints(e, d, 0, types, last.span);
     for (size_t i = 0; i < n; i++)
         if (variant(types[i]) || refined(types[i]))
@@ -398,20 +492,6 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
     if (operation)
         *operation = (name_t){0};
 }
-static void specialize_supplier(env_t *e, supplier_t *p)
-{
-    if (p->complete)
-        return;
-    item_t *a = p->node;
-    if (++e->c->supplier_depth > DEPTH)
-        error(e, a->span, "Position inference depth exhausted", a->as.node.name.text.data);
-    p->active = true;
-    instantiate(e, &a->as.node.type, a->as.node.suffix, a->as.node.arguments, a, p);
-    p->active = false;
-    p->complete = true;
-    --e->c->supplier_depth;
-}
-
 typedef nmf_ast_stmt_t stmt_t;
 typedef nmf_ast_block_t body_t;
 
@@ -858,15 +938,15 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
     constant_facts(e);
     if (e->symbolic)
         template_structure(e, overrides);
+    if (e->supplier_count)
+        infer_positions(e);
     for (size_t i = 0; i < out.count; i++) {
         item_t *a = out.data[i];
         switch (a->kind) {
         case NMF_ITEM_NODE:
             if (!a->as.node.prototype_guid) {
-                if (c->src->linked)
-                    specialize_supplier(e, &e->suppliers[supplier_index++]);
-                else
-                    instantiate(e, &a->as.node.type, a->as.node.suffix, a->as.node.arguments, a, NULL);
+                supplier_t *p = c->src->linked ? &e->suppliers[supplier_index++] : NULL;
+                instantiate(e, &a->as.node.type, a->as.node.suffix, a->as.node.arguments, a, p);
             }
             a->as.node.suffix = NULL;
             a->as.node.body = graph_body(e, a->as.node.body, true);
