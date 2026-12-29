@@ -9,8 +9,7 @@ typedef struct {
     struct compact_node *nodes;
 } compact_graph_t;
 
-/* The declaration a bare name in a statement reads: of this graph or one
- * around it. */
+/* A bare name reads a declaration in the current graph. */
 static const nmf_ast_item_t *compact_named(const compact_graph_t *v, const nmf_ast_expr_t *x)
 {
     if (!x || x->kind != NMF_EXPR_PATH || x->as.path.base || x->as.path.bound_slot || x->as.path.count)
@@ -31,14 +30,14 @@ static const nmf_ast_item_t *compact_named(const compact_graph_t *v, const nmf_a
                 nmf_text_equal(node->as.node.body.data[j]->as.port.alias.text, name))
                 return node->as.node.body.data[j];
     }
-    for (const symbols_t *s = v->outer; s; s = s->parent ? s->parent : s->around) {
+    for (const symbols_t *s = v->outer; s; s = s->parent) {
         const nmf_ast_item_t *item = find_symbol(s, name);
         if (item)
             return item;
     }
     return NULL;
 }
-/* What a qualified path names: its first name a graph here or around, or
+/* What a qualified path names: its first name a graph here, or
  * a script; then graphs inside it by name; then a slot. */
 static const nmf_ast_item_t *qualified_item(const compact_graph_t *v, const nmf_ast_expr_t *x)
 {

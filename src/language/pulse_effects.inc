@@ -302,8 +302,7 @@ static binding_t *qualified_data(graph_t *g, const nmf_ast_expr_t *e)
         }
         return b;
     }
-    for (; g && !slot; g = g->around)
-        slot = named(g, e->as.path.name.text);
+    slot = named(g, e->as.path.name.text);
     for (size_t i = 0; slot && i < e->as.path.count; ++i) {
         const nmf_ast_postfix_t *step = &e->as.path.postfix[i];
         if (step->kind != NMF_POSTFIX_MEMBER || !slot->child)

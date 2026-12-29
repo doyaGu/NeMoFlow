@@ -476,23 +476,7 @@ static int data_endpoint(const nmf_structure_t *s, int owner, const nmf_ast_expr
             found = at;
         }
     }
-    if (found >= 0 || ref.lane || nmf_structure_named(s, owner, ref.name) >= 0)
-        return found;
-    /* A nested graph reads a Local or setting of a graph around it, unless
-     * a nearer graph has something of the name. */
-    for (int graph = owner >= 0 ? s->roles[owner].parent : -1; graph >= 0; graph = s->roles[graph].parent) {
-        for (int i = nmf_structure_named(s, graph, ref.name); i >= 0; i = nmf_structure_named_next(s, i)) {
-            const nmf_role_t *p = &s->roles[i];
-            if (p->wire_internal)
-                continue;
-            if (found >= 0 || (p->kind != NMF_ROLE_LOCAL && p->kind != NMF_ROLE_SETTING))
-                return -1;
-            found = i;
-        }
-        if (found >= 0)
-            return found;
-    }
-    return -1;
+    return found;
 }
 
 static bool target_accepts(const nmf_catalog_t *catalog, nmf_guid_t source, nmf_guid_t target)
@@ -1830,9 +1814,9 @@ static nmf_status_t resolve_remotes(declaring_t *c)
         bool here = e->as.path.rooted;
         if (complete && here)
             found = nmf_structure_path(s, s->root, path, n);
-        for (int g = r->owner; complete && g >= 0 && !here && !e->as.path.script_site; g = s->roles[g].parent)
-            for (int k = nmf_structure_named(s, g, path[0]); k >= 0; k = nmf_structure_named_next(s, k))
-                /* A graph's slot, or a node's output a graph around reads. */
+        if (complete && r->owner >= 0 && !here && !e->as.path.script_site)
+            for (int k = nmf_structure_named(s, r->owner, path[0]); k >= 0; k = nmf_structure_named_next(s, k))
+                /* Only a direct child is visible without an explicit root. */
                 if (s->roles[k].kind == NMF_ROLE_GRAPH || s->roles[k].kind == NMF_ROLE_NATIVE) {
                     here = true;
                     found = nmf_structure_path(s, k, path + 1, n - 1);

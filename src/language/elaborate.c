@@ -37,7 +37,6 @@ typedef struct symbols {
     nmf_static_scope_t *iteration;
     const nmf_ast_item_t *callback; /* Timer arguments take precedence in value expressions. */
     bool in_state;                 /* State-local timer slots keep their own names. */
-    const struct symbols *around;  /* A graph body's enclosing graph, for its Locals and settings. */
     const nmf_ast_item_t **items;
     size_t count, capacity;
 } symbols_t;
@@ -65,7 +64,6 @@ typedef struct elaboration {
     nmf_blocks_t blocks;         /* Of every source unit. */
     const nmf_operation_context_t *operations;
     activation_t *active;        /* Innermost first. */
-    const symbols_t *around;     /* The graph a graph body being expanded is nested in. */
     size_t depth;                /* Instances being expanded, one inside another. */
     size_t unit; /* The unit whose text is being elaborated. */
     nmf_static_types_t types; /* What `Type(...)` names, from where elaboration is. */
@@ -177,24 +175,6 @@ static nmf_ast_expr_t *new_path(elaboration_t *e, nmf_ast_name_t name, nmf_span_
         path->as.path.name = name;
     }
     return path;
-}
-
-/* object(file_id: N) for the object a source saves under `id`. */
-static const nmf_ast_expr_t *saved_object(elaboration_t *e, const nmf_ast_value_t *id, nmf_span_t span)
-{
-    nmf_ast_expr_t *key = new_path(e, (nmf_ast_name_t){.text = literal("file_id"), .span = span}, span);
-    nmf_ast_expr_t *number = nmf_static_alloc(&e->st, sizeof(*number));
-    nmf_ast_argument_t *item = nmf_static_alloc(&e->st, sizeof(*item));
-    nmf_ast_postfix_t *step = nmf_static_alloc(&e->st, sizeof(*step));
-    nmf_ast_expr_t *out = new_path(e, (nmf_ast_name_t){.text = literal("object"), .span = span}, span);
-    if (!key || !number || !item || !step || !out)
-        return NULL;
-    *number = (nmf_ast_expr_t){.kind = NMF_EXPR_VALUE, .span = span, .as.value = (nmf_ast_value_t *)id};
-    *item = (nmf_ast_argument_t){.key = key, .value = number};
-    *step = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_CALL, .as.call = {item, 1}};
-    out->as.path.postfix = step;
-    out->as.path.count = 1;
-    return out;
 }
 
 static bool declares(const nmf_ast_item_t *const *items, size_t count, nmf_text_t name)
@@ -481,10 +461,6 @@ static void declare_symbol(elaboration_t *e, symbols_t *scope, const nmf_ast_ite
     }
     scope->items[scope->count++] = item;
 }
-/* The scoped name of a declaration visible from here. A template body sees
- * its own declarations only, not those of the graph that instantiates it. A
- * graph body also sees a Local or setting of a graph around it, unless a
- * nearer declaration has the name. */
 /* A lexical instance gets a scope key within its owner. It never becomes
  * a native name, and a path must resolve its head before entering it. */
 static nmf_ast_name_t inline_key(elaboration_t *e, const nmf_ast_item_t *item)
@@ -496,21 +472,11 @@ static nmf_ast_name_t inline_key(elaboration_t *e, const nmf_ast_item_t *item)
 
 static bool symbol(elaboration_t *e, symbols_t *scope, nmf_ast_name_t name, nmf_ast_name_t *out)
 {
-    bool outside = false;
-    for (const symbols_t *s = scope; s;) {
+    for (const symbols_t *s = scope; s; s = s->parent) {
         const nmf_ast_item_t *item = find_symbol(s, name.text);
         if (item) {
-            if (outside && !(item->kind == NMF_ITEM_PORT && (item->as.port.lane == NMF_PORT_LOCAL ||
-                                                             item->as.port.lane == NMF_PORT_SETTING)))
-                break;
             *out = scoped(e, s->prefix, item->flat ? inline_key(e, item) : name);
             return out->text.data != NULL;
-        }
-        if (s->parent)
-            s = s->parent;
-        else {
-            outside = true;
-            s = s->around;
         }
     }
     fail(e, name.span, "'%s' is not declared in this graph", name.text.data);
@@ -905,7 +871,7 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, symbols_t 
         .script = e->frame ? e->frame->script : NULL, .unit = definition->declaration->unit,
         .items = root->as.block.items, .scope = definition->declaration->body,
         .definition = root, .caller = caller, .symbols = symbols};
-    if (e->sources->linked && !bind_parameters(e, &frame, root, args, site, definition))
+    if (!bind_parameters(e, &frame, root, args, site, definition))
         return false;
     nmf_static_scope_t actual = {0}, env = {.parent = around};
     for (size_t i = 0; i < args.count; i++) {
@@ -974,8 +940,7 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, symbols_t 
     item_list_t body = {0};
     enter(e, definition->declaration->unit);
     e->depth++;
-    if (e->sources->linked)
-        e->frame = &frame;
+    e->frame = &frame;
     nmf_text_t prefix = {0};
     if (root->flat) {
         prefix = scoped(e, symbols->prefix, instance_name).text;
@@ -2929,8 +2894,7 @@ static const nmf_ast_item_t *named_slot(nmf_static_scope_t *env, const symbols_t
     if (!v || v->kind != NMF_EXPR_PATH || v->as.path.base || v->as.path.count ||
         v->as.path.bound_slot || nmf_static_find(env, v->as.path.name.text))
         return NULL;
-    bool outside = false;
-    for (const symbols_t *s = scope; s;) {
+    for (const symbols_t *s = scope; s; s = s->parent) {
         const nmf_ast_item_t *item = find_symbol(s, v->as.path.name.text);
         if (item) {
             /* A wire, or an operation read as its result, feeds a pin too,
@@ -2939,51 +2903,11 @@ static const nmf_ast_item_t *named_slot(nmf_static_scope_t *env, const symbols_t
             bool exposed = item->kind == NMF_ITEM_EXPOSE;
             /* A register is read beside its behavior, in the same graph. */
             if (item->kind == NMF_ITEM_REG)
-                return outside ? NULL : item;
+                return item;
             bool data = wire || exposed ||
                         (item->kind == NMF_ITEM_PORT && !item->as.port.pulse &&
                          item->as.port.lane != NMF_PORT_TARGET);
-            bool seen = !outside || (!wire && !exposed && (item->as.port.lane == NMF_PORT_LOCAL ||
-                                                           item->as.port.lane == NMF_PORT_SETTING));
-            return data && seen ? item : NULL;
-        }
-        if (s->parent)
-            s = s->parent;
-        else {
-            outside = true;
-            s = s->around;
-        }
-    }
-    return NULL;
-}
-/* `node.Output`, for a plain name that a graph around this one gives a
- * node's output: the build reads that output across the graphs between. */
-static nmf_ast_expr_t *outer_output(elaboration_t *e, const symbols_t *scope, const nmf_ast_expr_t *v)
-{
-    if (!v || v->kind != NMF_EXPR_PATH || v->as.path.base || v->as.path.count)
-        return NULL;
-    bool outside = false;
-    for (const symbols_t *s = scope; s;) {
-        const nmf_ast_item_t *item = find_symbol(s, v->as.path.name.text);
-        if (item) {
-            if (!outside || item->kind != NMF_ITEM_PORT || item->as.port.lane != NMF_PORT_OUT ||
-                !item->as.port.alias_owner.text.data)
-                return NULL;
-            nmf_ast_expr_t *path = new_path(e, item->as.port.alias_owner, v->span);
-            nmf_ast_postfix_t *step = nmf_static_alloc(&e->st, sizeof(*step));
-            if (!path || !step)
-                return NULL;
-            step->kind = NMF_POSTFIX_MEMBER;
-            step->as.member = item->as.port.label.text.data ? item->as.port.label : item->as.port.alias;
-            path->as.path.postfix = step;
-            path->as.path.count = 1;
-            return path;
-        }
-        if (s->parent)
-            s = s->parent;
-        else {
-            outside = true;
-            s = s->around;
+            return data ? item : NULL;
         }
     }
     return NULL;
@@ -3043,7 +2967,7 @@ static nmf_ast_item_t *slot_link(elaboration_t *e, nmf_ast_name_t owner, const n
     return link;
 }
 /* What a qualified path names, `at` the item its first name finds here or
- * around, or none for a script's name: graphs inside it by name, then a slot. */
+ * here, or none for a script's name: graphs inside it by name, then a slot. */
 static const nmf_ast_item_t *qualified_member(elaboration_t *e, const nmf_ast_item_t *at,
                                               const nmf_ast_expr_t *x)
 {
@@ -3087,7 +3011,7 @@ static bool qualified_slot(elaboration_t *e, nmf_static_scope_t *env, const symb
         if (v->as.path.postfix[i].kind != NMF_POSTFIX_MEMBER)
             return false;
     nmf_text_t first = v->as.path.name.text;
-    for (const symbols_t *s = syms; s; s = s->parent ? s->parent : s->around) {
+    for (const symbols_t *s = syms; s; s = s->parent) {
         const nmf_ast_item_t *item = find_symbol(s, first);
         if (item)
             return item->kind == NMF_ITEM_GRAPH || item->kind == NMF_ITEM_NODE;
@@ -3107,18 +3031,6 @@ static bool connectable(const nmf_ast_item_t *port)
     return port->kind == NMF_ITEM_PORT && !port->as.port.pulse &&
            (port->as.port.lane == NMF_PORT_IN || port->as.port.lane == NMF_PORT_OUT ||
             (port->as.port.lane == NMF_PORT_TARGET && !port->as.port.override_index));
-}
-/* Whether a name not declared in this graph is a register of one around it. */
-static bool register_around(nmf_static_scope_t *env, const symbols_t *scope, nmf_text_t name)
-{
-    if (nmf_static_find(env, name))
-        return false;
-    for (const symbols_t *s = scope; s; s = s->parent ? s->parent : s->around) {
-        const nmf_ast_item_t *item = find_symbol(s, name);
-        if (item)
-            return item->kind == NMF_ITEM_REG;
-    }
-    return false;
 }
 /* `pin x: T = e` says where x's value comes from, everywhere: a constant
  * is its value, the name of a parameter is its source. `pout x: T -> p`
@@ -3240,27 +3152,12 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
                           source->as.path.count && source->as.path.postfix[source->as.path.count - 1].kind == NMF_POSTFIX_PORT;
             bool remote = !direct && !read && !out && connectable(port) &&
                           qualified_slot(e, env, syms, port->as.port.value);
-            bool bare_path = !read && !remote && !out && connectable(port) && port->as.port.value &&
-                             port->as.port.value->kind == NMF_EXPR_PATH &&
-                             !port->as.port.value->as.path.base && !port->as.port.value->as.path.count;
-            nmf_ast_expr_t *outer = bare_path &&
-                                            !nmf_static_find(env, port->as.port.value->as.path.name.text)
-                                        ? outer_output(e, syms, port->as.port.value)
-                                        : NULL;
-            remote = remote || outer;
-            if (bare_path && !outer && register_around(env, syms, port->as.port.value->as.path.name.text)) {
-                fail(e, port->as.port.value->span,
-                     "'%s' is a register of the graph around; a pin of this graph can bring its value in",
-                     port->as.port.value->as.path.name.text.data);
-                break;
-            }
             if (!read && !remote && !direct) {
                 append(e, &kept, port);
                 continue;
             }
             nmf_ast_item_t *link = slot_link(e, owner, port,
-                                             outer    ? outer
-                                             : remote || direct ? port->as.port.value
+                                             remote || direct ? port->as.port.value
                                                       : alias_path(e, read, port->as.port.value));
             if (link)
                 link->as.connect.remote_from = remote;
@@ -3302,19 +3199,10 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
 /* The declaration a name visible from here stands for, as symbol() finds it. */
 static const nmf_ast_item_t *symbol_item(const symbols_t *scope, nmf_text_t name)
 {
-    bool outside = false;
-    for (const symbols_t *s = scope; s;) {
+    for (const symbols_t *s = scope; s; s = s->parent) {
         const nmf_ast_item_t *item = find_symbol(s, name);
         if (item)
-            return outside && !(item->kind == NMF_ITEM_PORT && (item->as.port.lane == NMF_PORT_LOCAL ||
-                                                                 item->as.port.lane == NMF_PORT_SETTING))
-                       ? NULL : item;
-        if (s->parent)
-            s = s->parent;
-        else {
-            outside = true;
-            s = s->around;
-        }
+            return item;
     }
     return NULL;
 }
@@ -3507,7 +3395,7 @@ static bool wire_call(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms
         /* Or a slot of another graph, by its qualified path. */
         if (!slot && !arguments.items[i].key && qualified_slot(e, env, syms, a)) {
             const nmf_ast_item_t *first = NULL;
-            for (const symbols_t *s = syms; s && !first; s = s->parent ? s->parent : s->around)
+            for (const symbols_t *s = syms; s && !first; s = s->parent)
                 first = find_symbol(s, a->as.path.name.text);
             const nmf_ast_item_t *d = a->as.path.bound_slot ? a->as.path.bound_slot : qualified_member(e, first, a);
             if (d && d->kind == NMF_ITEM_PORT && !d->as.port.pulse)
@@ -4220,15 +4108,13 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         fail(e, input.count ? input.data[0]->span : (nmf_span_t){0}, "Graphs are nested too deeply");
         return;
     }
-    /* A graph body sees the graph around it, which `around` gives when it
-     * is not expanded inside it. */
     native_math_t *math = NULL;
     input = flow_actions(e, input);
     if (e->frame && !e->st.failed)
         input = dependency_uses(e, input);
     if (e->st.failed)
         return;
-    input = compact_nodes(e, env, input, outer ? outer : e->around, false, &math);
+    input = compact_nodes(e, env, input, outer, false, &math);
     if (e->frame && !outer)
         e->frame->expanded = input;
     if (e->st.failed)
@@ -4237,9 +4123,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
     if (e->st.failed)
         return;
     bool behavior = nmf_ast_behavior_items(input);
-    symbols_t syms = {.parent = outer, .prefix = prefix, .iteration = prefix.size ? parent : NULL,
-                      .around = outer ? NULL : e->around};
-    e->around = NULL; /* A template instantiated in this body does not see it. */
+    symbols_t syms = {.parent = outer, .prefix = prefix, .iteration = prefix.size ? parent : NULL};
     if (behavior) {
         if (overlay) {
             fail(e, input.data[0]->span,
@@ -4417,10 +4301,9 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
             if (region_name(e, overlay, v->as.graph.name) && (o = clone(e, v))) {
                 /* A graph body is a scope of its own, not prefixed by its name. */
                 item_list_t body = {0};
-                e->around = e->sources->linked ? NULL : &syms;
                 /* An overlay explicitly binds read-only saved references in
                  * its own environment. It is not a parent graph. */
-                nmf_static_scope_t *parent_scope = e->sources->linked && !overlay ? &e->globals[e->unit] : env;
+                nmf_static_scope_t *parent_scope = !overlay ? &e->globals[e->unit] : env;
                 dependency_frame_t child = {.parent = e->frame, .unit = e->unit,
                     .name = scoped(e, prefix, v->as.graph.name), .items = v->as.graph.items};
                 if (e->frame) {
@@ -4433,7 +4316,6 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
                 }
                 expand(e, parent_scope, NULL, v->as.graph.items, &body, (nmf_text_t){0}, depth + 1, false);
                 e->frame = child.parent;
-                e->around = NULL;
                 o->as.graph.name = scoped(e, prefix, v->as.graph.name);
                 o->as.graph.items = (nmf_ast_items_t){body.items, body.count};
                 append(e, output, o);
@@ -4560,51 +4442,6 @@ static void expand(elaboration_t *e, nmf_static_scope_t *parent, symbols_t *oute
 
 /* ---- Units and roots --------------------------------------------------- */
 
-static void declare_implicit_objects(elaboration_t *e, const nmf_ast_t *tree, nmf_static_scope_t *globals)
-{
-    /* An object the source declares is a constant of the scripts beside it:
-     * the reference to that object, object(file_id: N) when the source saves
-     * it under a number. */
-    for (size_t i = 0; i < tree->root_count && !e->st.failed; i++) {
-        const nmf_ast_root_t *root = tree->roots[i];
-        /* A script is one too, the reference to its own behavior, in a scope
-         * around the unit's: a name inside a script may be the script's. */
-        bool script = root->kind == NMF_ROOT_SCRIPT;
-        if ((root->kind != NMF_ROOT_OBJECT && !script) || !root->name.text.size)
-            continue;
-        /* The records a script is made of are not values its code names. */
-        static const char *const internal[] = {"ParameterIn", "ParameterOut", "ParameterLocal",
-                                               "ParameterOperation", "Behavior", "BehaviorIO",
-                                               "BehaviorLink"};
-        bool part = false;
-        for (size_t k = 0; !script && k < sizeof(internal) / sizeof(*internal); k++)
-            part = part || nmf_text_is(root->as.object.type.name.text, internal[k]);
-        if (part)
-            continue;
-        nmf_static_scope_t *into = globals;
-        if (script) {
-            if (!globals->parent)
-                globals->parent = nmf_arena_alloc(e->st.arena, sizeof(*globals->parent));
-            if (!globals->parent) {
-                nmf_static_out_of_memory(&e->st);
-                return;
-            }
-            into = globals->parent;
-        }
-        /* Two objects of one name are the document's to report. */
-        if (nmf_static_find(globals, root->name.text))
-            continue;
-        const nmf_ast_value_t *id =
-            root->kind == NMF_ROOT_OBJECT ? nmf_ast_record_field(root->as.object.fields, "id") : NULL;
-        const nmf_ast_expr_t *ref = id && id->kind == NMF_VALUE_UNSIGNED && id->as.unsigned_integer &&
-                                            id->as.unsigned_integer < UINT32_MAX
-                                        ? saved_object(e, id, root->name.span)
-                                        : nmf_static_make_ref(&e->st, root->name.text, root->name.span);
-        if (ref)
-            nmf_static_bind(&e->st, into, root->name.text, root->name.span, ref);
-    }
-}
-
 /* Bind a unit's extern objects and evaluate its constants. Its blocks are
  * declared and checked in block.c. */
 static void declare_unit(elaboration_t *e, size_t unit)
@@ -4641,8 +4478,6 @@ static void declare_unit(elaboration_t *e, size_t unit)
     }
     /* Linked documents carry explicit references. Never add their
      * instances to the namespace of unqualified compile-time values. */
-    if (!e->sources->linked)
-        declare_implicit_objects(e, tree, globals);
     /* Constants name types from the unit's top level, once there is one. */
     e->unit_types[unit] = (unit_types_t){e, unit, {unit_type, &e->unit_types[unit]}};
     globals->types = &e->unit_types[unit].types;
@@ -4696,13 +4531,7 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
         return NULL;
     *out = *root;
     dependency_frame_t frame = {.unit = e->unit, .script = root};
-    /* Single-text analysis also has explicit graph parameters. Only the
-     * document identity and import tables require a linked assembly. */
-    bool dependencies = e->sources->linked;
-#ifdef NMF_UNIT_FRONTEND
-    dependencies = true;
-#endif
-    if (dependencies && (root->kind == NMF_ROOT_SCRIPT || root->kind == NMF_ROOT_INSTANCE)) {
+    if (root->kind == NMF_ROOT_SCRIPT || root->kind == NMF_ROOT_INSTANCE) {
         if (root->kind == NMF_ROOT_SCRIPT)
             frame.items = root->as.script.items;
         frame.scope = dependency_scope(e, &frame);
@@ -4788,8 +4617,7 @@ static bool prepare_elaboration(elaboration_t *e, nmf_arena_t *arena,
         nmf_static_out_of_memory(&e->st);
     for (size_t unit = 0; unit < sources->count && !e->st.failed; unit++)
         declare_unit(e, unit);
-    if (sources->linked)
-        import_constants(e);
+    import_constants(e);
     if (!e->st.failed)
         nmf_blocks_declare(&e->st, e->globals, sources, &e->blocks);
     for (size_t unit = 0; unit < sources->count && !e->st.failed; unit++)
@@ -5033,7 +4861,7 @@ static nmf_ast_items_t bound_inputs(elaboration_t *e, nmf_ast_items_t input, sym
         if (nmf_ast_item_name(body.data[i]))
             declare_symbol(e, &scope, body.data[i]);
     native_warnings(e, &env, &scope, math);
-    for (size_t i = 0; e->sources->linked && i < body.count && !e->st.failed; ++i) {
+    for (size_t i = 0; i < body.count && !e->st.failed; ++i) {
         if (!body.data[i]->flat && body.data[i]->kind != NMF_ITEM_GENERATE)
             continue;
         item_list_t expanded = {0};

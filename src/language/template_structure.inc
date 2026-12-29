@@ -18,7 +18,7 @@ static void template_endpoint(env_t *e, const expr_t *x, bool source, bool flow)
     const item_t *a = graph_item(e, (name_t){.text = name});
     if (!a && template_pulse(e, name, source))
         return;
-    if (!a && !flow && e->c->src->linked && find(e, (name_t){.text = name}, false))
+    if (!a && !flow && find(e, (name_t){.text = name}, false))
         return; /* Position rights are checked at the dependency boundary. */
     if (!a)
         error(e, x->span, "Unknown graph endpoint in generic block", name.data);

@@ -931,24 +931,22 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
             break;
         }
     }
-    if (c->src->linked) {
-        size_t nodes = 0;
-        for (size_t i = 0; i < out.count; ++i)
-            nodes += out.data[i]->kind == NMF_ITEM_NODE && !out.data[i]->as.node.prototype_guid;
-        e->suppliers = NEW(c, supplier_t, nodes);
-        for (size_t i = 0; i < out.count; ++i) {
-            item_t *a = out.data[i];
-            if (a->kind != NMF_ITEM_NODE || a->as.node.prototype_guid)
-                continue;
-            nmf_ast_type_name_t name = a->as.node.type;
-            supplier_t *p = e->suppliers + e->supplier_count++;
-            p->node = a;
-            if (name.count && name.count <= 2) {
-                ref_t t = {.name = name.segments[name.count - 1]};
-                if (name.count == 2)
-                    t.qualifier = name.segments[0];
-                p->decl = definition(e, t, NMF_ROOT_BLOCK);
-            }
+    size_t nodes = 0;
+    for (size_t i = 0; i < out.count; ++i)
+        nodes += out.data[i]->kind == NMF_ITEM_NODE && !out.data[i]->as.node.prototype_guid;
+    e->suppliers = NEW(c, supplier_t, nodes);
+    for (size_t i = 0; i < out.count; ++i) {
+        item_t *a = out.data[i];
+        if (a->kind != NMF_ITEM_NODE || a->as.node.prototype_guid)
+            continue;
+        nmf_ast_type_name_t name = a->as.node.type;
+        supplier_t *p = e->suppliers + e->supplier_count++;
+        p->node = a;
+        if (name.count && name.count <= 2) {
+            ref_t t = {.name = name.segments[name.count - 1]};
+            if (name.count == 2)
+                t.qualifier = name.segments[0];
+            p->decl = definition(e, t, NMF_ROOT_BLOCK);
         }
     }
     size_t supplier_index = 0;
@@ -962,7 +960,7 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
         switch (a->kind) {
         case NMF_ITEM_NODE:
             if (!a->as.node.prototype_guid) {
-                supplier_t *p = c->src->linked ? &e->suppliers[supplier_index++] : NULL;
+                supplier_t *p = &e->suppliers[supplier_index++];
                 instantiate(e, &a->as.node.type, a->as.node.suffix, a->as.node.arguments, a, p);
             }
             a->as.node.suffix = NULL;
@@ -1010,7 +1008,7 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
             break;
         }
         case NMF_ITEM_HANDLER: {
-            if (c->src->linked && a->as.handler.native_flow)
+            if (a->as.handler.native_flow)
                 break; /* Flow expressions use native slot inference, not handler values. */
             ref_t name;
             args_t args;
