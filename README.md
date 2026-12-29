@@ -592,9 +592,49 @@ a name and keep both delay values. A `node` owns a native computation and
 `on` handler, `let` captures one value and `emit` sends a pulse. A final
 `emit` can attach a successor with `then out[0] { … }`.
 
-The document's `script_bindings` store object identities, port
-and route order, layout and parameter state. When renaming a script, graph
-or node, update its `instance` reference too.
+When declaration order reproduces the original document, the exporter can
+put each file ID on its declaration. For example, these fragments come
+from two separate v8 documents. Each file also declares its host object
+and document settings.
+
+```nmf
+@[id: 20]
+script Pass for world {
+    @[id: 23] in Start;
+    @[id: 26] out Finish;
+    @[id: 39] link delayFinish = Start -> Finish { current_delay: 2, initial_delay: 7 };
+}
+```
+
+Edit the two signed 16-bit delays on the link itself. Its file ID stays
+39 even if you rename the link.
+
+```nmf
+@[id: 2]
+script Compute for host {
+    @[id: 3] in Run;
+    @[id: 4] node n: "Bezier Progression" {
+        @[id: 5] in trigger;
+    }
+    on Run as action_1 {
+        emit n.in["trigger"];
+    }
+}
+```
+
+The node body lists its exact pulse slots in order. Here it has just one
+input. Rebuilding requires the matching prototype catalog for the node's
+version and flags. The compiler allocates the handler's internal objects.
+
+In this form, give every hosted script, graph, node, pulse port and
+explicit link a unique nonzero 32-bit unsigned ID. Ordinary objects share
+that ID space. Declaration order determines file order. IDs can have gaps.
+
+If the independent rebuild needs extra information, the exporter retains
+`script_bindings` for identities, port and route order, layout and parameter
+state. In that form, renaming a script, graph or node requires updating its
+`instance` reference too. Declaration IDs cannot be combined with
+`script_bindings`, `object_order` or document `layout`.
 
 For a standalone source file with fresh script identities, use the
 default, readable output of the lift as input to the converter.
