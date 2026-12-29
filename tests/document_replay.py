@@ -8,7 +8,7 @@ import struct
 def level_positions(source):
     """Read the exported level transforms, without consulting the binary or sidecar."""
     positions = {}
-    for body in re.findall(r'^object \w+: (?:Object3D|Entity3D) \{\n(.*?)^\}', source, re.M | re.S):
+    for body in re.findall(r'^(?:export )?object \w+: (?:Object3D|Entity3D) \{\n(.*?)^\}', source, re.M | re.S):
         name = re.search(r'^    name: "([^"]+)";', body, re.M)
         matrix = re.search(r'\bmatrix: \[([^]]+)\]', body)
         if name and matrix:

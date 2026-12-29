@@ -32,12 +32,12 @@ CONFLICTS = {
     'Levelinit.nmo': ('output', 'sendPartLoaded5', 'sendPartLoaded', 'message queue'),
     'PC_TwoFlames.nmo': ('Out', 'activateScript', 'deactivateScript3', 'script activation'),
     'P_Extra_Life.nmo': ('start', 'scalePExtraLifeSphere', 'setPositionPExtraLifeMf', 'entity transform'),
-    'Balls.nmo': ('input', 'physicsCollDetectionBallWoodPiece01', 'physicsCollDetectionBallWoodPiece07', 'speed0_1'),
+    'Balls.nmo': ('input', 'physicsCollDetectionBallWoodPiece01', 'physicsCollDetectionBallWoodPiece07', 'speed0_1_2'),
     'Gameplay.nmo': ('Out', 'setCamRotActive', 'binaryMemoryCamRotActive', 'camRotActive2'),
     'Intro.nmo': ('nop', 'linearProgression', 'interpolator', 'Value'),
     'MenuLevel.nmo': ('Out', 'parameterSelector', 'ttSky', 'Selected'),
     'PE_Balloon.nmo': ('True', 'playMusicFinal', 'playMiscUfoAnim', 'sound playback'),
-    'Menu.nmo': ('Exit On', 'parameterSelector', 'setActiveRow2', 'Selected'),
+    'Menu.nmo': ('Exit On', 'setActiveRow2', 'getMenuMainShowHide', 'activeRow'),
     # Off cannot feed EnterRange back into either fork. The array targets
     # remain dynamic, and both hinge paths still use the physics manager.
     'P_Extra_Point.nmo': ('Activated', 'getIngameParameterArray', 'setEnergyArray', 'array storage'),

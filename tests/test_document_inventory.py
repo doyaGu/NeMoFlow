@@ -228,7 +228,7 @@ class SkyLifecycle(unittest.TestCase):
 
 class HandlerLedger(unittest.TestCase):
     def test_visibility_node_can_share_an_enclosing_graph_name(self):
-        before = """script game for host {
+        before = """script game for &host {
     graph showVersion {
         node showVersion: Show with {}
         flow input -> showVersion.in[0];
@@ -246,7 +246,7 @@ class HandlerLedger(unittest.TestCase):
         self.assertIn('instance: &game.showVersion.visibilityTest0,', after)
 
     def test_chain_preserves_each_physical_edge(self):
-        source = """script game for host {
+        source = """script game for &host {
     node show: Show;
     node save: Save;
     flow start -> show -> save -> done;
@@ -263,7 +263,7 @@ class HandlerLedger(unittest.TestCase):
         self.assertEqual([h.producers for h in handlers], ['input', 'Show', 'Save'])
 
     def test_binding_order_and_fanout(self):
-        source = """script game for host {
+        source = """script game for &host {
     graph rotate {
         node turn: "Key Event" with {}
         flow turn {

@@ -9,7 +9,7 @@ import re
 
 PARAMETER = re.compile(r'^object ("[^"]*"|[^ :]+): (ParameterIn|ParameterOut|ParameterLocal|ParameterOperation)\b')
 WORD = re.compile(r'("(?:[^"\\]|\\.)*"|[A-Za-z_][A-Za-z0-9_.]*)(?!\s*:)(?![A-Za-z0-9_."])')
-BOUND = re.compile(r'^    (script_bindings|object_order|layout|editor|empty_drawings|id_ranges):')
+BOUND = re.compile(r'^    (storage|script_bindings|object_order|layout|editor|empty_drawings|id_ranges):')
 
 
 # Canonical persist attributes occupy their own lines. A nested field
@@ -38,7 +38,7 @@ def interfaces(text):
         depth = len(m[1]) // 4
         stack[depth:] = [header[2]]
         path = '.'.join(stack)
-        spec = m[2]
+        spec = PACKED.sub(r'&\1', m[2])
         head = re.match(r'\{\s*id: (\d+)(?:,\s*name: ("(?:[^"\\]|\\.)*"))?', spec)
         if not head:
             raise ValueError(f'{path}: missing file ID')
@@ -66,7 +66,7 @@ def roots(text):
     return out
 
 
-def unbound(text):
+def strip_tables(text):
     """The source without its bindings and the records only they use."""
     declared = roots(PERSIST.sub("", text))
 
@@ -107,9 +107,10 @@ def unbound(text):
 def unnamed_inputs(text, bindings):
     """An undecodable input label may have hidden a direct graph-local source.
     Recover its ordinal from the prototype lane, never from file IDs."""
-    sources = dict(re.findall(
-        r'^object (\w+): ParameterIn \{\n    id: \d+;\n    name: bytes"[\da-fA-F]+";\n'
-        r'    direct: \{\s+type: guid"[^"]+",\s+source: &"([\w.]+)"', text, re.M))
+    paths = {key: path for path, key in STORAGE.findall(text)}
+    sources = {pin: paths[key] for pin, key in re.findall(
+        r'^object (\w+): ParameterIn \{\s+id: \d+;\s+name: bytes"[\da-fA-F]+";\s+'
+        r'direct: \{\s*type: guid"[^"]+",\s+source: &(\w+)', text, re.M) if key in paths}
     missing = defaultdict(list)
     if sources:
         lanes = ((key, lane[1]) for key, body in bindings.items()
@@ -133,8 +134,8 @@ def explicit_inputs(body):
     for line in body.splitlines():
         head = NODE.match(line)
         if head:
-            switch = re.fullmatch(r'"Switch On Parameter"\(([\w.]+), \[([0-9, -]+)\]\);', line[head.end():])
-            test = re.fullmatch(r'Test\(([\w.]+) == (true|false)\);', line[head.end():])
+            switch = re.fullmatch(r'"Switch On Parameter"\((&?[\w.]+), \[([0-9, -]+)\]\);', line[head.end():])
+            test = re.fullmatch(r'Test\((&?[\w.]+) == (true|false)\);', line[head.end():])
             if switch:
                 lines += [head[0] + '"Switch On Parameter" with {', f'        pin Test: int = {switch[1]};']
                 for index, value in enumerate(switch[2].split(', '), 1):
@@ -170,6 +171,12 @@ def shared_storage(source, original, bindings):
     inline constants are interleaved with named storage, restore that
     sequence with ordinary declarations, including structured defaults.
     Only expand a complete lane with unique names."""
+    # Read the supplier separately from its companion constant. A packed
+    # pair contributes exactly one pin to the physical lane.
+    constants = {pin: value for pin, value in PACKED.findall(original) if value}
+    paths = {key: path for path, key in STORAGE.findall(original)}
+    if isinstance(bindings, str):
+        bindings = PACKED.sub(r'&\1', bindings)
     settings = bindings if isinstance(bindings, dict) else dict(re.findall(
         r'^            instance: &([\w.]+),\n(?:            layout: none,\n)?'
         r'            settings: \{([^{}]*)\}', bindings, re.M))
@@ -177,21 +184,25 @@ def shared_storage(source, original, bindings):
         r'^object (\w+): ParameterIn \{[^{}]*direct: \{[^{}]*source: &(\w+)\}', original, re.M))
     symbols = set(re.findall(r'^object (\w+): ', source, re.M))
 
+    # Cross-graph consumers now name the saved supplier, not its dotted
+    # declaration path. Scan the stripped script bodies, excluding strings.
+    shared = {paths[m[1]] for m in REFERENCE.finditer(source) if m[1] in paths}
+
     def recover(script, body):
         lane = re.search(r'locals: \[([^\]]+)\]', settings.get(script, ''))
         if not lane:
             return body
         order = [name.strip('"') for name in re.findall(r'&("[^"]+"|\w+)', lane[1])]
+        order = [paths.get(name, name) for name in order]
         named = [key for key in order if key.startswith(script + '.')]
-        if named and order[:len(named)] == named and not any(
-                '.'.join(key.split('.')[-2:]) in source for key in named):
+        if named and order[:len(named)] == named and shared.isdisjoint(named):
             return body
         lines = explicit_inputs(body)
         declarations, locations = {}, []
         occupied = set(re.findall(r'\b\w+\b', body)) | symbols
 
         def capture(pin, kind, value, label):
-            key = direct.get(pin, pin + '#value')
+            key = direct.get(pin, constants.get(pin))
             if key not in order or key in declarations:
                 return value
             name = label
@@ -240,7 +251,7 @@ def shared_storage(source, original, bindings):
                 if ': Test(' in line:
                     # A compact test constructs its predicate and literal operands.
                     for pin in pins:
-                        key = direct.get(pin, pin + '#value')
+                        key = direct.get(pin, constants.get(pin))
                         if key in order:
                             implicit.append(key)
                 # String operands of compact unary calls and binary addition.
@@ -264,7 +275,7 @@ def shared_storage(source, original, bindings):
                 if slot[2].startswith('"') and re.fullmatch(r'-?\d+', slot[3]):
                     # Dynamic enum indices have no standalone named member.
                     continue
-                if pin and (slot[3] in symbols or slot[2] == 'Script' or re.fullmatch(
+                if pin and (slot[3].lstrip('&') in symbols or slot[2] == 'Script' or re.fullmatch(
                         r'true|false|none|-?\d+(?:\.\d+)?(?:ms|s|deg)?|"(?:[^"\\]|\\.)*"|(?:vector[23]|color|message)\(.+\)',
                         slot[3])):
                     words = re.findall(r'[A-Za-z0-9]+', line[slot.end(1):slot.start(2)])
@@ -299,7 +310,8 @@ def shared_storage(source, original, bindings):
             stack.append((path, header[1], i))
         elif stack and line == stack[-1][1] + '}':
             path, indent, start = stack.pop()
-            body = '\n'.join(lines[j][len(indent):] for j in range(start, i + 1) if j not in skip)
+            body = '\n'.join(row[len(indent):] for j in range(start, i + 1) if j not in skip
+                             for row in lines[j].split('\n'))
             changed = recover(path, body)
             if changed != body:
                 lines[start] = '\n'.join(indent + row if row else '' for row in changed.split('\n'))
@@ -312,7 +324,7 @@ def order_scripts(text, bindings):
     Scripts attached to the same owner must retain their own list order.
     Object parenting does not imply any order between their scripts."""
     scripts = list(re.finditer(
-        r'^(?:@\[[^\n]*\]\n)*script (\w+) for (\w+) \{\n.*?^\}', text, re.M | re.S))
+        r'^(?:@\[[^\n]*\]\n)*script (\w+) for &(\w+) \{\n.*?^\}', text, re.M | re.S))
     if len(scripts) < 2:
         return text
     ranks = bindings if isinstance(bindings, dict) else {name: int(index) for index, name in re.findall(
@@ -331,21 +343,170 @@ def order_scripts(text, bindings):
     return ''.join(out) + text[start:]
 
 
+# A saved reference selects storage by document identity. An authored graph
+# reaches that same storage through an export on each upward boundary and
+# a dependency on each downward boundary. Never look a parameter up by label.
+STORAGE = re.compile(r'\{\s*(?:pin|pout|local|wire): &([\w.]+),\s*parameter: &(\w+)\s*\}')
+PACKED = re.compile(r'\{\s*packed: &(\w+)(?:,\s*constant: &(\w+))?\s*\}')
+STRING = r'"(?:[^"\\]|\\.)*"'
+REFERENCE = re.compile(STRING + r'|//.*|&(\w+)|\b(self)\b')
+
+
+class Scope:
+    def __init__(self, path, parent, index):
+        self.path, self.parent, self.index = path, parent, index
+        self.names = set()
+        self.exports, self.inputs = {}, {}
+
+    def fresh(self, label):
+        name, serial = label, 1
+        while name in self.names:
+            serial += 1
+            name = label + str(serial)
+        self.names.add(name)
+        return name
+
+    def forward(self, bindings, target, name, role, kind):
+        if target not in bindings:
+            bindings[target] = [self.fresh(name), role, kind]
+        elif role == 'inout':
+            bindings[target][1] = role
+        return bindings[target][0]
+
+    def use(self, owner, name, role, kind):
+        if self is owner:
+            return name
+        if owner and owner.parent and (owner.parent is self or
+                                       owner.path.startswith(self.path + '.') or not self.parent):
+            # Publish one hop. Further uses of this route share the alias.
+            graph = owner.path.split('.')[-1]
+            target = graph + '.' + name
+            if owner.parent is self:
+                return target
+            outer = owner.parent
+            alias = outer.forward(outer.exports, target, name, role, kind)
+            return self.use(outer, alias, role, kind)
+        if not self.parent:
+            return owner.path + '.' + name if owner else name
+        target = self.parent.use(owner, name, role, kind)
+        label = 'owner' if role == 'host' else name.lstrip('&')
+        return self.forward(self.inputs, target, label, role, kind)
+
+    def render(self, line):
+        indent = line[:len(line) - len(line.lstrip())]
+        if self.inputs:
+            args = [f'{role} {key}' + (f': {kind}' if kind else '') + f' = {target}'
+                    for target, (key, role, kind) in self.inputs.items()]
+            line = line[:-2] + '(\n' + ''.join(indent + '    ' + a + ',\n' for a in args) + indent + ') {'
+        for target, (key, role, kind) in self.exports.items():
+            line += f'\n{indent}    export {role} {key}: {kind} = {target};'
+        return line
+
+
+def positions(source, original):
+    paths = {key: path for path, key in STORAGE.findall(original)}
+    objects = dict(re.findall(r'^object (\w+): (\w+) ', source, re.M))
+    lines = source.splitlines()
+    scopes, at, slots, exports = {}, {}, {}, {}
+    scope = None
+    for i, line in enumerate(lines):
+        header = re.match(r'^( *)(script|graph) (\w+).* \{$', line)
+        if header:
+            path = (scope.path + '.' if scope else '') + header[3]
+            if scope:
+                scope.names.add(header[3])
+            scopes[path] = scope = Scope(path, scope, i)
+        elif scope and line == '    ' * scope.path.count('.') + '}':
+            scope = scope.parent
+        elif scope:
+            at[i] = scope
+            scope.names.update(re.findall(r'\b(?:graph|node|as|in|out|pin|pout|wire|local) (\w+)', line))
+            slot = re.search(r'\b(local|pin|pout|wire) (\w+): (' + STRING + r'|\w+)', line)
+            alias = re.search(r'\bpout (?:' + STRING + r'|\w+): (' + STRING + r'|\w+).*? as (\w+)', line)
+            if slot and len(line) - len(line.lstrip()) == 4 * (scope.path.count('.') + 1):
+                slots[scope.path + '.' + slot[2]] = (scope, slot[2], slot[3], i, slot[1])
+            if alias:
+                slots[scope.path + '.' + alias[2]] = (scope, alias[2], alias[1], i, 'alias')
+            # A compact operation declares the alias on its header, with
+            # an optional line break before 'as' and a typed result override.
+            compact = re.search(r'\) as (\w+)|^ +as (\w+)', line)
+            if compact and line.endswith(' with {'):
+                name = compact[1] or compact[2]
+                for j in range(i + 1, len(lines)):
+                    row = lines[j]
+                    out = re.match(r' +pout [^:]+: (' + STRING + r'|\w+)', row)
+                    if out:
+                        slots[scope.path + '.' + name] = (scope, name, out[1], i, 'alias')
+                        break
+                    if row.strip() == '}':
+                        break
+
+    # Native output aliases are owned by the node, without a separate
+    # storage declaration. Match them only in that instance's parent.
+    if PERSIST.search(original):
+        lanes = [(node, m[1]) for node, fields in interfaces(original)[1].items()
+                 if (m := re.search(r'pouts: \[([^\]]*)\]', fields))]
+    else:
+        lanes = re.findall(r'instance: &([\w.]+),\s*(?:layout: none,\s*)?settings: \{[^{}]*?pouts: \[([^\]]*)\]',
+                           PACKED.sub(r'&\1', original))
+    for node, lane in lanes:
+        for key in re.findall(r'&(\w+)', lane):
+            path = node.rpartition('.')[0] + '.' + key
+            if path in slots and slots[path][-1] == 'alias':
+                paths.setdefault(key, path)
+
+    for scope in scopes.values():
+        scope.names.update(name for name in scopes if '.' not in name)
+    for i, scope in at.items():
+        line = lines[i]
+
+        def reference(m):
+            key = m[1]
+            if m[2] and re.search(r'=\s*$', line[:m.start()]):
+                return scope.use(None, 'self', 'host', 'BeObject')
+            if not key:
+                return m[0]
+            if key in paths:
+                owner, name, kind, index, lane = slots[paths[key]]
+                write = bool(re.search(r'\bwrites\s*(?:\[[^\]]*)?$', line[:m.start()]))
+                if owner != scope and lane == 'local':
+                    exports[index] = write or exports.get(index, False)
+                return scope.use(owner, name, 'inout' if write else 'read', kind)
+            if key in scopes:
+                return scope.use(None, '&' + key, 'script', '')
+            if key in objects:
+                return scope.use(None, '&' + key, 'object', objects[key])
+            return m[0]
+
+        lines[i] = REFERENCE.sub(reference, line)
+    for i, write in exports.items():
+        lines[i] = lines[i].replace('local ', 'export inout local ' if write else 'export local ', 1)
+    for scope in scopes.values():
+        lines[scope.index] = scope.render(lines[scope.index])
+    return '\n'.join(lines) + '\n'
+
+
+def unbound(text):
+    return positions(strip_tables(text), text)
+
+
 def standalone(text):
     """Read semantic names and data sources before discarding native bindings."""
     if not re.search(r'^script ', text, re.M):
         return text
     _, marker, bindings = text.partition('\n    script_bindings: [')
-    if not (marker or PERSIST.search(text)) or not re.search(r'^script \w+ for \w+ \{', text, re.M):
+    if not (marker or PERSIST.search(text)) or not re.search(r'^script \w+ for &\w+ \{', text, re.M):
         raise ValueError('expected a canonical lifted document with script bindings')
     names = {path: literal for literal, path in re.findall(
         r'^            name: ("(?:[^"\\]|\\.)*"),\n            instance: &([\w.]+),', bindings, re.M)}
     ranks = bindings
     if not marker:
         names, bindings, ranks = interfaces(text)
+    if isinstance(bindings, str):
+        bindings = PACKED.sub(r'&\1', bindings)
     missing = unnamed_inputs(text, bindings)
     entities = set(re.findall(r'^object (\w+): Entity2D \{', text, re.M))
-    lines = unbound(text).split('\n')
+    lines = strip_tables(text).split('\n')
     scopes, slots, nodes = {}, {}, {}
     targets = set()
     forks = defaultdict(list)
@@ -360,7 +521,7 @@ def standalone(text):
             continue
         if s == '}':
             scopes.pop(indent + 4, None)
-        target = re.fullmatch(r'target [^:]+: (\w+) = ([\w.]+);', s)
+        target = re.fullmatch(r'target [^:]+: (\w+) = (&?[\w.]+);', s)
         if target and indent - 4 in scopes:
             targets.add((scopes[indent - 4], target[2], target[1]))
         if not s or indent not in scopes:
@@ -380,7 +541,7 @@ def standalone(text):
         link = re.match(r'link (.+?) -> ', s)
         if link and ' = ' not in link[1] and 'current_delay:' not in s:
             forks[scope, link[1]].append(i)
-        slot = re.fullmatch(r'(pin|pout|local) (\w+): (\w+) = ([\w.]+);', s)
+        slot = re.fullmatch(r'(pin|pout|local) (\w+): (\w+) = (&?[\w.]+);', s)
         if slot:
             slots[scope + '.' + slot[2]] = (i, scope, slot[1], slot[3], slot[4])
 
@@ -391,7 +552,11 @@ def standalone(text):
             for i in indices:
                 lines[i] = lines[i].replace('link ', 'dispatch ' if i == indices[-1] else 'enqueue ', 1)
 
+    storage = {key: path for path, key in STORAGE.findall(text)}
+
     def lookup(scope, ref):
+        if ref.startswith('&'):
+            return storage.get(ref[1:], ref[1:])
         while scope:
             key = scope + '.' + ref
             if key in slots:
@@ -428,7 +593,8 @@ def standalone(text):
                 raise ValueError(f'cannot recover {path}.pin[{index}] from {source}')
             name = source.rpartition('.')[2]
             lines[start] += '\n' + ' ' * (4 * len(path.split('.'))) + f'pin[{index}]: {kind} = {name};'
-    return order_scripts(shared_storage('\n'.join(lines), text, bindings), ranks)
+    ordered = order_scripts(shared_storage('\n'.join(lines), text, bindings), ranks)
+    return positions(ordered, text)
 
 
 if __name__ == '__main__':

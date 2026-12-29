@@ -137,7 +137,7 @@ def check_project_syntax(path, scripts):
             'Op(activeRow + 1) as activeRowOutput2 writes activeRow;',
             'Identity(0) writes activeRow;',
             'Test(activeRow > highestRow)',
-            '"Switch On Parameter"(keyboard.activeRow, [0, 1, 2, 3, 4])',
+            '"Switch On Parameter"(&activeRow, [0, 1, 2, 3, 4])',
         ),
         'Gameplay.nmo': (
             'Test(distanceOutput < 4.3)',
@@ -260,10 +260,10 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
             # Attach a conditional handler alongside an existing physical
             # route. The bound route keeps its identity and its destination.
             route = re.search(r'^ *flow ((?:(?! -> ).)+?) -> ((?:(?! -> ).)+?);$', lifted, re.M)
-            host = re.search(r'^script \w+ for (\w+) \{', lifted, re.M)
+            host = re.search(r'^script \w+ for &(\w+) \{', lifted, re.M)
             if not host or not route:
                 raise ValueError(f'{path}: no editable route or script host')
-            counter = COUNTER.read_text(encoding='utf-8').replace('script AuditCounter {', f'script AuditCounter for {host[1]} {{')
+            counter = COUNTER.read_text(encoding='utf-8').replace('script AuditCounter {', f'script AuditCounter for &{host[1]} {{')
             handler = f'on {route[1]} as auditBranch {{ let limit = 4; if limit > 1 {{ emit {route[2]}; }} }}\n'
             changed = lifted[:route.start()] + handler + lifted[route.start():] + '\n' + counter
             edited = directory / 'edited'
@@ -274,7 +274,7 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
             again = (edited / 'again.nmf').read_text(encoding='utf-8')
             # Both bodies contain a condition. A gate in the new counter
             # alone would mask silently dropping the edit in the old graph.
-            scripts = re.findall(r'^script (\w+) for \w+ \{\n(.*?)^\}', again, re.M | re.S)
+            scripts = re.findall(r'^script (\w+) for &\w+ \{\n(.*?)^\}', again, re.M | re.S)
             counters = [body for name, body in scripts if name.startswith('auditCounter')]
             previous = [body for name, body in scripts if not name.startswith('auditCounter')]
             if (len(previous) != counts['script'] or len(counters) != 1 or

@@ -10,7 +10,7 @@ import behavior_graphs
 from document_standalone import execution, unbound
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from nmf_unbind import explicit_inputs, order_scripts, shared_storage, standalone  # noqa: E402
+from nmf_unbind import explicit_inputs, order_scripts, shared_storage, standalone, unnamed_inputs  # noqa: E402
 
 
 def fixture():
@@ -60,7 +60,7 @@ def check(cli, dispatch, data, work):
     root = Path(__file__).resolve().parents[1]
     old = (root / 'tests/bound_handler.nmf').read_text()
     hosted = """@[id: 2]
-script Compute for host {
+script Compute for &host {
     @[id: 3] in Run;
     @[id: 4] node n: "Bezier Progression" {
         @[id: 5] in trigger;
@@ -85,7 +85,7 @@ script Compute for host {
     sequential = sequential.replace('flags: 2, links:', 'flags: 16402, compatible_class: 23, links:')
     graph = compile_new(sequential, 'sequential')
     simple = export(graph, '--lift')
-    assert 'inputs: ["Start"], outputs: ["Finish"]' in simple and 'edges:' not in simple
+    assert 'in start;\n    out finish;' in simple and 'link delayFinish = start -> finish' in simple and 'edges:' not in simple
     assert compile_new(simple).read_bytes() == graph.read_bytes()
     # File order follows the runs, independently of the script owner and
     # the declaration order. The final allocation ends at max_id.
@@ -106,7 +106,7 @@ script Compute for host {
     for invalid in ('[4, 2, 2, 5]', '[0]', '[9]', '[4, [1, 3]]'):
         compile_new(split_view.replace('[4, 2, 1, 5]', invalid), error='distinct allocation starts')
     direct = """@[id: 20]
-script Pass for world {
+script Pass for &world {
     @[id: 23] in Start;
     @[id: 26] out Finish;
     @[id: 39] link queued = Start -> Finish { current_delay: 2, initial_delay: 7 };
@@ -123,13 +123,13 @@ object score:""" + original.split('object score:')[1].replace('scripts: [&relay]
 
     # A child's controller may register before the parent. Do not invert
     # the parent's own script list to make the global order fit.
-    scripts = ('@[name: "First"]\nscript first for parent {\n}\n'
-               'script second for parent {\n}\nscript leaf for child {\n}\n')
+    scripts = ('@[name: "First"]\nscript first for &parent {\n}\n'
+               'script second for &parent {\n}\nscript leaf for &child {\n}\n')
     bindings = ''.join(f'            index: {index},\n            instance: &{key},\n'
                        for index, key in enumerate(('leaf', 'second', 'first')))
     ordered = order_scripts(scripts, bindings)
-    assert ordered.startswith('script leaf for child {\n}\n@[name: "First"]\nscript first')
-    assert ordered.endswith('script second for parent {\n}\n')
+    assert ordered.startswith('script leaf for &child {\n}\n@[name: "First"]\nscript first')
+    assert ordered.endswith('script second for &parent {\n}\n')
     assert order_scripts(scripts, '') == scripts
     assert explicit_inputs('    node copy: Identity with { pin A: string = "x;y"; pout B: string; }') == [
         '    node copy: Identity with {', '        pin A: string = "x;y";', '        pout B: string;', '    }']
@@ -137,25 +137,49 @@ object score:""" + original.split('object score:')[1].replace('scripts: [&relay]
     # A structured named local can sit between two folded defaults.
     # No partial rewrite if even one saved source is unaccounted for.
     curve = '    local curve: "2D Curve" = {\n        points: []\n    };'
-    mixed = ('script fade for host {\n' + curve + '\n'
+    mixed = ('script fade for &host {\n' + curve + '\n'
              '    node ramp: "Bezier Progression" with {\n'
              '        @[raw_name: "Duration"] pin Time: Time = 200ms;\n'
              '        pin A: float = 0;\n    }\n}')
     storage = ('            instance: &fade,\n'
-               '            settings: {locals: [&"a#value", &"fade.curve", &"duration#value"]},\n'
+               '            settings: {locals: [&aDefault, &curveCell, &durationDefault]},\n'
                '            instance: &fade.ramp,\n'
-               '            settings: {pins: [&duration, &a]}')
-    restored = shared_storage(mixed, '', storage)
+               '            settings: {pins: [{packed: &duration, constant: &durationDefault}, {packed: &a, constant: &aDefault}]}')
+    original_slots = '{local: &fade.curve, parameter: &curveCell}' + storage
+    restored = shared_storage(mixed, original_slots, storage)
     assert 'local rampA: float = 0;\n' + curve + '\n    local rampTime: Time = 200ms;' in restored
     assert '@[raw_name: "Duration"] pin Time: Time = rampTime;' in restored
-    assert shared_storage(mixed, '', storage.replace('a#value', 'other#value')) == mixed
+    assert shared_storage(mixed, original_slots, storage.replace('&aDefault,', '&unrelated,')) == mixed
+
+    wrapped = storage.replace('packed: &duration, constant:', '\n packed: &duration,\n constant:')
+    assert shared_storage(mixed, original_slots.replace(storage, wrapped), wrapped) == restored
+
+    # An undecodable label still occupies a physical pin. Its source is
+    # the cell at the saved identity, even if the local uses another name.
+    hidden = ('object unreadable: ParameterIn {\n    id: 2;\n    name: bytes"ff";\n'
+              '    direct: {type: guid"5a5716fd-44e276d7", source: &cell};\n}\n'
+              '{local: &fx.frame,\n parameter: &cell}')
+    pins = {'fx.particles': 'pins: [&first, &unreadable, &last]'}
+    assert unnamed_inputs(hidden, pins) == {'fx.particles': [(1, 'fx.frame')]}
+    assert not unnamed_inputs(hidden.replace('&cell};', '&other};'), pins)
+
+    # Case constants can be interleaved with other ordered storage.
+    # Explicit slots let the switch read the original cells in label order.
+    select = ('script choose for &host {\n    local n: int = 0;\n'
+              '    node sw: "Switch On Parameter"(&selector, [2, 3]);\n}')
+    supplies = ('{local: &choose.n, parameter: &number}\n'
+                '{packed: &two, constant: &a}, {packed: &three, constant: &b}')
+    ordered = shared_storage(select, supplies, {'choose': 'locals: [&b, &number, &a]',
+                                                'choose.sw': 'pins: [&testInput, &two, &three]'})
+    assert ordered.index('local swPin2: int = 3;') < ordered.index('local n:') < ordered.index('local swPin1: int = 2;')
+    assert 'pin "Pin 1": int = swPin1;' in ordered and 'add pin "Pin 2": int = swPin2;' in ordered
 
     # With dense IDs the group registers after its dependencies. New
     # behaviors get fresh file IDs, independent of the table position.
     dense = compile_new("""document { format: 8; engine: 318906370; mode: 0; max_id: 80; product: 0; build: 0;
     compression: [0,0,0,0]; managers: []; plugins: []; files: []; }
 object host: Group { id: 80; name: "Host"; members: []; }
-@[name: "Level Controller"] script controller for host {
+@[name: "Level Controller"] script controller for &host {
     in start;
     out done;
     node forward: Nop;
@@ -175,12 +199,12 @@ object host: Group { id: 80; name: "Host"; members: []; }
     nested = """document { format: 8; engine: 318906370; mode: 0; max_id: 120; product: 0; build: 0;
     compression: [0,0,0,0]; managers: []; plugins: []; files: []; }
 object host: Group { id: 120; name: "Host"; members: []; }
-script controller for host {
+script controller for &host {
     in go;
     local initial: int = 7;
-    graph nested {
+    graph nested(read seed: int = initial) {
         in start;
-        pin sample: int = initial;
+        pin sample: int = seed;
         local hi: float = 1;
         local lo: float = 0;
         local duration: Time = 300ms;
@@ -230,7 +254,7 @@ script controller for host {
     source = """document { format: 8; engine: 318906370; mode: 0; max_id: 120; product: 0; build: 0;
     compression: [0,0,0,0]; managers: []; plugins: []; files: []; }
 object host: Group { id: 120; name: "Host"; members: []; }
-@[name: "Controller_Init"] script controller for host {
+@[name: "Controller_Init"] script controller for &host {
     in go;
     local x: int = 7;
     local y: int = 0;
@@ -337,7 +361,7 @@ object host: Group { id: 120; name: "Host"; members: []; }
         assert before in source
         compile_new(source.replace(before, after, 1), error=message)
 
-    reject(text, first, '', 'Missing active route for BehaviorLink_7')
+    reject(text, first, '', 'Missing active route for s0:BehaviorLink_7')
     reject(text, now, now.replace('Out_Finish_1', 'Out_Other_2'), 'endpoints or delays')
     reject(text, later, later.replace('initial_delay: 7', 'initial_delay: 8'), 'endpoints or delays')
     reject(text, '"order": 2', '"order": 1', 'duplicate physical')
