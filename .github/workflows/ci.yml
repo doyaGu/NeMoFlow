@@ -44,7 +44,7 @@ jobs:
       run:
         shell: bash
     env:
-      LIBNMO_REF: c7115b7a79842f862fe18dd51501a74568b4c347
+      LIBNMO_REF: 68f7c4b2c80f71dd92bf9fce876dcca4e385ad48
     steps:
       # Sources, goldens and libnmo's data are read byte for byte.
       - name: Keep line endings as committed
@@ -100,9 +100,22 @@ jobs:
             -DNMO_PLAYER=OFF -DNMO_USE_MPG123=OFF
           cmake --build "$RUNNER_TEMP/libnmo-build" --config Release --parallel
           cmake --install "$RUNNER_TEMP/libnmo-build" --config Release
+      - name: Install the proof toolchain
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL --retry 3 https://github.com/leanprover/lean4/releases/download/v4.19.0/lean-4.19.0-linux.tar.zst \
+            -o "$RUNNER_TEMP/lean.tar.zst"
+          tar --zstd -xf "$RUNNER_TEMP/lean.tar.zst" -C "$RUNNER_TEMP"
+          lean_bin="$RUNNER_TEMP/lean-4.19.0-linux/bin"
+          "$lean_bin/lean" --version | grep -F 'version 4.19.0,'
+          echo "$lean_bin" >> "$GITHUB_PATH"
       - name: Build and test with the libnmo binding
         run: |
           cmake -S . -B "$RUNNER_TEMP/nemoflow-libnmo" -DNMF_WITH_LIBNMO=ON \
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/libnmo-install"
           cmake --build "$RUNNER_TEMP/nemoflow-libnmo" --config Release --parallel
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            ctest --test-dir "$RUNNER_TEMP/nemoflow-libnmo" -C Release -N \
+              -R '^nmf_(kernel_proofs|file_kernel_conformance)$' | grep -Fx 'Total Tests: 2'
+          fi
           ctest --test-dir "$RUNNER_TEMP/nemoflow-libnmo" -C Release --output-on-failure --parallel 4
