@@ -1,4 +1,4 @@
-import KeyEvent
+import VM
 
 /- A trace checker for one complete Key Event subgraph, from first entry.
    Child order is the loader's order. Inputs are latched by parent links.
@@ -78,32 +78,32 @@ structure Machine where
 
 def Graph.priority (g : Graph) (n : Nat) : Int := (g.children.lookup n).getD 0
 
-def deliver (g : Graph) (s : Machine) (e : Edge) (now : Bool) : Machine :=
+def deliverWith (d : Dispatch) (g : Graph) (s : Machine) (e : Edge) (now : Bool) : Machine :=
   match g.inputs.lookup e.dst with
   | none => s  -- graph output
   | some n =>
     {s with active := latch n s.active, pins := latch e.dst s.pins,
-            stack := if now then wake g.priority n s.stack else s.stack}
+            stack := if now then d.enqueue g.priority n s.stack else s.stack}
 
-def fireEdge (g : Graph) (s : Machine) (e : Edge) : Machine :=
+def fireEdgeWith (d : Dispatch) (g : Graph) (s : Machine) (e : Edge) : Machine :=
   if e.initial == 0 then
-    deliver g {s with events := s.events ++ [.fire e.id]} e true
+    deliverWith d g {s with events := s.events ++ [.fire e.id]} e true
   else if s.waiting.any (fun t => t.edge.id == e.id) then s
   else
     let count := if e.id ∈ s.spent then 0 else e.current
     {s with waiting := arm {e with current := count} s.waiting,
             events := s.events ++ [.queued e.id e.initial]}
 
-def fanout (g : Graph) (ports : List Nat) (s : Machine) : Machine :=
-  (g.edges.filter fun e => ports.contains e.src).foldl (fireEdge g) s
+def fanoutWith (d : Dispatch) (g : Graph) (ports : List Nat) (s : Machine) : Machine :=
+  (g.edges.filter fun e => ports.contains e.src).foldl (fireEdgeWith d g) s
 
-def enter (g : Graph) (s : Machine) (ports : List Nat) : Machine :=
-  let t := fanout g ports s
-  {t with stack := (g.children.map Prod.fst).filter fun n => t.active.contains n}
+def enterWith (d : Dispatch) (g : Graph) (s : Machine) (ports : List Nat) : Machine :=
+  let t := fanoutWith d g ports s
+  {t with stack := d.ready (g.children.map Prod.fst) t.active}
 
-def finish (g : Graph) (s : Machine) : Machine :=
-  let (pending, due) := tick s.waiting
-  due.foldl (fun t e => deliver g
+def finishWith (d : Dispatch) (g : Graph) (s : Machine) : Machine :=
+  let (pending, due) := d.expire s.waiting
+  due.foldl (fun t e => deliverWith d g
     {t with spent := latch e.id t.spent, events := t.events ++ [.arrive e.id]} e false)
     {s with waiting := pending}
 
@@ -112,7 +112,7 @@ structure Call where
   ports : List Nat
   deriving Repr
 
-def executeChild (g : Graph) (down : List Nat) (s : Machine) (input : Call)
+def executeChildWith (d : Dispatch) (g : Graph) (down : List Nat) (s : Machine) (input : Call)
     (graphCall := false) : Option Machine := do
   let n :: rest := s.stack | none
   let pins := s.pins.filter fun io => g.inputs.lookup io != some n
@@ -121,7 +121,7 @@ def executeChild (g : Graph) (down : List Nat) (s : Machine) (input : Call)
     | some io =>
       let k : Key := ⟨true,s.held.contains n,s.pins.contains io.start,s.pins.contains io.stop⟩
       let pressed := down.contains io.code
-      let (next, signal) := hostKey k [pressed]
+      let (next, signal) := d.sample k pressed
       let sent := match signal with
         | .silent => []
         | .pressed => [io.pressed]
@@ -135,7 +135,7 @@ def executeChild (g : Graph) (down : List Nat) (s : Machine) (input : Call)
             active := if again then s.active else s.active.erase n,
             events := s.events ++ [.run n (again && !graphCall)] ++ samples}
   -- Child output order precedes per-port link order (eng_find_next).
-  return ports.foldl (fun acc io => fanout g [io] acc) t
+  return ports.foldl (fun acc io => fanoutWith d g [io] acc) t
 
 structure Visit where
   down : List Nat
@@ -146,10 +146,10 @@ structure Visit where
   frameEnd : Bool
   deriving Repr
 
-def visit (g : Graph) (s : Machine) (v : Visit) : Option Machine := do
-  let t ← v.calls.foldlM (fun s a => executeChild g v.down s a) (enter g s v.inputs)
+def visitWith (d : Dispatch) (g : Graph) (s : Machine) (v : Visit) : Option Machine := do
+  let t ← v.calls.foldlM (fun s a => executeChildWith d g v.down s a) (enterWith d g s v.inputs)
   guard t.stack.isEmpty
-  let endState := finish g t
+  let endState := finishWith d g t
   guard (decide (endState.events = v.expected))
   return {endState with events := []}
 
@@ -196,7 +196,11 @@ theorem ReplaySound {α β : Type} [DecidableEq α] (step : α → β → Option
           rw [List.flatMap_cons, List.foldlM_append, RepeatVisit step s t v h stable n]
           exact ih t tail
 
+abbrev visit := visitWith ordinary
+
 def replay (g : Graph) := compressed (visit g)
+
+theorem VMVisit : visitWith VM.compiled = visit := by rw [VM.DispatchEq]
 
 -- Two initial pulses latch one child. Its outputs wake both a delayed
 -- destination and an immediate one. Arrival cannot run before the next pass.
