@@ -1006,6 +1006,103 @@ script Main {
             proc.stdin.close()
             self.assertEqual(proc.wait(timeout=10), 0)
 
+    @unittest.skipUnless(ENGINE, 'requires native engine and Virtools prototypes')
+    def test_inline_group_sampling(self):
+        grouped = '''bundle State {read prior: int; inout score: int; inout answer: int;}
+inline block Sample(bundle store: State, source start, sink finish) {
+    flow on start as send {
+        let keep = store.prior;
+        store.score = 9;
+        store.answer = keep;
+        emit finish;
+    }
+}
+script Main {in go; out done; local points: int = 4; local result: int = 0;
+    bundle data: State = {prior: points, score: points, answer: result};
+    inline send: Sample(store: data, start: go, finish: done);
+}'''
+        direct = '''script Main {in go; out done; local points: int = 4; local result: int = 0;
+    flow on go as send {let keep = points; points = 9; result = keep; emit done;}
+}'''
+        for mode in ['capture', 'live']:
+            with self.subTest(mode=mode):
+                if mode == 'live':
+                    direct = direct.replace('let keep = points;', '').replace('= keep;', '= points;')
+                    grouped = grouped.replace('let keep = store.prior;', '').replace('= keep;', '= store.prior;')
+                for text in [direct, grouped]:
+                    binary = self.build(text)
+                    subprocess.run([VERIFY, self.out, mode], check=True)
+                    if text == direct:
+                        expected = binary
+                    else:
+                        self.assertEqual(binary, expected)
+                        self.assertEqual([r[3] for r in self.effects() if r[0] == 'main.nmf#Main' and
+                                          r[2] == 'read'], ['store.prior'])
+
+    def test_inline_forward_bundle_and_type_arguments(self):
+        code = '''bundle Pair {read before: int; inout next: int; script page;}
+inline block Bank(script page) {
+    local value: int = 4; local saved: int = 0;
+    export bundle data: Pair = {before: value, next: saved, page: page};
+}
+inline block Write<T>(read src: T, inout dst: T, source tick, sink end) {
+    node save: Identity(src) writes dst;
+    flow tick -> save -> end;
+}
+object level: Level {}
+script Main {in go; out done;
+    inline store: Write(src: bank.data.before, dst: bank.data.next, tick: go, end: done);
+    inline bank: Bank(page: &Main);
+}'''
+        first = self.build(code)
+        for text in [code, code.replace('Write(src:', 'Write<int>(src:')]:
+            self.assertEqual(first, self.build(text))
+            self.expect_locals('Main', saved=4)
+            self.build(text.replace('page: &Main', 'page: &level'), 'Expected script identity')
+            self.build(text.replace('saved: int = 0', 'saved: bool = false'), 'requires exactly int')
+            self.build(text.replace('export bundle data', 'bundle data'), 'private graph member')
+
+    def test_inline_exported_pulse_and_wire(self):
+        source = '''inline block Open(source start, sink finish) {
+    export node gate: "Binary Switch"(true);
+    flow start -> gate;
+    flow gate.False -> finish;
+}
+script Main {in go; out end; local value: int = 5; local result: int = 0;
+    inline one: Open(start: go, finish: end);
+    inline two: Save(val: value, dest: result, tick: one.gate.True);
+}
+inline block Save(read val: int, inout dest: int, source tick) {
+    wire next: int = val % 3;
+    node inc: Identity(next) writes dest;
+    flow tick -> inc;
+}'''
+        self.build(source)
+        self.expect_locals('Main', result=2)
+        self.build(source.replace('one.gate.True', 'one.gate'), 'requires one pulse output')
+        self.build(source.replace('one.gate.True', 'one.gate.in[0]'), 'Wrong lane')
+        self.build(source.replace('one.gate.True', 'one.gate.Missing'), 'out-of-range pulse output')
+
+    def test_inline_static_generation(self):
+        direct = '''script Main {in go; out done;
+    generate bank for i in 0..2 {node relay: Nop;}
+    link go -> bank[0].relay.in[0];
+    link bank[0].relay.out[0] -> bank[1].relay.in[0];
+    link bank[1].relay.out[0] -> done;
+}'''
+        inside = direct.replace('script Main {in go; out done;', 'inline block Pair(source go, sink done) {')
+        inside += 'script Main {in go; out done; inline r: Pair(go: go, done: done);}'
+        outside = 'inline block Part {export node relay: Nop;}' + direct.replace(
+            'node relay: Nop;', 'inline r: Part;').replace('].relay.', '].r.relay.')
+        before = self.build(direct)
+        for code in [inside, outside]:
+            self.assertEqual(before, self.build(code))
+        self.build(outside.replace('export node', 'node'), 'private graph member')
+        self.build('''inline block Part {node relay: Nop;}
+script Main {in go; out done;
+    generate bank for i in 0..1 {inline r: Part; flow go -> r.relay -> done;}
+}''', 'private graph member')
+
     def test_cycles_and_publication(self):
         self.put('b.nmf', 'import "./main.nmf" as A; export const y: int = A.x;')
         msg = self.build('import "./b.nmf" as B; export const x: int = B.y; script S {}',

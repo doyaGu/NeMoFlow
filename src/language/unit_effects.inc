@@ -15,7 +15,7 @@ typedef struct {
 
 typedef struct effect_scope {
     summary_t *summary;
-    const struct effect_scope *parent;
+    const struct effect_scope *parent, *lexical;
     const root_t *block;
     nmf_ast_items_t items;
     nmf_ast_arguments_t args;
@@ -163,6 +163,8 @@ static effect_target_t effect_resolve(const effect_scope_t *f, const expr_t *x, 
         --count;
     }
     const nmf_ast_item_t *v = named_item(f->items, key);
+    if (!v && f->lexical)
+        return effect_resolve(f->lexical, x, field, depth + 1);
     effect_scope_t child;
     if (count && x->as.path.postfix->kind == NMF_POSTFIX_MEMBER) {
         if (x->as.path.script_site) {
@@ -411,6 +413,7 @@ static void effect_walk(const effect_scope_t *f, size_t depth)
             nmf_ast_items_t body;
             if (nmf_ast_item_children(v, &body)) {
                 effect_scope_t nested = *f;
+                nested.lexical = f;
                 nested.items = body;
                 nested.path = use.path;
                 effect_walk(&nested, depth + 1);

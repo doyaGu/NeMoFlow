@@ -11,6 +11,11 @@ typedef nmf_ast_type_ref_t type_t;
 typedef nmf_ast_expr_t expr_t;
 typedef nmf_ast_value_t value_t;
 
+typedef struct lexical_items {
+    nmf_ast_items_t items;
+    const struct lexical_items *outer; /* Static generation stays in this graph. */
+} lexical_items_t;
+
 typedef struct linker {
     nmf_sources_t *files;
     nmf_arena_t *arena;
@@ -18,7 +23,7 @@ typedef struct linker {
     nmf_status_t status;
     nmf_ast_search_t walk;
     const root_t *owner;
-    nmf_ast_items_t graph;
+    lexical_items_t graph;
     nmf_dependencies_t formals;
     size_t graph_depth;
     bool slot_overrides;
@@ -528,6 +533,16 @@ static const nmf_ast_item_t *named_item(nmf_ast_items_t items, nmf_text_t name)
     return NULL;
 }
 
+static const nmf_ast_item_t *lexical_item(const linker_t *l, nmf_text_t name)
+{
+    for (const lexical_items_t *p = &l->graph; p; p = p->outer) {
+        const nmf_ast_item_t *v = named_item(p->items, name);
+        if (v)
+            return v;
+    }
+    return NULL;
+}
+
 static nmf_dependency_t *field_named(nmf_dependencies_t fields, nmf_text_t name)
 {
     for (size_t i = 0; i < fields.count; ++i)
@@ -562,7 +577,7 @@ static void check_fields(linker_t *l, const nmf_ast_item_t *v)
 static void member_publication(linker_t *l, const expr_t *x)
 {
     nmf_text_t key = x->as.path.name.text;
-    const nmf_ast_item_t *v = named_item(l->graph, key);
+    const nmf_ast_item_t *v = lexical_item(l, key);
     const nmf_dependency_t *d = v && v->kind == NMF_ITEM_BINDING
         ? &v->as.binding.declaration : formal(l, key);
     const root_t *schema = bundle_schema(l, l->unit, (nmf_dependency_t *)d);
@@ -593,9 +608,12 @@ static void select_field(linker_t *l, expr_t *x, size_t u, const nmf_dependency_
  * positions. Do not grant access to the child's children by path. */
 static void child_path(linker_t *l, expr_t *e)
 {
-    if (!e->as.path.count || e->as.path.postfix->kind != NMF_POSTFIX_MEMBER)
+    if (!e->as.path.count)
         return;
-    const nmf_ast_item_t *v = named_item(l->graph, e->as.path.name.text);
+    size_t at;
+    const nmf_ast_item_t *v = nmf_ast_generated_head(lexical_item(l, e->as.path.name.text), e, &at);
+    if (at >= e->as.path.count || e->as.path.postfix[at].kind != NMF_POSTFIX_MEMBER)
+        return;
     size_t u = l->unit;
     if (!v || v->kind == NMF_ITEM_BINDING) {
         select_field(l, e, u, v ? &v->as.binding.declaration : formal(l, e->as.path.name.text), 0);
@@ -615,7 +633,7 @@ static void child_path(linker_t *l, expr_t *e)
         body = b->as.block.items;
     } else
         return;
-    name_t field = e->as.path.postfix->as.member;
+    name_t field = e->as.path.postfix[at].as.member;
     const nmf_ast_item_t *member = named_item(body, field.text);
     if (v->flat && !member) {
         for (size_t i = 0; i < body.count; ++i) {
@@ -633,7 +651,7 @@ static void child_path(linker_t *l, expr_t *e)
     }
     if (!member || member->exported) {
         if (member && member->kind == NMF_ITEM_BINDING)
-            select_field(l, e, u, &member->as.binding.declaration, 1);
+            select_field(l, e, u, &member->as.binding.declaration, at + 1);
         return;
     }
     if (member->kind == NMF_ITEM_PORT && member->as.port.lane != NMF_PORT_LOCAL &&
@@ -808,12 +826,14 @@ static bool item(const nmf_ast_item_t *v, void *user)
     }
     nmf_ast_items_t children;
     if (!l->status && nmf_ast_item_children(v, &children)) {
-        nmf_ast_items_t outer = l->graph;
+        lexical_items_t outer = l->graph;
         bool overrides = l->slot_overrides;
         nmf_dependencies_t formals = l->formals;
         l->slot_overrides = v->kind == NMF_ITEM_NODE;
+        if (v->kind == NMF_ITEM_GENERATE)
+            l->graph = (lexical_items_t){children, &outer};
         if (v->kind == NMF_ITEM_GRAPH) {
-            l->graph = children;
+            l->graph = (lexical_items_t){.items = children};
             l->formals = v->as.graph.bindings;
             ++l->graph_depth;
         }
@@ -835,9 +855,9 @@ static void check_root(linker_t *l, root_t *r)
     l->formals = (nmf_dependencies_t){0};
     l->graph_depth = 0;
     l->owner = r;
-    nmf_ast_items_t outer = l->graph;
-    if (!nmf_ast_root_children(r, &l->graph))
-        l->graph = (nmf_ast_items_t){0};
+    lexical_items_t outer = l->graph;
+    l->graph = (lexical_items_t){0};
+    nmf_ast_root_children(r, &l->graph.items);
     bool public = r->exported;
     for (size_t i = 0; i < r->parameters.count; ++i)
         shadow(l, r->parameters.items[i], true);

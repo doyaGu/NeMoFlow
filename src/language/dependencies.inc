@@ -33,12 +33,31 @@ typedef struct dependency_frame {
     nmf_static_scope_t *caller;
     symbols_t *symbols;
     pulse_argument_t *pulses;
+    nmf_text_t prefix, display;
     bool host;
 } dependency_frame_t;
 
 static bool inline_frame(const dependency_frame_t *f)
 {
     return f && f->definition && f->definition->flat;
+}
+
+/* Remove only this lexical instance. Static generators inside and
+ * outside the instance still contribute their ordinary indexed labels. */
+static nmf_text_t relative_prefix(const dependency_frame_t *f, nmf_text_t prefix)
+{
+    if (!inline_frame(f))
+        return prefix;
+    size_t cut = f->prefix.size + 1;
+    return cut < prefix.size ? (nmf_text_t){prefix.data + cut, prefix.size - cut} : (nmf_text_t){0};
+}
+
+static nmf_text_t display_name(elaboration_t *e, const dependency_frame_t *f, nmf_text_t prefix)
+{
+    nmf_text_t suffix = relative_prefix(f, prefix);
+    if (!inline_frame(f) || !f->display.size)
+        return suffix;
+    return suffix.size ? scoped(e, f->display, (nmf_ast_name_t){.text = suffix}).text : f->display;
 }
 
 static size_t dependency_scope(elaboration_t *e, dependency_frame_t *f)
@@ -357,11 +376,14 @@ static nmf_ast_expr_t *route_endpoint(elaboration_t *e, nmf_static_scope_t *env,
         return p->value.source;
     }
     size_t n = x->as.path.count;
-    const nmf_ast_item_t *item = find_symbol(syms, name);
-    if (!item || n != (item->flat ? 2 : 1) || x->as.path.postfix[n - 1].kind != NMF_POSTFIX_MEMBER)
+    size_t at;
+    const nmf_ast_item_t *item = path_head(syms, x, &at);
+    if (!item || n != at + (item->flat ? 2 : 1) || x->as.path.postfix[n - 1].kind != NMF_POSTFIX_MEMBER)
         return endpoint(e, env, syms, x);
     nmf_ast_expr_t copy = *x;
-    nmf_ast_postfix_t steps[2];
+    nmf_ast_postfix_t *steps = nmf_static_alloc(&e->st, n * sizeof(*steps));
+    if (!steps)
+        return NULL;
     memcpy(steps, x->as.path.postfix, n * sizeof(*steps));
     nmf_ast_name_t key = steps[n - 1].as.member;
     steps[n - 1] = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_PORT};

@@ -454,6 +454,17 @@ static const nmf_ast_item_t *find_symbol(const symbols_t *scope, nmf_text_t name
     return NULL;
 }
 
+static const nmf_ast_item_t *path_head(const symbols_t *scope, const nmf_ast_expr_t *x, size_t *at)
+{
+    *at = 0;
+    for (; scope && x->kind == NMF_EXPR_PATH; scope = scope->parent) {
+        const nmf_ast_item_t *v = find_symbol(scope, x->as.path.name.text);
+        if (v)
+            return nmf_ast_generated_head(v, x, at);
+    }
+    return NULL;
+}
+
 static void declare_symbol(elaboration_t *e, symbols_t *scope, const nmf_ast_item_t *item)
 {
     if (scope->count == scope->capacity) {
@@ -535,6 +546,8 @@ static nmf_ast_expr_t *endpoint(elaboration_t *e, nmf_static_scope_t *env, symbo
         return NULL;
     nmf_buffer_t text = {0};
     nmf_append(&text, bound.text.data, bound.text.size);
+    size_t skip = 0;
+    const nmf_ast_item_t *head = e->frame ? path_head(syms, v, &skip) : NULL;
     nmf_ast_postfix_t *port = NULL;
     for (size_t i = 0; v->kind == NMF_EXPR_PATH && i < v->as.path.count && !e->st.failed; i++) {
         const nmf_ast_postfix_t *step = &v->as.path.postfix[i];
@@ -542,7 +555,12 @@ static nmf_ast_expr_t *endpoint(elaboration_t *e, nmf_static_scope_t *env, symbo
         const nmf_ast_expr_t *at;
         switch (step->kind) {
         case NMF_POSTFIX_MEMBER:
-            nmf_printf(&text, ".%s", step->as.member.text.data);
+            if (head && head->flat && i + 1 == skip) {
+                nmf_ast_name_t key = inline_key(e, head);
+                if (key.text.data)
+                    nmf_printf(&text, ".%s", key.text.data);
+            } else
+                nmf_printf(&text, ".%s", step->as.member.text.data);
             break;
         case NMF_POSTFIX_INDEX:
             at = nmf_static_eval(&e->st, env, step->as.index, 0);
@@ -956,7 +974,14 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, symbols_t 
     e->depth++;
     if (e->sources->linked)
         e->frame = &frame;
-    nmf_text_t prefix = root->flat ? scoped(e, symbols->prefix, instance_name).text : (nmf_text_t){0};
+    nmf_text_t prefix = {0};
+    if (root->flat) {
+        prefix = scoped(e, symbols->prefix, instance_name).text;
+        frame.prefix = prefix;
+        nmf_text_t local = relative_prefix(frame.parent, symbols->prefix);
+        frame.name = scoped(e, local, instance_name);
+        frame.display = display_name(e, frame.parent, symbols->prefix);
+    }
     expand(e, &env, NULL, root->as.block.items, &body, prefix, depth + 1, false);
     e->frame = frame.parent;
     e->depth--;
@@ -2526,7 +2551,7 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, symbols_t *sy
     node->as.node.private_behavior = block && !block->info.external && !body;
     node->as.node.name = scoped(e, prefix, v->as.node.name);
     if (inline_frame(e->frame))
-        node->inline_name = v->as.node.name.text.data;
+        node->inline_name = scoped(e, display_name(e, e->frame, prefix), v->as.node.name).text.data;
     /* An extern block is the host's prototype of its guid, found by its name
      * where a host cannot look a guid up. */
     if (block) {
@@ -4365,7 +4390,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
             if ((o = clone(e, v))) {
                 o->as.port.name = scoped(e, prefix, v->as.port.name);
                 if (inline_frame(e->frame))
-                    o->inline_name = v->as.port.name.text.data;
+                    o->inline_name = scoped(e, display_name(e, e->frame, prefix), v->as.port.name).text.data;
                 if (!v->as.port.pulse)
                     o->as.port.declared = port_type(e, v);
                 if (v->as.port.value && !e->st.failed)

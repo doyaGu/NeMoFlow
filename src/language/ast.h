@@ -1103,6 +1103,30 @@ bool nmf_ast_item_children(const nmf_ast_item_t *, nmf_ast_items_t *out);
 /* First match exposed through operators, ignoring the root's own grouping. */
 const nmf_ast_expr_t *nmf_ast_header_match(const nmf_ast_expr_t *);
 const nmf_ast_name_t *nmf_ast_item_name(const nmf_ast_item_t *);
+/* Descend through indexed lexical groups without evaluating their indices.
+ * The remaining suffix starts at the selected declaration's interface. */
+static inline const nmf_ast_item_t *nmf_ast_generated_head(const nmf_ast_item_t *v,
+                                                           const nmf_ast_expr_t *x, size_t *at)
+{
+    *at = 0;
+    while (v && v->kind == NMF_ITEM_GENERATE && x->kind == NMF_EXPR_PATH &&
+           *at + 1 < x->as.path.count) {
+        const nmf_ast_postfix_t *p = x->as.path.postfix + *at;
+        if (p[0].kind != NMF_POSTFIX_INDEX || p[1].kind != NMF_POSTFIX_MEMBER)
+            break;
+        nmf_ast_items_t body = v->as.generate.items;
+        v = NULL;
+        for (size_t j = 0; j < body.count; ++j) {
+            const nmf_ast_name_t *name = nmf_ast_item_name(body.data[j]);
+            if (name && nmf_text_equal(name->text, p[1].as.member.text)) {
+                v = body.data[j];
+                break;
+            }
+        }
+        *at += 2;
+    }
+    return v;
+}
 /* The name a call calls, such as "object" in object(file_id: 3); empty text for an
  * expression that is no call. */
 nmf_text_t nmf_ast_callee(const nmf_ast_expr_t *);
