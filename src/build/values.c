@@ -465,7 +465,14 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
         return status;
 
     if (t.object_class && nmf_literal_is(value, NMF_VALUE_REF)) {
-        /* A script of the document, which is made with the others. */
+        /* Indexed objects are already present in the document. Ordinary
+         * instances are resolved after all scripts have been allocated. */
+        if (value->as.value->linked_file_id) {
+            v->extended = v->object_value = true;
+            v->storage_mode = NMF_STORAGE_OBJECT;
+            v->reference_file_id = value->as.value->linked_file_id;
+            return NMF_OK;
+        }
         const nmf_text_t name = value->as.value->as.text;
         free(v->script);
         if (!(v->script = malloc(name.size + 1)))

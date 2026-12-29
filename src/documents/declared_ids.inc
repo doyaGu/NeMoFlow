@@ -126,7 +126,8 @@ static bool declared_instances(lowering *l, const val **out)
         const nmf_ast_attribute_t *id = nmf_ast_attribute(r, "id");
         if (!id)
             return reject(l, r->span, "expected an id on each hosted script");
-        if (!declare_instance(l, ids, id->value, r->name.text, r->name.text, r->as.script.items, true, &index))
+        nmf_text_t display = r->site ? r->site->spelling : r->name.text;
+        if (!declare_instance(l, ids, id->value, display, r->name.text, r->as.script.items, true, &index))
             return false;
     }
     l->declared = true;

@@ -380,6 +380,10 @@ static const root_t *identity(linker_t *l, value_t *v, bool saved)
         memcpy(p + target.size + 1, rest.data, rest.size + 1);
         target = (nmf_text_t){p, target.size + 1 + rest.size};
     }
+    /* An indexed document creates these objects before compiling the
+     * script bodies. Preserve the declaration key for schema references. */
+    if (!script(d) && explicit_id(d) < UINT32_MAX)
+        v->linked_file_id = (uint32_t)explicit_id(d);
     v->as.text = target;
     return d;
 }

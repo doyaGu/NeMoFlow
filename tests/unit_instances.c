@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static bool shared(nmo_document_t *doc, bool scripts_first)
+static bool shared(nmo_document_t *doc, const char *order)
 {
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     const nmo_object_t *scene = NULL, *level = NULL, *table = NULL, *script = NULL;
@@ -41,16 +41,21 @@ static bool shared(nmo_document_t *doc, bool scripts_first)
         }
         }
     }
-    if (!level || !scene || !table || !script || n != 2 || refs[0] != table->id || refs[1] != table->id)
+    if (!level || !table || !script || n != 2 || refs[0] != table->id || refs[1] != table->id)
         return false;
     const nmo_level_state_t *world = level->state;
+    if (world->base.scripts.count != 1 || nmo_beobject_script_array_get_id(&world->base.scripts, 0) != script->id)
+        return false;
+    if (!strcmp(order, "indexed"))
+        return level->file_id == 77 && table->file_id == 6182 &&
+               nmo_level_scene_contains(world, table->id) && nmo_level_scene_contains(world, script->id);
+    if (!scene)
+        return false;
     const nmo_scene_state_t *room = scene->state;
     const nmo_scene_object_desc_t *members = room->object_descs.data;
-    return (script->file_id < level->file_id) == scripts_first &&
+    return (script->file_id < level->file_id) == (!strcmp(order, "scripts")) &&
            nmo_ref_runtime_id(&world->current_scene) == scene->id &&
            nmo_ref_runtime_id(&room->level) == level->id &&
-           world->base.scripts.count == 1 &&
-           nmo_beobject_script_array_get_id(&world->base.scripts, 0) == script->id &&
            room->object_descs.count == 2 && nmo_ref_runtime_id(&members[0].ref) == script->id &&
            nmo_ref_runtime_id(&members[1].ref) == table->id;
 }
@@ -62,7 +67,7 @@ int main(int argc, char **argv)
     nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = getenv("NMO_DATA_DIR")});
     nmo_document_t *doc = NULL;
     bool ok = ctx && nmo_document_load_file(ctx, argv[1], NULL, &doc) == NMO_OK &&
-              shared(doc, !strcmp(argv[2], "scripts"));
+              shared(doc, argv[2]);
     if (doc)
         nmo_document_release(doc);
     if (ctx)

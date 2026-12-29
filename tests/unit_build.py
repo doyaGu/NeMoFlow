@@ -80,6 +80,49 @@ export script defaultLevel for &World.level {
         self.build(entry, 'E_FLOW_STATIC')
         self.assertEqual(reversed_bytes, self.out.read_bytes())
 
+    def test_indexed_boot(self):
+        # The display table uses the original column schema and noncontiguous
+        # IDs. A level embeds its initial scene in both supported formats.
+        self.put('scripts.nmf', '''import "./world.nmf" as World;
+export script defaultLevel for &World.level {
+    in start;
+    out done;
+    local modes: CKDataArray = &World.displayModes;
+    local same: CKDataArray = &World.displayModes;
+    flow start -> done;
+}
+''')
+        self.put('world.nmf', '''import "./scripts.nmf" as Boot;
+export object level: Level {
+    id: 77; name: "Level"; scripts: [];
+    activation: [268435456, 32000];
+    settings: {places: [], scenes: [], objects: []};
+    scenes: {current: none, level_scene: none, initial: {
+        level: &level, members: [&Boot.defaultLevel, &displayModes], conditions: [[none, none], [none, none]],
+        member_flags: [80, 80], flags: 3, background: 0, ambient: 0, fog_mode: 0, fog_color: 0,
+        fog_start: 1, fog_end: 100, fog_density: 1, texture: none, camera: none
+    }};
+}
+export object displayModes: DataArray {
+    id: 6182;
+    name: "ScreenModes";
+    scripts: [];
+    columns: [
+        {name: "Mode", padding: 12272, type: int}, {name: "Width", type: int},
+        {name: "Height", type: int}, {name: "Bpp", type: int}
+    ];
+    rows: [];
+    sorting: {order: 0, column: 0, key_column: 0};
+}
+''')
+        for version in (8, 9):
+            with self.subTest(version=version):
+                self.build('''mount "./scripts.nmf" as Boot;
+mount "./world.nmf" as World;
+document { format: %d; engine:318906370; mode:0; max_id:6200; product:0; build:0;
+    compression:[0,0,0,0]; managers:[]; plugins:[]; files:[]; }''' % version)
+                subprocess.run([VERIFY, self.out, 'indexed'], check=True)
+
     def test_lexical_definitions(self):
         self.put('math.nmf', '''const base: int = 3;
 export const number: int = base + 1;

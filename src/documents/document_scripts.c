@@ -5288,6 +5288,8 @@ static val *written_fields(lowering *l, const nmf_ast_expr_t *e, nmf_text_t type
         put(fields, "value", g);
     } else if ((v = constructed(l->arena, e, type)))
         put(fields, "value", v);
+    else if (e->kind == NMF_EXPR_VALUE && is(e->as.value, REF))
+        put(fields, "reference", e->as.value);
     else if (script_symbol(l, e))
         put(fields, "reference", script_symbol(l, e));
     else if (e->kind == NMF_EXPR_PATH && !e->as.path.base && !e->as.path.count &&

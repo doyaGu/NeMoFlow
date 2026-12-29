@@ -143,6 +143,7 @@ typedef struct nmf_resource {
 struct nmf_ast_value {
     const nmf_resource_t *resource;
     nmf_value_kind_t kind;
+    uint32_t linked_file_id; /* Explicit ID of a resolved, indexed object reference. */
     /* Optional object literal syntax, independent of the stored value. */
     bool vector_literal;
     bool degree_suffix;
