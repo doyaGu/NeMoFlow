@@ -3,6 +3,7 @@
 include("${CMAKE_CURRENT_LIST_DIR}/NeMoFlowTargets.cmake")
 
 set(NeMoFlow_core_FOUND TRUE)
+set(NeMoFlow_units_FOUND @NMF_MODULE_SUITE@)
 set(NeMoFlow_build_FOUND TRUE)
 set(NeMoFlow_runtime_FOUND TRUE)
 set(NeMoFlow_regions_FOUND TRUE)

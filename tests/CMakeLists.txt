@@ -191,6 +191,9 @@ add_test(NAME nmf_runtime COMMAND test_nmf_runtime)
 # as C++, with every warning an error.
 set(nmf_public_headers common syntax behavior block steps interpreter effects semantics native core host build runtime
     workflow files library export region schedule)
+if(TARGET nmf::units)
+    list(APPEND nmf_public_headers unit)
+endif()
 include(CheckLanguage)
 check_language(CXX)
 if(CMAKE_CXX_COMPILER)
@@ -448,6 +451,10 @@ if(NMF_INSTALL AND TARGET nmf::libnmo_engine AND libnmo_DIR AND NOT CMAKE_CROSSC
         COMMAND "${CMAKE_COMMAND}"
             "-DBUILD_DIR=${PROJECT_BINARY_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/libnmo-engine-install"
+            "-DCHECK_MODULES=${NMF_MODULE_SUITE}"
+            "-DBINDIR=${CMAKE_INSTALL_BINDIR}"
+            "-DLIBRARY=${NMF_LIBRARY_INSTALL_DIR}"
+            "-DEXE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
             "-DGENERATOR=${CMAKE_GENERATOR}"
             "-DGENERATOR_PLATFORM=${CMAKE_GENERATOR_PLATFORM}"
             "-DGENERATOR_TOOLSET=${CMAKE_GENERATOR_TOOLSET}"
