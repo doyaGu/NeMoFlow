@@ -52,6 +52,7 @@ int main(int argc, char **argv)
 {
     if (argc == 4 && !strcmp(argv[1], "generate"))
         return generate(argv[2], argv[3]);
+    bool effects = argc >= 3 && !strcmp(argv[1], "effects");
     bool build = false;
 #ifdef NMF_UNIT_NATIVE
     build = argc >= 3 && (!strcmp(argv[1], "compile") || !strcmp(argv[1], "check"));
@@ -67,7 +68,7 @@ int main(int argc, char **argv)
         if (status == NMF_OK)
             fwrite(text, 1, size, stdout);
         nmf_free(text);
-    } else if (argc >= 3 && (build || !strcmp(argv[1], "load") || !strcmp(argv[1], "link")) && argc % 2) {
+    } else if (argc >= 3 && (effects || build || !strcmp(argv[1], "load") || !strcmp(argv[1], "link")) && argc % 2) {
         const char *root = NULL, *libraries[64];
         size_t count = 0;
         for (int i = 2; i < argc - 1; i += 2) {
@@ -82,15 +83,22 @@ int main(int argc, char **argv)
         }
         if (build && ((output != NULL) != (strcmp(argv[1], "compile") == 0)))
             goto usage;
-        if (build || !strcmp(argv[1], "link")) {
+        if (effects || build || !strcmp(argv[1], "link")) {
             nmf_unit_plan_t *plan = NULL;
             status = nmf_units_link(file, root, libraries, count, &plan, &d);
 #ifdef NMF_UNIT_NATIVE
             if (build && status == NMF_OK)
                 status = nmf_unit_build(plan, getenv("NMO_DATA_DIR"), output, &d);
 #endif
+            if (effects && status == NMF_OK) {
+                printf("effects-v1 %s\n", nmf_unit_effect_key(plan));
+                const nmf_unit_effect_t *e;
+                for (size_t i = 0; (e = nmf_unit_effect(plan, i)); ++i)
+                    printf("%s#%s\t%s\t%s\t%s\t%s\t%s\t%s@%zu\t%s\n", e->module, e->definition,
+                           e->instance, e->access, e->member, e->role, e->target, e->source, e->offset, e->contract);
+            }
             const nmf_instance_view_t *v;
-            for (size_t i = 0; !build && (v = nmf_unit_instance(plan, i)); ++i)
+            for (size_t i = 0; !build && !effects && (v = nmf_unit_instance(plan, i)); ++i)
                 printf("%s %s %s\n", v->script ? "script" : "object", v->module, v->name);
             nmf_unit_plan_destroy(plan);
         } else {
@@ -104,9 +112,9 @@ int main(int argc, char **argv)
     usage:
         fprintf(stderr, "usage: nemoflow-unit format FILE | generate DATA_DIR LIBRARY_DIR | "
 #ifdef NMF_UNIT_NATIVE
-                        "(check|compile -o OUT|load|link) "
+                        "(check|compile -o OUT|load|link|effects) "
 #else
-                        "(load|link) "
+                        "(load|link|effects) "
 #endif
                         "[--root DIR] [--library DIR]... FILE\n");
         return 1;

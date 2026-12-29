@@ -49,6 +49,17 @@ typedef struct nmf_instance_view {
 nmf_status_t nmf_units_link(const char *entry, const char *root, const char *const *libraries,
                             size_t count, nmf_unit_plan_t **out, nmf_diagnostic_t *);
 const nmf_instance_view_t *nmf_unit_instance(const nmf_unit_plan_t *, size_t index);
+/* Source effects retain both the use and the endpoint after substitution.
+ * A dynamic resource may alias any compatible object. Unknown host effects
+ * are not authority to elide or reorder a call. Offsets are source bytes. */
+typedef struct nmf_unit_effect {
+    const char *module, *definition, *instance;
+    const char *access, *member, *role, *target;
+    const char *source, *contract;
+    size_t offset;
+} nmf_unit_effect_t;
+const nmf_unit_effect_t *nmf_unit_effect(const nmf_unit_plan_t *, size_t index);
+const char *nmf_unit_effect_key(const nmf_unit_plan_t *);
 void nmf_unit_plan_destroy(nmf_unit_plan_t *);
 /* Optional libnmo target. A NULL output validates the plan without publishing. */
 nmf_status_t nmf_unit_build(const nmf_unit_plan_t *, const char *data_dir, const char *output,

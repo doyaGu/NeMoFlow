@@ -43,6 +43,13 @@ class Build(unittest.TestCase):
         if not check:
             return self.out.read_bytes()
 
+    def effects(self):
+        output = subprocess.check_output([TOOL, 'effects', '--library', self.library,
+                                          self.root / 'main.nmf'], text=True)
+        header, *rows = output.splitlines()
+        self.assertRegex(header, r'^effects-v1 [0-9a-f]{64}$')
+        return [line.split('\t') for line in rows]
+
     def expect_locals(self, script, **values):
         if ENGINE:
             args = [VERIFY, self.out, 'values', script]
@@ -696,6 +703,13 @@ script Main {
         original = self.build(picker(singles, individual, False))
         self.assertEqual(original, self.build(picker(groups_in, grouped, True)))
         self.assertEqual(original, self.build(picker(list(reversed(groups_in)), grouped, True)))
+        sources = {row[3]: row[5] for row in self.effects() if row[2] == 'read'}
+        self.assertEqual(len(sources), 35)
+        for group, members in groups.items():
+            for field, cls, _ in members:
+                owner = 'main.nmf#' if cls else 'main.nmf#Main.'
+                self.assertEqual(sources[group + '.' + field], owner + group + '_' + field)
+        self.assertEqual(sources['last'], 'main.nmf#Main.lastRow')
 
     def test_inline_button_routes(self):
         self.put('ui.nmf', '''export inline block ArmButton(
@@ -902,6 +916,44 @@ script Main for &world {
         direct = direct.replace('args.table', 'modes').replace('args.page', 'active')
         self.assertEqual(self.build(direct), self.build(source))
         subprocess.run([VERIFY, self.out, 'roles'], check=True)
+
+    def test_resource_aliases_and_effect_contracts(self):
+        scan = '''export bundle Inputs {object modes: DataArray;object settings: DataArray;}
+export block ScanModes(bundle data: Inputs) {
+    in go; out done;
+    node remove: "Remove Row If" with {target Target: CKDataArray = data.modes;}
+    node trim: "Remove Column" with {target Target: CKDataArray = data.modes;}
+    node add: "Insert Column" with {target Target: CKDataArray = data.modes;}
+    node save: "Set Cell" with {target Target: CKDataArray = data.settings;}
+    flow go -> remove;
+    flow remove.out[0] -> trim;
+    flow trim.out[0] -> add;
+    flow add.out[0] -> save;
+    flow save.out[0] -> done;
+}'''
+        self.put('scan.nmf', scan)
+        owner = '''import "./scan.nmf" as Read;
+object table: DataArray {}
+script Main { in go; out done;
+    bundle view: Read.Inputs = {modes: &table, settings: &table};
+    node scan: Read.ScanModes(data: view);
+    flow go -> scan -> done;
+}'''
+        before = self.build(owner)
+        rows = [row for row in self.effects() if row[0] == 'main.nmf#Main' and
+                row[2] in ('resource-write', 'structure')]
+        self.assertEqual([r[2] for r in rows], ['structure'] * 3 + ['resource-write'])
+        self.assertEqual([r[3] for r in rows], ['data.modes'] * 3 + ['data.settings'])
+        self.assertEqual([r[7].split('/')[0] for r in rows],
+                         ['Remove Row If', 'Remove Column', 'Insert Column', 'Set Cell'])
+        for row in rows:
+            self.assertEqual(row[4:6], ['object', 'main.nmf#table'])
+            self.assertTrue(scan[int(row[6].split('@')[1]):].startswith(row[3]))
+        self.put('scan.nmf', scan.replace('bundle data: Inputs', 'object table: DataArray')
+                 .replace('data.modes', 'table').replace('data.settings', 'table'))
+        self.assertEqual(before, self.build(owner.replace('data: view', 'table: &table')))
+        self.put('scan.nmf', scan.replace('flow trim.out[0] -> add;', 'flow go -> add;'))
+        self.build(owner, 'conflict')
 
     def test_cycles_and_publication(self):
         self.put('b.nmf', 'import "./main.nmf" as A; export const y: int = A.x;')

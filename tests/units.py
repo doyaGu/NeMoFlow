@@ -49,6 +49,61 @@ class Units(unittest.TestCase):
         self.entry.write_text(text)
         return self.invoke('link', self.entry, error=error)
 
+    def test_effects_across_cycle_and_reexport(self):
+        self.put('read.nmf', '''import "./main.nmf" as Entry;
+export bundle State { read before: int; inout score: int; }
+export inline block Change(bundle data: State, source tick, sink done) {
+    flow on tick as adjust {
+        if data.before > 0 { data.score = 3; emit done; } else { data.score = 2; emit done; }
+    }
+}''')
+        text = '''import "./read.nmf" as R;
+script Main {
+    in tick; out done;
+    graph reader(bundle data: R.State = store.shared) {
+        in start; out end;
+        inline change: R.Change(data: data, tick: start, done: end);
+    }
+    graph store {
+        export bundle shared: R.State = mem.grouped;
+        graph mem {
+            local value: int = 4;
+            export bundle grouped: R.State = {score: value, before: value};
+        }
+    }
+}'''
+        self.entry.write_text(text)
+        result = self.invoke('effects', self.entry)
+        self.assertEqual(result, self.invoke('effects', self.entry))
+        rows = [r.split('\t') for r in result.splitlines()[1:]]
+        reads = [r for r in rows if r[0] == 'main.nmf#Main']
+        self.assertEqual([r[2] for r in reads], ['read', 'assign', 'assign'])
+        self.assertEqual(len({r[6] for r in reads}), 3)
+        self.assertEqual({r[5] for r in reads}, {'main.nmf#Main.store.mem.value'})
+        self.assertIn('assign\tdata.score\tinout\tdata.score', result)
+        self.assertIn('read\tdata.before\tread\tdata.before', result)
+
+    def test_effects_do_not_trust_a_display_name(self):
+        definition = '''@[guid: guid"33b99f51-07d95c45", version: 65536]
+extern block Identity {}
+export block Probe(read refSlot: CKDataArray) {
+    node lookup: Identity with {target Target: CKDataArray = refSlot;}
+}'''
+        self.entry.write_text(definition)
+        result = self.invoke('effects', self.entry)
+        self.assertIn('resource-read\trefSlot\tdynamic\trefSlot', result)
+        self.assertIn('33b99f51-07d95c45/v65536/catalog-1', result)
+        self.assertNotIn('unknown', result)
+        for source in (definition.replace('65536', '65537'), definition.replace('33b99f51', '12345678')):
+            self.entry.write_text(source)
+            output = self.invoke('effects', self.entry)
+            self.assertIn('unknown\trefSlot\tdynamic\trefSlot', output)
+            self.assertIn('unverified', output)
+        self.link('''export bundle State { read size: int; }
+export inline block Invalid(bundle values: State) {
+    node reset: Identity(0) writes values.size;
+}''', 'read-only view')
+
     def test_plan_includes_only_direct_instances_in_entry_order(self):
         self.put('hidden.nmf', 'export object notMounted: Scene {}')
         self.put('boot.nmf', 'import "./world.nmf" as W; export script start for &W.level {}')

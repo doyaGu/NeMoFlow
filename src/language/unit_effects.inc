@@ -1,0 +1,456 @@
+/* Interface effects are collected on the linked, unspecialized tree. A
+ * binding is an edge, never a read. Follow only the queried member back
+ * through the caller. Thus mutually importing files and two-way graph
+ * wiring don't cause recursive expansion of unrelated members. */
+#include "native_effects.h"
+#include "static.h"
+#include <stdlib.h>
+
+typedef struct {
+    linker_t *link;
+    nmf_effects_t *out;
+    const char *module, *definition;
+    size_t work, limit;
+} summary_t;
+
+typedef struct effect_scope {
+    summary_t *summary;
+    const struct effect_scope *parent;
+    const root_t *block;
+    nmf_ast_items_t items;
+    nmf_ast_arguments_t args;
+    nmf_dependencies_t inputs;
+    const char *path;
+    size_t unit;
+} effect_scope_t;
+
+typedef struct {
+    const char *role, *name;
+} effect_target_t;
+
+static const char *effect_text(summary_t *s, const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    size_t n;
+    char *tmp = nmf_vformat(format, args, &n);
+    va_end(args);
+    const char *text = tmp ? nmf_arena_text(s->link->arena, tmp, n).data : NULL;
+    free(tmp);
+    if (text)
+        return text;
+    s->link->status = NMF_OUT_OF_MEMORY;
+    return "?";
+}
+
+static const char *effect_path(summary_t *s, const char *prefix, nmf_text_t name)
+{
+    if (!name.size)
+        return prefix;
+    return prefix ? effect_text(s, "%s.%s", prefix, name.data) : name.data;
+}
+
+/* Use the linked namespace, including module aliases in the callee's
+ * file, even when the same template is used by two different modules. */
+static const root_t *effect_block(const effect_scope_t *f, nmf_ast_type_name_t type, size_t *unit)
+{
+    linker_t *l = f->summary->link;
+    *unit = f->unit;
+    if (type.count == 2 && !nmf_text_is(type.segments[0].text, "file")) {
+        for (size_t i = 0; i < l->files->import_count; ++i) {
+            const nmf_import_t *p = l->files->imports + i;
+            if (p->from == f->unit && nmf_text_is(type.segments[0].text, p->alias)) {
+                *unit = p->to;
+                return lookup(l, *unit, type.segments[1].text, BLOCK);
+            }
+        }
+        return NULL;
+    }
+    if (!type.count || type.count > 2)
+        return NULL;
+    nmf_text_t key = type.segments[type.count - 1].text;
+    if (type.count == 1)
+        for (size_t i = 0; i < f->items.count; ++i) {
+            const nmf_ast_item_t *v = f->items.data[i];
+            if (v->kind == NMF_ITEM_DECLARATION && v->as.definition->kind == NMF_ROOT_BLOCK &&
+                nmf_text_equal(key, v->as.definition->name.text))
+                return v->as.definition;
+        }
+    return lookup(l, *unit, key, BLOCK);
+}
+
+static effect_scope_t effect_child(const effect_scope_t *f, const nmf_ast_item_t *v)
+{
+    const name_t *n = nmf_ast_item_name(v);
+    effect_scope_t child = {.summary = f->summary, .unit = f->unit, .parent = f,
+        .path = n ? effect_path(f->summary, f->path, n->text) : f->path};
+    if (v->kind == NMF_ITEM_NODE) {
+        child.block = effect_block(f, v->as.node.type, &child.unit);
+        if (child.block)
+            child.items = child.block->as.block.items;
+        child.args = v->as.node.arguments;
+    } else if (v->kind == NMF_ITEM_GRAPH) {
+        child.items = v->as.graph.items;
+        child.inputs = v->as.graph.bindings;
+    }
+    return child;
+}
+
+static const expr_t *effect_actual(const effect_scope_t *f, nmf_text_t key, const nmf_dependency_t **param)
+{
+    *param = field_named(f->inputs, key);
+    if (*param)
+        return (*param)->argument;
+    if (!f->block)
+        return NULL;
+    for (size_t i = 0; i < f->block->as.block.parameter_count; ++i) {
+        const nmf_dependency_t *d = f->block->as.block.parameters[i].dependency;
+        if (d && nmf_text_equal(d->name.text, key)) {
+            *param = d;
+            break;
+        }
+    }
+    for (size_t i = 0; *param && i < f->args.count; ++i) {
+        const expr_t *label = f->args.items[i].key;
+        if (label && ((label->kind == NMF_EXPR_PATH && nmf_text_equal(key, label->as.path.name.text)) ||
+                      (label->kind == NMF_EXPR_VALUE && label->as.value->kind == NMF_VALUE_STRING &&
+                       nmf_text_equal(key, label->as.value->as.text))))
+            return f->args.items[i].value;
+    }
+    return NULL;
+}
+
+static effect_scope_t effect_script(summary_t *s, const root_t *r, size_t u)
+{
+    return (effect_scope_t){.unit = u, .summary = s, .items = r->as.script.items,
+        .path = effect_text(s, "%s#%s", s->link->files->units[u].path, r->name.text.data)};
+}
+
+static const root_t *effect_identity(summary_t *s, nmf_text_t key)
+{
+    for (size_t u = 0; u < s->link->files->count; ++u) {
+        const nmf_ast_t *t = s->link->files->units[u].tree;
+        for (size_t i = 0; i < t->root_count; ++i) {
+            const root_t *r = t->roots[i];
+            if (r->site && nmf_text_equal(r->site->key, key))
+                return r;
+        }
+    }
+    return NULL;
+}
+
+static effect_target_t effect_resolve(const effect_scope_t *f, const expr_t *x, nmf_text_t field, size_t depth)
+{
+    effect_target_t unknown = {"dynamic", "*"};
+    if (!f || !x || depth > 4 * NMF_GRAPH_DEPTH_MAX)
+        return unknown; /* Invalid/cyclic projections are diagnosed by binding. */
+    summary_t *s = f->summary;
+    if (x->kind == NMF_EXPR_VALUE && x->as.value->kind == NMF_VALUE_REF) {
+        const root_t *r = effect_identity(s, x->as.value->as.text);
+        if (!r)
+            return unknown;
+        return (effect_target_t){script(r) ? "script" : "object",
+            effect_text(s, "%s#%s", s->link->files->units[r->site->unit].path, r->name.text.data)};
+    }
+    if (x->kind != NMF_EXPR_PATH || x->as.path.base)
+        return unknown;
+    nmf_text_t key = x->as.path.name.text;
+    if (nmf_text_is(key, "self"))
+        return (effect_target_t){"host", effect_path(s, f->path, key)};
+    size_t count = x->as.path.count;
+    if (x->as.path.field && count) {
+        field = x->as.path.field->name.text;
+        --count;
+    }
+    const nmf_ast_item_t *v = named_item(f->items, key);
+    effect_scope_t child;
+    if (count && x->as.path.postfix->kind == NMF_POSTFIX_MEMBER) {
+        if (x->as.path.script_site) {
+            const root_t *r = effect_identity(s, key);
+            if (!r || r->kind != NMF_ROOT_SCRIPT)
+                return unknown;
+            child = effect_script(s, r, r->site->unit);
+        } else if (v && (v->kind == NMF_ITEM_GRAPH || v->kind == NMF_ITEM_NODE))
+            child = effect_child(f, v);
+        else
+            return unknown;
+        f = &child;
+        key = x->as.path.postfix->as.member.text;
+        v = named_item(f->items, key);
+    }
+    if (v && v->kind == NMF_ITEM_BINDING) {
+        const nmf_dependency_t *a = field_named(v->as.binding.fields, field);
+        return effect_resolve(f, a ? a->argument : v->as.binding.declaration.argument,
+                              a ? (nmf_text_t){0} : field, depth + 1);
+    }
+    const nmf_dependency_t *d;
+    const expr_t *actual = effect_actual(f, key, &d);
+    if (actual)
+        return effect_resolve(f->parent, actual, field, depth + 1);
+    if (d && field.size && d->schema)
+        d = field_named(d->schema->as.bundle, field);
+    if (d && (d->kind == NMF_DEP_SOURCE || d->kind == NMF_DEP_SINK))
+        return (effect_target_t){0};
+    if (d)
+        return (effect_target_t){nmf_dep_word(d->kind), effect_path(s, key.data, field)};
+    if (v && (v->kind == NMF_ITEM_REG || v->kind == NMF_ITEM_WIRE ||
+              (v->kind == NMF_ITEM_PORT && !v->as.port.pulse)))
+        return (effect_target_t){"slot", effect_path(s, f->path, key)};
+    return (effect_target_t){0};
+}
+
+typedef struct {
+    const effect_scope_t *scope;
+    const char *path, *contract;
+    const expr_t *destination;
+} effect_use_t;
+
+static void effect_record(effect_use_t *use, const char *access, const char *member,
+                          effect_target_t target, nmf_span_t span)
+{
+    const effect_scope_t *f = use->scope;
+    summary_t *s = f->summary;
+    nmf_effects_t *out = s->out;
+    if (!target.role || s->link->status)
+        return;
+    if (out->count == out->capacity) {
+        size_t n = out->capacity ? 2 * out->capacity : 32;
+        nmf_unit_effect_t *rows = realloc(out->data, n * sizeof(*rows));
+        if (!rows) {
+            s->link->status = NMF_OUT_OF_MEMORY;
+            return;
+        }
+        out->data = rows;
+        out->capacity = n;
+    }
+    out->data[out->count++] = (nmf_unit_effect_t){
+        s->module, s->definition, use->path, access, member, target.role, target.name,
+        s->link->files->units[f->unit].path, use->contract, span.begin};
+}
+
+static void effect_access(effect_use_t *use, const expr_t *x, const char *access, bool resource)
+{
+    if (x && x->kind == NMF_EXPR_LIST) {
+        for (size_t i = 0; i < x->as.list.count; ++i)
+            effect_access(use, x->as.list.items[i], access, resource);
+        return;
+    }
+    const char *member = "*";
+    if (x && x->kind == NMF_EXPR_PATH && !x->as.path.base) {
+        member = x->as.path.name.text.data;
+        if (x->as.path.script_site)
+            member = x->as.path.script_site->spelling.data;
+        for (size_t i = 0; i < x->as.path.count; ++i)
+            if (x->as.path.postfix[i].kind == NMF_POSTFIX_MEMBER)
+                member = effect_path(use->scope->summary, member, x->as.path.postfix[i].as.member.text);
+    } else if (x && x->kind == NMF_EXPR_VALUE && x->as.value->kind == NMF_VALUE_REF)
+        member = "&";
+    else if (!resource)
+        return;
+    effect_target_t t = effect_resolve(use->scope, x, (nmf_text_t){0}, 0);
+    if (resource && (!t.role || !strcmp(t.role, "slot") || !strcmp(t.role, "read") ||
+                     !strcmp(t.role, "inout")))
+        t = (effect_target_t){"dynamic", t.name ? t.name : "*"};
+    effect_record(use, access, member, t, x ? x->span : (nmf_span_t){0});
+}
+
+static bool effect_read(const expr_t *x, void *user)
+{
+    effect_use_t *use = user;
+    if (x != use->destination && !nmf_ast_callee(x).data && x->kind != NMF_EXPR_LIST)
+        effect_access(use, x, "read", false);
+    return use->scope->summary->link->status != NMF_OK;
+}
+
+static bool effect_statement(const nmf_ast_stmt_t *v, void *user)
+{
+    effect_use_t *use = user;
+    if (v->kind == NMF_STMT_ASSIGN && !v->as.assign.declares) {
+        expr_t x = {.kind = NMF_EXPR_PATH, .as.path.name = v->as.assign.name, .span = v->span};
+        const expr_t *place = v->as.assign.place ? v->as.assign.place : &x;
+        use->destination = v->as.assign.place;
+        if (v->as.assign.compound)
+            effect_access(use, place, "read", false);
+        effect_access(use, place, "assign", false);
+    } else if (v->kind == NMF_STMT_CALL)
+        effect_record(use, "unknown", "call", (effect_target_t){"dynamic", "*"}, v->span);
+    return false;
+}
+
+/* Mutating a table is distinct from replacing the parameter that points
+ * to it. These structural operations are conservatively opaque to the
+ * scheduler, which must still check them against other host effects. */
+static const char *effect_table(nmf_guid_t guid, nmf_text_t name, nmf_guid_t *selected)
+{
+    static const struct { const char *name; nmf_guid_t guid; const char *access; } table[] = {
+        {"Remove Row If", {0x57865622, 0x662d2fee}, "structure"},
+        {"Remove Row", {0x1fa57136, 0x14310857}, "structure"},
+        {"Remove Key Row", {0x0f8334ea, 0x279a40cd}, "structure"},
+        {"Add Row", {0x1c7e5dc6, 0x3f6423c2}, "structure"},
+        {"Insert Column", {0x05cb7802, 0x04a64a58}, "structure"},
+        {"Remove Column", {0x3f377888, 0x128a7767}, "structure"},
+        {"Set Row", {0x62e87901, 0x2df007dd}, "resource-write"},
+        {"Get Row", {0x33b77f41, 0x07b95c45}, "resource-read"},
+        {"Test Cell", {0x4e6c6da8, 0x636904fc}, "resource-read"},
+        {"Iterator", {0x198f0af9, 0x0268249f}, "resource-read"},
+    };
+    for (size_t i = 0; i < sizeof(table) / sizeof(*table); ++i)
+        if (guid.d1 || guid.d2 ? nmf_guid_equal(guid, table[i].guid) : nmf_text_is(name, table[i].name)) {
+            *selected = table[i].guid;
+            return table[i].access;
+        }
+    return NULL;
+}
+
+static void effect_native(effect_use_t use, const nmf_ast_item_t *v, const root_t *decl)
+{
+    summary_t *s = use.scope->summary;
+    nmf_ast_type_name_t type = v->as.node.type;
+    nmf_text_t name = type.count ? type.segments[type.count - 1].text : (nmf_text_t){0};
+    nmf_guid_t guid = {0};
+    const nmf_ast_attribute_t *id = decl ? nmf_ast_attribute(decl, "guid") : NULL;
+    const nmf_ast_attribute_t *version = decl ? nmf_ast_attribute(decl, "version") : NULL;
+    uint64_t rev = version && version->value && version->value->kind == NMF_VALUE_UNSIGNED
+                   ? version->value->as.unsigned_integer : 0;
+    bool explicit_id = id || v->as.node.prototype_guid;
+    if (explicit_id)
+        nmf_ast_guid(id ? id->value : v->as.node.prototype_guid, &guid);
+    nmf_text_t fallback = !decl && !explicit_id ? name : (nmf_text_t){0};
+    const native_effect_t *known = native_effect(guid, fallback);
+    nmf_guid_t selected = known ? known->guid : guid;
+    const char *access = effect_table(guid, fallback, &selected);
+    if (!access && known && known->kind != PRIVATE)
+        access = known->read_only ? "resource-read" : "resource-write";
+    /* Source-only inspection has no installed plugin registry. A name
+     * match is a possible effect, never evidence that a plugin is pure. */
+    bool unknown = (!known && !access) || !explicit_id || rev != 65536;
+    use.contract = effect_text(s, "%s/%08x-%08x/v%llu/%s", name.size ? name.data : "prototype",
+                               selected.d1, selected.d2, (unsigned long long)rev,
+                               unknown ? "unverified" : "catalog-1");
+    nmf_ast_search_t walk = {.expression = effect_read, .user = &use, .values_only = true};
+    bool target = false;
+    for (size_t i = 0; i < v->as.node.arguments.count; ++i) {
+        const expr_t *arg = v->as.node.arguments.items[i].value;
+        nmf_ast_search_expr(&walk, arg);
+        if (unknown)
+            effect_access(&use, arg, "unknown", true);
+    }
+    effect_access(&use, v->as.node.destination, "publish", false);
+    for (size_t j = 0; j < v->as.node.body.count; ++j) {
+        const nmf_ast_item_t *p = v->as.node.body.data[j];
+        if (p->kind != NMF_ITEM_PORT)
+            continue;
+        const expr_t *x = p->as.port.value;
+        nmf_ast_search_expr(&walk, x);
+        effect_access(&use, p->as.port.destination, "publish", false);
+        if (!x)
+            continue;
+        if (access && (p->as.port.lane == NMF_PORT_TARGET ||
+            (known && known->kind == SCRIPT_STATE && nmf_text_is(p->as.port.name.text, "Script")))) {
+            target = true;
+            effect_access(&use, x, access, true);
+        }
+        if (unknown && (x->kind == NMF_EXPR_PATH || p->as.port.lane == NMF_PORT_TARGET))
+            effect_access(&use, x, "unknown", true);
+    }
+    if (access && !target)
+        effect_record(&use, access, "*", (effect_target_t){"dynamic", "*"}, v->span);
+    if (unknown)
+        effect_record(&use, "unknown", "*", (effect_target_t){"dynamic", "*"}, v->span);
+}
+
+/* Definition and instance views use the same visitor. Traverse call edges,
+ * not import edges. Graph feedback is a reference to an existing slot,
+ * never a call. No specialization is necessary to union branch effects. */
+static void effect_walk(const effect_scope_t *f, size_t depth)
+{
+    summary_t *s = f->summary;
+    linker_t *l = s->link;
+    for (size_t i = 0; i < f->items.count && !l->status; ++i) {
+        const nmf_ast_item_t *v = f->items.data[i];
+        const name_t *n = nmf_ast_item_name(v);
+        effect_use_t use = {f, n ? effect_path(s, f->path, n->text) : f->path, "source-1", NULL};
+        if (++s->work > s->limit || depth > NMF_GRAPH_DEPTH_MAX) {
+            l->unit = f->unit;
+            fail(l, v->span, "EFFECT", "effect expansion budget exceeded in", (nmf_text_t){f->path, strlen(f->path)});
+            return;
+        }
+        nmf_ast_search_t walk = {.expression = effect_read, .statement = effect_statement,
+                                 .user = &use, .values_only = true, .shallow = true};
+        switch (v->kind) {
+        case NMF_ITEM_BINDING:
+        case NMF_ITEM_DECLARATION:
+        case NMF_ITEM_FLOW:
+            break;
+        case NMF_ITEM_GRAPH:
+        case NMF_ITEM_NODE: {
+            effect_scope_t child = effect_child(f, v);
+            if (v->kind == NMF_ITEM_NODE && (!child.block || child.block->as.block.external)) {
+                effect_native(use, v, child.block);
+                break;
+            }
+            const effect_scope_t *p = f;
+            while (p && (!child.block || p->block != child.block))
+                p = p->parent;
+            if (p) /* The ordinary recursion checker owns the diagnostic. */
+                effect_record(&use, "unknown", "*", (effect_target_t){"dynamic", "*"}, v->span);
+            else
+                effect_walk(&child, depth + 1);
+            break;
+        }
+        case NMF_ITEM_CONNECT:
+            effect_access(&use, v->as.connect.from, "read", false);
+            effect_access(&use, v->as.connect.to, "publish", false);
+            break;
+        case NMF_ITEM_PORT:
+            nmf_ast_search_expr(&walk, v->as.port.value);
+            effect_access(&use, v->as.port.destination, "publish", false);
+            break;
+        default: {
+            nmf_ast_search_items(&walk, (nmf_ast_items_t){f->items.data + i, 1});
+            nmf_ast_items_t body;
+            if (nmf_ast_item_children(v, &body)) {
+                effect_scope_t nested = *f;
+                nested.items = body;
+                nested.path = use.path;
+                effect_walk(&nested, depth + 1);
+            }
+            break;
+        }
+        }
+    }
+}
+
+static void summarize(linker_t *l, nmf_effects_t *out)
+{
+    summary_t s = {.link = l, .out = out, .limit = NMF_STATIC_WORK};
+    for (size_t u = 0; u < l->files->count; ++u)
+        s.limit += l->files->units[u].tree->source.size;
+    for (size_t u = 0; u < l->files->count && !l->status; ++u) {
+        const nmf_ast_t *t = l->files->units[u].tree;
+        for (size_t j = 0; j < t->root_count && !l->status; ++j) {
+            const root_t *r = t->roots[j];
+            if (!script(r) && (r->kind != NMF_ROOT_BLOCK || r->as.block.external))
+                continue;
+            s.work = 0;
+            s.module = l->files->units[u].path;
+            s.definition = r->name.text.data;
+            effect_scope_t f = {.unit = u, .summary = &s, .path = s.definition};
+            effect_scope_t caller = f;
+            if (r->kind == NMF_ROOT_SCRIPT)
+                f = effect_script(&s, r, u);
+            else if (r->kind == NMF_ROOT_BLOCK) {
+                f.block = r;
+                f.items = r->as.block.items;
+            } else {
+                f.block = effect_block(&caller, r->as.script.type, &f.unit);
+                if (f.block) {
+                    f.items = f.block->as.block.items;
+                    f.args = r->as.script.arguments;
+                    f.parent = &caller;
+                }
+            }
+            effect_walk(&f, 0);
+        }
+    }
+}

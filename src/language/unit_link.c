@@ -172,6 +172,8 @@ static void require_publication(linker_t *l, name_t n)
         bad(l, n, "cannot rebind an identity");
 }
 
+static void member_publication(linker_t *, const expr_t *);
+
 static void publication(linker_t *l, const expr_t *x)
 {
     if (!x || l->status)
@@ -181,6 +183,9 @@ static void publication(linker_t *l, const expr_t *x)
             publication(l, x->as.list.items[i]);
     } else if (x->kind == NMF_EXPR_PATH && !x->as.path.base && !x->as.path.count)
         require_publication(l, x->as.path.name);
+    else if (x->kind == NMF_EXPR_PATH && !x->as.path.base && x->as.path.count == 1 &&
+             x->as.path.postfix->kind == NMF_POSTFIX_MEMBER)
+        member_publication(l, x);
 }
 
 static void local(const name_t *name, void *user)
@@ -553,6 +558,23 @@ static void check_fields(linker_t *l, const nmf_ast_item_t *v)
             fail(l, d->name.span, "INTERFACE", "missing bundle field", schema.items[i].name.text);
 }
 
+/* Check the declared right even if the definition is never instantiated. */
+static void member_publication(linker_t *l, const expr_t *x)
+{
+    nmf_text_t key = x->as.path.name.text;
+    const nmf_ast_item_t *v = named_item(l->graph, key);
+    const nmf_dependency_t *d = v && v->kind == NMF_ITEM_BINDING
+        ? &v->as.binding.declaration : formal(l, key);
+    const root_t *schema = bundle_schema(l, l->unit, (nmf_dependency_t *)d);
+    if (!schema)
+        return;
+    name_t name = x->as.path.postfix->as.member;
+    const nmf_dependency_t *field = field_named(schema->as.bundle, name.text);
+    if (field && field->kind != NMF_DEP_INOUT)
+        bad(l, name, field->kind == NMF_DEP_READ ? "cannot publish through read-only view of" :
+                                                "cannot rebind an identity");
+}
+
 /* Link the member before specialization. Its declaration supplies the
  * field type independently of the value or the order of the providers. */
 static void select_field(linker_t *l, expr_t *x, size_t u, const nmf_dependency_t *d, size_t offset)
@@ -711,6 +733,8 @@ static bool statement(const nmf_ast_stmt_t *s, void *user)
             local(&s->as.assign.name, l);
         else if (!s->as.assign.qualified)
             require_publication(l, s->as.assign.name);
+        else
+            publication(l, s->as.assign.place);
     }
     return l->status != NMF_OK;
 }
@@ -922,7 +946,10 @@ static void check_root(linker_t *l, root_t *r)
     l->graph_depth = depth;
 }
 
+#include "unit_effects.inc"
+
 nmf_status_t nmf_link_modules(nmf_sources_t *files, nmf_arena_t *arena, nmf_instance_view_t **plan,
+                              nmf_effects_t *effects,
                               nmf_diagnostic_t *error)
 {
     linker_t l = {.files = files, .arena = arena, .error = error};
@@ -944,6 +971,8 @@ nmf_status_t nmf_link_modules(nmf_sources_t *files, nmf_arena_t *arena, nmf_inst
                 if ((t->roots[j]->kind == NMF_ROOT_BUNDLE) == (pass == 0))
                     check_root(&l, t->roots[j]);
         }
+    if (!l.status)
+        summarize(&l, effects);
     /* All uses have been resolved against original spellings. Only now
      * project the declaration keys into the document builder's namespace. */
     for (size_t u = 0; u < files->count && !l.status; ++u) {

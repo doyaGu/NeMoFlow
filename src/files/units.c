@@ -398,6 +398,8 @@ nmf_status_t nmf_units_load(const char *entry, const char *root, const char *con
 struct nmf_unit_plan {
     nmf_units_t *graph;
     nmf_instance_view_t *instances;
+    nmf_effects_t effects;
+    char effect_key[65];
     nmf_libraries_t synthesis;
     const char **directories;
     size_t count;
@@ -407,6 +409,7 @@ struct nmf_unit_plan {
 void nmf_unit_plan_destroy(nmf_unit_plan_t *p)
 {
     if (p) {
+        free(p->effects.data);
         free(p->buffer.data);
         nmf_units_destroy(p->graph);
         free(p);
@@ -471,6 +474,39 @@ const nmf_instance_view_t *nmf_unit_instance(const nmf_unit_plan_t *p, size_t i)
     return p && i < p->graph->sources.instance_count ? p->instances + i : NULL;
 }
 
+const nmf_unit_effect_t *nmf_unit_effect(const nmf_unit_plan_t *p, size_t i)
+{
+    return p && i < p->effects.count ? p->effects.data + i : NULL;
+}
+
+const char *nmf_unit_effect_key(const nmf_unit_plan_t *p)
+{
+    return p ? p->effect_key : NULL;
+}
+
+/* A conservative key for the closed plan. Include all source bodies and
+ * resources, even when a definition's signature and inferred accesses
+ * survive an edit. Use length-delimited names, never timestamps. */
+static nmf_status_t effect_key(nmf_unit_plan_t *p)
+{
+    nmf_buffer_t b = {0};
+    nmf_units_t *g = p->graph;
+    const nmf_unit_t *u;
+    nmf_printf(&b, "unit-effects-v1/%zu/", g->sources.count);
+    for (size_t i = 0; (u = nmf_units_at(g, i)); ++i)
+        nmf_printf(&b, "%u:%zu:%s%s", (unsigned)u->library, strlen(u->name), u->name, u->sha256);
+    for (size_t i = 0; i < g->resource_count; ++i)
+        nmf_printf(&b, "/%s", g->resources[i].view.sha256);
+    for (size_t i = 0; i < p->effects.count; ++i) {
+        const nmf_unit_effect_t *v = p->effects.data + i;
+        nmf_printf(&b, "/%zu:%s/%s/%s", v->offset, v->access, v->role, v->contract);
+    }
+    if (!b.failed)
+        nmf_sha256(b.data, b.size, p->effect_key);
+    free(b.data);
+    return b.failed ? NMF_OUT_OF_MEMORY : NMF_OK;
+}
+
 nmf_status_t nmf_units_link(const char *entry, const char *root, const char *const *libraries,
                             size_t count, nmf_unit_plan_t **out, nmf_diagnostic_t *d)
 {
@@ -509,7 +545,9 @@ nmf_status_t nmf_units_link(const char *entry, const char *root, const char *con
             g->resources[i].literal->as.text = (nmf_text_t){hex, 2 * r->size};
         }
         if (status == NMF_OK)
-            status = nmf_link_modules(&g->sources, &g->arena, &p->instances, d);
+            status = nmf_link_modules(&g->sources, &g->arena, &p->instances, &p->effects, d);
+        if (status == NMF_OK)
+            status = effect_key(p);
     }
     if (status == NMF_OK)
         *out = p;
