@@ -583,7 +583,7 @@ class ProjectEvidence(unittest.TestCase):
                 with self.subTest(case=case.title, file=name), self.assertRaisesRegex(ValueError, 'missing'):
                     check_links(case, {**required, name: links - {min(links)}})
         entries = {(doc, e) for mapping in PROJECT_LINKS.values() for doc, ids in mapping.items() for e in ids}
-        self.assertEqual(len(entries), 135)
+        self.assertEqual(len(entries), 137)
         positions = {a[0]: (0, 0, 0) for _, a in SOUND_EVENTS.inputs if isinstance(a, tuple)}
         self.assertIn('3150 sound Ball_Off\n', SOUND_EVENTS.schedule(positions))
         self.assertEqual(len(CHAPTER_KEYS.returns), 3)

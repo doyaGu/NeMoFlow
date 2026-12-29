@@ -1663,6 +1663,12 @@ static bool replay_input(nmo_engine_t **engines, replay_event *event, unsigned f
         for (int i = 0; i < 2; i++)
             if (!surface_event(engines[i], event))
                 return false;
+    } else if (!strcmp(event->action, "restart") && !strcmp(event->value, "tutorial")) {
+        for (int i = 0; i < 2; ++i) {
+            nmo_object_id_t script = nmo_engine_object_named(engines[i], "Gameplay_Tutorial", NMO_CID_BEHAVIOR);
+            if (!script || nmo_engine_activate_script(engines[i], script, true, true) != NMO_OK)
+                return false;
+        }
     } else if (!strcmp(event->action, "unload") && !strcmp(event->value, "all")) {
         for (int i = 0; i < 2; ++i) {
             nmo_engine_t *engine = engines[i];

@@ -39,7 +39,7 @@ class Replay:
                 x, y, z = positions[name]
                 lines.append(f'{frame} ball {x + dx},{y + height},{z}')
             elif action.startswith(('hover ', 'down ', 'up ', 'touch ', 'hit ', 'separate ', 'fall ', 'sound ', 'drop ',
-                                    'unload ', 'detach ')):
+                                    'unload ', 'detach ', 'restart ')):
                 lines.append(f'{frame} {action}')
             else:
                 # Simulate a pointer arriving before the button goes down.
@@ -589,6 +589,17 @@ SECOND_DETACH = Replay('石球变身成功后木球丢失 TrafoType', 5870,
     tuple(item for item in TUTORIAL.inputs if item[0] <= 5500) + ((5510, 'detach wood'),),
     TUTORIAL.menus, messages=TUTORIAL.messages[:10], chapters=TUTORIAL.chapters[:8])
 
+# Restart just the tutorial through the host after the 600 ms pickup delay.
+# The live level (including TutorialTransExtrapoint) survives this reset.
+REVISIT = Replay('拾分后保留关卡，由宿主重新启动教程', 10500,
+    tuple(a for a in TUTORIAL.inputs if a[0] <= 6500) + ((6650, 'restart tutorial'),) +
+    tuple((f + 4700, a) for f, a in TUTORIAL.inputs if 2370 <= f < 6200), TUTORIAL.menus,
+    chapters=TUTORIAL.chapters[:9] + ((6650, 0),) +
+             tuple((f + 4700, n) for f, n in TUTORIAL.chapters[1:8]) + ((10233, 8),),
+    messages=TUTORIAL.messages[:-1] + ((7070, 'Tutorial Ready'),) +
+             tuple((f + 4700, msg) for f, msg in TUTORIAL.messages[4:10]),
+    returns=((6650, 'Gameplay.nmo', 6945, 40964, 'aaaa213a-eaa8d52a', 'Interface_Bonus'),))
+
 LOW_MEMORY = Replay('64 MB 主机枚举 5:4 和 16:9 模式并切换低配资源', 1250, ((1230, 57),), ())
 UNLOAD = Replay('主菜单宿主请求卸载已加载的全部文档', 1250, ((1240, 'unload all'),), (),
                 messages=((1241, 'Deleted_All'),),
@@ -596,6 +607,7 @@ UNLOAD = Replay('主菜单宿主请求卸载已加载的全部文档', 1250, ((1
 
 # Require the complete frame sequence for each entry, including multiplicity.
 PROJECT_WINDOWS = {
+    REVISIT: ('Gameplay.nmo', {9804: (6242,), 7420: (10233,)}),
     LOW_MEMORY: ('base.cmo', {2075: (1,), 2044: (1,), 2084: (1,), 700: (1,), 701: (1,)}),
     FIRST_DETACH: ('AnimTrafo.nmo', {405: (3825,)}),
     SECOND_DETACH: ('AnimTrafo.nmo', {405: (5525,)}),
@@ -624,7 +636,7 @@ PROJECT_CASES = {
     'reject-second': (REJECT_SECOND,), 'reject-change': (REJECT_CHANGE,), 'readonly': (NO_WRITE,),
     'menu': (REOPEN, ODD_VOLUME, NO_MOVIE, MENU_HELD, CREDITS_ESC, CREDITS_TEXT, KEYS_HELD, UNLOAD),
     'zone': (ZONE_HELD,), 'finale': (NO_MEDIA,),
-    'tutorial': (NO_TEXT, CHAPTER_KEYS, HELD_RETURN, POINTER_RETURN, APPROACH, SECOND_DETACH),
+    'tutorial': (NO_TEXT, CHAPTER_KEYS, HELD_RETURN, POINTER_RETURN, APPROACH, SECOND_DETACH, REVISIT),
     'physics': (PIECES, PAPER_FLAP, HINGE, FANS, OBSTACLES), 'physics-3': (DOME,), 'physics-8': (SWING,),
     'locked-score': (LOCKED_SCORE,),
     'gameplay': (ROTATE, DEAD_BACK, END_HELD, SCORE_SPACE, SCORE_WAIT, SOUND_EVENTS, FIRST_DETACH),
