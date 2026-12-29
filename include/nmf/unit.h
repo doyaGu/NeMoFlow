@@ -39,6 +39,17 @@ const nmf_unit_t *nmf_units_at(const nmf_units_t *, size_t);
 const nmf_unit_import_t *nmf_units_import(const nmf_units_t *, size_t);
 const nmf_unit_resource_t *nmf_units_resource(const nmf_units_t *, size_t);
 const nmf_unit_t *nmf_units_resolve(const nmf_units_t *, const nmf_unit_t *from, const char *alias);
+/* Resolve names and plan a new document. Borrows no files or previous
+ * load. No interface check implicitly instantiates an imported object. */
+typedef struct nmf_unit_plan nmf_unit_plan_t;
+typedef struct nmf_instance_view {
+    const char *module, *name;
+    bool script;
+} nmf_instance_view_t;
+nmf_status_t nmf_units_link(const char *entry, const char *root, const char *const *libraries,
+                            size_t count, nmf_unit_plan_t **out, nmf_diagnostic_t *);
+const nmf_instance_view_t *nmf_unit_instance(const nmf_unit_plan_t *, size_t index);
+void nmf_unit_plan_destroy(nmf_unit_plan_t *);
 /* Format one file without opening any dependency. Release text with nmf_free. */
 nmf_status_t nmf_unit_format(const char *file, char **text, size_t *size, nmf_diagnostic_t *);
 

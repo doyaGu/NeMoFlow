@@ -34,6 +34,8 @@ typedef struct nmf_sources {
     nmf_source_unit_t units[NMF_SOURCE_UNITS];
     nmf_import_t imports[NMF_IMPORT_LIMIT];
     size_t count, import_count, library_bytes;
+    bool linked;
+    size_t instance_count;
 } nmf_sources_t;
 
 /* The text of source `unit`: what its diagnostics and origins point into. */

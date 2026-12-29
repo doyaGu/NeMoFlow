@@ -136,6 +136,7 @@ typedef struct nmf_ast_field {
 
 typedef struct nmf_resource {
     nmf_ast_name_t path;
+    nmf_ast_value_t *literal;
     struct nmf_resource *next;
 } nmf_resource_t;
 
@@ -879,7 +880,15 @@ typedef struct nmf_ast_stub {
     const nmf_ast_ref_port_t *port;
 } nmf_ast_stub_t;
 
+/* A declaration in the linked document. Keep the source spelling separate
+ * from the document key, even for two objects with identical display names. */
+typedef struct nmf_instance_site {
+    size_t unit, order;
+    nmf_text_t spelling;
+} nmf_instance_site_t;
+
 typedef struct nmf_ast_root {
+    const nmf_instance_site_t *site;
     bool exported, flat;
     nmf_type_params_t parameters;
     nmf_type_args_t *type_args;

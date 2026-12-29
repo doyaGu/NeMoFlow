@@ -1,6 +1,6 @@
 #include "unit_path.h"
 #include "nmf/unit.h"
-#include "../language/frontend.h"
+#include "../language/unit_link.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +13,7 @@ struct nmf_units {
     nmf_physical_file_t physical[NMF_SOURCE_UNITS];
     nmf_unit_import_t imports[NMF_IMPORT_LIMIT];
     nmf_unit_resource_t *resources;
+    nmf_ast_value_t **literals;
     size_t resource_count, capacity;
 };
 
@@ -58,6 +59,7 @@ void nmf_units_destroy(nmf_units_t *g)
     for (size_t i = 0; i < g->resource_count; ++i)
         free((void *)g->resources[i].data);
     free(g->resources);
+    free(g->literals);
     nmf_sources_dispose(&g->sources);
     nmf_arena_release(&g->arena);
     free(g);
@@ -272,6 +274,10 @@ static nmf_status_t add_resource(loader_t *l, size_t from, const nmf_resource_t 
         if (!items)
             return NMF_OUT_OF_MEMORY;
         g->resources = items;
+        items = realloc(g->literals, cap * sizeof(*g->literals));
+        if (!items)
+            return NMF_OUT_OF_MEMORY;
+        g->literals = items;
         g->capacity = cap;
     }
     const char *key = relative(root, file);
@@ -284,6 +290,7 @@ static nmf_status_t add_resource(loader_t *l, size_t from, const nmf_resource_t 
         free(bytes.data);
         return issue(l, "cannot read resource", key);
     }
+    g->literals[g->resource_count] = ref->literal;
     nmf_unit_resource_t *r = &g->resources[g->resource_count++];
     *r = (nmf_unit_resource_t){.from = unit, .path = name.data, .data = bytes.data, .size = bytes.size};
     nmf_sha256(bytes.data ? bytes.data : "", bytes.size, r->sha256);
@@ -383,4 +390,66 @@ nmf_status_t nmf_units_load(const char *entry, const char *root, const char *con
     else
         nmf_units_destroy(g);
     return s;
+}
+
+struct nmf_unit_plan {
+    nmf_units_t *graph;
+    nmf_instance_view_t *instances;
+};
+
+void nmf_unit_plan_destroy(nmf_unit_plan_t *p)
+{
+    if (p) {
+        nmf_units_destroy(p->graph);
+        free(p);
+    }
+}
+
+const nmf_sources_t *nmf_plan_sources(const nmf_unit_plan_t *p)
+{
+    return p ? &p->graph->sources : NULL;
+}
+
+const nmf_instance_view_t *nmf_unit_instance(const nmf_unit_plan_t *p, size_t i)
+{
+    return p && i < p->graph->sources.instance_count ? p->instances + i : NULL;
+}
+
+nmf_status_t nmf_units_link(const char *entry, const char *root, const char *const *libraries,
+                            size_t count, nmf_unit_plan_t **out, nmf_diagnostic_t *d)
+{
+    if (!out)
+        return NMF_INVALID_ARGUMENT;
+    *out = NULL;
+    nmf_unit_plan_t *p = calloc(1, sizeof(*p));
+    if (!p)
+        return NMF_OUT_OF_MEMORY;
+    nmf_status_t status = nmf_units_load(entry, root, libraries, count, &p->graph, d);
+    if (status == NMF_OK) {
+        nmf_units_t *g = p->graph;
+        /* Resource bytes have already been read from the declaring directory.
+         * Materialize them in the object schema's byte domain, never as text. */
+        for (size_t i = 0; i < g->resource_count; ++i) {
+            const nmf_unit_resource_t *r = &g->resources[i];
+            const unsigned char *data = r->data;
+            char *hex = r->size <= (SIZE_MAX - 1) / 2 ? nmf_arena_alloc(&g->arena, 2 * r->size + 1) : NULL;
+            if (!hex) {
+                status = NMF_OUT_OF_MEMORY;
+                break;
+            }
+            for (size_t j = 0; j < r->size; ++j) {
+                hex[2 * j] = "0123456789abcdef"[data[j] >> 4];
+                hex[2 * j + 1] = "0123456789abcdef"[data[j] & 15];
+            }
+            hex[2 * r->size] = 0;
+            g->literals[i]->as.text = (nmf_text_t){hex, 2 * r->size};
+        }
+        if (status == NMF_OK)
+            status = nmf_link_modules(&g->sources, &g->arena, &p->instances, d);
+    }
+    if (status == NMF_OK)
+        *out = p;
+    else
+        nmf_unit_plan_destroy(p);
+    return status;
 }

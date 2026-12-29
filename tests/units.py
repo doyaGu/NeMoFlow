@@ -45,6 +45,83 @@ class Units(unittest.TestCase):
     def load(self, *opts, error=None):
         return self.invoke('load', *opts, self.entry, error=error)
 
+    def link(self, text, error=None):
+        self.entry.write_text(text)
+        return self.invoke('link', self.entry, error=error)
+
+    def test_plan_includes_only_direct_instances_in_entry_order(self):
+        self.put('hidden.nmf', 'export object notMounted: Scene {}')
+        self.put('boot.nmf', 'import "./world.nmf" as W; export script start for &W.level {}')
+        self.put('world.nmf', '''import "./boot.nmf" as B;
+import "./hidden.nmf" as H;
+object "private.room": Scene { members: [{object: &B.start}]; }
+export object level: Level { scene: &"private.room"; }''')
+        boot = 'mount "./boot.nmf" as Boot;'
+        world = 'mount "./world.nmf" as World;'
+        here = 'object here: Group {}'
+        scripts = ['script boot.nmf start']
+        objects = ['object world.nmf private.room', 'object world.nmf level']
+        self.assertEqual(self.link(boot + here + world).splitlines(),
+                         scripts + ['object main.nmf here'] + objects)
+        self.assertEqual(self.link(world + boot).splitlines(), objects + scripts)
+        msg = self.link(world.replace('mount', 'import') + boot + 'document {}', 'E_FLOW_LINK')
+        self.assertIn('boot.nmf:1:', msg)
+        self.assertIn('not mounted by entry main.nmf', msg)
+        self.link(boot.replace('mount', 'import') + world, 'not mounted')
+        self.put('empty.nmf', 'import "./world.nmf" as W; export block Helper {}')
+        self.link('mount "./empty.nmf" as E;', 'no direct instances')
+        self.link('document {} document {}', 'duplicate document')
+        self.link('object a: Group { id: 2; } object b: Level { id: 2; }', 'duplicate persistent ID')
+        self.put('only.nmf', 'script S {}')
+        self.link('mount "./only.nmf" as A;', 'standalone scripts')
+
+    def test_interface_and_kind(self):
+        self.put('a.nmf', '''block Hidden {}
+export block Visible { node helper: Hidden; }
+operation Convert { (x: int) -> int = x; }
+export const count: int = 3;
+object hidden: DataArray {}
+export script Tick { export local visible: int = 0; local secret: int = 1; }''')
+        start = 'mount "./a.nmf" as A;'
+        self.link(start + 'script S { node x: A.Visible; local n: int = A.count; }')
+        for body, error in [
+            ('node x: A.Hidden;', 'private module member'),
+            ('node x: A.count;', 'required kind'),
+            ('wire y: int = A.Convert(x);', 'private module member'),
+            ('wire y: int = A.Missing(x);', 'required kind'),
+            ('local t: CKDataArray = &A.hidden;', 'private module member'),
+            ('local t: CKDataArray = &A.count;', 'required kind'),
+            ('local t: CKDataArray = &missing;', 'required kind'),
+            ('local n: int = A.Tick.secret;', 'private script member'),
+            ('local n: int = A.Tick.absent;', 'missing script member'),
+            ('node x: B.Visible;', 'unknown module alias')]:
+            with self.subTest(body=body):
+                msg = self.link(start + '\nscript S {\n' + body + '\n}', error)
+                self.assertIn('main.nmf:3:', msg)
+        self.put('b.nmf', 'import "./a.nmf" as A;')
+        self.link('import "./b.nmf" as B; script S { node x: B.A.Visible; }', 'cannot follow')
+        self.link('export const x = 1;', 'explicit type')
+        self.link('export object x: Group {} block B { local t: CKGroup = &x; }', 'captures')
+        self.link('script Z {} script T for &Z {}', 'not a host')
+
+    def test_private_signatures_and_shadowing(self):
+        secret = 'refine Secret = int[1..=5]; '
+        for signature in ('export operation F { (x: Secret) -> int = x; }',
+                          'export variant V { Some(Secret); None(); }',
+                          'export block Read { pin v: Secret; }',
+                          'export bundle B { read x: Secret; }'):
+            with self.subTest(signature=signature):
+                self.link(secret + signature, 'private type')
+                self.link('export ' + secret + signature)
+        self.put('other.nmf', 'export block Public {}')
+        for decl in ('block Mod {}', 'block B<Mod> {}', 'block B(Mod: int) {}',
+                     'script S { local Mod: int = 1; }', 'script S { in go; on go as run { let Mod = 1; } }',
+                     'script S { graph Mod {} }', 'block B(virtools: int) {}'):
+            with self.subTest(decl=decl):
+                self.link('import "./other.nmf" as Mod; ' + decl, 'shadows')
+        self.link('script Tick {} script S { local Tick: int = 0; }', 'script root')
+        self.link('object x: Group {} script S { local x: int = 0; local g: CKGroup = &x; }')
+
     def test_order_and_aliases(self):
         self.put('d/unit.nmf', 'export object table: DataArray {}')
         self.put('unit.nmf', 'not a module;')

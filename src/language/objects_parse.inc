@@ -56,6 +56,7 @@ static nmf_ast_value_t *object_value(parser_t *p, unsigned depth, object_context
         nmf_ast_value_t *v = new_value(p, NMF_VALUE_BYTES, begin);
         if (v) {
             v->resource = resource;
+            resource->literal = v;
             *p->resource_tail = resource;
             p->resource_tail = &resource->next;
         }

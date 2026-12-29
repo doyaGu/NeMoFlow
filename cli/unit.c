@@ -42,8 +42,8 @@ static void describe(const nmf_units_t *g)
     for (size_t i = 0; (u = nmf_units_at(g, i)); ++i)
         printf("%s %s %s\n", u->library ? "library" : "file", u->name, u->sha256);
     for (size_t i = 0; (edge = nmf_units_import(g, i)); ++i)
-        printf("%s %s %s %s\n", edge->mount ? "mount" : "import", edge->from->name,
-               edge->alias, nmf_units_resolve(g, edge->from, edge->alias)->name);
+        printf("%s %s %s %s\n", edge->mount ? "mount" : "import", edge->from->name, edge->alias,
+               nmf_units_resolve(g, edge->from, edge->alias)->name);
     for (size_t i = 0; (r = nmf_units_resource(g, i)); ++i)
         printf("resource %s %s %s\n", r->from->name, r->path, r->sha256);
 }
@@ -62,7 +62,7 @@ int main(int argc, char **argv)
         if (status == NMF_OK)
             fwrite(text, 1, size, stdout);
         nmf_free(text);
-    } else if (argc >= 3 && !strcmp(argv[1], "load") && argc % 2) {
+    } else if (argc >= 3 && (!strcmp(argv[1], "load") || !strcmp(argv[1], "link")) && argc % 2) {
         const char *root = NULL, *libraries[64];
         size_t count = 0;
         for (int i = 2; i < argc - 1; i += 2) {
@@ -73,15 +73,24 @@ int main(int argc, char **argv)
             else
                 goto usage;
         }
-        nmf_units_t *g = NULL;
-        status = nmf_units_load(file, root, libraries, count, &g, &d);
-        if (status == NMF_OK)
-            describe(g);
-        nmf_units_destroy(g);
+        if (!strcmp(argv[1], "link")) {
+            nmf_unit_plan_t *plan = NULL;
+            status = nmf_units_link(file, root, libraries, count, &plan, &d);
+            const nmf_instance_view_t *v;
+            for (size_t i = 0; (v = nmf_unit_instance(plan, i)); ++i)
+                printf("%s %s %s\n", v->script ? "script" : "object", v->module, v->name);
+            nmf_unit_plan_destroy(plan);
+        } else {
+            nmf_units_t *g = NULL;
+            status = nmf_units_load(file, root, libraries, count, &g, &d);
+            if (status == NMF_OK)
+                describe(g);
+            nmf_units_destroy(g);
+        }
     } else {
-usage:
+    usage:
         fprintf(stderr, "usage: nemoflow-unit format FILE | generate DATA_DIR LIBRARY_DIR | "
-                        "load [--root DIR] [--library DIR]... FILE\n");
+                        "(load|link) [--root DIR] [--library DIR]... FILE\n");
         return 1;
     }
     if (status != NMF_OK)

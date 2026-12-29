@@ -1,0 +1,674 @@
+/* Link a private set of independently parsed files. A file edge gives a
+ * namespace. Only the entry's ordered mount sites give document membership.
+ * No recursive expansion of imports or textual substitution is involved. */
+#include "unit_link.h"
+#include <stdio.h>
+
+typedef nmf_ast_root_t root_t;
+typedef nmf_ast_name_t name_t;
+typedef nmf_ast_type_ref_t type_t;
+typedef nmf_ast_expr_t expr_t;
+typedef nmf_ast_value_t value_t;
+
+typedef struct linker {
+    nmf_sources_t *files;
+    nmf_arena_t *arena;
+    nmf_diagnostic_t *error;
+    nmf_status_t status;
+    nmf_ast_search_t walk;
+    const root_t *owner;
+    size_t unit;
+    bool mounted[NMF_SOURCE_UNITS];
+    nmf_instance_view_t *plan;
+} linker_t;
+
+static bool fail(linker_t *l, nmf_span_t span, const char *phase, const char *why, nmf_text_t name)
+{
+    if (!l->status) {
+        l->status = nmf_core_error(l->error, NMF_INVALID_SOURCE, "E_FLOW_%s: %s '%s'", phase, why,
+                                   name.data ? name.data : "");
+        if (l->error)
+            nmf_diagnostic_locate(l->error, nmf_sources_text(l->files, l->unit), span);
+    }
+    return true;
+}
+
+static bool bad(linker_t *l, name_t n, const char *why)
+{
+    return fail(l, n.span, "NAME", why, n.text);
+}
+
+static size_t imported(const linker_t *l, nmf_text_t alias)
+{
+    for (size_t i = 0; i < l->files->import_count; ++i) {
+        const nmf_import_t *edge = l->files->imports + i;
+        if (edge->from == l->unit && nmf_text_is(alias, edge->alias))
+            return edge->to;
+    }
+    return SIZE_MAX;
+}
+
+static bool script(const root_t *r)
+{
+    return r->kind == NMF_ROOT_SCRIPT || r->kind == NMF_ROOT_INSTANCE;
+}
+
+static bool instance(const root_t *r)
+{
+    return script(r) || r->kind == NMF_ROOT_OBJECT;
+}
+
+static name_t declared(const root_t *r)
+{
+    if (r->kind == NMF_ROOT_EXTERN) {
+        const name_t *n = nmf_ast_item_name(r->as.item);
+        return n ? *n : (name_t){0};
+    }
+    return r->name;
+}
+
+typedef enum { ANY, IDENTITY, TYPE, OPERATION, BLOCK, CLASS, BUNDLE, SCRIPT } space_t;
+
+static bool belongs(const root_t *r, space_t space)
+{
+    switch (space) {
+    case ANY:
+        return r->kind != NMF_ROOT_IMPORT;
+    case IDENTITY:
+        return instance(r);
+    case TYPE:
+        return r->kind == NMF_ROOT_TYPE;
+    case OPERATION:
+        return r->kind == NMF_ROOT_OPERATION || r->kind == NMF_ROOT_OPERATION_DEFINITION;
+    case BLOCK:
+        return r->kind == NMF_ROOT_BLOCK;
+    case CLASS:
+        return r->kind == NMF_ROOT_CLASS;
+    case BUNDLE:
+        return r->kind == NMF_ROOT_BUNDLE;
+    case SCRIPT:
+        return script(r);
+    }
+    return false;
+}
+
+static const root_t *lookup(const linker_t *l, size_t unit, nmf_text_t name, space_t space)
+{
+    const nmf_ast_t *tree = l->files->units[unit].tree;
+    for (size_t i = 0; i < tree->root_count; i++) {
+        const root_t *r = tree->roots[i];
+        if (belongs(r, space) && nmf_text_equal(declared(r).text, name))
+            return r;
+    }
+    return NULL;
+}
+
+static const root_t *member(linker_t *l, size_t unit, name_t n, space_t kind, bool external)
+{
+    const root_t *r = lookup(l, unit, n.text, kind);
+    if (!r)
+        bad(l, n, "no declaration of the required kind in this module for");
+    else if (external && !r->exported)
+        bad(l, n, "private module member");
+    else
+        return r;
+    return NULL;
+}
+
+static bool shadow(linker_t *l, name_t n, bool local)
+{
+    if (!n.text.size)
+        return false;
+    if (nmf_text_is(n.text, "file") || nmf_text_is(n.text, "virtools") || imported(l, n.text) != SIZE_MAX)
+        return bad(l, n, "declaration shadows a module qualifier");
+    if (local && lookup(l, l->unit, n.text, SCRIPT))
+        return bad(l, n, "declaration shadows a script root");
+    return false;
+}
+
+static void local(const name_t *name, void *user)
+{
+    shadow(user, *name, true);
+}
+
+static void declare_files(linker_t *l)
+{
+    size_t total = 0;
+    for (size_t u = 0; u < l->files->count && !l->status; ++u) {
+        l->unit = u;
+        const nmf_ast_t *tree = l->files->units[u].tree;
+        for (size_t i = 0; i < tree->root_count && !l->status; ++i) {
+            const root_t *r = tree->roots[i];
+            name_t n = declared(r);
+            total += instance(r);
+            if (r->kind == NMF_ROOT_IMPORT || !n.text.size)
+                continue;
+            shadow(l, n, false);
+            if (r->kind == NMF_ROOT_EXTERN && r->exported)
+                bad(l, n, "a host contract cannot be exported as a document instance");
+            for (size_t j = 0; j < i; ++j) {
+                const root_t *p = tree->roots[j];
+                if (p->kind == NMF_ROOT_IMPORT || !nmf_text_equal(n.text, declared(p).text))
+                    continue;
+                /* '&' has its own namespace. A script is also a path root. */
+                if ((r->kind == NMF_ROOT_OBJECT && !instance(p)) ||
+                    (p->kind == NMF_ROOT_OBJECT && !instance(r)))
+                    continue;
+                bad(l, n, "duplicate declaration");
+                break;
+            }
+        }
+    }
+    l->unit = 0;
+    if (total && !(l->plan = nmf_arena_alloc(l->arena, total * sizeof(*l->plan))))
+        l->status = NMF_OUT_OF_MEMORY;
+}
+
+static uint64_t explicit_id(const root_t *r)
+{
+    const nmf_ast_attribute_t *attr = script(r) ? nmf_ast_attribute(r, "id") : NULL;
+    const value_t *id =
+        script(r) ? (attr ? attr->value : NULL) : nmf_ast_record_field(r->as.object.fields, "id");
+    return id && id->kind == NMF_VALUE_UNSIGNED ? id->as.unsigned_integer : 0;
+}
+
+static void include_instance(linker_t *l, size_t u, root_t *r)
+{
+    nmf_instance_site_t *site = nmf_arena_alloc(l->arena, sizeof(*site));
+    if (!site) {
+        l->status = NMF_OUT_OF_MEMORY;
+        return;
+    }
+    size_t i = l->files->instance_count++;
+    *site = (nmf_instance_site_t){u, i, r->name.text};
+    r->site = site;
+    l->plan[i] = (nmf_instance_view_t){l->files->units[u].path, r->name.text.data, script(r)};
+    uint64_t id = explicit_id(r);
+    if (!id)
+        return;
+    for (size_t j = 0; j < l->files->count; ++j) {
+        const nmf_ast_t *t = l->files->units[j].tree;
+        for (size_t k = 0; k < t->root_count; ++k) {
+            const root_t *p = t->roots[k];
+            if (p != r && p->site && explicit_id(p) == id) {
+                l->unit = u;
+                fail(l, r->name.span, "LINK", "duplicate persistent ID on", r->name.text);
+                return;
+            }
+        }
+    }
+}
+
+static void assemble(linker_t *l)
+{
+    nmf_ast_t *entry = l->files->units[0].tree;
+    const root_t *mount = NULL, *document = NULL;
+    bool objects = false;
+    l->mounted[0] = true;
+    for (size_t i = 0; i < entry->root_count && !l->status; ++i) {
+        root_t *r = entry->roots[i];
+        if (instance(r)) {
+            include_instance(l, 0, r);
+            objects |= !script(r);
+        } else if (r->kind == NMF_ROOT_DOCUMENT) {
+            if (document)
+                fail(l, r->span, "LINK", "duplicate document in", (nmf_text_t){l->files->units[0].path, 0});
+            document = r;
+        } else if (r->kind == NMF_ROOT_IMPORT && r->as.import.mount) {
+            mount = r;
+            size_t u = imported(l, r->name.text);
+            if (u == SIZE_MAX || l->mounted[u]) {
+                bad(l, r->name, "invalid or repeated mount");
+                break;
+            }
+            l->mounted[u] = true;
+            const nmf_ast_t *tree = l->files->units[u].tree;
+            size_t start = l->files->instance_count;
+            for (size_t j = 0; j < tree->root_count && !l->status; ++j)
+                if (instance(tree->roots[j])) {
+                    include_instance(l, u, tree->roots[j]);
+                    objects |= !script(tree->roots[j]);
+                }
+            if (start == l->files->instance_count)
+                fail(l, r->span, "LINK", "no direct instances, use import for", r->name.text);
+        } else if (r->kind == NMF_ROOT_OVERLAY || r->kind == NMF_ROOT_OBJECT_OVERLAY ||
+                   r->kind == NMF_ROOT_EXACT_OBJECT || r->kind == NMF_ROOT_EXACT_DOCUMENT ||
+                   r->kind == NMF_ROOT_EXACT_SCRIPT)
+            fail(l, r->span, "LINK", "expected a new document, found an edit or anchor in", r->name.text);
+    }
+    if (mount && !objects && !document)
+        fail(l, mount->span, "LINK", "standalone scripts cannot mount", mount->name.text);
+}
+
+/* A member must be declared directly in the selected module. Resolving
+ * the qualifier commits the lookup, even for a known native name. */
+static const root_t *qualified(linker_t *l, name_t q, name_t n, space_t kind)
+{
+    if (nmf_text_is(q.text, "file"))
+        return member(l, l->unit, n, kind, false);
+    if (nmf_text_is(q.text, "virtools"))
+        return NULL;
+    size_t u = imported(l, q.text);
+    if (u == SIZE_MAX) {
+        bad(l, q, "unknown module alias");
+        return NULL;
+    }
+    return member(l, u, n, kind, true);
+}
+
+static void type(linker_t *, type_t, space_t, bool);
+
+static void arguments(linker_t *l, const nmf_type_args_t *args, bool public)
+{
+    for (size_t i = 0; args && i < args->count; ++i)
+        type(l, args->items[i], TYPE, public);
+}
+
+static void type(linker_t *l, type_t t, space_t kind, bool public)
+{
+    if (!t.name.text.size || l->status)
+        return;
+    const root_t *d = NULL;
+    if (t.qualifier.text.size)
+        d = qualified(l, t.qualifier, t.name, kind);
+    else {
+        for (size_t i = 0; i < l->owner->parameters.count; ++i)
+            if (kind == TYPE && nmf_text_equal(l->owner->parameters.items[i].text, t.name.text))
+                return;
+        d = lookup(l, l->unit, t.name.text, kind);
+        if (kind == BUNDLE && !d)
+            bad(l, t.name, "unknown bundle");
+    }
+    if (public && d && !d->exported)
+        fail(l, t.name.span, "INTERFACE", "private type in public signature", t.name.text);
+    arguments(l, t.args, public);
+}
+
+static void function(linker_t *l, nmf_ast_function_t f, bool public)
+{
+    type(l, f.result, TYPE, public);
+    for (size_t i = 0; i < f.input_count; ++i)
+        type(l, f.inputs[i], TYPE, public);
+}
+
+static void dependency(linker_t *l, nmf_dependency_t d, bool public)
+{
+    space_t kind = d.kind == NMF_DEP_BUNDLE                             ? BUNDLE
+                   : d.kind == NMF_DEP_OBJECT || d.kind == NMF_DEP_HOST ? CLASS
+                                                                        : TYPE;
+    type(l, d.type, kind, public);
+    nmf_ast_search_expr(&l->walk, d.argument);
+}
+
+static void block_use(linker_t *l, nmf_ast_type_name_t path)
+{
+    if (path.count == 2)
+        qualified(l, path.segments[0], path.segments[1], BLOCK);
+    else if (path.count > 2 && imported(l, path.segments[0].text) != SIZE_MAX)
+        bad(l, path.segments[1], "cannot follow another module's import");
+}
+
+/* Compact document-local symbols are only keys for the native builder.
+ * They are never inserted into a source scope or used as display names. */
+static nmf_text_t key(linker_t *l, const root_t *r)
+{
+    char buf[48];
+    int n = snprintf(buf, sizeof buf, "@instance%zu", r->site->order);
+    nmf_text_t s = nmf_arena_text(l->arena, buf, (size_t)n);
+    if (!s.data)
+        l->status = NMF_OUT_OF_MEMORY;
+    return s;
+}
+
+static bool available(linker_t *l, size_t u, const root_t *d, nmf_span_t use)
+{
+    if (l->owner->kind == NMF_ROOT_BLOCK || l->owner->kind == NMF_ROOT_OPERATION_DEFINITION ||
+        l->owner->kind == NMF_ROOT_CONST)
+        return !fail(l, use, "NAME", "definition captures a concrete instance", d->name.text);
+    if (d->site || !l->mounted[l->unit])
+        return true;
+    l->status = nmf_core_error(l->error, NMF_INVALID_SOURCE,
+                               "E_FLOW_LINK: '%s' declared in %s at byte %zu is not mounted by entry %s",
+                               d->name.text.data, l->files->units[u].path, d->name.span.begin,
+                               l->files->units[0].path);
+    if (l->error)
+        nmf_diagnostic_locate(l->error, nmf_sources_text(l->files, l->unit), use);
+    return false;
+}
+
+static nmf_text_t segment(nmf_text_t *path)
+{
+    size_t n = strlen(path->data);
+    nmf_text_t s = {path->data, n};
+    if (n < path->size)
+        *path = (nmf_text_t){path->data + n + 1, path->size - n - 1};
+    else
+        *path = (nmf_text_t){0};
+    return s;
+}
+
+static const root_t *identity(linker_t *l, value_t *v, bool saved)
+{
+    nmf_text_t rest = v->as.text, name = segment(&rest);
+    size_t u = imported(l, name);
+    bool external = u != SIZE_MAX;
+    if (!external)
+        u = l->unit;
+    else if (rest.size)
+        name = segment(&rest);
+    else {
+        fail(l, v->span, "NAME", "expected an instance after module", name);
+        return NULL;
+    }
+    const root_t *d = member(l, u, (name_t){.text = name, .span = v->span}, IDENTITY, external);
+    if (!d || !available(l, u, d, v->span))
+        return NULL;
+    if ((rest.size || v->port) && (!saved || !script(d))) {
+        fail(l, v->span, "NAME", "only saved script paths may select structural members of", name);
+        return NULL;
+    }
+    if (!d->site)
+        return d;
+    nmf_text_t target = key(l, d);
+    if (rest.size && !l->status) {
+        char *p = nmf_arena_alloc(l->arena, target.size + rest.size + 2);
+        if (!p) {
+            l->status = NMF_OUT_OF_MEMORY;
+            return NULL;
+        }
+        memcpy(p, target.data, target.size + 1);
+        memcpy(p + target.size + 1, rest.data, rest.size + 1);
+        target = (nmf_text_t){p, target.size + 1 + rest.size};
+    }
+    v->as.text = target;
+    return d;
+}
+
+static bool value(const value_t *v, void *ctx)
+{
+    linker_t *l = ctx;
+    if (v->kind == NMF_VALUE_REF)
+        identity(l, (value_t *)v, false);
+    if (v->kind == NMF_VALUE_TYPE)
+        type(l, v->as.type, TYPE, false);
+    return l->status != NMF_OK;
+}
+
+static void fields(linker_t *l, value_t *v, bool public)
+{
+    if (!v || l->status)
+        return;
+    if (v->kind == NMF_VALUE_REF)
+        identity(l, v, true);
+    else if (v->kind == NMF_VALUE_ARRAY)
+        for (size_t i = 0; i < v->as.array.count; ++i)
+            fields(l, v->as.array.items[i], public);
+    else if (v->kind == NMF_VALUE_RECORD)
+        for (size_t i = 0; i < v->as.record.count; ++i)
+            fields(l, v->as.record.fields[i].value, public);
+    else if (v->kind == NMF_VALUE_EXPRESSION)
+        nmf_ast_search_expr(&l->walk, v->as.expression);
+    else if (v->kind == NMF_VALUE_TYPE)
+        type(l, v->as.type, TYPE, public);
+}
+
+static void script_path(linker_t *l, expr_t *e, size_t u, const root_t *r, size_t offset)
+{
+    if (!available(l, u, r, e->span))
+        return;
+    if (e->as.path.count <= offset || r->kind != NMF_ROOT_SCRIPT) {
+        bad(l, e->as.path.name, "script identity requires '&' or a public member of");
+        return;
+    }
+    nmf_ast_postfix_t *post = e->as.path.postfix + offset;
+    if (post->kind != NMF_POSTFIX_MEMBER) {
+        bad(l, e->as.path.name, "expected a public script member of");
+        return;
+    }
+    nmf_ast_items_t items = r->as.script.items;
+    const nmf_ast_item_t *found = NULL;
+    for (size_t i = 0; i < items.count; ++i) {
+        const nmf_ast_item_t *item = items.data[i];
+        const name_t *n =
+            item->kind == NMF_ITEM_BINDING ? &item->as.binding.declaration.name : nmf_ast_item_name(item);
+        if (n && nmf_text_equal(n->text, post->as.member.text))
+            found = item;
+    }
+    if (!found || !found->exported) {
+        bad(l, post->as.member, found ? "private script member" : "missing script member");
+        return;
+    }
+    if (r->site) {
+        e->as.path.name.text = key(l, r);
+        e->as.path.postfix = post;
+        e->as.path.count -= offset;
+    }
+}
+
+static bool expression(const expr_t *expr, void *user)
+{
+    linker_t *l = user;
+    expr_t *e = (expr_t *)expr;
+    if (l->status)
+        return true;
+    arguments(l, e->type_args, false);
+    if (e->value_expr)
+        type(l, e->value_expr->make, TYPE, false);
+    if (e->kind != NMF_EXPR_PATH || e->as.path.base || !e->as.path.name.text.size)
+        return l->status != NMF_OK;
+    name_t first = e->as.path.name;
+    size_t u = imported(l, first.text);
+    if (u == SIZE_MAX) {
+        const root_t *r = lookup(l, l->unit, first.text, SCRIPT);
+        if (r)
+            script_path(l, e, l->unit, r, 0);
+        return l->status != NMF_OK;
+    }
+    if (!e->as.path.count || e->as.path.postfix->kind != NMF_POSTFIX_MEMBER)
+        return bad(l, first, "expected a public name after module");
+    name_t n = e->as.path.postfix->as.member;
+    const root_t *r = member(l, u, n, ANY, true);
+    if (!r)
+        return true;
+    if (script(r))
+        script_path(l, e, u, r, 1);
+    else if (r->kind == NMF_ROOT_CONST && e->as.path.count == 1) {
+        /* A qualified constant has an identity distinct from any bare
+         * identifier. Its evaluation still uses the declaring file's scope. */
+        char *p = nmf_arena_alloc(l->arena, first.text.size + n.text.size + 2);
+        if (!p) {
+            l->status = NMF_OUT_OF_MEMORY;
+            return true;
+        }
+        sprintf(p, "%s.%s", first.text.data, n.text.data);
+        e->as.path.name.text = (nmf_text_t){p, strlen(p)};
+        e->as.path.count = 0;
+    } else if (!belongs(r, OPERATION) && !belongs(r, TYPE))
+        return bad(l, n, "not a value or operation, use '&' for an instance");
+    else if (e->as.path.count > 1 && e->as.path.postfix[1].kind == NMF_POSTFIX_MEMBER && !belongs(r, TYPE))
+        return bad(l, n, "an operation is not a module");
+    return l->status != NMF_OK;
+}
+
+static bool statement(const nmf_ast_stmt_t *s, void *user)
+{
+    linker_t *l = user;
+    if (s->kind == NMF_STMT_LET)
+        type(l, s->as.let.annotation, TYPE, false);
+    if (s->kind == NMF_STMT_ASSIGN && s->as.assign.declares)
+        shadow(l, s->as.assign.name, true);
+    return l->status != NMF_OK;
+}
+
+static void check_root(linker_t *, root_t *);
+
+static bool item(const nmf_ast_item_t *v, void *user)
+{
+    linker_t *l = user;
+    const name_t *n = nmf_ast_item_name(v);
+    if (n)
+        shadow(l, *n, true);
+    bool public = l->owner->exported && v->exported;
+    switch (v->kind) {
+    case NMF_ITEM_PORT:
+        shadow(l, v->as.port.alias, true);
+        type(l, v->as.port.type, TYPE, public);
+        break;
+    case NMF_ITEM_OPERATION:
+        type(l, v->as.operation.operation, OPERATION, false);
+        function(l, v->as.operation.function, false);
+        break;
+    case NMF_ITEM_NODE:
+        block_use(l, v->as.node.type);
+        shadow(l, v->as.node.alias, true);
+        arguments(l, v->as.node.suffix, false);
+        break;
+    case NMF_ITEM_GRAPH:
+        for (size_t i = 0; i < v->as.graph.bindings.count; ++i) {
+            nmf_dependency_t d = v->as.graph.bindings.items[i];
+            shadow(l, d.name, true);
+            dependency(l, d, false);
+        }
+        break;
+    case NMF_ITEM_BINDING:
+        shadow(l, v->as.binding.declaration.name, true);
+        dependency(l, v->as.binding.declaration, public);
+        for (size_t i = 0; i < v->as.binding.fields.count; ++i)
+            nmf_ast_search_expr(&l->walk, v->as.binding.fields.items[i].argument);
+        break;
+    case NMF_ITEM_GENERATE:
+        shadow(l, v->as.generate.variable, true);
+        break;
+    case NMF_ITEM_WIRE:
+        type(l, v->as.wire.type, TYPE, false);
+        break;
+    case NMF_ITEM_DECLARATION:
+        check_root(l, (root_t *)v->as.definition);
+        break;
+    default:
+        break;
+    }
+    return l->status != NMF_OK;
+}
+
+static void check_root(linker_t *l, root_t *r)
+{
+    const root_t *previous = l->owner;
+    l->owner = r;
+    bool public = r->exported;
+    for (size_t i = 0; i < r->parameters.count; ++i)
+        shadow(l, r->parameters.items[i], true);
+    for (size_t i = 0; i < r->attribute_count; ++i)
+        fields(l, r->attributes[i].value, public);
+    if (r->value_decl) {
+        for (size_t i = 0; i < r->value_decl->count; ++i)
+            arguments(l, &r->value_decl->constructors[i].fields, public);
+    } else
+        switch (r->kind) {
+        case NMF_ROOT_SCRIPT:
+        case NMF_ROOT_INSTANCE:
+            if (r->as.script.host_identity) {
+                value_t *v = (value_t *)r->as.script.host_identity;
+                const root_t *d = identity(l, v, false);
+                if (d && script(d))
+                    fail(l, v->span, "LINK", "script is not a host object", d->name.text);
+                r->as.script.owner_symbol = (name_t){.text = v->as.text, .span = v->span};
+            }
+            if (r->kind == NMF_ROOT_INSTANCE) {
+                block_use(l, r->as.script.type);
+                arguments(l, r->type_args, false);
+                for (size_t i = 0; i < r->as.script.arguments.count; ++i)
+                    nmf_ast_search_expr(&l->walk, r->as.script.arguments.items[i].value);
+            } else
+                nmf_ast_search_items(&l->walk, r->as.script.items);
+            break;
+        case NMF_ROOT_CLASS:
+        case NMF_ROOT_OBJECT:
+        case NMF_ROOT_DOCUMENT:
+            type(l, r->as.object.type, CLASS, public);
+            fields(l, r->as.object.fields, public && r->kind == NMF_ROOT_CLASS);
+            break;
+        case NMF_ROOT_CONST:
+            if (public && !r->as.constant.type.text.size)
+                bad(l, r->name, "public constant requires an explicit type");
+            type(l, (type_t){.name = r->as.constant.type}, TYPE, public);
+            nmf_ast_search_expr(&l->walk, r->as.constant.value);
+            break;
+        case NMF_ROOT_TYPE:
+            for (size_t i = 0; i < r->as.type.member_count; ++i) {
+                type(l, r->as.type.members[i].type, TYPE, public);
+                fields(l, r->as.type.members[i].value, public);
+            }
+            break;
+        case NMF_ROOT_OPERATION:
+            for (size_t i = 0; i < r->as.operation.function_count; ++i)
+                function(l, r->as.operation.functions[i], public);
+            break;
+        case NMF_ROOT_OPERATION_DEFINITION:
+            for (size_t i = 0; i < r->as.operation_definition.count; ++i) {
+                nmf_ast_overload_t o = r->as.operation_definition.overloads[i];
+                type(l, o.result, TYPE, public);
+                for (size_t j = 0; j < o.parameter_count; ++j) {
+                    shadow(l, o.parameters[j].name, true);
+                    type(l, o.parameters[j].type, TYPE, public);
+                }
+                nmf_ast_search_expr(&l->walk, o.body);
+            }
+            break;
+        case NMF_ROOT_BLOCK:
+            for (size_t i = 0; i < r->as.block.parameter_count; ++i) {
+                nmf_ast_parameter_t p = r->as.block.parameters[i];
+                shadow(l, p.name, true);
+                if (p.dependency)
+                    dependency(l, *p.dependency, public);
+                else
+                    type(l, (type_t){.name = p.type}, TYPE, public);
+                nmf_ast_search_expr(&l->walk, p.fallback);
+            }
+            for (size_t i = 0; public && i < r->as.block.items.count; ++i) {
+                const nmf_ast_item_t *v = r->as.block.items.data[i];
+                if (v->kind == NMF_ITEM_PORT && v->as.port.lane != NMF_PORT_LOCAL)
+                    type(l, v->as.port.type, TYPE, true);
+            }
+            nmf_ast_search_items(&l->walk, r->as.block.items);
+            break;
+        case NMF_ROOT_BUNDLE:
+            for (size_t i = 0; i < r->as.bundle.count; ++i)
+                dependency(l, r->as.bundle.items[i], public);
+            break;
+        default:
+            break;
+        }
+    l->owner = previous;
+}
+
+nmf_status_t nmf_link_modules(nmf_sources_t *files, nmf_arena_t *arena, nmf_instance_view_t **plan,
+                              nmf_diagnostic_t *error)
+{
+    linker_t l = {.files = files, .arena = arena, .error = error};
+    l.walk = (nmf_ast_search_t){.value = value,
+                                .expression = expression,
+                                .item = item,
+                                .statement = statement,
+                                .local = local,
+                                .user = &l,
+                                .values_only = true};
+    declare_files(&l);
+    assemble(&l);
+    for (l.unit = 0; l.unit < files->count && !l.status; ++l.unit) {
+        nmf_ast_t *t = files->units[l.unit].tree;
+        for (size_t j = 0; j < t->root_count && !l.status; ++j)
+            check_root(&l, t->roots[j]);
+    }
+    /* All uses have been resolved against original spellings. Only now
+     * project the declaration keys into the document builder's namespace. */
+    for (size_t u = 0; u < files->count && !l.status; ++u) {
+        nmf_ast_t *t = files->units[u].tree;
+        for (size_t j = 0; j < t->root_count; ++j)
+            if (t->roots[j]->site)
+                t->roots[j]->name.text = key(&l, t->roots[j]);
+    }
+    *plan = l.plan;
+    files->linked = l.status == NMF_OK;
+    return l.status;
+}
