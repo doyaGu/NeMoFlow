@@ -122,7 +122,7 @@ static bool handler_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t port
     if (inline_guard(e, a, port, stmt, next) || inline_assignment(e, a, port, stmt, next))
         return true;
     nmf_ast_expr_t *fault = failed_comparison(e, a, port, &after);
-    if (fault && after == exit && e->trailing_literals) {
+    if (fault && after == exit && !e->prefer_if) {
         /* A fault may leave only the first snapshot of a staged update.
          * No stores survived. Use distinct, compatible destinations for
          * the two unreachable commits and prove the entire fault path. */
@@ -135,7 +135,15 @@ static bool handler_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t port
             nmf_ast_stmt_t **items = nmf_arena_alloc(a, 2 * sizeof(*items));
             if (!items)
                 return false;
+            /* Preserve the snapshot before the fault independently of
+             * whether adjacent literal writes belong to another update. */
             nmf_ast_expr_t *values[] = {fault->as.binary.left, fault->as.binary.right};
+            if (values[0]->kind == NMF_EXPR_PATH &&
+                nmf_text_equal(values[0]->as.path.name.text, event_name(a, dest[0]->object->name).text)) {
+                const event_storage_t *first = dest[0];
+                dest[0] = dest[1];
+                dest[1] = first;
+            }
             for (size_t i = 0; i < 2; ++i) {
                 items[i] = nmf_arena_alloc(a, sizeof(**items));
                 if (!items[i])

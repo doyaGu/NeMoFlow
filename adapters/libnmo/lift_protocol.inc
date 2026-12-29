@@ -740,6 +740,30 @@ static nmf_ast_expr_t *native_port(nmf_arena_t *a, const char *name, const char 
     return expr;
 }
 
+/* Join keys may name a sibling output. Resolve the complete key against
+ * an actual port before mapping a private relay back to a pulse. */
+static nmf_ast_expr_t *join_source(const events_t *e, nmf_arena_t *a, const char *key)
+{
+    if (identifier(key))
+        return event_path(a, key);
+    for (size_t i = 0; i < e->graph->sub_behaviors.count; ++i) {
+        const nmo_object_t *node = event_child(e, i);
+        if (!node || !identifier(node->name))
+            continue;
+        size_t len = strlen(node->name);
+        if (strncmp(key, node->name, len))
+            continue;
+        const nmo_behavior_state_t *state = node->state;
+        for (size_t k = 0; k < state->outputs.count; ++k) {
+            char suffix[40];
+            snprintf(suffix, sizeof(suffix), ".out[%zu]", k);
+            if (!strcmp(key + len, suffix))
+                return protocol_endpoint(e, a, nmo_behavior_ref_array_get_id(&state->outputs, k), true);
+        }
+    }
+    return NULL;
+}
+
 static nmf_ast_expr_t *pulse_expr(const events_t *e, nmf_arena_t *a, int index)
 {
     if (index < 0)
@@ -933,9 +957,9 @@ static bool capture_dispatch(events_t *e, nmf_arena_t *a, const nmo_object_t *n)
             const char *match = split_role(a, group, any ? "$flow.any_handler." : "$flow.join.", &key);
             if (!match || strcmp(match, name) || strcmp(scope, key))
                 continue;
-            if (count >= EVENT_PORTS || !identifier(input))
+            if (count >= EVENT_PORTS || !(args[count].value = join_source(e, a, input)))
                 return false;
-            args[count++].value = event_path(a, input);
+            ++count;
             if (any)
                 end = route(e, x, 1);
         }
@@ -1185,6 +1209,19 @@ static bool capture_protocol(nmo_document_t *doc, events_t *e, nmo_arena_t *scra
             p->instances[instance] = v;
             p->has_calls = true;
         }
+        /* Public siblings retain allocation order. Only the synthesized dispatcher is reversed. */
+        if (!e->detached_ids && identifier(n->name) && !prototype(n, NMF_BLOCK_NOP, NMF_BLOCK_NOP_VERSION) &&
+            !ordinary_node(e, a, n))
+            return false;
+        if (!e->internal_relays && identifier(n->name) && prototype(n, NMF_BLOCK_NOP, NMF_BLOCK_NOP_VERSION)) {
+            nmf_ast_item_t *relay = protocol_item(e, a, 0, NMF_ITEM_NODE);
+            nmf_ast_name_t *type = nmf_arena_alloc(a, sizeof(*type));
+            if (!relay || !type)
+                return false;
+            *type = event_name(a, "Nop");
+            relay->as.node.name = event_name(a, n->name);
+            relay->as.node.type = (nmf_ast_type_name_t){ type, 1 };
+        }
         if (e->internal_relays && identifier(n->name) && prototype(n, NMF_BLOCK_NOP, NMF_BLOCK_NOP_VERSION)) {
             nmf_ast_item_t *v = protocol_item(e, a, 0, NMF_ITEM_PULSE);
             if (!v)
@@ -1200,18 +1237,6 @@ static bool capture_protocol(nmo_document_t *doc, events_t *e, nmo_arena_t *scra
     }
     for (size_t i = e->graph->sub_behaviors.count; i-- > 0;) {
         const nmo_object_t *n = event_child(e, i);
-        if (!e->detached_ids && identifier(n->name) && !prototype(n, NMF_BLOCK_NOP, NMF_BLOCK_NOP_VERSION) &&
-            !ordinary_node(e, a, n))
-            return false;
-        if (!e->internal_relays && identifier(n->name) && prototype(n, NMF_BLOCK_NOP, NMF_BLOCK_NOP_VERSION)) {
-            nmf_ast_item_t *relay = protocol_item(e, a, 0, NMF_ITEM_NODE);
-            nmf_ast_name_t *type = nmf_arena_alloc(a, sizeof(*type));
-            if (!relay || !type)
-                return false;
-            *type = event_name(a, "Nop");
-            relay->as.node.name = event_name(a, n->name);
-            relay->as.node.type = (nmf_ast_type_name_t){ type, 1 };
-        }
         if (role_name(n, "$flow.timer_due.") && !timer_declaration(e, a, n))
             return false;
         if (active && !start && role_name(n, "$flow.gate.")) {

@@ -199,9 +199,15 @@ static bool capture_storage(events_t *e, const nmo_array_t *ports, nmf_port_kind
                 return false;
         } else if (lane == NMF_PORT_OUT)
             value = &((const nmo_parameterout_state_t *)slot->state)->base;
-        else
-            value = local_storage(slot);
-        if ((marker || lane == NMF_PORT_OUT) && value &&
+        else {
+            const nmo_parameterlocal_state_t *local = slot->state;
+            if (local->is_myself)
+                return false;
+            if (local->is_setting)
+                storage.lane = NMF_PORT_SETTING;
+            value = &local->base;
+        }
+        if (value &&
             nmo_guid_equals(value->type_guid, CKPGUID_STRING)) {
             size_t n = value->buffer_data.count;
             const char *text = value->buffer_data.data;
@@ -2448,7 +2454,8 @@ static nmo_status_t project_events(nmo_document_t *doc, const events_t *e, const
         nmf_ast_record_t record = {.item = items[i]};
         if (item->kind == NMF_ITEM_PORT) {
             const bool input = item->as.port.lane == NMF_PORT_IN;
-            record.object = event_name(arena, item->as.port.lane == NMF_PORT_LOCAL ? "local" : item->as.port.pulse ? (input ? "in" : "out") : (input ? "pin" : "pout"));
+            record.object = event_name(arena, item->as.port.lane == NMF_PORT_SETTING ? "setting" :
+                                       item->as.port.lane == NMF_PORT_LOCAL ? "local" : item->as.port.pulse ? (input ? "in" : "out") : (input ? "pin" : "pout"));
             record.symbol = item->as.port.name;
         } else if (item->kind == NMF_ITEM_REG) {
             record.object = event_name(arena, "reg");

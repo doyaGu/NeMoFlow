@@ -40,6 +40,14 @@ def main():
             assert not re.search(r'(?m)^\s*(?:records\s*:|raw\s|// nmf raw sidecar|@\[file_id:)', text), name
             assert re.search(r"(?m)^script ", text), name
             assert not exported.with_suffix(".raw.nmf").exists(), name
+            if path.stem in {"accept-behavior-beside-any", "accept-behavior-kept-slot",
+                             "accept-behavior-parameter-read", "accept-behavior-shares-data",
+                             "design-033"}:
+                assert "    on " in text and "script_bindings:" not in text, name
+            if path.stem == "design-033":
+                assert text.count("update {") == 2 and "1 / 0" in text, name
+            if path.stem in {"scratch-062", "scratch-063"}:
+                assert "Group Iterator" in text and "script_bindings:" not in text, name
             if path.stem == "scratch-087":
                 assert "script_bindings:" not in text and "graph Relay" in text
                 # Exercise the explicit document view's schema independently of lifting.

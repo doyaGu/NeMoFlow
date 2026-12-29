@@ -121,8 +121,13 @@ static bool ordinary_node(events_t *e, nmf_arena_t *a, const nmo_object_t *o)
             slot->as.port.pulse = true;
             slot->as.port.lane = io->is_output ? NMF_PORT_OUT : NMF_PORT_IN;
             slot->as.port.name = event_name(a, io->name);
-        } else if (!ordinary_parameter(e, a, &params[n->first_param + j - pulses], slot))
-            return false;
+        } else if (!ordinary_parameter(e, a, &params[n->first_param + j - pulses], slot)) {
+            /* A native default may not have a source literal (e.g. Group).
+             * The complete rebuild must still reproduce every slot. */
+            v->as.node.exact = false;
+            v->as.node.body = (nmf_ast_items_t){0};
+            return !a->failed;
+        }
     }
     return !a->failed;
 }
@@ -135,8 +140,29 @@ static bool ordinary_graph(events_t *e, nmf_arena_t *a)
         const nmo_object_t *o = event_child(e, i);
         if (!ordinary_node(e, a, o))
             return false;
+    }
+    for (size_t i = 0; i < e->graph->sub_behaviors.count; i++) {
+        const nmo_object_t *o = event_child(e, i);
         const nmo_behavior_state_t *node = o->state;
         has_data |= node->in_parameters.count || node->out_parameters.count;
+        const nmf_ast_item_t *item = e->declarations.data[i];
+        if (item->as.node.exact)
+            continue;
+        /* An abbreviated instance still needs its explicit incoming sources.
+         * Append these after the nodes so ordinary_order sees the same prefix. */
+        for (size_t j = 0; j < node->in_parameters.count; j++) {
+            nmo_object_id_t id = nmo_behavior_ref_array_get_id(&node->in_parameters, j);
+            const nmo_script_param_t *pin = nmo_script_model_find_param(e->model, id);
+            if (!pin || !pin->source_id || !find_storage(e, pin->source_id))
+                continue;
+            nmf_ast_item_t *link = protocol_item(e, a, 0, NMF_ITEM_CONNECT);
+            if (!link)
+                return false;
+            link->as.connect.from = ordinary_source(e, a, pin->source_id);
+            link->as.connect.to = native_port(a, o->name, "pin", j);
+            if (!link->as.connect.from || !link->as.connect.to)
+                return false;
+        }
     }
     return has_data && protocol_links(e, a);
 }
