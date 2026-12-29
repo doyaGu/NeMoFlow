@@ -25,7 +25,7 @@ script Ready {
         node Hold: L.Delayer;
         node Peek: L.Delayer;
         node Echo: L.Delayer;
-        node Elsewhere: L.Identity;
+        node OtherNode: L.Identity;
         operation show: O.Convert(time) -> str;
         link Go -> Pause.in[0];
         link Pause.out[0] -> Total.in[0];

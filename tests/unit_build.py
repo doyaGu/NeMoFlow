@@ -9,6 +9,8 @@ import unittest
 
 TOOL, VERIFY = (Path(sys.argv.pop(1)).resolve() for _ in range(2))
 NATIVE = TOOL.parent / "cli" / ("nemoflow-unit-native" + TOOL.suffix)
+if not NATIVE.is_file():
+    NATIVE = TOOL.parent / "cli" / ("nemoflow" + TOOL.suffix)
 GAME = Path(os.environ.get("BALLANCE_DIR", Path.home() / "Work" / "Ballance"))
 DATA = os.environ.get("NMO_DATA_DIR")
 ENGINE = "--engine" in sys.argv
@@ -507,6 +509,17 @@ script Tutorial { in run; out done;
             body = body.replace(f' {k} =', f' values.{k} =')
         grouped += 'graph apply(bundle values: Physics = plan) { ' + body
         self.assertEqual(original, self.build(grouped))
+        # Moving the contract and renaming its import are independent of
+        # grouping the six positions. Neither operation creates a slot.
+        for alias in ('Material', 'Surface'):
+            self.put('physics.nmf', 'export ' + header)
+            use = f'import "./physics.nmf" as {alias};\n'
+            self.assertEqual(original, self.build(use + source))
+            external = use + grouped[len(header):].replace(': Physics', f': {alias}.Physics')
+            self.assertEqual(original, self.build(external))
+            self.put('physics.nmf', header)
+            self.build(external, 'private')
+        self.build(grouped)
         self.expect_locals('Main', mass=2.0, friction=0.5, elasticity=0.25, collisionGroup='Ball',
                            linearDamping=0.125, angularDamping=0.75)
         for field in ('mass', 'linearDamping', 'angularDamping', 'friction', 'elasticity', 'collisionGroup'):
@@ -1065,6 +1078,37 @@ script Main {in go; out done;
             self.build(text.replace('saved: int = 0', 'saved: bool = false'), 'requires exactly int')
             self.build(text.replace('export bundle data', 'bundle data'), 'private graph member')
 
+    def test_graph_interface_dependencies(self):
+        source = '''import operations as O;
+script Main {
+    in start; out done;
+    local shared: int = 5; local result: int = 0;
+    graph inner(read sample: int = shared, inout dest: int = result) {
+        in go; out finished;
+        pin value: int = sample;
+        wire next: int = O.Addition(sample, sample);
+        node save: Identity(next) writes dest;
+        flow go -> save -> finished;
+    }
+    link start -> inner.go;
+    link inner.finished -> done;
+}'''
+        self.build(source)
+        self.expect_locals('Main', result=10)
+        self.build(source.replace('int = sample;', 'int = shared;'), 'explicit graph dependency')
+        self.build(source.replace('inout dest:', 'read dest:'), 'read-only')
+
+    def test_match_effects_visit_scrutinee_and_scoped_arms(self):
+        self.build('''variant Box { B(int); }
+script Main {
+    in Run; pin x: int = 0; pout output: int = 0;
+    on Run as run {
+        let v = make Box::B(x);
+        output = match (v) => { B(n) => n; };
+    }
+}''')
+        self.assertEqual([(r[2], r[3]) for r in self.effects()], [('read', 'x'), ('assign', 'output')])
+
     def test_inline_exported_pulse_and_wire(self):
         source = '''inline block Open(source start, sink finish) {
     export node gate: "Binary Switch"(true);
@@ -1130,7 +1174,7 @@ document {}''')
         base = GAME / 'base.cmo'
         original = base.read_bytes()
         def lifted(path):
-            return self.native('decompile', path, '--no-import', '--objects', '--lift')
+            return self.native('decompile', path, '--no-import', '--objects', '--lift', '--bindings')
         text = lifted(base)
         self.assertNotIn('#value', text)
         pair = '{local: &defaultLevel.screenModes.installedMode, parameter: &installedMode}'
@@ -1160,8 +1204,14 @@ document {}''')
         split = split.replace('document {', 'mount "./params.nmf" as P;\ndocument {')
         split = split.replace('&subStringOutput}', '&P.result}')
         split = re.sub(r'&startingRow\b', '&P.firstValue', split)
-        self.assertEqual(original, self.build(split))
-        self.assertEqual(original, self.build(split.replace('as P;', 'as Cells;').replace('&P.', '&Cells.')))
+        for alias in ('P', 'Cells'):
+            named = split.replace('as P;', f'as {alias};').replace('&P.', f'&{alias}.')
+            for saved in ('result', 'sharedOutput'):
+                self.put('params.nmf', '\n'.join(params).replace('saved result:', f'saved {saved}:')
+                         .replace('&result', '&' + saved))
+                entry = named.replace(f'&{alias}.result', f'&{alias}.{saved}')
+                self.assertEqual(original, self.build(entry))
+        self.put('params.nmf', '\n'.join(params))
         renamed = (text.replace('local installedMode:', 'local selectedMode:')
                    .replace('writes installedMode;', 'writes selectedMode;')
                    .replace('screenModes.installedMode,', 'screenModes.selectedMode,'))
@@ -1212,8 +1262,8 @@ document {}''')
     def test_absolute_anchors(self):
         # Same-spelled script and child are legal in an anchored view only.
         seed = Path(__file__).with_name('outer-input.nmf.in').read_text()
-        self.build(seed, 'shadows a script root')
-        self.build(seed.replace('node Elsewhere:', 'node Shadow:'))
+        self.build(seed.replace('node OtherNode:', 'node Elsewhere:'), 'shadows a script root')
+        self.build(seed.replace('node OtherNode:', 'node Shadow:'))
         fixture = TOOL.with_name('make_nmf_multiple_roots' + TOOL.suffix)
         base = self.root / 'outer.nms'
         subprocess.run([fixture, DATA, self.out, 'outer', base], check=True)
@@ -1367,7 +1417,7 @@ overlay Edit for script("Main") {
                                               '@[id: 39] link ', 'current_delay: 2, initial_delay: 7')),
         ]:
             with self.subTest(path=path):
-                source = (repo / path).read_text().replace('Compute for host', 'Compute for &host')
+                source = (repo / path).read_text()
                 original = self.build(source)
                 lifted = self.native('decompile', self.out, '--objects', '--lift', '--no-import')
                 for part in expected:
@@ -1382,8 +1432,8 @@ overlay Edit for script("Main") {
         # still be fresh, including when the first proposed alias is taken.
         fixture = Path(__file__).with_name('scenarios') / 'case-selection.nmf'
         source = fixture.read_text().replace('out Low;', 'out pickScript; out Low;')
-        self.build(source, 'shadows a script root')
-        renamed = source.replace('script Pick', '@[name: "Pick"] script Choose')
+        self.build(source.replace('PickScript', 'Pick'), 'shadows a script root')
+        renamed = source.replace('PickScript', 'Choose')
         self.build(renamed.replace('"Pick"', '""'), 'nonempty string')
         original = self.build(renamed)
         lifted = self.native('decompile', self.out, '--objects', '--lift', '--no-import')
@@ -1396,7 +1446,7 @@ overlay Edit for script("Main") {
     @unittest.skipUnless((GAME / 'base.cmo').is_file(), 'requires Ballance base.cmo')
     def test_edit_saved_graph(self):
         def lift(path):
-            return self.native('decompile', path, '--objects', '--lift', '--no-import')
+            return self.native('decompile', path, '--objects', '--lift', '--no-import', '--bindings')
 
         source = lift(GAME / 'base.cmo')
         edge = 'flow start -> iteratorRegisterNmo.in[0];'

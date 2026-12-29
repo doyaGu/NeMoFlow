@@ -880,10 +880,10 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         run_cli(0 "" check "${SCRATCH}/pins.unfolded.nmf" "${base}")
     elseif(mode STREQUAL outer)
         # A Local the nested graph reads is declared in the script, which
-        # holds that graph, and read there by name.
+        # holds that graph, and read using its absolute anchor.
         expect_count("\n    @\\[file_id: [0-9]+\\] local Wait: time = 250ms" 1)
         expect_count("\n    @\\[file_id: [0-9]+\\] local Total: float = 3.5" 1)
-        expect_count("\n        link Wait -> Pause.pin\\[0\\]" 1)
+        expect_count("\n        link anchor\\(Ready.Wait\\) -> Pause.pin\\[0\\]" 1)
         # Operations, named after what they compute, stay in the script body
         # and read and write its Locals by name, the nested Delay a graph link reads by file ID, and the nested
         # Shown that only an operation writes by its raw record.
@@ -894,16 +894,16 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("\n        link Delay -> Hold.pin\\[0\\]" 1)
         expect_count("\n    link [a-z][A-Za-z0-9_]*.pout\\[0\\] -> o_[0-9]+" 1)
         expect_count("local Shown" 0)
-        # A Local a link cannot name by itself is named by the shortest path
+        # A Local a link cannot name by itself is named by an absolute path
         # that reaches it: through the script whose Total the node Total
         # hides, the sibling graph, the other script, or the nested graph
         # from the operations in the script body.
-        expect_count("\n        link Ready.Total -> Total.pin\\[0\\]" 1)
-        expect_count("\n        link Other.Mark -> Peek.pin\\[0\\]" 1)
-        expect_count("\n    link Elsewhere.Shared -> Borrow.pin\\[0\\]" 1)
-        expect_count("\n    link Inner.Delay -> [a-z][A-Za-z0-9_]*.pin\\[0\\]" 1)
+        expect_count("\n        link anchor\\(Ready.Total\\) -> Total.pin\\[0\\]" 1)
+        expect_count("\n        link anchor\\(Ready.Other.Mark\\) -> Peek.pin\\[0\\]" 1)
+        expect_count("\n    link anchor\\(Elsewhere.Shared\\) -> Borrow.pin\\[0\\]" 1)
+        expect_count("\n    link anchor\\(Ready.Inner.Delay\\) -> [a-z][A-Za-z0-9_]*.pin\\[0\\]" 1)
         # A port of a node in another graph reads by a path to the node.
-        expect_count("\n    link Ready.Borrow.pout\\[0\\] -> Lend.pin\\[0\\]" 1)
+        expect_count("\n    link anchor\\(Ready.Borrow.pout\\[0\\]\\) -> Lend.pin\\[0\\]" 1)
         expect_count("\n    @\\[file_id: [0-9]+\\] local Shared: time = 9ms" 1)
         # A string saved in another encoding is written as its bytes, and a
         # value kept as a chunk as subchunk(bytes"..."); a source may change
@@ -925,29 +925,18 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
            NOT bytes_back MATCHES "subchunk\\(bytes\"00000700020000006787241200000000\"\\)")
             message(FATAL_ERROR "The edited string and chunk did not reach the file")
         endif()
-        # The node Elsewhere hides the script from Echo, so that read stays a
-        # typed ref.
-        expect_count("link Elsewhere.Shared -> Echo" 0)
-        if(NOT actual MATCHES "\n    ref ([^:\n]+): parameter<time> = parameter\\(file_id: [0-9]+\\);\n")
-            message(FATAL_ERROR "outer: expected Echo's read of Shared as a ref of type time")
-        endif()
-        set(kept "${CMAKE_MATCH_1}")
-        string(REGEX REPLACE "^\"(.*)\"$" "\\1" kept_pattern "${kept}")
-        # A ref's type is checked by GUID; leaving it out still checks.
-        string(REPLACE "${kept}: parameter<time>" "${kept}: parameter<int>" retyped "${actual}")
-        file(WRITE "${SCRATCH}/outer.retyped.nmf" "${retyped}")
-        run_cli(2 "E_FLOW_PRECONDITION: ref .*${kept_pattern}.* gives parameter [0-9]+ the type int, but it is saved as time"
-            check "${SCRATCH}/outer.retyped.nmf" "${base}")
-        string(REPLACE "${kept}: parameter<time>" "${kept}: parameter" untyped "${actual}")
-        file(WRITE "${SCRATCH}/outer.untyped.nmf" "${untyped}")
-        run_cli(0 "" check "${SCRATCH}/outer.untyped.nmf" "${base}")
+        # Anchors are absolute, including the reference across two scopes.
+        expect_count("link anchor\\(Elsewhere.Shared\\) -> Echo" 1)
+        string(REPLACE "anchor(Elsewhere.Shared) -> Echo" "anchor(Ready.Shared) -> Echo" broken "${actual}")
+        file(WRITE "${SCRATCH}/outer.wrong-root.nmf" "${broken}")
+        run_cli(2 "E_FLOW_" check "${SCRATCH}/outer.wrong-root.nmf" "${base}")
         # The other script's Local is edited where it is declared.
         string(REPLACE "local Shared: time = 9ms;" "local Shared: time = 2s;" shared_edit "${actual}")
         file(WRITE "${SCRATCH}/outer.shared.nmf" "${shared_edit}")
         run_cli(0 "" compile "${SCRATCH}/outer.shared.nmf" "${base}" -o "${SCRATCH}/outer.shared.nms")
         run_cli(0 "" decompile --inline-raw "${SCRATCH}/outer.shared.nms" ${imports} -o "${SCRATCH}/outer.shared.back.nmf")
         file(READ "${SCRATCH}/outer.shared.back.nmf" shared_back)
-        if(NOT shared_back MATCHES "local Shared: time = 2000ms;" OR NOT shared_back MATCHES "link Elsewhere.Shared -> Borrow")
+        if(NOT shared_back MATCHES "local Shared: time = 2000ms;" OR NOT shared_back MATCHES "link anchor\\(Elsewhere.Shared\\) -> Borrow")
             message(FATAL_ERROR "The edited Local read from another script did not reach the file")
         endif()
         # The script's Local is edited where it is declared.
@@ -962,11 +951,11 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         # The form an older decompile wrote, a raw read where the export now
         # writes a name, is a mismatch that says to decompile again.
         string(REGEX MATCH "@\\[file_id: ([0-9]+)\\] local Wait" ignored "${actual}")
-        string(REPLACE "link Wait -> Pause.pin[0];" "link file_id(${CMAKE_MATCH_1}) -> Pause.pin[0];" older "${actual}")
+        string(REPLACE "link anchor(Ready.Wait) -> Pause.pin[0];" "link file_id(${CMAKE_MATCH_1}) -> Pause.pin[0];" older "${actual}")
         file(WRITE "${SCRATCH}/outer.older.nmf" "${older}")
         # The message names the script, the graph and the record, and what
         # the source and the base write there.
-        run_cli(2 "E_FLOW_PRECONDITION: mismatch at script Ready > graph Inner, record [0-9]+: the source has link file_id\\(${CMAKE_MATCH_1}\\) -> Pause.pin\\[0\\] where the base has link Wait -> Pause.pin\\[0\\] \\[source.*a source from an older decompile must be decompiled again"
+        run_cli(2 "E_FLOW_PRECONDITION: mismatch at script Ready > graph Inner, record [0-9]+: the source has link file_id\\(${CMAKE_MATCH_1}\\) -> Pause.pin\\[0\\] where the base has link anchor\\(Ready.Wait\\) -> Pause.pin\\[0\\] \\[source.*a source from an older decompile must be decompiled again"
             check "${SCRATCH}/outer.older.nmf" "${base}")
     elseif(mode STREQUAL selector)
         expect_count("@\\[file_id: [0-9]+\\] node (Pair|Expanded): Logics.\"Parameter Selector\"" 2)
