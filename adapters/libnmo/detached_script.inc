@@ -63,7 +63,7 @@ static nmo_status_t detached_script(nmo_document_t *doc, nmf_ast_t *tree, const 
         nmf_buffer_t text = {0};
         nmf_report_clear_diagnostic(report);
         if (identity == (i == 0))
-            st = nmf_graph_source(doc, libraries, &tree->arena, NULL, &text);
+            st = nmf_graph_source(doc, libraries, &tree->arena, NULL, false, &text);
         else {
             for (size_t j = 0; j < tree->root_count; j++)
                 nmf_ast_write_root(&text, tree->roots[j] == script ? &plain : tree->roots[j]);

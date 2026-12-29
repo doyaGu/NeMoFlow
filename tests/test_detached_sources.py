@@ -39,14 +39,19 @@ def main():
             text = exported.read_text(encoding="utf-8")
             assert not re.search(r'(?m)^\s*(?:records\s*:|raw\s|// nmf raw sidecar|@\[file_id:)', text), name
             assert re.search(r"(?m)^script ", text), name
+            assert not re.search(r"(?m)^\s*(?:script_bindings|object_order|layout|sectioned|routes):|"
+                                 r"@\[(?:behavior_state|raw_name|layout):|\$flow\.", text), name
             assert not exported.with_suffix(".raw.nmf").exists(), name
             if path.stem == "bound_handler":
-                assert "on Run as " in text and "emit n.in[" in text, name
-                assert "$flow." not in text and "routes:" not in text, name
+                assert '@[id: 4] node n: "Bezier Progression" {' in text, name
+                assert '@[id: 5] in trigger;' in text and 'emit n.in["trigger"];' in text, name
+                assert "on Run as " in text, name
             if path.stem == "native-document":
-                assert "current_delay: 2, initial_delay: 7" in text, name
+                assert "@[id: 20]" in text and "@[id: 23] in Start;" in text, name
+                assert "@[id: 26] out Finish;" in text and "@[id: 39] link " in text, name
+                assert text.count("current_delay: 2, initial_delay: 7") == 1, name
             if not document:
-                assert not re.search(r"(?m)^document |script_bindings:|sectioned:|@\[layout:|\$flow\.block", text), name
+                assert not re.search(r"(?m)^document ", text), name
                 counts["plain"] += 1
             if path.stem in {"accept-block-identity-instance", "accept-script-identity-root",
                              "accept-type-components", "accept-pin-link-block-default"}:
@@ -56,13 +61,13 @@ def main():
                              "accept-script-identity-gate", "accept-pin-link-block-default", "accept-behavior-kept-slot",
                              "accept-behavior-parameter-read", "accept-behavior-shares-data",
                              "design-033"}:
-                assert "    on " in text and "script_bindings:" not in text, name
+                assert "    on " in text, name
             if path.stem == "design-033":
                 assert text.count("update {") == 2 and "1 / 0" in text, name
             if path.stem in {"scratch-062", "scratch-063"}:
-                assert "Group Iterator" in text and "script_bindings:" not in text, name
+                assert "Group Iterator" in text, name
             if path.stem == "scratch-087":
-                assert "script_bindings:" not in text and "graph Relay" in text
+                assert "graph Relay" in text, name
                 # Exercise the explicit document view's schema independently of lifting.
                 layout = stage / "layout.nmf"
                 result = run(stage, "decompile", "--objects", original, "-o", layout)

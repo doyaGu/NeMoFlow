@@ -105,7 +105,7 @@ static bool ordinary_node(events_t *e, nmf_arena_t *a, const nmo_object_t *o)
     nmf_ast_item_t *v = protocol_item(e, a, 0, NMF_ITEM_NODE);
     nmf_ast_name_t *type = nmf_arena_alloc(a, sizeof(*type));
     nmf_ast_item_t **slots = nmf_arena_alloc(a, count * sizeof(*slots));
-    if (!v || !type || !slots)
+    if (!v || !type || !slots || !identify_item(e, a, v, o->id))
         return false;
     v->as.node.name = event_name(a, n->name);
     *type = event_name(a, n->prototype_name);
@@ -119,7 +119,7 @@ static bool ordinary_node(events_t *e, nmf_arena_t *a, const nmo_object_t *o)
             return false;
         if (j < pulses) {
             const nmo_script_io_t *io = &ios[n->first_io + j];
-            if (!io->name || !*io->name)
+            if (!io->name || !*io->name || !identify_item(e, a, slot, io->id))
                 return false;
             slot->kind = NMF_ITEM_PORT;
             slot->as.port.pulse = true;

@@ -90,7 +90,7 @@ typedef struct events {
     bool internal_relays, prefer_if, inline_tests;
     unsigned arm_depth;
     nmo_object_id_t routine_exit;
-    bool no_lifecycle, ordinary, staged;
+    bool no_lifecycle, ordinary, staged, identified;
     struct graph_lift *standalone;
 } events_t;
 
@@ -264,6 +264,33 @@ static nmo_object_id_t branch_target(const events_t *e, const nmo_object_t *gate
 static nmf_ast_name_t event_name(nmf_arena_t *arena, const char *s)
 {
     return (nmf_ast_name_t){.text = nmf_arena_text(arena, s, strlen(s))};
+}
+
+/* A document ID is distinct from the repository's runtime handle. */
+static nmf_ast_attribute_t *id_attribute(nmf_arena_t *a, const nmo_object_t *object)
+{
+    if (!object || !object->file_id)
+        return NULL;
+    nmf_ast_attribute_t *attr = nmf_arena_alloc(a, sizeof(*attr));
+    nmf_ast_value_t *id = nmf_arena_alloc(a, sizeof(*id));
+    if (!attr || !id)
+        return NULL;
+    *id = (nmf_ast_value_t){.kind = NMF_VALUE_UNSIGNED, .as.unsigned_integer = object->file_id};
+    *attr = (nmf_ast_attribute_t){.name = event_name(a, "id"), .value = id};
+    return a->failed ? NULL : attr;
+}
+
+static bool identify_item(const events_t *e, nmf_arena_t *a, nmf_ast_item_t *item, nmo_object_id_t handle)
+{
+    if (!e->identified)
+        return true;
+    const nmo_object_t *object = nmo_object_repository_find_by_id(e->repo, handle);
+    nmf_ast_item_attributes_t *attrs = nmf_arena_alloc(a, sizeof(*attrs));
+    if (!attrs || !(attrs->items = id_attribute(a, object)))
+        return false;
+    attrs->count = 1;
+    item->annotations = attrs;
+    return true;
 }
 
 static nmf_ast_expr_t *event_path(nmf_arena_t *arena, const char *s)
@@ -2398,6 +2425,8 @@ static nmo_status_t event_items(const events_t *e, nmf_arena_t *arena, nmf_ast_i
         *item = (nmf_ast_item_t){.kind = NMF_ITEM_PORT,
             .as.port = {.name = event_name(arena, port->name), .pulse = true,
                         .lane = output ? NMF_PORT_OUT : NMF_PORT_IN}};
+        if (!identify_item(e, arena, item, port->id))
+            return arena->failed ? NMO_ERR_NOMEM : NMO_ERR_NOT_SUPPORTED;
         items[i] = item;
     }
     size_t at = pulse_count;

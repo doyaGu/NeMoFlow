@@ -1137,7 +1137,21 @@ static nmf_ast_expr_t *protocol_endpoint(const events_t *e, nmf_arena_t *a, nmo_
         return NULL;
     if (!e->ordinary && e->internal_relays && prototype(n, NMF_BLOCK_NOP, NMF_BLOCK_NOP_VERSION))
         return event_path(a, n->name);
-    return native_port(a, n->name, source ? "out" : "in", io->index);
+    nmf_ast_expr_t *port = native_port(a, n->name, source ? "out" : "in", io->index);
+    if (!port || !e->identified || !io->name || !*io->name || a->failed)
+        return port;
+    /* An exact slot declaration permits a label only if it is unique. */
+    const nmo_behavior_state_t *state = n->state;
+    const nmo_array_t *lane = source ? &state->outputs : &state->inputs;
+    for (size_t i = 0; i < lane->count; i++) {
+        const nmo_script_io_t *other =
+            nmo_script_model_find_io(e->model, nmo_behavior_ref_array_get_id(lane, i));
+        if (other && other->id != io->id && other->name && !strcmp(other->name, io->name))
+            return port;
+    }
+    nmf_ast_expr_t *index = port->as.path.postfix[0].as.port.index;
+    *index->as.value = (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .as.text = event_name(a, io->name).text};
+    return port;
 }
 
 static bool protocol_links(events_t *e, nmf_arena_t *a)
@@ -1155,7 +1169,7 @@ static bool protocol_links(events_t *e, nmf_arena_t *a)
         if (!to)
             continue;
         nmf_ast_item_t *v = protocol_item(e, a, 0, NMF_ITEM_CONNECT);
-        if (!v)
+        if (!v || !identify_item(e, a, v, edge->id))
             return false;
         v->as.connect.from = from;
         v->as.connect.to = to;
@@ -1165,7 +1179,18 @@ static bool protocol_links(events_t *e, nmf_arena_t *a)
                     links[j].target_io_id == edge->target_io_id;
         if (named) {
             char name[40];
-            snprintf(name, sizeof(name), "link_%zu", i);
+            const nmo_script_io_t *target = nmo_script_model_find_io(e->model, edge->target_io_id);
+            if (e->identified && target && identifier(target->name) && strlen(target->name) < sizeof(name) - 6) {
+                snprintf(name, sizeof(name), "delay%s", target->name);
+                for (size_t j = 0; j + 1 < e->declarations.count; j++) {
+                    const nmf_ast_item_t *prev = e->declarations.data[j];
+                    if (prev->kind == NMF_ITEM_CONNECT && nmf_text_is(prev->as.connect.name.text, name)) {
+                        snprintf(name, sizeof(name), "link_%zu", i);
+                        break;
+                    }
+                }
+            } else
+                snprintf(name, sizeof(name), "link_%zu", i);
             v->as.connect.name = event_name(a, name);
             v->as.connect.delays = nmf_pulse_delays(a, edge->activation_delay, edge->initial_activation_delay);
             if (!v->as.connect.delays)

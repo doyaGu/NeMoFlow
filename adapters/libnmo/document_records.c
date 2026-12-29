@@ -653,13 +653,17 @@ nmo_status_t nmf_indexed_export(nmo_document_t *doc, const char *path, const nmf
         } else free(lifted.data);
     }
     bool verified = false;
-    if (st == NMO_OK && lift && roots == 1 && !compact && !geometry && !kept &&
-        source.data && strstr(source.data, "$flow.latch.")) {
+    /* Try declaration-local identities before the saved binding view.
+     * An irregular file order may still require the latter for a handler. */
+    for (int pass = 0; st == NMO_OK && lift && roots == 1 && !compact && !geometry &&
+                       source.data && !kept && !verified && pass < 2; pass++) {
+        if (pass && !strstr(source.data, "$flow.latch."))
+            break;
         nmf_report_t trial = {0};
         nmf_buffer_t candidate = {0};
         nmf_ast_t *view = NULL;
         if (nmf_source_parse((nmf_source_t){path, source.data, source.size}, &view, &trial) == NMO_OK &&
-            lift_bound(doc, libraries, view, &candidate) &&
+            lift_bound(doc, libraries, view, pass == 0, &candidate) &&
             nmf_prove_objects(doc, libraries, &candidate, sha, &trial) == NMO_OK) {
             free(source.data);
             source = candidate;

@@ -31,7 +31,8 @@ static void omit_field(value_t *v, const char *key)
     }
 }
 
-static bool lift_bound(nmo_document_t *doc, const nmf_libraries_t *libraries, nmf_ast_t *view, nmf_buffer_t *out)
+static bool lift_bound(nmo_document_t *doc, const nmf_libraries_t *libraries, nmf_ast_t *view,
+                       bool identified, nmf_buffer_t *out)
 {
     const nmf_ast_root_t *script = NULL;
     nmf_ast_root_t *document = NULL;
@@ -60,11 +61,13 @@ static bool lift_bound(nmo_document_t *doc, const nmf_libraries_t *libraries, nm
     each(i, bindings)
         if (!private_name(at(bindings, i)))
             at(bindings, n++) = at(bindings, i);
-    if (n == bindings->as.array.count)
+    if (!identified && n == bindings->as.array.count)
         return false;
     bindings->as.array.count = n;
     omit_field(fields, "object_order");
-    if (nmf_graph_source(doc, libraries, &view->arena, script, out) != NMO_OK)
+    if (identified)
+        omit_field(fields, "script_bindings");
+    if (nmf_graph_source(doc, libraries, &view->arena, script, identified, out) != NMO_OK)
         return false;
     bool generated = false;
     for (size_t i = 0; i < view->root_count; i++) {

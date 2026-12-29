@@ -178,6 +178,7 @@ static bool nested_graph(events_t *parent, nmf_arena_t *a, const nmo_object_t *o
     if (!child)
         return false;
     *child = (events_t){.repo = parent->repo, .model = parent->model, .root = o, .graph = o->state,
+                        .identified = parent->identified,
                         .stop = 1, .standalone = g};
     nmf_ast_items_t body = {0};
     nmf_ast_type_name_t type = {0};
@@ -187,7 +188,7 @@ static bool nested_graph(events_t *parent, nmf_arena_t *a, const nmo_object_t *o
     if (!ok)
         return false;
     nmf_ast_item_t *item = protocol_item(parent, a, 0, type.count ? NMF_ITEM_NODE : NMF_ITEM_GRAPH);
-    if (!item)
+    if (!item || !identify_item(parent, a, item, o->id))
         return false;
     if (type.count) {
         item->as.node.name = event_name(a, o->name);
@@ -202,7 +203,7 @@ static bool nested_graph(events_t *parent, nmf_arena_t *a, const nmo_object_t *o
 }
 
 nmo_status_t nmf_graph_source(nmo_document_t *doc, const nmf_libraries_t *libraries, nmf_arena_t *a,
-                              const nmf_ast_root_t *bound, nmf_buffer_t *text)
+                              const nmf_ast_root_t *bound, bool identified, nmf_buffer_t *text)
 {
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     if (!libraries || nmo_object_repository_get_count(repo) > EVENT_OBJECTS)
@@ -217,10 +218,15 @@ nmo_status_t nmf_graph_source(nmo_document_t *doc, const nmf_libraries_t *librar
     nmf_ast_value_t owner = {.kind = NMF_VALUE_UNSIGNED};
     nmf_ast_root_t script = {.kind = NMF_ROOT_SCRIPT, .as.script.owner = &owner};
     events_t e = {.repo = repo, .model = model, .root = root, .graph = root ? root->state : NULL,
-                  .stop = 1, .standalone = &g};
+                  .stop = 1, .standalone = &g, .identified = identified};
     bool ok = root && root->class_id == NMO_CID_BEHAVIOR && g.scratch &&
               graph_body(&e, a, &script.as.script.items, &script.as.script.type);
-    if (ok && bound) {
+    if (ok && bound && identified) {
+        script.as.script.owner_symbol = bound->as.script.owner_symbol;
+        script.attributes = id_attribute(a, root);
+        script.attribute_count = 1;
+        ok = script.attributes && !g.count;
+    } else if (ok && bound) {
         /* The binding owns the physical slot shape of a native instance. */
         bool handler = false;
         for (size_t i = 0; i < script.as.script.items.count; i++) {
@@ -245,7 +251,7 @@ nmo_status_t nmf_graph_source(nmo_document_t *doc, const nmf_libraries_t *librar
             nmf_ast_write_root(text, &b->root);
             nmf_printf(text, "\n");
         }
-        script.name = bound ? bound->name : event_name(a, root->name);
+        script.name = bound && !identified ? bound->name : event_name(a, root->name);
         if (script.as.script.type.count)
             script.kind = NMF_ROOT_INSTANCE;
         nmf_ast_write_root(text, &script);
