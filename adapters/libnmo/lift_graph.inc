@@ -221,8 +221,11 @@ nmo_status_t nmf_graph_source(nmo_document_t *doc, const nmf_libraries_t *librar
                   .stop = 1, .standalone = &g, .identified = identified};
     bool ok = root && root->class_id == NMO_CID_BEHAVIOR && g.scratch &&
               graph_body(&e, a, &script.as.script.items, &script.as.script.type);
-    if (ok && bound && identified) {
+    if (ok && bound) {
         script.as.script.owner_symbol = bound->as.script.owner_symbol;
+        script.as.script.host_identity = bound->as.script.host_identity;
+    }
+    if (ok && bound && identified) {
         script.attributes = id_attribute(a, root);
         script.attribute_count = 1;
         ok = script.attributes && !g.count;
@@ -238,7 +241,6 @@ nmo_status_t nmf_graph_source(nmo_document_t *doc, const nmf_libraries_t *librar
             }
         }
         ok = handler && !g.count;
-        script.as.script.owner_symbol = bound->as.script.owner_symbol;
         script.attribute_count = bound->attribute_count;
         script.attributes = bound->attributes;
     }

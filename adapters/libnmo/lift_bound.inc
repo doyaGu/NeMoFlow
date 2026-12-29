@@ -45,7 +45,7 @@ static bool lift_bound(nmo_document_t *doc, const nmf_libraries_t *libraries, nm
         else if (r->kind != NMF_ROOT_OBJECT)
             return false;
     }
-    if (!script || !document || !script->as.script.owner_symbol.text.size)
+    if (!script || !document || (!script->as.script.owner_symbol.text.size && !script->as.script.host_identity))
         return false;
     value_t *fields = document->as.object.fields;
     value_t *bindings = binding_field(fields, "script_bindings");

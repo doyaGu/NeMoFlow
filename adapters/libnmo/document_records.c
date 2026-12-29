@@ -654,25 +654,6 @@ nmo_status_t nmf_indexed_export(nmo_document_t *doc, const char *path, const nmf
         } else free(lifted.data);
     }
     bool verified = false;
-#ifdef NMF_UNIT_FRONTEND
-    if (st == NMO_OK && lift && roots) {
-        nmf_buffer_t explicit = {0};
-        tree = NULL;
-        st = nmf_source_parse((nmf_source_t){path, source.data, source.size}, &tree, report);
-        if (st == NMO_OK) {
-            tree->linked_document = true;
-            if (!nmf_readable_document(tree, &explicit, kept, false))
-                st = nmf_error(report, NMO_ERR_INVALID_FORMAT, "cannot map lifted slots to saved identities");
-        }
-        nmf_ast_destroy(tree);
-        free(source.data);
-        source = explicit;
-        if (st == NMO_OK) {
-            st = nmf_prove_objects(doc, libraries, &source, sha, report);
-            verified = st == NMO_OK;
-        }
-    }
-#endif
     /* Try declaration-local identities before the saved binding view.
      * An irregular file order may still require the latter for a handler. */
     for (int pass = 0; st == NMO_OK && lift && roots == 1 && !compact && !geometry &&
@@ -693,6 +674,21 @@ nmo_status_t nmf_indexed_export(nmo_document_t *doc, const char *path, const nmf
         nmf_ast_destroy(view);
         nmf_report_release(&trial);
     }
+#ifdef NMF_UNIT_FRONTEND
+    if (st == NMO_OK && lift && roots && !verified) {
+        nmf_buffer_t explicit = {0};
+        tree = NULL;
+        st = nmf_source_parse((nmf_source_t){path, source.data, source.size}, &tree, report);
+        if (st == NMO_OK) {
+            tree->linked_document = true;
+            if (!nmf_readable_document(tree, &explicit, kept, false))
+                st = nmf_error(report, NMO_ERR_INVALID_FORMAT, "cannot map lifted slots to saved identities");
+        }
+        nmf_ast_destroy(tree);
+        free(source.data);
+        source = explicit;
+    }
+#endif
     if (st == NMO_OK && !verified)
         st = nmf_prove_objects(doc, libraries, &source, sha, report);
     if (st == NMO_OK) {

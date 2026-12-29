@@ -1355,6 +1355,25 @@ overlay Edit for script("Main") {
             self.assertEqual(original, self.build(text))
             self.assertEqual(text, export())
 
+    def test_declared_identity(self):
+        repo = Path(__file__).resolve().parents[1]
+        for path, expected in [
+            ('tests/bound_handler.nmf', ('script Compute for &host', '@[id: 4] node n:',
+                                         '@[id: 5] in trigger;', 'on Run as ', 'emit n.in["trigger"];')),
+            ('examples/native-document.nmf', ('script Pass for &world', '@[id: 23] in Start;',
+                                              '@[id: 39] link ', 'current_delay: 2, initial_delay: 7')),
+        ]:
+            with self.subTest(path=path):
+                source = (repo / path).read_text().replace('Compute for host', 'Compute for &host')
+                original = self.build(source)
+                lifted = self.native('decompile', self.out, '--objects', '--lift', '--no-import')
+                for part in expected:
+                    self.assertIn(part, lifted)
+                self.assertNotIn('script_bindings', lifted)
+                self.out.unlink()
+                self.assertEqual(original, self.build(lifted))
+                self.assertEqual(lifted, self.native('decompile', self.out, '--objects', '--lift', '--no-import'))
+
     def test_cycles_and_publication(self):
         self.put('b.nmf', 'import "./main.nmf" as A; export const y: int = A.x;')
         msg = self.build('import "./b.nmf" as B; export const x: int = B.y; script S {}',
