@@ -72,6 +72,33 @@ static bool shared(nmo_document_t *doc, const char *order)
            nmo_ref_runtime_id(&members[1].ref) == table->id;
 }
 
+/* A repeated host use must keep two THIS parameters, including the
+ * nested one. Object and script dependencies keep their actual IDs. */
+static bool roles(nmo_document_t *doc)
+{
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_object_id_t table = 0, script = 0, data = 0, page = 0;
+    size_t locals = 0, hosts = 0;
+    for (size_t i = 0; i < nmo_object_repository_get_count(repo); ++i) {
+        const nmo_object_t *o = nmo_object_repository_get_by_index(repo, i);
+        if (o->class_id == NMO_CID_DATAARRAY)
+            table = o->id;
+        if (o->class_id == NMO_CID_BEHAVIOR && o->name && !strcmp(o->name, "Main"))
+            script = o->id;
+        if (o->class_id != NMO_CID_PARAMETERLOCAL)
+            continue;
+        const nmo_parameterlocal_state_t *slot = o->state;
+        ++locals;
+        if (slot->is_myself)
+            ++hosts;
+        else if (o->name && !strcmp(o->name, "data"))
+            data = nmo_parameter_object_id(&slot->base);
+        else if (o->name && !strcmp(o->name, "pageRef"))
+            page = nmo_parameter_object_id(&slot->base);
+    }
+    return locals == 4 && hosts == 2 && table && script && data == table && page == script;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 3)
@@ -79,7 +106,7 @@ int main(int argc, char **argv)
     nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = getenv("NMO_DATA_DIR")});
     nmo_document_t *doc = NULL;
     bool ok = ctx && nmo_document_load_file(ctx, argv[1], NULL, &doc) == NMO_OK &&
-              shared(doc, argv[2]);
+              (!strcmp(argv[2], "roles") ? roles(doc) : shared(doc, argv[2]));
     if (doc)
         nmo_document_release(doc);
     if (ctx)

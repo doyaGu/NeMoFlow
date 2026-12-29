@@ -288,7 +288,8 @@ static bool parameters(declaring_t *d, nmf_block_t *block)
         fail(d, first->name.span, "An extern block takes no compile-time parameters");
         return false;
     }
-    if (block->info.identity) {
+    if (block->info.identity && !(count == 1 && first->dependency &&
+                                  first->dependency->kind == NMF_DEP_HOST)) {
         fail(d, first->name.span,
              "A block with identity takes no compile-time parameters: its contract cannot "
              "depend on them");
@@ -308,6 +309,8 @@ static bool parameters(declaring_t *d, nmf_block_t *block)
             fail(d, parameter->name.span, "Parameter '%s' is declared twice",
                  parameter->name.text.data);
             ok = false;
+        } else if (parameter->dependency) {
+            continue; /* Checked against the caller, never a static default. */
         } else if (!nmf_text_is(type, "int") && !nmf_text_is(type, "bool") &&
                    !nmf_text_is(type, "str") && !nmf_text_is(type, "time") &&
                    !(root->as.block.specialized && nmf_text_is(type, "float")) &&

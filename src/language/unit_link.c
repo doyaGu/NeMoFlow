@@ -520,6 +520,9 @@ static bool expression(const expr_t *expr, void *user)
     if (e->kind != NMF_EXPR_PATH || e->as.path.base || !e->as.path.name.text.size)
         return l->status != NMF_OK;
     name_t first = e->as.path.name;
+    if (!e->as.path.count && nmf_text_is(first.text, "self") &&
+        (l->graph_depth || l->owner->kind == NMF_ROOT_BLOCK))
+        return bad(l, first, "pass a host explicitly instead of capturing");
     size_t u = imported(l, first.text);
     if (u == SIZE_MAX) {
         const root_t *r = lookup(l, l->unit, first.text, SCRIPT);
@@ -700,10 +703,16 @@ static void check_root(linker_t *l, root_t *r)
                 nmf_ast_search_expr(&l->walk, o.body);
             }
             break;
-        case NMF_ROOT_BLOCK:
+        case NMF_ROOT_BLOCK: {
+            bool host = false;
             for (size_t i = 0; i < r->as.block.parameter_count; ++i) {
                 nmf_ast_parameter_t p = r->as.block.parameters[i];
                 shadow(l, p.name, true);
+                if (p.dependency && p.dependency->kind == NMF_DEP_HOST) {
+                    if (host)
+                        bad(l, p.name, "duplicate host dependency");
+                    host = true;
+                }
                 if (p.dependency)
                     dependency(l, *p.dependency, public);
                 else
@@ -717,6 +726,7 @@ static void check_root(linker_t *l, root_t *r)
             }
             nmf_ast_search_items(&l->walk, r->as.block.items);
             break;
+        }
         case NMF_ROOT_BUNDLE:
             for (size_t i = 0; i < r->as.bundle.count; ++i)
                 dependency(l, r->as.bundle.items[i], public);

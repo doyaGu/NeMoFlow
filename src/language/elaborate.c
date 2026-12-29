@@ -53,6 +53,8 @@ typedef struct activation {
 typedef struct elaboration {
     nmf_static_t st;
     const nmf_sources_t *sources;
+    const nmf_document_hooks_t *documents;
+    struct dependency_frame *frame;
     const nmf_ast_t *document; /* Ordered instances, independent of lexical scopes. */
     const nmf_frontend_catalog_t *catalog;
     nmf_behavior_check_fn check_behavior; /* Set by nmf_elaborate. */
@@ -842,11 +844,13 @@ static size_t enter(elaboration_t *e, size_t unit)
     return outer;
 }
 
+#include "dependencies.inc"
+
 /* The body of one instance. Arguments are evaluated where the instance is
  * written; defaults are evaluated inside the template, where they see the
  * parameters before them. */
 static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_arguments_t args,
-                        nmf_span_t site, const nmf_block_t *definition, unsigned depth,
+                        nmf_span_t site, nmf_ast_name_t instance_name, const nmf_block_t *definition, unsigned depth,
                         nmf_ast_items_t *out, const nmf_static_scope_t **instance)
 {
     /* Recursion is refused where blocks are declared; this only bounds the
@@ -864,13 +868,11 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_ar
     const nmf_ast_root_t *root = definition->declaration->root;
     const nmf_ast_parameter_t *parameters = root->as.block.parameters;
     size_t parameter_count = root->as.block.parameter_count;
-    if (e->sources->linked) {
-        for (size_t i = 0; i < parameter_count; ++i)
-            if (parameters[i].dependency) {
-                fail(e, site, "Dependency parameters cannot be lowered by this target yet");
-                return false;
-            }
-    }
+    dependency_frame_t frame = {.parent = e->frame, .name = instance_name,
+        .script = e->frame ? e->frame->script : NULL, .unit = definition->declaration->unit,
+        .items = root->as.block.items, .scope = definition->declaration->body};
+    if (e->sources->linked && !bind_parameters(e, &frame, root, args, site, definition))
+        return false;
     nmf_static_scope_t actual = {0}, env = {.parent = around};
     for (size_t i = 0; i < args.count; i++) {
         const nmf_ast_expr_t *key = args.items[i].key;
@@ -888,6 +890,8 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_ar
             fail(e, key->span, "Block '%s' has no parameter '%s'", definition->info.name, name.data);
             return false;
         }
+        if (parameters[j].dependency)
+            continue;
         const nmf_ast_expr_t *argument = nmf_static_argument(
             &e->st, caller, args.items[i].value, 0, nmf_text_is(parameters[j].type.text, "float"));
         if (!nmf_static_bind(&e->st, &actual, name, key->span, argument))
@@ -897,6 +901,8 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_ar
     size_t outer_unit = e->unit;
     for (size_t i = 0; i < parameter_count && !e->st.failed; i++) {
         const nmf_ast_parameter_t *parameter = &parameters[i];
+        if (parameter->dependency)
+            continue;
         nmf_static_binding_t *given = nmf_static_find(&actual, parameter->name.text);
         const nmf_ast_expr_t *value = given ? given->value : NULL;
         if (!value && parameter->fallback) {
@@ -934,7 +940,10 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_ar
     item_list_t body = {0};
     enter(e, definition->declaration->unit);
     e->depth++;
+    if (e->sources->linked)
+        e->frame = &frame;
     expand(e, &env, NULL, root->as.block.items, &body, (nmf_text_t){0}, depth + 1, false);
+    e->frame = frame.parent;
     e->depth--;
     enter(e, outer_unit);
     *out = (nmf_ast_items_t){body.items, body.count};
@@ -2433,7 +2442,8 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
         /* A block with a body: its instance is a graph (with identity,
          * inline). */
         nmf_ast_item_t *graph = new_item(e, NMF_ITEM_GRAPH, v->span);
-        if (graph && instantiate(e, env, v->as.node.arguments, v->span, block, depth,
+        if (graph && instantiate(e, env, v->as.node.arguments, v->span,
+                                 scoped(e, prefix, v->as.node.name), block, depth,
                                  &graph->as.graph.items, &graph->instance)) {
             if (v->as.node.exact)
                 instance_values(e, env, v, block, graph->as.graph.items);
@@ -4096,8 +4106,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
     if (e->sources->linked) {
         for (size_t i = 0; i < input.count; ++i) {
             const nmf_ast_item_t *v = input.data[i];
-            if (v->kind == NMF_ITEM_BINDING || v->flat ||
-                (v->kind == NMF_ITEM_GRAPH && v->as.graph.bindings.count)) {
+            if (v->kind == NMF_ITEM_BINDING || v->flat) {
                 fail(e, v->span, "Graph bindings and inline blocks cannot be lowered by this target yet");
                 return;
             }
@@ -4107,6 +4116,8 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
      * is not expanded inside it. */
     native_math_t *math = NULL;
     input = flow_actions(e, input);
+    if (e->frame && !e->st.failed)
+        input = dependency_uses(e, input);
     if (e->st.failed)
         return;
     input = compact_nodes(e, env, input, outer ? outer : e->around, false, &math);
@@ -4298,7 +4309,18 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
                 item_list_t body = {0};
                 e->around = e->sources->linked ? NULL : &syms;
                 nmf_static_scope_t *parent_scope = e->sources->linked ? &e->globals[e->unit] : env;
+                dependency_frame_t child = {.parent = e->frame, .unit = e->unit,
+                    .name = scoped(e, prefix, v->as.graph.name), .items = v->as.graph.items};
+                if (e->frame) {
+                    child.script = e->frame->script;
+                    child.scope = dependency_scope(e, &child);
+                    if (!bind_graph(e, &child, v->as.graph.bindings))
+                        return;
+                    e->frame = &child;
+                    o->as.graph.bindings = (nmf_dependencies_t){0};
+                }
                 expand(e, parent_scope, NULL, v->as.graph.items, &body, (nmf_text_t){0}, depth + 1, false);
+                e->frame = child.parent;
                 e->around = NULL;
                 o->as.graph.name = scoped(e, prefix, v->as.graph.name);
                 o->as.graph.items = (nmf_ast_items_t){body.items, body.count};
@@ -4559,6 +4581,13 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
     if (!out)
         return NULL;
     *out = *root;
+    dependency_frame_t frame = {.unit = e->unit, .script = root};
+    if (e->sources->linked && (root->kind == NMF_ROOT_SCRIPT || root->kind == NMF_ROOT_INSTANCE)) {
+        if (root->kind == NMF_ROOT_SCRIPT)
+            frame.items = root->as.script.items;
+        frame.scope = dependency_scope(e, &frame);
+        e->frame = &frame;
+    }
     if (root->kind == NMF_ROOT_SCRIPT || root->kind == NMF_ROOT_INSTANCE || root->kind == NMF_ROOT_OVERLAY)
         nmf_fact_root(&e->st, root);
     item_list_t body = {0};
@@ -4597,7 +4626,7 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
         out->as.script.type = (nmf_ast_type_name_t){0};
         out->as.script.arguments = (nmf_ast_arguments_t){0};
         const nmf_static_scope_t *instance = NULL;
-        if (!instantiate(e, globals, root->as.script.arguments, root->span, definition, 0,
+        if (!instantiate(e, globals, root->as.script.arguments, root->span, (nmf_ast_name_t){0}, definition, 0,
                          &out->as.script.items, &instance))
             return NULL;
         if (instance)
@@ -4607,6 +4636,7 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
         expand(e, globals, NULL, root->as.script.items, &body, (nmf_text_t){0}, 0, false);
         out->as.script.items = (nmf_ast_items_t){body.items, body.count};
     }
+    e->frame = NULL;
     if (!e->st.failed && out->kind == NMF_ROOT_SCRIPT)
         nmf_static_connections(&e->st, out->as.script.items, false);
     if (!e->st.failed && out->kind == NMF_ROOT_OVERLAY)
@@ -4975,6 +5005,7 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_che
     const bool indexed = documents && documents->indexed(entry);
     bool prepared = prepare_elaboration(&e, &arena, catalog, sources, diagnostics, &ast);
     e.document = entry;
+    e.documents = documents;
     e.check_behavior = check_behavior;
     if (prepared) {
         roots = nmf_arena_alloc(&arena, (entry->root_count + 1) * sizeof(*roots));

@@ -212,6 +212,38 @@ document {}'''
         self.build(src.replace('kid {', 'kid(read input: int = x) {'), 'cannot be lowered')
         self.build('object q: Group {} script S { graph kid { local g: CKGroup = &q; } }', 'captures')
 
+    def test_fixed_script_and_host_roles(self):
+        self.put('use.nmf', '''export block Use(object table: DataArray, script page, host owner: BeObject) {
+    graph nested(host parent: BeObject = owner, script active = page, object modes: DataArray = table) {
+        local data: CKDataArray = modes;
+        local pageRef: Script = active;
+        local here: CKBeObject = parent;
+    }
+}''')
+        main = '''import "./use.nmf" as U;
+object world: Level {}
+object modes: DataArray {}
+script Main for &world {
+    local here: CKBeObject = self;
+    node reader: U.Use(table: &modes, page: &Main, owner: self);
+}'''
+        self.build(main)
+        subprocess.run([VERIFY, self.out, 'roles'], check=True)
+        for old, new, reason in [
+                ('page: &Main', 'page: &world', 'Expected script identity'),
+                ('page: &Main', 'page: here', 'Expected script identity'),
+                ('owner: self', 'owner: &world', 'Expected host identity'),
+                ('table: &modes', 'table: &world', 'Incompatible object class'),
+                ('table: &modes', 'table: here', 'Expected object identity'),
+                ('table: &modes', 'table: &Main', 'Expected object identity'),
+                ('for &world', '', 'hosted root'),
+                ('page: &Main,', '', 'Missing required script'),
+                ('owner: self', 'owner: self, owner: self', 'Duplicate dependency')]:
+            with self.subTest(new=new):
+                self.build(main.replace(old, new), reason)
+        self.build(main.replace('node reader:', 'local current: Script = none; node reader:')
+                   .replace('page: &Main', 'page: current'), 'Expected script identity')
+
     def test_cycles_and_publication(self):
         self.put('b.nmf', 'import "./main.nmf" as A; export const y: int = A.x;')
         msg = self.build('import "./b.nmf" as B; export const x: int = B.y; script S {}',
