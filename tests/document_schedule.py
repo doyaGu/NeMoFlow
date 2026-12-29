@@ -188,15 +188,14 @@ class Scope:
         require(not (pins or calls or expected), f'unfinished visit for {self.graph}')
 
     def collect(self, steps, case, readings, codes):
-        release = self.graph
         down = [[] for _ in range(case.frames)]
         for code in sorted(set(codes)):
             for frame, pressed in enumerate(samples(case, code)):
                 if pressed:
                     down[frame].append(code)
         visits = list(self.visits(steps, down, readings))
-        require(not any(readings[n] for n in self.codes), f'extra key sample {release}')
-        require(visits, f'no visits for {release}')
+        require(not any(readings[n] for n in self.codes), f'extra key sample {self.graph}')
+        require(visits, f'no visits for {self.graph}')
         self.observed = deque(visits)
         return array(f'({len(list(group))},{v})' for v, group in groupby(visits))
 
@@ -276,6 +275,15 @@ set_option maxHeartbeats 10000000
 # Change only the mathematical input to the checker. No event is injected
 # into the live player. Each mutation must contradict the recorded run.
 NEGATIVES = """
+private def corrupt (word : Bool) : Event → Event
+  | .sample n code down held active mask =>
+    .sample n code down (if word then !held else held) active (if word then mask else mask + 1)
+  | event => event
+
+example : replay g9299 {} (v9299.map fun (n,v) =>
+    (n,{v with expected := v.expected.map (corrupt true)})) = false := by decide +kernel
+example : replay g2147 {} (v2147.map fun (n,v) =>
+    (n,{v with expected := v.expected.map (corrupt false)})) = false := by decide +kernel
 example : compressed (batch {camera with edges := camera.edges.filter (fun e => e.id != 2236)}
     children) {} batches = false := by decide +kernel
 example : compressed (batch camera children) {}
@@ -342,6 +350,7 @@ def main():
         points = level_positions(source('Level/Level_02.NMO'))
         points.update({k: v for k, v in level_positions(source('Tutorial.nmo')).items() if k.startswith('Tut_')})
         terms = HEADER
+        samples_checked = 0
         for mode, case, codes in CASES:
             result, _ = run_project(dispatch, root, {p: p for p in docs}, 'portable-schedule-' + mode,
                                     docs, points, case, portable=True)
@@ -353,15 +362,17 @@ def main():
             routes = listener_routes(graph, codes)
             steps = observations(trace, docs.index(gameplay), routes)
             readings = key_samples(trace, docs.index(gameplay))
+            before = sum(map(len, readings.values()))
             scopes = [Scope(graph, route, codes[route.release]) for route in routes]
             for scope in scopes:
                 terms += scope.theorem(steps, case, readings)
             if case == CAMERA_AFTER:
                 terms += camera(graph, routes, scopes, steps, case, readings)
+            samples_checked += before - sum(map(len, readings.values()))
         extracted = array(f'g{i}.route' for i in INITIAL_RELEASES)
         terms += f'example : {extracted} = retail := by decide +kernel\n'
         prove(args.lean, work, terms + NEGATIVES)
-        print('Eight saved routes, nested camera execution and listener states checked')
+        print(f'Eight saved routes, nested camera execution and {samples_checked} key samples checked')
 
 
 if __name__ == '__main__':
