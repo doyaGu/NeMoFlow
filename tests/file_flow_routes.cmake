@@ -124,9 +124,9 @@ reject(lazy "wire w: int = x + 1; node read: Identity(w) writes y; flow Go -> [c
 equivalent(deadArm "wire w: int = false ? x : 1; node r: Identity(w) writes y; flow Go -> [copy,r];")
 equivalent(deadRHS [=[wire w: bool = true || (x > 1);
     node r: "Binary Switch" with {pin Condition: bool = w;} flow Go -> [copy,r];]=])
-reject(qualifiedWrite "graph g {in Start; local dst: int; node a: Identity(dst) writes y; flow Start -> a;}
+reject(qualifiedWrite "graph g(inout dest: int = y) {in Start; export inout local dst: int; node a: Identity(dst) writes dest; flow Start -> a;}
     node b: Identity(1) writes g.dst; flow Go -> [g,b];" "access 'dst'")
-reject(qualifiedRead "graph g {in Start; local dst: int; node a: Identity(3) writes dst; flow Start -> a;}
+reject(qualifiedRead "graph g {in Start; export local dst: int; node a: Identity(3) writes dst; flow Start -> a;}
     node b: Identity(g.dst) writes y; flow Go -> [g,b];" "access 'dst'")
 reject(transitive "graph g {in Start; pout res: int; node a: Identity(3) writes res; flow Start -> a;}
     link g.pout[0] -> x; flow Go -> [g,peek];" "access 'x'")

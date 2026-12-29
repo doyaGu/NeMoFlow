@@ -650,7 +650,7 @@ file(READ "${SCRATCH}/bridge.nmf" text)
 string(REPLACE "src.out[0]" "src.out[1]" text "${text}")
 file(WRITE "${SCRATCH}/no-port.nmf" "${text}")
 run(2 compile no-port.nmf base.nms -o no.nms MATCHES "E_FLOW_BINDING: control port selector must be unique")
-run(2 compile --new bridge.nmf -o no.nms MATCHES "E_FLOW_NEW: --new requires a script")
+run(2 compile --new bridge.nmf -o no.nms MATCHES "E_FLOW_LINK: expected a new document")
 string(REPLACE "node<Nop>" "node<bb.Nop>" foreign "${first}")
 overlay(foreign.nmf "${foreign}${relay}${first_wires}")
 managed(2 foreign.nmf base.nms no.nms MATCHES "E_FLOW_TYPE_NAMESPACE: namespace 'bb'")
@@ -1442,7 +1442,7 @@ endif()
 # saved as resolved values in a managed patch, without the source library.
 file(WRITE "${SCRATCH}/static-values-library.nmf" [=[
 const Offset: int = 2;
-block Gate(amount: int, open: bool = amount > Offset, label: str = "Gate") {
+export block Gate(amount: int, open: bool = amount > Offset, label: str = "Gate") {
     in Run; out Done;
     pin Threshold: int = Expected + Offset;
     pout Label: str = label;
@@ -1450,7 +1450,7 @@ block Gate(amount: int, open: bool = amount > Offset, label: str = "Gate") {
     on Run as run { if open && Threshold == Expected + Offset { emit Done; } }
 }
 ]=])
-set(HEAD "import \"static-values-library.nmf\" as Lib;\n")
+set(HEAD "import \"./static-values-library.nmf\" as Lib;\n")
 overlay(static-values.nmf "${first}    node bridge: Lib.Gate(\"amount\": 4);\n${first_wires}")
 unset(HEAD)
 managed(0 static-values.nmf base.nms static-values.nms --emit-patch static-values.patch.json)
@@ -1469,11 +1469,11 @@ same_region_state(static-values.nms static-values-replayed.nms)
 file(WRITE "${SCRATCH}/region-ops.nmf" [=[
 const Limit = 16777216;
 operation Above { (n: int) -> bool = n > Limit; }
-operation Gate { (n: int) -> bool = Above(n); (n: int) -> int = 77; }
+export operation Gate { (n: int) -> bool = Above(n); (n: int) -> int = 77; }
 operation Unused { () -> int = 42; }
 ]=])
 string(REPLACE "BODY" "let permit: bool = lib.Gate(n); if permit { emit Done; }" body "${compare}")
-set(HEAD "import \"region-ops.nmf\" as lib;\nconst Limit = 42;\noperation Above { (n: int) -> bool = n < Limit; }\n${body}")
+set(HEAD "import \"./region-ops.nmf\" as lib;\nconst Limit = 42;\noperation Above { (n: int) -> bool = n < Limit; }\n${body}")
 overlay(operation-bridge.nmf "${first}${instance}${first_wires}")
 unset(HEAD)
 managed(0 operation-bridge.nmf base.nms operation-managed.nms --emit-patch operation.patch.json)
@@ -1503,7 +1503,7 @@ set(second_refs [=[
 ]=])
 string(REPLACE "graph bridge" "graph bridge2" next_graph "${instance}")
 string(REPLACE "toggle" "otherToggle" next_graph "${next_graph}")
-set(HEAD "import \"region-ops.nmf\" as lib;\n${body}")
+set(HEAD "import \"./region-ops.nmf\" as lib;\n${body}")
 overlay(operation-second.nmf "${second_refs}${next_graph}    link src2.out[0] -> bridge2.in[0]; link bridge2.out[0] -> dst2.in[0];\n")
 unset(HEAD)
 managed(0 operation-second.nmf operation-managed.nms operation-pair.nms --emit-patch pair.patch.json)
@@ -1818,13 +1818,13 @@ run(2 check missing-field.nmf valued.nms
 # an import alias and the source has disappeared before replay.
 file(WRITE "${SCRATCH}/bound-lib.nmf" [=[
 import operations as Math;
-block Calc {
+export block Calc {
     local N: int = 6; pin Output: int;
     operation Sub: Math.Subtraction(int, int) -> int;
     link N -> Sub.pin[0]; link N -> Sub.pin[1]; link Sub.pout[0] -> Output;
 }
 ]=])
-set(HEAD "import operations as O;\nimport \"bound-lib.nmf\" as Lib;\n")
+set(HEAD "import operations as O;\nimport \"./bound-lib.nmf\" as Lib;\n")
 set(bound [=[
     graph bridge {
         in Go; out Done; target Actor: CKBeObject;

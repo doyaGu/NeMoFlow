@@ -171,7 +171,7 @@ endif()
 # each output labeled by its pin, and default for None.
 file(WRITE "${SCRATCH}/switch.nmf" [=[
 import Logics as L;
-script Pick {
+@[name: "Pick"] script PickScript {
     in Start; out One; out Other;
     node choose: L."Switch On Parameter" with { pin Test = 3.0; pin "Pin 1" = 2.0; }
     link Start -> choose.in[0];
@@ -262,9 +262,9 @@ script Sample {
 }
 ]=])
 file(WRITE "${SCRATCH}/native-operation.nmf" "${native_operation}")
-file(WRITE "${SCRATCH}/source-ops.nmf" "operation Square { (x: int) -> int = x * x; }\n")
+file(WRITE "${SCRATCH}/source-ops.nmf" "export operation Square { (x: int) -> int = x * x; }\n")
 file(WRITE "${SCRATCH}/source-operation.nmf"
-    "import \"source-ops.nmf\" as lib;\noperation Answer { () -> int = 42; }\n${native_operation}")
+    "import \"./source-ops.nmf\" as lib;\n${native_operation}\noperation Answer { () -> int = 42; }\n")
 foreach(mode native-operation source-operation)
     run_cli(compile --new "${SCRATCH}/${mode}.nmf" -o "${SCRATCH}/${mode}.nms")
     file(SHA256 "${SCRATCH}/${mode}.nms" ${mode}_sha)
@@ -273,7 +273,7 @@ if(NOT native-operation_sha STREQUAL source-operation_sha)
     message(FATAL_ERROR "Unused source operation declarations changed the graph")
 endif()
 file(WRITE "${SCRATCH}/invalid-operation.nmf" [=[
-import "source-ops.nmf" as lib;
+import "./source-ops.nmf" as lib;
 script Sample { operation made: lib.Square(int) -> int; }
 ]=])
 execute_process(COMMAND "${CLI}" --library "${LIBRARY}" compile --new
@@ -287,7 +287,7 @@ endif()
 
 # Body checking also applies to imported overloads that no script calls.
 file(WRITE "${SCRATCH}/bad-body.nmf" "operation Bad { () -> bool = 42; }\n")
-file(WRITE "${SCRATCH}/unused-bad-body.nmf" "import \"bad-body.nmf\" as lib;\n${native_operation}")
+file(WRITE "${SCRATCH}/unused-bad-body.nmf" "import \"./bad-body.nmf\" as lib;\n${native_operation}")
 execute_process(COMMAND "${CLI}" --library "${LIBRARY}" compile --new
     "${SCRATCH}/unused-bad-body.nmf" -o "${SCRATCH}/source-operation.nms"
     RESULT_VARIABLE result ERROR_VARIABLE error)
@@ -302,7 +302,7 @@ endif()
 file(WRITE "${SCRATCH}/ops-lib.nmf" [=[
 const Bias = 8;
 operation Offset { (x: int) -> int = x + Bias; }
-operation Mix { (x: int) -> int = Offset(x); }
+export operation Mix { (x: int) -> int = Offset(x); }
 ]=])
 set(caller [=[
 const Bias = 2;
@@ -319,7 +319,7 @@ script Sample {
 }
 ]=])
 string(REPLACE "CALLEE" "lib.Mix" imported "${caller}")
-file(WRITE "${SCRATCH}/call-import.nmf" "import \"ops-lib.nmf\" as lib;\n${imported}")
+file(WRITE "${SCRATCH}/call-import.nmf" "import \"./ops-lib.nmf\" as lib;\n${imported}")
 string(REPLACE "CALLEE" "Mix" local "${caller}")
 file(WRITE "${SCRATCH}/call-local.nmf"
     "operation PlusEight { (x: int) -> int = x + 8; }\noperation Mix { (x: int) -> int = PlusEight(x); }\n${local}")
@@ -614,10 +614,10 @@ script Ready {
     in Start;
     out Done;
     local Wait: time = 250ms;
-    graph Inner {
+    graph Inner(read Wait: time = Wait) {
         in Go;
         out Went;
-        graph Deeper {
+        graph Deeper(read Wait: time = Wait) {
             in Go2;
             out Went2;
             node Pause: L.Delayer;
@@ -635,13 +635,13 @@ script Ready {
 run_cli(compile --new "${SCRATCH}/outer.nmf" -o "${SCRATCH}/outer.nms")
 run_cli(decompile --inline-raw "${SCRATCH}/outer.nms" -o "${SCRATCH}/outer-back.nmf")
 file(READ "${SCRATCH}/outer-back.nmf" outer_back)
-if(NOT outer_back MATCHES "\n            link Wait -> Pause.pin\\[0\\];" OR
+if(NOT outer_back MATCHES "\n            link anchor\\(Ready.Wait\\) -> Pause.pin\\[0\\];" OR
    NOT outer_back MATCHES "\n    @\\[file_id: [0-9]+\\] local Wait: time = 250ms;")
     message(FATAL_ERROR "The nested graph did not read the outer Local by name:\n${outer_back}")
 endif()
 run_cli(check "${SCRATCH}/outer-back.nmf" "${SCRATCH}/outer.nms")
 file(READ "${SCRATCH}/outer.nmf" outer_source)
-foreach(case IN ITEMS "graph Inner {|graph Inner {\n        node Wait: L.Delayer;"
+foreach(case IN ITEMS "graph Inner(read Wait: time = Wait) {|graph Inner(read Wait: time = Wait) {\n        node Wait: L.Delayer;"
                       "local Wait: time = 250ms;|node Wait: L.Delayer;")
     string(REPLACE "|" ";" parts "${case}")
     list(GET parts 0 from)

@@ -933,7 +933,7 @@ static void test_local_imports_and_toctou(void)
     const nmf_libraries_t libs = {.read = read_std_library};
 
     const char *lib_src = "const N = 1;\n";
-    const char *entry_src = "import \"lib.nmf\" as L;\nconst M = 2;\n";
+    const char *entry_src = "import \"./lib.nmf\" as L;\nconst M = 2;\n";
     CHECK(mem_put_file(&mem, "/work/lib.nmf", lib_src, strlen(lib_src)));
     CHECK(mem_put_file(&mem, "/work/entry.nmf", entry_src, strlen(entry_src)));
 
@@ -956,7 +956,7 @@ static void test_local_imports_and_toctou(void)
 
     /* Symlink import must be rejected. */
     CHECK(mem_put_symlink(&mem, "/work/link.nmf", "/work/lib.nmf"));
-    const char *sym_entry = "import \"link.nmf\" as L;\n";
+    const char *sym_entry = "import \"./link.nmf\" as L;\n";
     CHECK(mem_put_file(&mem, "/work/sym.nmf", sym_entry, strlen(sym_entry)));
     nmf_buffer_t sym_buf = {.data = (char *)sym_entry, .size = strlen(sym_entry)};
     memset(&sources, 0, sizeof(sources));

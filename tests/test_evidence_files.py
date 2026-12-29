@@ -17,12 +17,12 @@ def exercise(folder, target):
     nested = folder / "nested part"
     nested.mkdir()
     child = nested / "inner.nmf"
-    child.write_text("block Relay {in Enter;out Exit;link Enter->Exit;}\n")
-    leaf.write_text('import "nested part/inner.nmf" as dep; block Relay {'
+    child.write_text("export block Relay {in Enter;out Exit;link Enter->Exit;}\n")
+    leaf.write_text('import "./nested part/inner.nmf" as dep; export block Relay {'
                     'in Enter;out Exit;node unit:dep.Relay;'
                     'link Enter->unit.in[0];link unit.out[0]->Exit;}\n')
     imported = folder / "imported.nmf"
-    imported.write_text('import "leaf.nmf" as inner; script Imported = inner.Relay;\n')
+    imported.write_text('import "./leaf.nmf" as inner; script Imported = inner.Relay;\n')
     imports = folder / "imports"
     imports.mkdir()
     target.compile(imports, imported, None)

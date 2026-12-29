@@ -3,7 +3,7 @@ unset(ENV{NMO_DATA_DIR})
 include("${CMAKE_CURRENT_LIST_DIR}/editor_rectangles.cmake")
 file(WRITE "${SCRATCH}/lib/names.nmf" [=[
 @[guid: guid"4E4D4601-00000007", version: 1]
-block Relay {
+export block Relay {
     in Enter;
     out Exit;
     node no_op: Nop;

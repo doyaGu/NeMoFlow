@@ -11,7 +11,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/editor_rectangles.cmake")
 
 set(gate [=[
 @[guid: guid"4E4D4601-00000002", version: 1]
-block Gate {
+export block Gate {
     in Start; in Stop; in Go; out Done; out Skipped;
     pin Open: bool = true;
     setting Limit: int = 2;
@@ -28,7 +28,7 @@ file(WRITE "${SCRATCH}/changed/gates.nmf" "${changed}")
 file(WRITE "${SCRATCH}/lib/pairs.nmf" [=[
 import gates as G;
 @[guid: guid"4E4D4601-00000003", version: 1]
-block Pair {
+export block Pair {
     in Start; in Stop; in Go; out Done;
     node x: G.Gate;
     link Start -> x.in[0];
@@ -39,7 +39,7 @@ block Pair {
 ]=])
 file(WRITE "${SCRATCH}/lib/lamps.nmf" [=[
 @[guid: guid"4E4D4601-00000004", version: 1]
-block Lamp {
+export block Lamp {
     in Start; in Stop; in Go; out Lit;
     pin On: bool;
     lifecycle(start: Start, stop: Stop);
