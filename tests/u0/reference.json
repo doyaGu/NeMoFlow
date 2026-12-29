@@ -1,0 +1,158 @@
+{
+  "cmake": {
+    "core": {
+      "BUILD_SHARED_LIBS": "ON",
+      "CMAKE_BUILD_TYPE": "Debug",
+      "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
+      "CMAKE_C_COMPILER_LAUNCHER": "ccache",
+      "CMAKE_GENERATOR": "Ninja",
+      "NMF_BUILD_CLI": "OFF",
+      "NMF_BUILD_TESTS": "ON",
+      "NMF_WITH_CK2": "OFF",
+      "NMF_WITH_LIBNMO": "OFF"
+    },
+    "files": {
+      "BUILD_SHARED_LIBS": "ON",
+      "CMAKE_BUILD_TYPE": "Release",
+      "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
+      "CMAKE_C_COMPILER_LAUNCHER": "ccache",
+      "CMAKE_GENERATOR": "Ninja",
+      "NMF_BUILD_CLI": "ON",
+      "NMF_BUILD_TESTS": "ON",
+      "NMF_WITH_CK2": "OFF",
+      "NMF_WITH_LIBNMO": "ON"
+    },
+    "lib": {
+      "BUILD_SHARED_LIBS": "ON",
+      "CMAKE_BUILD_TYPE": "Release",
+      "CMAKE_CXX_COMPILER_LAUNCHER": "ccache",
+      "CMAKE_C_COMPILER_LAUNCHER": "ccache",
+      "CMAKE_GENERATOR": "Ninja",
+      "NMO_BUILD_ENGINE": "ON",
+      "NMO_BUILD_EXAMPLES": "OFF",
+      "NMO_BUILD_FUZZERS": "OFF",
+      "NMO_BUILD_SHARED": "ON",
+      "NMO_BUILD_TESTS": "OFF",
+      "NMO_BUILD_TOOLS": "OFF",
+      "NMO_ENABLE_CHECKPOINTS": "OFF",
+      "NMO_ENABLE_SANITIZERS": "ON",
+      "NMO_ENABLE_SIMD": "OFF",
+      "NMO_ENABLE_X87_EMULATION": "OFF",
+      "NMO_ENGINE_GUARD_DOCUMENTS": "OFF",
+      "NMO_MINGW_STATIC_RUNTIME": "OFF",
+      "NMO_PARTICLE_SOA": "OFF",
+      "NMO_PLAYER": "OFF",
+      "NMO_RENDER": "ON",
+      "NMO_RENDER_GL": "OFF",
+      "NMO_RENDER_GL3": "OFF",
+      "NMO_RENDER_GPU": "OFF",
+      "NMO_USE_CCACHE": "ON",
+      "NMO_USE_MPG123": "ON",
+      "NMO_USE_SYSTEM_ZLIB": "ON",
+      "NMO_VIEWER": "OFF",
+      "NMO_VM_FORCE_SWITCH": "OFF",
+      "NMO_VM_GRAPH_SSA": "OFF"
+    }
+  },
+  "commits": {
+    "BallanceSource": "5dba9955792f83e7397144b284af1f4019a211ec",
+    "NeMoFlow": "6cd92055429d64b8dc265a15e21f16f9bf895ef6",
+    "libnmo": "7edf368107e8e2bb9a49c62783466ac08bd70d07"
+  },
+  "groups": {
+    "assets": [
+      211,
+      "af32bf78a6c0f93b71c549268c9ee16bede180e29af689dec278585b4d8b4d3e"
+    ],
+    "bindings": [
+      104,
+      "b0e2fd522f92dfe4f056927a1b26d0e4449742fd07981a82aa0c8742fa5f179e"
+    ],
+    "catalog": [
+      7,
+      "d3a5329dbcfbdab76b04577cdb7913d41bffd0deb4a78abe2c69a26edfb1de6c"
+    ],
+    "controls_first": [
+      17,
+      "65abbb512b093a89eb56302dfa3c31bce62c9dea4f9ff6c193aa269ba5d9d054"
+    ],
+    "controls_second": [
+      17,
+      "30f668fe3376920763145aa25a6f6a9850b63c5aa28ab553d7cab3154b608eb4"
+    ],
+    "core": [
+      78,
+      "147fde597624ab33c80acc7c76d90be6b816130178c24d577f8d7cc7673eed06"
+    ],
+    "ctest": [
+      129,
+      "b2cd0782a1ded249775d79c6c5d6b9f63b2c808e7700a4673cdd9e92adac1d23"
+    ],
+    "documents": [
+      52,
+      "25e43951561921a55122c4464c147587d05e7ea45f3614f58f08da78bf7674e7"
+    ],
+    "embedded_candidates": [
+      143,
+      "50a3a45130342658179aff15035c7be2957766325e5e48d51b78c2e7c549242d"
+    ],
+    "engine_first": [
+      625,
+      "963116e9bab6ede4a2d6abd602f2d41c83e0b8a9fe2091936817e750552f6a79"
+    ],
+    "engine_second": [
+      625,
+      "5d561e0519de56f9410f446c36d1555c17c626f2d2514f12ec7cab696f412672"
+    ],
+    "generated": [
+      4212,
+      "27992dc424aeec7982b75bdf676a0fd6e768748472d54244ad13e5b461c8b65d"
+    ],
+    "host": {
+      "arch": "arm64",
+      "cc": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+      "cmake": "cmake version 4.5.1",
+      "mpg123": "435f7bc76659569772b1a90b049a28fe17bc0d605525f1061f830c119807718a",
+      "ninja": "1.13.2",
+      "os": "26.6.2",
+      "platform": "Darwin"
+    },
+    "library": [
+      27,
+      "6db801bb6b201521bfad2b66e081963341e264ddd09191f4b6d309df945c3861"
+    ],
+    "listeners": [
+      8,
+      "9f017cb73556a38dd452aca7ea9054a817a8418f695ad4cae44f6e2c090bca00"
+    ],
+    "local": [
+      16,
+      "30d85e6a6ff14fd7ac36718e65e2f2136bce5e24f0ef9494b710b35244967eac"
+    ],
+    "lua": [
+      61,
+      "b97cdb3b67d08dd888bac451bb89d01cc0fb7f56d63136aa9b6568147dcb99e9"
+    ],
+    "project": [
+      132,
+      "65f8451343ecf3ae08f5fc8a6684ad8b4e0228eb6d95a9a990ac2c35ada478d0"
+    ],
+    "roundtrip": [
+      2,
+      "838014c0e9a0cb9fd0968a605bc3e644e49a03b383dd3ce4bc048f72df613f40"
+    ],
+    "sources": [
+      665,
+      "a990f8d5d89fb93d79556b854ce488d984af1a22c3983858012bb7f800018ba3"
+    ],
+    "submodules": {
+      "deps/miniz": "77d0dce8627735138c51770d1799a1ef48f2117d",
+      "deps/stb": "21866938dc8288aec83f31bb02e655a0d3847cd7",
+      "deps/yyjson": "6447536015f3d600f3d65323b10976103b337ca7"
+    },
+    "v9": [
+      4,
+      "98a74fdc359e30e30205209c5bacd602300e65907f51e1582475e0aa5ea0b786"
+    ]
+  }
+}
