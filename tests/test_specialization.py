@@ -636,12 +636,35 @@ def check_inverse(folder):
     rebuilt = folder / "entry-back.nms"
     cli(*args, "compile", "--new", lifted, "-o", rebuilt)
     assert rebuilt.read_bytes() == graph.read_bytes()
+    command = [CLI, "--data-dir", DATA, *args, "decompile", graph, "--import", "Templates", "--lift"]
+    for count in (1, 2):
+        prefix = "import Templates as T; "
+        entries = ["script Main = T.Entry<int>(tag:7);", "script Other = T.Entry<bool>(tag:9);"]
+        source.write_text(prefix + " ".join(entries[:count]))
+        cli(*args, "compile", "--new", source, "-o", graph)
+        source.unlink()
+        # A different concrete graph rules out a second fully bound candidate.
+        path.write_text(declaration + "\n" + declaration.replace("Entry", "Extra").replace(
+            "pin value:T; pin code:int=tag;", "pin code:int=tag; pin value:T;"))
+        plain = subprocess.check_output(command, text=True)
+        for mode in ((), ("--inline-raw",)):
+            cli(*args, "decompile", graph, "--import", "Templates", "--lift", *mode, "-o", lifted)
+            assert plain == lifted.read_text()
+            assert plain.count("Templates.Entry<") == count and plain.count("import Templates") == 1
+            cli(*args, "compile", "--new", lifted, "-o", rebuilt)
+            assert graph.read_bytes() == rebuilt.read_bytes()
     for uncertain in (declaration.replace("Entry", "Second"),
                       declaration.replace("Entry", "Unknown").replace("=tag", "=7"),
                       declaration.replace("Entry", "Indirect").replace("=tag", "=tag+1")):
         path.write_text(declaration+"\n"+uncertain)
         cli(*args, "decompile", graph, "--import", "Templates", "--lift", "-o", lifted)
         assert "script Main {" in lifted.read_text() and "Entry<int>" not in lifted.read_text()
+        assert "script Other {" in lifted.read_text() and "Entry<bool>" not in lifted.read_text()
+    path.write_text("block Value<T>(x:T) {pin value:T=x;}")
+    source.write_text("import Templates as T; script Main=T.Value<bool>(x:true);")
+    cli(*args, "compile", "--new", source, "-o", graph)
+    source.unlink()
+    assert "Templates.Value<bool>(x: true)" in subprocess.check_output(command, text=True)
 
 
 def check_regions(folder):

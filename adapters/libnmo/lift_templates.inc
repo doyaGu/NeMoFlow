@@ -61,7 +61,8 @@ static const char *invert_slots(nmf_ast_t *tree, const nmf_ast_root_t *script, c
                 if (!nmf_text_equal(formal->name.text, x->as.path.name.text))
                     continue;
                 if (!nmf_text_equal(formal->type.text, ref.name.text) ||
-                    (!nmf_text_is(formal->type.text, "int") && !nmf_text_is(formal->type.text, "bool")))
+                    (!nmf_text_is(p->as.port.type.name.text, "int") &&
+                     !nmf_text_is(p->as.port.type.name.text, "bool")))
                     return "static conversion is not known to be injective";
                 if (actual[k].value && !nmf_ast_expr_equal(actual[k].value, p->as.port.value))
                     return "conflicting static parameter evidence";
@@ -87,22 +88,58 @@ static const char *invert_slots(nmf_ast_t *tree, const nmf_ast_root_t *script, c
     return NULL;
 }
 
-nmo_status_t nmf_lift_template(nmo_document_t *doc, const nmf_libraries_t *libraries,
+/* A local shape match is not enough. Verify the Cartesian product of
+ * script entries as complete printable programs, including save order. */
+typedef struct template_candidate {
+    nmf_ast_root_t *instance, *library;
+    struct template_candidate *next;
+} template_candidate_t;
+
+typedef struct {
+    template_candidate_t *first;
+    size_t count;
+} template_choices_t;
+
+static size_t assemble_entries(template_choices_t *choices, size_t count, size_t index,
+                               nmf_ast_root_t **roots)
+{
+    size_t imports = 0;
+    for (size_t i = 0; i < count; i++) {
+        template_candidate_t *candidate = choices[i].first;
+        size_t pick = index % choices[i].count;
+        index /= choices[i].count;
+        while (pick--)
+            candidate = candidate->next;
+        size_t j = 0;
+        while (j < imports && roots[j] != candidate->library)
+            ++j;
+        if (j == imports)
+            roots[imports++] = candidate->library;
+        roots[count + i] = candidate->instance;
+    }
+    memmove(roots + imports, roots + count, count * sizeof(*roots));
+    return imports + count;
+}
+
+nmo_status_t nmf_lift_template(nmo_document_t *doc, const char *sha, const nmf_libraries_t *libraries,
                                const char *const *imports, size_t count, nmf_ast_t *tree,
                                nmf_report_t *report)
 {
-    if (!libraries || !libraries->read || !count || tree->root_count != 1 ||
-        tree->roots[0]->kind != NMF_ROOT_EXACT_SCRIPT)
+    enum { MAX_PROGRAMS = 256 };
+    size_t n = tree->root_count;
+    if (!libraries || !libraries->read || !count || !n)
         return NMO_OK;
-    nmf_ast_root_t *script = tree->roots[0];
-    if (script->as.script.owner && script->as.script.owner->as.unsigned_integer)
-        return NMO_OK;
+    for (size_t k = 0; k < n; ++k) {
+        const nmf_ast_root_t *script = tree->roots[k];
+        if (script->kind != NMF_ROOT_EXACT_SCRIPT ||
+            (script->as.script.owner && script->as.script.owner->as.unsigned_integer))
+            return NMO_OK;
+    }
     nmf_arena_t *a = &tree->arena;
-    nmf_libnmo_snapshot_t *original = NULL;
-    size_t matches = 0;
+    template_choices_t *choices = nmf_arena_alloc(a, n * sizeof(*choices));
     const char *why = NULL;
-    nmf_ast_root_t *winner = NULL, *library = NULL;
-    for (size_t i = 0; i < count && !a->failed; i++) {
+    bool found = false;
+    for (size_t i = 0; !why && i < count && !a->failed; i++) {
         bool duplicate = false;
         for (size_t j = 0; j < i; j++)
             duplicate |= !strcmp(imports[i], imports[j]);
@@ -116,56 +153,89 @@ nmo_status_t nmf_lift_template(nmo_document_t *doc, const nmf_libraries_t *libra
             why = "library source is unavailable";
             break;
         }
-        for (size_t j = 0; j < unit->root_count && !a->failed; j++) {
-            const nmf_ast_root_t *r = unit->roots[j];
-            if (r->kind != NMF_ROOT_BLOCK || !r->parameters.count || !template_shape(script, r))
-                continue;
-            nmf_ast_root_t *candidate = nmf_arena_alloc(a, sizeof(*candidate));
-            nmf_ast_root_t *import = nmf_arena_alloc(a, sizeof(*import));
-            if (!candidate || !import)
-                break;
+        nmf_ast_root_t *import = nmf_arena_alloc(a, sizeof(*import));
+        if (import) {
             import->kind = NMF_ROOT_IMPORT;
             import->name = event_name(a, imports[i]);
             import->as.import.path = import->name.text;
             import->as.import.library = true;
-            const char *reason = invert_slots(tree, script, r, import->name, candidate);
-            if (reason || a->failed) {
-                why = reason;
+        }
+        for (size_t j = 0; !why && j < unit->root_count && !a->failed; j++) {
+            const nmf_ast_root_t *r = unit->roots[j];
+            if (r->kind != NMF_ROOT_BLOCK || !r->parameters.count)
                 continue;
-            }
-            nmf_libnmo_snapshot_t *fresh = NULL;
-            if ((!original && nmf_snapshot_native(doc, NULL, NULL, 0, &original) != NMO_OK) ||
-                !build_candidate(doc, candidate, import, libraries, NULL, NULL, &fresh)) {
-                why = "candidate rebuild is unverified";
-                nmf_libnmo_snapshot_destroy(fresh);
-                continue;
-            }
-            if (records_match(original, fresh,
-                              nmo_object_repository_get_count(nmo_document_get_repository(doc)))) {
-                matches++;
-                winner = candidate;
-                library = import;
+            for (size_t k = 0; k < n && !a->failed; k++) {
+                if (!template_shape(tree->roots[k], r))
+                    continue;
+                found = true;
+                template_choices_t *set = choices + k;
+                if (set->count == MAX_PROGRAMS) {
+                    why = "generic binding search limit exceeded";
+                    break;
+                }
+                template_candidate_t *item = nmf_arena_alloc(a, sizeof(*item));
+                nmf_ast_root_t *instance = nmf_arena_alloc(a, sizeof(*instance));
+                if (!item || !instance)
+                    break;
+                why = invert_slots(tree, tree->roots[k], r, import->name, instance);
+                if (why)
+                    break;
+                *item = (template_candidate_t){instance, import, set->first};
+                set->first = item;
+                set->count++;
             }
         }
         nmf_ast_destroy(unit);
     }
-    nmf_libnmo_snapshot_destroy(original);
     if (a->failed)
         return NMO_ERR_NOMEM;
-    if (!why && matches == 1) {
-        nmf_ast_root_t **roots = nmf_arena_alloc(a, 2 * sizeof(*roots));
-        if (!roots)
-            return NMO_ERR_NOMEM;
-        roots[0] = library;
-        roots[1] = winner;
-        tree->roots = roots;
-        tree->root_count = 2;
-    } else if (why || matches > 1) {
-        nmf_source_t location = {"lift.nmf", "", 0};
-        nmf_ast_warning_t w = {.source = &location,
-                               .text = why ? why : "multiple generic bindings reproduce the same graph"};
-        nmf_ast_t warnings = {.warnings = &w};
-        return nmf_report_source_warnings(report, &warnings);
+    if (!found && !why)
+        return NMO_OK;
+    size_t total = 1, winner = SIZE_MAX;
+    for (size_t k = 0; !why && k < n; ++k) {
+        if (!choices[k].count)
+            why = "no compatible generic entry for every script";
+        else if (total > MAX_PROGRAMS / choices[k].count)
+            why = "generic binding search limit exceeded";
+        else
+            total *= choices[k].count;
     }
-    return NMO_OK;
+    nmf_ast_root_t **roots = nmf_arena_alloc(a, 2 * n * sizeof(*roots));
+    if (!roots)
+        return NMO_ERR_NOMEM;
+    for (size_t index = 0; !why && index < total; ++index) {
+        nmf_ast_t program = {.roots = roots, .root_count = assemble_entries(choices, n, index, roots)};
+        nmf_buffer_t text = {0}, rebuilt = {0};
+        char digest[65];
+        nmf_report_t trial = {0};
+        nmo_status_t status = nmf_source_print(&program, &text.data, &text.size);
+        if (status == NMO_OK)
+            status = nmf_compile_projection(doc, libraries, &text, &rebuilt, &trial);
+        if (status == NMO_OK)
+            nmf_sha256(rebuilt.data, rebuilt.size, digest);
+        free(rebuilt.data);
+        free(text.data);
+        nmf_report_release(&trial);
+        if (status == NMO_ERR_NOMEM)
+            return status;
+        if (status != NMO_OK)
+            why = "generic candidate rebuild is unverified";
+        else if (strcmp(digest, sha))
+            continue;
+        else if (winner != SIZE_MAX)
+            why = "multiple generic bindings reproduce the same graph";
+        else
+            winner = index;
+    }
+    if (!why && winner == SIZE_MAX)
+        why = "no generic candidate reproduced the complete document";
+    if (!why) {
+        tree->root_count = assemble_entries(choices, n, winner, roots);
+        tree->roots = roots;
+        return NMO_OK;
+    }
+    nmf_source_t location = {"lift.nmf", "", 0};
+    nmf_ast_warning_t w = {.source = &location, .text = why};
+    nmf_ast_t warnings = {.warnings = &w};
+    return nmf_report_source_warnings(report, &warnings);
 }
