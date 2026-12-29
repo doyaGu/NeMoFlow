@@ -75,6 +75,45 @@ object host: Group { id: 80; name: "Host"; members: []; }
     assert graph.fields(graph.scripts[0][1])['name'] == 'Level Controller'
     assert compile_new(dense_view, 'indexed').read_bytes() == dense.read_bytes()
 
+    # An interface forwards a local to a nested consumer. Register the
+    # value with that first reader, not when the interface is emitted.
+    nested = """document { format: 8; engine: 318906370; mode: 0; max_id: 120; product: 0; build: 0;
+    compression: [0,0,0,0]; managers: []; plugins: []; files: []; }
+object host: Group { id: 120; name: "Host"; members: []; }
+script controller for host {
+    in go;
+    local initial: int = 7;
+    graph nested {
+        in start;
+        pin sample: int = initial;
+        local hi: float = 1;
+        local lo: float = 0;
+        local duration: Time = 300ms;
+        node copy: Identity(sample);
+        node linear: "Linear Progression" with {
+            @[raw_name: "Duration"] pin Time: Time = duration;
+            pin A: float = lo;
+            pin B: float = hi;
+        }
+        flow start -> copy -> linear.in[0];
+    }
+    flow go -> nested.in[0];
+}
+"""
+    for owner, variant in [(120, 'dense'), (1, 'sparse')]:
+        script = nested.replace('id: 120; name:', f'id: {owner}; name:')
+        original = compile_new(script, variant + '-nested')
+        graph = behavior_graphs.Graphs(export(original))
+        order = list(graph.objects)
+        shared, = [name for name in order if 'shared' in graph.fields(name)]
+        interface = graph.fields(shared)['shared']['source'].name
+        backing = graph.fields(interface)['direct']['source'].name
+        assert order.index(backing) < order.index(shared) < order.index(interface)
+        assert order.index('host') == (0 if variant == 'sparse' else len(order) - 1)
+        inner = graph.body('nested')
+        links = [order.index(r.name) for r in inner['links']]
+        assert links == sorted(links) and links[-1] < order.index(interface)
+
     # Lift cannot depend on the old script's IDs to authorize the fork.
     source = """document { format: 8; engine: 318906370; mode: 0; max_id: 120; product: 0; build: 0;
     compression: [0,0,0,0]; managers: []; plugins: []; files: []; }

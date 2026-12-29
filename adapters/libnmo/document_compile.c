@@ -156,7 +156,16 @@ static void dependency(traversal_t *walk, nmo_object_id_t id, unsigned depth)
             dependency(walk, nmo_behavior_target_parameter_id(b), depth + 1);
         } else if (obj->class_id == NMO_CID_PARAMETERIN) {
             const nmo_parameterin_state_t *pin = obj->state;
-            if (!pin->is_shared)
+            /* Shared pins read through a graph interface. Register the
+             * backing value at first use, leaving the interface itself
+             * in its owner's pin lane. */
+            unsigned hops = 0;
+            while (pin && pin->is_shared && hops++ < 256) {
+                const nmo_object_t *source =
+                    nmo_object_repository_find_by_id(walk->repo, nmo_parameterin_source_id(pin));
+                pin = source && source->class_id == NMO_CID_PARAMETERIN ? source->state : NULL;
+            }
+            if (pin && !pin->is_shared)
                 dependency(walk, nmo_parameterin_source_id(pin), depth + 1);
         } else if (obj->class_id == NMO_CID_PARAMETEROUT) {
             const nmo_parameterout_state_t *out = obj->state;
@@ -189,6 +198,7 @@ static nmo_status_t registration(const nmf_ast_t *tree, const nmo_object_reposit
         if (!tree->roots[j]->as.script.native_host || tree->roots[j]->as.script.native_binding)
             return NMO_OK;
     size_t first = max - count + 1, kept = 0;
+    bool dense = true;
     size_t *slots = calloc(count, sizeof(*slots));
     if (!slots)
         return NMO_ERR_NOMEM;
@@ -202,16 +212,17 @@ static nmo_status_t registration(const nmf_ast_t *tree, const nmo_object_reposit
         size_t id = object->file_id;
         if (!id)
             continue;
-        if (i != kept || id < first || id > max || slots[id - first]) {
-            free(slots);
-            return NMO_OK;
-        }
-        slots[id - first] = ++kept;
+        if (i != kept || id < first || id > max || slots[id - first])
+            dense = false;
+        else
+            slots[id - first] = 1;
+        ++kept;
     }
-    if (!slots[count - 1] || kept == count) {
+    if (kept == count) {
         free(slots);
         return NMO_OK;
     }
+    dense = dense && slots[count - 1];
     size_t low = 0;
     while (slots[low])
         ++low;
@@ -224,18 +235,26 @@ static nmo_status_t registration(const nmf_ast_t *tree, const nmo_object_reposit
         free(slots);
         return NMO_ERR_NOMEM;
     }
-    for (size_t i = 0; i < fresh; ++i)
-        walk.entries[i] = (registration_t){.id = order[kept + i], .index = kept + i};
+    for (size_t i = 0, j = 0; i < count; ++i)
+        if (!nmo_object_repository_find_by_id(repo, order[i])->file_id)
+            walk.entries[j++] = (registration_t){.id = order[i], .index = i};
     qsort(walk.entries, fresh, sizeof(registration_t), compare_registration);
     for (size_t i = 0; i + 1 < tree->root_count; ++i)
         dependency(&walk, graphs[i]->roles[graphs[i]->root].id, 0);
-    for (size_t i = kept; i < count; ++i)
+    for (size_t i = 0; i < count; ++i)
         dependency(&walk, order[i], 0);
     /* Walk the occupancy bitmap after the continuous prefix. Reinsert
      * each low-ID dependency at its declaration, consuming no bitmap bit.
      * The write cursor can never overtake the read cursor. */
     size_t next = 0, offset = low, generated = 0;
     for (size_t i = 0; i < count; ++i) {
+        /* Sparse IDs cannot describe the placement of declared objects.
+         * Leave those in place, but still register the new links in graph
+         * order: CKBehaviorLink::PostLoad uses file order for fan-out. */
+        if (!dense) {
+            slots[i] = nmo_object_repository_find_by_id(repo, order[i])->file_id ? i : walk.result[generated++];
+            continue;
+        }
         size_t id = next < kept ? nmo_object_repository_find_by_id(repo, order[next])->file_id : 0;
         if (id && id - first < low) {
             slots[i] = next++;
