@@ -8,7 +8,7 @@ import tempfile
 
 
 def main():
-    cli, library, data, listing = sys.argv[1:]
+    cli, library, data, listing, dispatch = sys.argv[1:]
     root = Path(__file__).resolve().parents[1]
     inputs = [Path(line) for line in Path(listing).read_text(encoding="utf-8").splitlines() if line]
     command = [cli, "--library", library, "--data-dir", data,
@@ -75,6 +75,22 @@ def main():
                     failures.append((name, result.stderr or "file bytes differ"))
                     continue
                 counts["identical"] += 1
+                # Restore the reference only after the isolated first build.
+                original.write_bytes(before)
+                replay = subprocess.run([dispatch, data, original, "detached", rebuilt],
+                                        capture_output=True, text=True, timeout=30)
+                assert replay.returncode == 0, (name, replay.stderr)
+                stats = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", replay.stdout)}
+                assert stats["scripts"] and stats["executions"] and not stats["unknown"], (name, stats)
+                # The two iterator witnesses intentionally lack a Group input
+                # or a DataArray owner. Check the exact native return on both visits.
+                expected = {"scratch-062": (0xA008, "6050252f-3aa82d40"),
+                            "scratch-063": (0xA004, "198f0af9-0268249f")}.get(path.stem)
+                returns = [(int(line.split()[1]), line.split()[-1])
+                           for line in replay.stdout.splitlines() if line.startswith("return ")]
+                assert returns == ([expected] * 2 if expected else []), (name, returns)
+                assert stats["errors"] == len(returns), (name, stats)
+                counts.update(stats)
                 if path.stem == "scratch-087":
                     assert "sectioned: true" in structured and "routes:" in structured
                     for mutation in ("sectioned: false", "sectioned: true, extra: 1"):
@@ -82,6 +98,9 @@ def main():
                         invalid = run(empty, "compile", "--new", source, "--dry-run")
                         assert invalid.returncode == 2 and "E_FLOW_" in invalid.stderr, invalid.stderr
     print(f'{counts["identical"]}/{counts["new"]} independent first builds byte-identical')
+    print(f'{counts["plain"]} standalone scripts, {counts["scripts"]} replays, '
+          f'{counts["frames"]} frames, {counts["executions"]} executions, '
+          f'{counts["errors"]} expected iterator returns')
     assert not failures, failures
     assert counts["new"] >= 134 and counts["plain"] >= 131, counts
 

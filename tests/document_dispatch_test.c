@@ -221,7 +221,7 @@ done:
     return ok;
 }
 
-bool compare_original(nmo_context_t *ctx, const char *path, const char *rebuilt, bool trace);
+bool compare_original(nmo_context_t *ctx, const char *path, const char *rebuilt, bool trace, bool sweep);
 
 bool compare_routes(nmo_context_t *ctx, const char *path, const char *rebuilt);
 
@@ -349,10 +349,11 @@ int main(int argc, char **argv)
     bool forward = argc == 5 && !strcmp(argv[3], "forward");
     bool counter = argc == 5 && !strcmp(argv[3], "counter");
     bool trace = argc == 4 && !strcmp(argv[3], "trace");
+    bool sweep = argc == 5 && !strcmp(argv[3], "detached");
     bool original = argc == 5 && !strcmp(argv[3], "original");
     bool routes = argc == 5 && !strcmp(argv[3], "routes");
     bool project = argc >= 7 && !strcmp(argv[2], "project") && (argc - 4) % 3 == 0;
-    if (!graph && !forward && !counter && !original && !routes && !project && argc != 4)
+    if (!graph && !forward && !counter && !original && !sweep && !routes && !project && argc != 4)
         return EXIT_FAILURE;
     nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
     if (!ctx)
@@ -372,9 +373,9 @@ int main(int argc, char **argv)
         nmo_context_release(ctx);
         return matched ? EXIT_SUCCESS : EXIT_FAILURE;
     }
-    if (counter || original || trace) {
+    if (counter || original || trace || sweep) {
         bool matched = counter ? drive_counter(ctx, argv[2], argv[4])
-                               : compare_original(ctx, argv[2], trace ? argv[2] : argv[4], trace);
+                               : compare_original(ctx, argv[2], trace ? argv[2] : argv[4], trace, sweep);
         nmo_context_release(ctx);
         return matched ? EXIT_SUCCESS : EXIT_FAILURE;
     }

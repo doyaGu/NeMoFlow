@@ -1,6 +1,9 @@
 /* Compare isolated scripts and full project runs independently of the
  * byte comparison in document_inventory.py. */
 #include "nmo.h"
+#include "engine_objects.h"
+#include "engine_harness.h"
+#include "nmf/libnmo_engine.h"
 #include "document_route_host.h"
 #include "nmo_engine.h"
 #include "bb/nmo_bb_virtools.h"
@@ -258,7 +261,7 @@ static bool make_executor(nmo_document_t *doc, nmo_engine_t **out, uint32_t flag
     return true;
 }
 
-static bool compare_script(nmo_document_t *docs[2], const nmo_object_t *script, totals *counts, bool trace)
+static bool compare_script(nmo_document_t *docs[2], const nmo_object_t *script, totals *counts, bool trace, bool sweep)
 {
     const nmo_object_repository_t *repo = nmo_document_get_repository(docs[0]);
     const nmo_object_repository_t *repos[] = {repo, nmo_document_get_repository(docs[1])};
@@ -267,20 +270,45 @@ static bool compare_script(nmo_document_t *docs[2], const nmo_object_t *script, 
     bool ok = false, entered = false;
     size_t start = counts->links, failures = counts->unknown + counts->errors;
     unsigned frame = 0;
+    const nmo_behavior_state_t *root = script->state;
+    const size_t inputs = root->inputs.count;
+    nmf_test_wall_clock_t clocks[2] = {{.available = true}, {.available = true}};
     for (int i = 0; i < 2; ++i) {
         if (!make_engine(docs[i], &engines[i]) ||
+            (sweep && (nmf_libnmo_engine_register_message_inbox(engines[i]) != NMO_OK ||
+                       nmf_libnmo_engine_register_array_cells(engines[i]) != NMO_OK ||
+                       nmf_libnmo_engine_register_sync_calls(engines[i]) != NMO_OK ||
+                       nmf_libnmo_engine_register_entities(engines[i]) != NMO_OK ||
+                       nmf_libnmo_engine_register_wall_timers(engines[i]) != NMO_OK ||
+                       nmo_engine_set_monotonic_clock(engines[i], nmf_test_wall_read, &clocks[i]) != NMO_OK)) ||
             nmo_engine_start(engines[i], NMO_ENGINE_START_NONE) != NMO_OK)
             goto done;
         nmo_engine_set_trace(engines[i], record, &logs[i]);
         if (nmo_engine_activate_script(engines[i], script->id, true, true) != NMO_OK)
             goto done;
     }
-    for (frame = 1; frame <= 4; frame++) {
+    /* Two visits per public input, with Stop last for Start/Stop graphs.
+     * Leave time for delayed edges and compare every intermediate state. */
+    size_t stop = inputs;
+    for (size_t j = 0; sweep && j < inputs; j++) {
+        const nmo_object_t *io = nmo_object_repository_find_by_id(repo, nmo_behavior_ref_array_get_id(&root->inputs, j));
+        if (io && io->name && !strcmp(io->name, "Stop"))
+            stop = j;
+    }
+    for (frame = 1; frame <= (sweep ? 2 * inputs + 8 : 4); frame++) {
+        if (sweep && frame <= 2 * inputs) {
+            size_t j = (frame - 1) % inputs;
+            size_t index = j < stop ? j : j + 1 == inputs ? stop : j + 1;
+            for (int i = 0; i < 2; ++i)
+                if (!nmo_engine_behavior_activate_input(engines[i], script->id, index))
+                    goto done;
+        }
+        clocks[0].ns = clocks[1].ns = frame * UINT64_C(16000000);
         /* One space-key press and release, with a quiet frame at each end. */
         for (int i = 0; i < 2; ++i)
             nmo_engine_set_key(engines[i], 0x39, frame == 2);
         if (nmo_engine_step(engines[0], 16) != NMO_OK || nmo_engine_step(engines[1], 16) != NMO_OK ||
-            !same_events(repos, &logs[0], &logs[1]))
+            clocks[0].reads != clocks[1].reads || !same_events(repos, &logs[0], &logs[1]))
             goto done;
         for (size_t i = 0; i < logs[0].count; i++) {
             const nmo_engine_event_t *e = &logs[0].events[i];
@@ -320,7 +348,9 @@ static bool compare_script(nmo_document_t *docs[2], const nmo_object_t *script, 
         logs[0].count = logs[1].count = 0;
         for (size_t j = 0; j < nmo_object_repository_get_count(repo); j++) {
             const nmo_object_t *o = nmo_object_repository_get_by_index(repo, j);
-            if (!same_state(engines[0], engines[1], o->id, o->class_id)) {
+            if (!same_state(engines[0], engines[1], o->id, o->class_id) ||
+                (sweep && o->class_id == NMO_CID_BEHAVIORIO &&
+                 nmo_engine_io_is_active(engines[0], o->id) != nmo_engine_io_is_active(engines[1], o->id))) {
                 fprintf(stderr, "state mismatch at object %u (%s)\n", o->id, o->name ? o->name : "");
                 goto done;
             }
@@ -343,11 +373,17 @@ done:
     return ok;
 }
 
-bool compare_original(nmo_context_t *ctx, const char *path, const char *rebuilt, bool trace)
+bool compare_original(nmo_context_t *ctx, const char *path, const char *rebuilt, bool trace, bool sweep)
 {
     nmo_document_t *docs[2] = {0};
     totals counts = {0};
     bool ok = false;
+    if (sweep && (nmf_libnmo_register_message_inbox(ctx) != NMO_OK ||
+                  nmf_libnmo_register_wall_timers(ctx) != NMO_OK ||
+                  nmf_libnmo_register_entities(ctx) != NMO_OK ||
+                  nmf_libnmo_register_array_cells(ctx) != NMO_OK ||
+                  nmf_libnmo_register_sync_calls(ctx) != NMO_OK))
+        goto done;
     if (nmo_document_load_file(ctx, path, NULL, &docs[0]) != NMO_OK ||
         nmo_document_load_file(ctx, rebuilt, NULL, &docs[1]) != NMO_OK)
         goto done;
@@ -357,7 +393,16 @@ bool compare_original(nmo_context_t *ctx, const char *path, const char *rebuilt,
         if (o->class_id != NMO_CID_BEHAVIOR || !o->state)
             continue;
         const nmo_behavior_state_t *state = o->state;
-        if ((state->flags & CKBEHAVIOR_SCRIPT) && !compare_script(docs, o, &counts, trace))
+        if (!(state->flags & CKBEHAVIOR_SCRIPT))
+            continue;
+        if (sweep && !nmo_behavior_owner_id(state)) {
+            nmo_object_id_t id = o->id;
+            if (!bind_control_script(docs[0], id) || !bind_control_script(docs[1], id))
+                goto done;
+            repo = nmo_document_get_repository(docs[0]);
+            o = nmo_object_repository_find_by_id(repo, id);
+        }
+        if (!o || !compare_script(docs, o, &counts, trace, sweep))
             goto done;
     }
     printf("packs virtools"

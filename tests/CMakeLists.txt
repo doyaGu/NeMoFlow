@@ -649,7 +649,7 @@ if(TARGET nmf_cli)
             add_test(NAME nmf_file_detached_sources
                 COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_detached_sources.py"
                     "$<TARGET_FILE:nmf_cli>" "${NMF_LIBRARY_DIR}" "${libnmo_DATA_DIR}"
-                    "${CMAKE_CURRENT_BINARY_DIR}/extensions.list")
+                    "${CMAKE_CURRENT_BINARY_DIR}/extensions.list" "$<TARGET_FILE:test_nmf_document_dispatch>")
             add_test(NAME nmf_file_specialization
                 COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/test_specialization.py"
                     "$<TARGET_FILE:nmf_cli>" "${NMF_LIBRARY_DIR}" "${libnmo_DATA_DIR}"
