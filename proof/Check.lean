@@ -1,4 +1,4 @@
-import VMRun
+import VMProbe
 import Folded
 import Inference
 import Variants
@@ -207,3 +207,31 @@ example : matchPacket demo [] choices (.ok [1, 0, 0, 6]) =
 #print axioms Flow.Native.VM.Unreachable
 #print axioms Flow.Native.VMVisit
 #print axioms Flow.Native.VMBatch
+#print axioms Flow.Native.VM.Word.SlotsSucc
+#print axioms Flow.Native.VM.Word.ClearLow
+#print axioms Flow.Native.VM.Word.Pop64
+#print axioms Flow.Native.VM.Word.SlotBit
+#print axioms Flow.Native.VM.Word.Prepared
+#print axioms Flow.Native.VM.Word.WriteBit
+#print axioms Flow.Native.VM.Word.WakeBit
+#print axioms Flow.Native.VM.Word.PollLane
+#print axioms Flow.Native.VM.Code.JoinFields
+#print axioms Flow.Native.VM.Code.Fields
+#print axioms Flow.Native.VM.Code.Extended
+#print axioms Flow.Native.VM.Code.KeyWord
+#print axioms Flow.Native.VM.Code.DecodeKey
+#print axioms Flow.Native.VM.Code.Emitted
+#print axioms Flow.Native.VM.Code.MaskBit
+#print axioms Flow.Native.VM.Code.PollClean
+#print axioms Flow.Native.VM.Code.ExecuteKey
+#print axioms Flow.Native.VM.Cache.Reuse
+#print axioms Flow.Native.VM.Cache.Revalidate
+#print axioms Flow.Native.VM.Cache.RefreshKey
+#print axioms Flow.Native.VM.Cache.Preserve
+#print axioms Flow.Native.VM.Cache.History
+#print axioms Flow.Native.VM.Cache.SleepHit
+#print axioms Flow.Native.VM.Cache.Deferred
+#print axioms Flow.Native.VM.Probe.Bound
+#print axioms Flow.Native.VM.Word.Dispatch
+#print axioms Flow.Native.VM.Cache.SafeSkip
+#print axioms Flow.Native.VM.Probe.Simulate

@@ -266,7 +266,8 @@ def main():
                                            cwd=directory, env=dict(os.environ, LEAN_PATH=tmp), text=True)
 
         for module in ("Source", "Effects", "Kernel", "Generic", "Inference", "Values", "Lowering",
-                       "Variants", "ValueEffects", "Range", "Folded", "Schedule", "Listener", "KeyEvent", "VM", "Replay", "Frames", "Witness", "NestedReplay", "VMRun", "Check"):
+                       "Variants", "ValueEffects", "Range", "Folded", "Schedule", "Listener", "KeyEvent", "VM", "Replay", "Frames", "Witness", "NestedReplay", "VMRun",
+                       "VMWord", "VMCode", "VMCache", "VMProbe", "Check"):
             path = PROOF / f"{module}.lean"
             (directory / path.name).write_bytes(path.read_bytes())
             output = check(module)
@@ -290,6 +291,16 @@ def main():
             "Native.DispatchSafe", "Native.WakeNodup", "Native.StepSafe", "Native.NoRelease",
             "Native.RetailUnreachable", "Native.RepeatVisit", "Native.ReplaySound",
             "Native.NoReleaseLink", "Native.HostKeyPoll", "Native.VMKeyPoll",
+            "Native.VM.Word.Dispatch", "Native.VM.Cache.SafeSkip", "Native.VM.Probe.Simulate",
+            "Native.VM.Word.SlotsSucc", "Native.VM.Word.ClearLow", "Native.VM.Word.Pop64",
+            "Native.VM.Word.SlotBit", "Native.VM.Word.Prepared", "Native.VM.Word.WriteBit",
+            "Native.VM.Word.WakeBit", "Native.VM.Word.PollLane", "Native.VM.Code.JoinFields",
+            "Native.VM.Code.Fields", "Native.VM.Code.Extended", "Native.VM.Code.KeyWord",
+            "Native.VM.Code.DecodeKey", "Native.VM.Code.Emitted", "Native.VM.Code.MaskBit",
+            "Native.VM.Code.PollClean", "Native.VM.Code.ExecuteKey", "Native.VM.Cache.Reuse",
+            "Native.VM.Cache.Revalidate", "Native.VM.Cache.RefreshKey", "Native.VM.Cache.Preserve",
+            "Native.VM.Cache.History", "Native.VM.Cache.SleepHit", "Native.VM.Cache.Deferred",
+            "Native.VM.Probe.Bound",
             "Native.VM.LowBit", "Native.VM.PrepareQueue", "Native.VM.ShiftOrder",
             "Native.VM.Enqueue", "Native.VM.TailJump", "Native.VM.Publish",
             "Native.VM.Sample", "Native.VM.Sleep", "Native.VM.Expiry",
