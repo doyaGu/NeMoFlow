@@ -1,0 +1,48 @@
+#ifndef NMF_UNIT_H
+#define NMF_UNIT_H
+/* Candidate module frontend. No document, host registry or compiler context
+ * is needed to inspect source dependencies. The graph owns all returned views. */
+#include "syntax.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct nmf_units nmf_units_t;
+typedef struct nmf_unit {
+    const char *name; /* Project-relative path or library ID. */
+    const char *sha256;
+    const nmf_ast_t *tree;
+    bool library;
+} nmf_unit_t;
+
+typedef struct nmf_unit_import {
+    const nmf_unit_t *from, *to;
+    const char *alias;
+    bool mount;
+} nmf_unit_import_t;
+
+typedef struct nmf_unit_resource {
+    const nmf_unit_t *from;
+    const char *path;
+    char sha256[65];
+    const void *data;
+    size_t size;
+} nmf_unit_resource_t;
+
+/* With no root, use the entry's directory. Libraries have no default search path. */
+nmf_status_t nmf_units_load(const char *entry, const char *root, const char *const *libraries,
+                            size_t count, nmf_units_t **out, nmf_diagnostic_t *);
+void nmf_units_destroy(nmf_units_t *);
+/* Index zero is the entry. Enumeration ends at NULL. */
+const nmf_unit_t *nmf_units_at(const nmf_units_t *, size_t);
+const nmf_unit_import_t *nmf_units_import(const nmf_units_t *, size_t);
+const nmf_unit_resource_t *nmf_units_resource(const nmf_units_t *, size_t);
+const nmf_unit_t *nmf_units_resolve(const nmf_units_t *, const nmf_unit_t *from, const char *alias);
+/* Format one file without opening any dependency. Release text with nmf_free. */
+nmf_status_t nmf_unit_format(const char *file, char **text, size_t *size, nmf_diagnostic_t *);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

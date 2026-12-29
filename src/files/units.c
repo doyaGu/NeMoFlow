@@ -1,0 +1,386 @@
+#include "unit_path.h"
+#include "nmf/unit.h"
+#include "../language/frontend.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+struct nmf_units {
+    nmf_arena_t arena;
+    nmf_sources_t sources;
+    nmf_unit_t views[NMF_SOURCE_UNITS];
+    nmf_physical_file_t physical[NMF_SOURCE_UNITS];
+    nmf_unit_import_t imports[NMF_IMPORT_LIMIT];
+    nmf_unit_resource_t *resources;
+    size_t resource_count, capacity;
+};
+
+typedef struct {
+    nmf_units_t *graph;
+    const char *root;
+    const char *const *libraries;
+    size_t count;
+    nmf_diagnostic_t *error;
+    const nmf_source_t *source;
+    nmf_span_t span;
+} loader_t;
+
+const nmf_unit_t *nmf_units_at(const nmf_units_t *g, size_t i)
+{
+    if (g && i == g->sources.count && g->sources.units[NMF_SOURCE_STANDARD].tree)
+        return &g->views[NMF_SOURCE_STANDARD];
+    return g && i < g->sources.count ? &g->views[i] : NULL;
+}
+
+const nmf_unit_import_t *nmf_units_import(const nmf_units_t *g, size_t i)
+{
+    return g && i < g->sources.import_count ? &g->imports[i] : NULL;
+}
+
+const nmf_unit_resource_t *nmf_units_resource(const nmf_units_t *g, size_t i)
+{
+    return g && i < g->resource_count ? &g->resources[i] : NULL;
+}
+
+const nmf_unit_t *nmf_units_resolve(const nmf_units_t *g, const nmf_unit_t *from, const char *alias)
+{
+    for (size_t i = 0; g && alias && i < g->sources.import_count; ++i)
+        if (g->imports[i].from == from && !strcmp(g->imports[i].alias, alias))
+            return g->imports[i].to;
+    return NULL;
+}
+
+void nmf_units_destroy(nmf_units_t *g)
+{
+    if (!g)
+        return;
+    for (size_t i = 0; i < g->resource_count; ++i)
+        free((void *)g->resources[i].data);
+    free(g->resources);
+    nmf_sources_dispose(&g->sources);
+    nmf_arena_release(&g->arena);
+    free(g);
+}
+
+static nmf_status_t issue(loader_t *l, const char *reason, const char *name)
+{
+    nmf_status_t s = nmf_core_error(l->error, NMF_INVALID_SOURCE, "E_FLOW_IMPORT: %s: %s", reason, name);
+    if (l->error && l->source)
+        nmf_diagnostic_locate(l->error, l->source, l->span);
+    return s;
+}
+
+static nmf_status_t read_tree(const char *file, nmf_ast_t **out, nmf_diagnostic_t *d)
+{
+    nmf_buffer_t bytes = {0};
+    nmf_status_t status = nmf_file_read(file, SIZE_MAX - 1, &bytes);
+    if (status == NMF_OK)
+        status = nmf_syntax_read((nmf_source_t){file, bytes.data ? bytes.data : "", bytes.size}, out, d);
+    else
+        nmf_core_error(d, status, "Cannot read file %s", file);
+    free(bytes.data);
+    return status;
+}
+
+nmf_status_t nmf_unit_format(const char *file, char **text, size_t *size, nmf_diagnostic_t *d)
+{
+    nmf_diagnostic_release(d);
+    if (!file || !text)
+        return NMF_INVALID_ARGUMENT;
+    nmf_ast_t *tree = NULL;
+    nmf_status_t status = read_tree(file, &tree, d);
+    if (status == NMF_OK)
+        status = nmf_ast_print(tree, text, size);
+    nmf_ast_destroy(tree);
+    return status;
+}
+
+static const char *relative(const char *root, const char *file)
+{
+    size_t n = strlen(root);
+    if (n == 1 && *root == '/')
+        return file + 1;
+    return !strncmp(root, file, n) && file[n] == '/' ? file + n + 1 : NULL;
+}
+
+/* Walk from the declaring directory. Check each real prefix, including a
+ * symlink followed by "..", before reading any file. */
+static nmf_status_t resolve_path(loader_t *l, const char *root, const char *owner, const char *path,
+                                 char file[NMF_PATH_CAPACITY], nmf_physical_file_t *st)
+{
+    if (!*path || strpbrk(path, "\r\n\t") || *path == '/' || strpbrk(path, "\\:") || strlen(path) >= NMF_PATH_CAPACITY)
+        return issue(l, "invalid relative file", path);
+    size_t n = strlen(root);
+    const char *slash = strrchr(owner, '/');
+    size_t prefix = slash ? (size_t)(slash - owner) : 0;
+    if (n + 1 + prefix >= NMF_PATH_CAPACITY)
+        return issue(l, "file path too long", path);
+    strcpy(file, root);
+    if (prefix)
+        snprintf(file + n, NMF_PATH_CAPACITY - n, "/%.*s", (int)prefix, owner);
+    char parts[NMF_PATH_CAPACITY];
+    strcpy(parts, path);
+    char *next;
+    for (char *part = parts; part; part = next) {
+        next = strchr(part, '/');
+        if (next)
+            *next++ = 0;
+        if (!strcmp(part, "."))
+            continue;
+        if (!strcmp(part, "..")) {
+            if (!strcmp(file, root))
+                return issue(l, "path leaves project root", path);
+            char *end = strrchr(file, '/');
+            *(end == file ? end + 1 : end) = 0;
+            continue;
+        }
+        if (!nmf_path_exact_child(file, part))
+            return issue(l, "missing file or case mismatch", path);
+        char step[NMF_PATH_CAPACITY];
+        if (snprintf(step, sizeof step, "%s/%s", file, part) >= (int)sizeof step || !nmf_path_canonical(step, file))
+            return issue(l, "cannot resolve file", path);
+        if (!relative(root, file) && strcmp(root, file))
+            return issue(l, "path leaves project root", path);
+        if (!nmf_path_identity(file, next != NULL, st))
+            return issue(l, "invalid file path", path);
+    }
+    if (!nmf_path_identity(file, false, st))
+        return issue(l, "expected a regular file", path);
+    return NMF_OK;
+}
+
+static nmf_status_t library_path(loader_t *l, const char *id, char file[NMF_PATH_CAPACITY], nmf_physical_file_t *st)
+{
+    bool found = false;
+    char leaf[NMF_PATH_CAPACITY];
+    if (snprintf(leaf, sizeof leaf, "%s.nmf", id) >= (int)sizeof leaf)
+        return issue(l, "library name too long", id);
+    for (size_t i = 0; i < l->count; ++i) {
+        char root[NMF_PATH_CAPACITY];
+        if (!nmf_path_canonical(l->libraries[i], root))
+            return issue(l, "missing library root", l->libraries[i]);
+        if (!nmf_path_exact_child(root, leaf))
+            continue;
+        if (found)
+            return issue(l, "ambiguous library", id);
+        nmf_status_t status = resolve_path(l, root, "", leaf, file, st);
+        if (status != NMF_OK)
+            return status;
+        found = true;
+    }
+    return found ? NMF_OK : issue(l, "missing library", id);
+}
+
+static nmf_status_t module(loader_t *l, const char *owner, const char *path, bool library, size_t *index)
+{
+    nmf_units_t *g = l->graph;
+    char file[NMF_PATH_CAPACITY];
+    nmf_physical_file_t st;
+    nmf_status_t status = library ? library_path(l, path, file, &st)
+                                  : resolve_path(l, l->root, owner, path, file, &st);
+    if (status != NMF_OK)
+        return status;
+    const char *key = library ? path : relative(l->root, file);
+    for (size_t i = 0; i < NMF_SOURCE_UNITS; ++i) {
+        const nmf_unit_t *seen = &g->views[i];
+        if (!seen->tree)
+            continue;
+        if (g->physical[i].device == st.device && g->physical[i].inode == st.inode) {
+            if (library != seen->library || strcmp(key, seen->name))
+                return issue(l, "one physical file has two module identities", path);
+            *index = i;
+            return NMF_OK;
+        }
+    }
+    bool standard = library && !strcmp(key, NMF_LIBRARY_STANDARD);
+    if (!standard && g->sources.count == NMF_SOURCE_LIMIT)
+        return issue(l, "module limit exceeded", path);
+    size_t i = *index = standard ? NMF_SOURCE_STANDARD : g->sources.count++;
+    nmf_source_unit_t *u = &g->sources.units[i];
+    u->path = nmf_text_copy(key);
+    if (!u->path)
+        return NMF_OUT_OF_MEMORY;
+    u->library = library;
+    status = read_tree(file, &u->tree, l->error);
+    if (status != NMF_OK)
+        return status;
+    const nmf_source_t *source = &u->tree->source;
+    nmf_sha256(source->text, source->size, u->sha);
+    g->physical[i] = (nmf_physical_file_t){st.device, st.inode};
+    g->views[i] = (nmf_unit_t){u->path, u->sha, u->tree, library};
+    return NMF_OK;
+}
+
+/* Check the role of an imported file on back edges too. An entry can be
+ * imported only if its contents would be legal in an ordinary module. */
+static nmf_status_t imported(loader_t *l, size_t index)
+{
+    const nmf_unit_t *u = &l->graph->views[index];
+    bool standard = index == NMF_SOURCE_STANDARD;
+    static const char *const builtins[] = {"int", "bool", "float", "str", "time", "vec3"};
+    unsigned seen = 0;
+    loader_t where = *l;
+    where.source = &u->tree->source;
+    where.span = (nmf_span_t){0};
+    for (size_t k = 0; k < u->tree->root_count; ++k) {
+        const nmf_ast_root_t *r = u->tree->roots[k];
+        where.span = r->span;
+        if (r->kind == NMF_ROOT_DOCUMENT || r->kind == NMF_ROOT_OVERLAY ||
+            r->kind == NMF_ROOT_OBJECT_OVERLAY || r->kind == NMF_ROOT_EXACT_DOCUMENT ||
+            r->kind == NMF_ROOT_EXACT_OBJECT || r->kind == NMF_ROOT_EXACT_SCRIPT ||
+            (r->kind == NMF_ROOT_IMPORT && r->as.import.mount))
+            return issue(&where, "entry only declaration in imported file", u->name);
+        if (standard) {
+            if (r->kind != NMF_ROOT_TYPE || !r->exported)
+                return issue(&where, "expected public standard types, regenerate libraries", u->name);
+            unsigned bit = 0;
+            for (size_t j = 0; j < sizeof builtins / sizeof *builtins; ++j)
+                if (nmf_text_is(r->name.text, builtins[j]))
+                    bit = 1u << j;
+            if (!bit || (seen & bit))
+                return issue(&where, "unexpected standard type", r->name.text.data);
+            seen |= bit;
+        }
+    }
+    if (standard && seen != (1u << (sizeof builtins / sizeof *builtins)) - 1)
+        return issue(&where, "incomplete standard interface, regenerate libraries", u->name);
+    return NMF_OK;
+}
+
+static nmf_status_t add_resource(loader_t *l, size_t from, const nmf_resource_t *ref)
+{
+    nmf_units_t *g = l->graph;
+    const nmf_unit_t *unit = &g->views[from];
+    char file[NMF_PATH_CAPACITY];
+    nmf_physical_file_t st;
+    l->span = ref->path.span;
+    const char *root = l->root;
+    char directory[NMF_PATH_CAPACITY];
+    if (unit->library) {
+        strcpy(directory, unit->tree->source.path);
+        char *end = strrchr(directory, '/');
+        *(end == directory ? end + 1 : end) = 0;
+        root = directory;
+    }
+    nmf_status_t s = resolve_path(l, root, unit->name, ref->path.text.data, file, &st);
+    if (s != NMF_OK)
+        return s;
+    if (g->capacity == g->resource_count) {
+        size_t cap = g->capacity ? g->capacity * 2 : 16;
+        void *items = realloc(g->resources, cap * sizeof(*g->resources));
+        if (!items)
+            return NMF_OUT_OF_MEMORY;
+        g->resources = items;
+        g->capacity = cap;
+    }
+    const char *key = relative(root, file);
+    nmf_text_t name = nmf_arena_text(&g->arena, key, strlen(key));
+    if (!name.data)
+        return NMF_OUT_OF_MEMORY;
+    nmf_buffer_t bytes = {0};
+    s = nmf_file_read(file, SIZE_MAX - 1, &bytes);
+    if (s != NMF_OK) {
+        free(bytes.data);
+        return issue(l, "cannot read resource", key);
+    }
+    nmf_unit_resource_t *r = &g->resources[g->resource_count++];
+    *r = (nmf_unit_resource_t){.from = unit, .path = name.data, .data = bytes.data, .size = bytes.size};
+    nmf_sha256(bytes.data ? bytes.data : "", bytes.size, r->sha256);
+    return NMF_OK;
+}
+
+static nmf_status_t bind(loader_t *l, size_t from, const nmf_ast_root_t *r)
+{
+    nmf_units_t *g = l->graph;
+    const nmf_unit_t *u = &g->views[from];
+    const char *alias = r->name.text.data, *name = r->as.import.path.data;
+    l->span = r->name.span;
+    if (!strcmp(alias, "file") || !strcmp(alias, "virtools"))
+        return issue(l, "reserved namespace", alias);
+    if (nmf_units_resolve(g, u, alias))
+        return issue(l, "duplicate alias", alias);
+    l->span = r->as.import.path_span;
+    if (r->as.import.library && !strcmp(name, NMF_LIBRARY_STANDARD))
+        return issue(l, "standard is implicit", name);
+    if (u->library && !r->as.import.library)
+        return issue(l, "library imports require a library ID", name);
+    size_t to;
+    nmf_status_t s = module(l, u->name, name, r->as.import.library, &to);
+    if (s != NMF_OK)
+        return s;
+    s = imported(l, to);
+    if (s != NMF_OK)
+        return s;
+    size_t count = g->sources.import_count;
+    if (count == NMF_IMPORT_LIMIT)
+        return issue(l, "import limit exceeded", name);
+    for (size_t i = 0; i < count; ++i)
+        if (g->sources.imports[i].from == from && g->sources.imports[i].to == to)
+            return issue(l, "module already bound", name);
+    g->sources.imports[count] = (nmf_import_t){alias, from, to};
+    g->imports[count] = (nmf_unit_import_t){u, &g->views[to], alias, r->as.import.mount};
+    g->sources.import_count++;
+    return NMF_OK;
+}
+
+static nmf_status_t load(loader_t *l, const char *entry)
+{
+    size_t index;
+    nmf_status_t status = module(l, "", entry, false, &index);
+    if (status == NMF_OK && l->count) {
+        status = module(l, "", NMF_LIBRARY_STANDARD, true, &index);
+        if (status == NMF_OK)
+            status = imported(l, index);
+    }
+    /* A growing queue reads every file exactly once, including back edges.
+     * Import cycles say nothing about initialization or instantiation cycles. */
+    for (size_t i = 0; status == NMF_OK && i < l->graph->sources.count; ++i) {
+        const nmf_ast_t *tree = l->graph->views[i].tree;
+        l->source = &tree->source;
+        for (size_t j = 0; status == NMF_OK && j < tree->root_count; ++j)
+            if (tree->roots[j]->kind == NMF_ROOT_IMPORT)
+                status = bind(l, i, tree->roots[j]);
+        for (const nmf_resource_t *r = tree->resources; status == NMF_OK && r; r = r->next)
+            status = add_resource(l, i, r);
+    }
+    return status;
+}
+
+nmf_status_t nmf_units_load(const char *entry, const char *root, const char *const *libraries,
+                            size_t count, nmf_units_t **out, nmf_diagnostic_t *error)
+{
+    nmf_diagnostic_release(error);
+    if (!out)
+        return NMF_INVALID_ARGUMENT;
+    *out = NULL;
+    if (!entry || !*entry || strlen(entry) >= NMF_PATH_CAPACITY || (count && !libraries))
+        return NMF_INVALID_ARGUMENT;
+    for (size_t i = 0; i < count; ++i)
+        if (!libraries[i])
+            return NMF_INVALID_ARGUMENT;
+    char dir[NMF_PATH_CAPACITY], base[NMF_PATH_CAPACITY], path[NMF_PATH_CAPACITY];
+    strcpy(dir, entry);
+    char *slash = strrchr(dir, '/');
+    if (slash)
+        *slash = 0;
+    if (!nmf_path_canonical(slash ? (*dir ? dir : "/") : ".", path) || !nmf_path_canonical(root ? root : path, base))
+        return nmf_core_error(error, NMF_SOURCE_UNAVAILABLE, "E_FLOW_IMPORT: invalid root or entry directory");
+    const char *parent = !strcmp(base, path) ? "" : relative(base, path);
+    if (!parent)
+        return nmf_core_error(error, NMF_INVALID_SOURCE, "E_FLOW_IMPORT: entry outside project root");
+    char name[NMF_PATH_CAPACITY];
+    if (snprintf(name, sizeof name, "%s%s%s", parent, *parent ? "/" : "", slash ? slash + 1 : entry)
+        >= (int)sizeof name)
+        return NMF_INVALID_ARGUMENT;
+    nmf_units_t *g = calloc(1, sizeof(*g));
+    if (!g)
+        return NMF_OUT_OF_MEMORY;
+    loader_t loader = {.graph = g, .root = base, .libraries = libraries, .count = count, .error = error};
+    nmf_status_t s = load(&loader, name);
+    if (s == NMF_OK)
+        *out = g;
+    else
+        nmf_units_destroy(g);
+    return s;
+}

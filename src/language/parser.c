@@ -1236,7 +1236,9 @@ static nmf_ast_range_t range(parser_t *p)
  * events untouched. Reuse ordinary label lookup, including ambiguity checks. */
 static void named_pulse(parser_t *p, nmf_ast_expr_t *e, const char *lane)
 {
-    if (p->failed || !e || e->kind != NMF_EXPR_PATH || e->as.path.base ||
+    /* In a unit, a dotted tail may name an inline member rather than
+     * a pulse alias. Only the resolved interface can decide. */
+    if (NMF_UNIT_FRONTEND || p->failed || !e || e->kind != NMF_EXPR_PATH || e->as.path.base ||
         e->as.path.count != 1 || nmf_text_is(e->as.path.name.text, "lifecycle"))
         return;
     nmf_ast_postfix_t *step = e->as.path.postfix;
@@ -1276,6 +1278,15 @@ static bool pulse_path(const nmf_ast_expr_t *e, const char *lane)
             if (steps[i].kind != NMF_POSTFIX_MEMBER && steps[i].kind != NMF_POSTFIX_INDEX)
                 return false;
         return nmf_text_is(last->as.port.lane.text, lane);
+    }
+    if (NMF_UNIT_FRONTEND && last->kind == NMF_POSTFIX_MEMBER) {
+        for (size_t i = 0; i < count; ++i) {
+            if (steps[i].kind == NMF_POSTFIX_INDEX && i + 1 < count)
+                ++i;
+            if (steps[i].kind != NMF_POSTFIX_MEMBER)
+                return false;
+        }
+        return true;
     }
     /* Each generator contributes an index followed by a declaration. */
     if (e->as.path.name.quoted || count % 2)

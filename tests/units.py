@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 CLI = Path(sys.argv.pop(1)).resolve()
+TREE = Path(sys.argv.pop(1)).resolve()
 
 
 class Units(unittest.TestCase):
@@ -25,6 +26,7 @@ class Units(unittest.TestCase):
 
     def roundtrip(self, source):
         self.entry.write_text(source)
+        subprocess.run([TREE, self.entry], check=True)
         canonical = self.invoke('format', self.entry)
         self.entry.write_text(canonical)
         self.assertEqual(canonical, self.invoke('format', self.entry))
@@ -33,6 +35,66 @@ class Units(unittest.TestCase):
     def reject(self, source, reason):
         self.entry.write_text(source)
         return self.invoke('format', self.entry, error=reason)
+
+    def put(self, path, source):
+        dest = self.root / path
+        dest.parent.mkdir(exist_ok=True, parents=True)
+        dest.write_text(source)
+        return dest
+
+    def load(self, *opts, error=None):
+        return self.invoke('load', *opts, self.entry, error=error)
+
+    def test_diamond(self):
+        self.put('shared.nmf', 'export object modes: DataArray {}')
+        self.put('sub dir/a.nmf', 'import "../shared.nmf" as S; export block A {}')
+        self.put('b.nmf', 'import "./shared.nmf" as Private; export block B {}')
+        self.entry.write_text('import "./sub dir/a.nmf" as A; mount "./b.nmf" as B;')
+        result = self.load()
+        self.assertEqual(result.count('file shared.nmf '), 1)
+        self.assertIn('import sub dir/a.nmf S shared.nmf', result)
+        self.assertIn('mount main.nmf B b.nmf', result)
+        self.put('shared.nmf', 'import "./b.nmf" as Back;')
+        self.assertIn('import shared.nmf Back b.nmf', self.load())
+
+    def test_path_and_alias_errors(self):
+        self.put('real.nmf', 'block X {}')
+        (self.root / 'alias.nmf').hardlink_to(self.root / 'real.nmf')
+        for path, alias, reason in [('./REAL.nmf', 'T', 'file'), ('../absent.nmf', 'T', 'root'),
+                                    ('././real.nmf', 'T', 'already bound'),
+                                    ('./alias.nmf', 'T', 'physical file'),
+                                    ('./other.nmf', 'S', 'duplicate alias'),
+                                    ('./other.nmf', 'file', 'reserved')]:
+            with self.subTest(path=path):
+                self.entry.write_text(f'import "./real.nmf" as S;\nmount "{path}" as {alias};')
+                self.assertIn('main.nmf:2:', self.load(error=reason))
+        self.entry.write_text('import "./real.nmf" as X;')
+        self.put('real.nmf', '// standalone coordinates\nexport block X {\n    read "bad": int;\n}')
+        self.load(error='real.nmf:3:')
+        self.put('real.nmf', 'document {}')
+        self.load(error='entry only')
+
+    def test_resource(self):
+        import hashlib
+        self.entry = self.put('game/base/main.nmf', 'import "./world.nmf" as World;')
+        source = 'export object mesh: Mesh { geometry: bytes_file("%s"); }'
+        raw = b'include "bad.nmf";\x00\xff'
+        resource = self.put('src/base/meshes/planeMesh.bin', '')
+        resource.write_bytes(raw)
+        world = self.put('game/base/world.nmf', source % '../../src/base/meshes/planeMesh.bin')
+        self.load(error='root')
+        expected = 'src/base/meshes/planeMesh.bin ' + hashlib.sha256(raw).hexdigest()
+        self.assertIn(expected, self.load('--root', self.root))
+        self.put('src/base/world.nmf', source % 'meshes/planeMesh.bin')
+        self.entry.write_text('import "../../src/base/world.nmf" as World;')
+        self.assertIn(expected, self.load('--root', self.root))
+        self.entry.write_text('import "./world.nmf" as World;')
+        world.write_text(source % 'meshes/planeMesh.bin')
+        self.load('--root', self.root, error='world.nmf:1:')
+        with tempfile.TemporaryDirectory() as outside:
+            (Path(outside) / 'planeMesh.bin').write_bytes(raw)
+            (world.parent / 'meshes').symlink_to(outside, target_is_directory=True)
+            self.load('--root', self.root, error='root')
 
     def test_generated(self):
         import os
@@ -43,11 +105,22 @@ class Units(unittest.TestCase):
         self.invoke('generate', data, self.root)
         self.assertEqual(sorted(p.name for p in original.glob("*.nmf")),
                          sorted(p.name for p in self.root.glob("*.nmf")))
+        subprocess.run([TREE, *self.root.glob("*.nmf")], check=True)
         for src in original.glob("*.nmf"):
             # Stronger than comparing declaration counts. All GUIDs, parent
             # types, overloads, slot order and even comments must be intact.
             expected = src.read_bytes().replace(b"\nextern ", b"\nexport extern ")
             self.assertEqual((self.root / src.name).read_bytes(), expected, src.name)
+
+        self.entry.write_text('import operations as O;')
+        self.load(error='library')
+        result = self.load('--library', self.root)
+        self.assertIn('library operations ', result)
+        self.assertIn('library types ', result)
+        self.assertIn('library standard ', result)
+        self.load('--library', original, error='regenerate')
+        self.entry.write_text('import operations as O; import "./types.nmf" as T;')
+        self.load('--library', self.root, error='physical file')
 
     def test_file(self):
         for fragment in ('include "x.nmf";', 'use "x.nmf";', 'template T {}',
@@ -69,6 +142,19 @@ export script Boot for &World.level {
                      '&World."a.b"', 'export script Boot'):
             self.assertIn(part, text)
 
+
+    def test_member_paths(self):
+        text = self.roundtrip("""script S {
+    in start;
+    out next;
+    flow start -> save.store;
+    flow save.store.Found -> next;
+    enqueue proximity.arrival.EnterRange -> proximity.arrival.Off;
+    dispatch proximity.arrival.EnterRange -> next;
+    flow on save.store.Found as received { emit next; }
+}""")
+        self.assertIn("flow start -> save.store;", text)
+        self.assertIn("flow save.store.Found -> next;", text)
 
     def test_interfaces(self):
         text = self.roundtrip("""export bundle Controls {

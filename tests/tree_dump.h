@@ -84,6 +84,11 @@ static json_t *expression(tree_t *t, const nmf_ast_expr_t *e);
 static json_t *value(tree_t *t, const nmf_ast_value_t *v)
 {
     json_t *o;
+    if (v->resource) {
+        o = object(t);
+        put_name(t, o, "bytes_file", v->resource->path);
+        return o;
+    }
     switch (v->kind) {
     case NMF_VALUE_NONE:
         return checked(t, yyjson_mut_null(t->doc));
@@ -210,6 +215,8 @@ static json_t *expression(tree_t *t, const nmf_ast_expr_t *e)
         /* The historical digest stores calls and ports outside the chain. */
         json_t *access = array(t);
         o = object(t);
+        if (e->saved_anchor)
+            put_kind(t, o, "saved_anchor");
         type_args(t, o, e->type_args);
         const nmf_value_expr_t *v = e->value_expr;
         if (v && v->subject) {
@@ -450,6 +457,27 @@ static json_t *function(tree_t *t, const nmf_ast_function_t *f)
     return entry;
 }
 
+static json_t *dependency(tree_t *t, const nmf_dependency_t *d)
+{
+    json_t *o = object(t);
+    if (d->kind)
+        put_kind(t, o, nmf_dep_word(d->kind));
+    put_name(t, o, "name", d->name);
+    if (d->type.name.text.data)
+        put_type_ref(t, o, d->type);
+    if (d->argument)
+        put(t, o, "argument", expression(t, d->argument));
+    return o;
+}
+
+static json_t *dependencies(tree_t *t, nmf_dependencies_t list)
+{
+    json_t *result = array(t);
+    for (size_t i = 0; i < list.count; ++i)
+        append(t, result, dependency(t, list.items + i));
+    return result;
+}
+
 static json_t *item(tree_t *t, const nmf_ast_item_t *v)
 {
     static const char *const lanes[] = {"in", "out", "local", "setting", "target"};
@@ -462,7 +490,15 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
         }
         put(t, o, "annotations", attrs);
     }
+    if (v->exported)
+        put(t, o, "export", checked(t, yyjson_mut_str(t->doc, v->writable ? "inout" : "yes")));
+    if (v->flat)
+        put(t, o, "inline", checked(t, yyjson_mut_bool(t->doc, true)));
     switch (v->kind) {
+    case NMF_ITEM_BINDING:
+        put(t, o, "binding", dependency(t, &v->as.binding.declaration));
+        put(t, o, "fields", dependencies(t, v->as.binding.fields));
+        break;
     case NMF_ITEM_FSM:
         put_name(t, o, "name", v->as.fsm.name);
         put_name(t, o, "initial", v->as.fsm.initial);
@@ -471,6 +507,8 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
         break;
     case NMF_ITEM_STATE:
     case NMF_ITEM_GRAPH:
+        if (v->as.graph.bindings.count)
+            put(t, o, "bindings", dependencies(t, v->as.graph.bindings));
         put_name(t, o, "name", v->as.graph.name);
         if (v->as.graph.records)
             put(t, o, "records", records(t, v->as.graph.records, v->as.graph.record_count));
@@ -774,6 +812,10 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
     if (r->kind == NMF_ROOT_EXTERN)
         return item(t, r->as.item);
     json_t *o = object(t);
+    if (r->exported)
+        put(t, o, "export", checked(t, yyjson_mut_bool(t->doc, true)));
+    if (r->flat)
+        put(t, o, "inline", checked(t, yyjson_mut_bool(t->doc, true)));
     type_args(t, o, r->type_args);
     if (r->parameters.count) {
         json_t *names = array(t), *bounds = array(t);
@@ -808,8 +850,18 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
         return o;
     }
     switch (r->kind) {
+    case NMF_ROOT_BUNDLE:
+        put_kind(t, o, "bundle");
+        put_name(t, o, "name", r->name);
+        put(t, o, "fields", dependencies(t, r->as.bundle));
+        break;
+    case NMF_ROOT_SAVED:
+        put_kind(t, o, "saved");
+        put_name(t, o, "name", r->name);
+        put_name(t, o, "role", r->as.saved_kind);
+        break;
     case NMF_ROOT_IMPORT:
-        put_kind(t, o, "import");
+        put_kind(t, o, r->as.import.mount ? "mount" : "import");
         put(t, o, r->as.import.library ? "library" : "path", string(t, r->as.import.path));
         put_name(t, o, "name", r->name);
         break;
@@ -833,7 +885,9 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
         put_kind(t, o, "complete");
         put(t, o, "attrs", attributes(t, r));
         put_name(t, o, "name", r->name);
-        if (r->as.script.owner_symbol.text.size)
+        if (r->as.script.host_identity)
+            put(t, o, "owner", value(t, r->as.script.host_identity));
+        else if (r->as.script.owner_symbol.text.size)
             put_name(t, o, "owner", r->as.script.owner_symbol);
         else
             put(t, o, "owner", value(t, r->as.script.owner));
@@ -892,6 +946,10 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
         json_t *parameters = array(t);
         for (size_t i = 0; i < r->as.block.parameter_count; i++) {
             const nmf_ast_parameter_t *parameter = &r->as.block.parameters[i];
+            if (parameter->dependency) {
+                append(t, parameters, dependency(t, parameter->dependency));
+                continue;
+            }
             json_t *entry = object(t);
             put_name(t, entry, "name", parameter->name);
             put_name(t, entry, "type", parameter->type);

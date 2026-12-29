@@ -1,12 +1,10 @@
 /* Candidate frontend: one original file per tree, no document construction. */
-#include "../src/language/frontend.h"
-#include "../src/model/common.h"
+#include "nmf/unit.h"
+#include "nmf/export.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-#include "nmf/export.h"
 
 static int generate(const char *data, const char *dir)
 {
@@ -20,45 +18,75 @@ static int generate(const char *data, const char *dir)
     bool ok = true;
     for (size_t i = 0; ok && i < nmf_library_set_count(set); ++i) {
         const nmf_library_text_t *unit = nmf_library_set_item(set, i);
-        nmf_buffer_t path = {0};
-        nmf_printf(&path, "%s/%s.nmf", dir, unit->name);
-        FILE *file = path.failed || strpbrk(unit->name, "/\\:") ? NULL : fopen(path.data, "wbx");
+        size_t size = strlen(dir) + strlen(unit->name) + sizeof "/.nmf";
+        char *path = malloc(size);
+        if (path)
+            snprintf(path, size, "%s/%s.nmf", dir, unit->name);
+        FILE *file = !path || strpbrk(unit->name, "/\\:") ? NULL : fopen(path, "wbx");
         ok = file && fwrite(unit->text, 1, unit->size, file) == unit->size;
         if (file && fclose(file))
             ok = false;
         if (!ok)
             fprintf(stderr, "Cannot create %s.nmf in %s (use an empty directory)\n", unit->name, dir);
-        free(path.data);
+        free(path);
     }
     nmf_library_set_destroy(set);
     return ok ? 0 : 2;
+}
+
+static void describe(const nmf_units_t *g)
+{
+    const nmf_unit_t *u;
+    const nmf_unit_import_t *edge;
+    const nmf_unit_resource_t *r;
+    for (size_t i = 0; (u = nmf_units_at(g, i)); ++i)
+        printf("%s %s %s\n", u->library ? "library" : "file", u->name, u->sha256);
+    for (size_t i = 0; (edge = nmf_units_import(g, i)); ++i)
+        printf("%s %s %s %s\n", edge->mount ? "mount" : "import", edge->from->name,
+               edge->alias, nmf_units_resolve(g, edge->from, edge->alias)->name);
+    for (size_t i = 0; (r = nmf_units_resource(g, i)); ++i)
+        printf("resource %s %s %s\n", r->from->name, r->path, r->sha256);
 }
 
 int main(int argc, char **argv)
 {
     if (argc == 4 && !strcmp(argv[1], "generate"))
         return generate(argv[2], argv[3]);
-    if (argc != 3 || strcmp(argv[1], "format")) {
-        fprintf(stderr, "usage: nemoflow-unit format FILE | generate DATA_DIR LIBRARY_DIR\n");
+    const char *file = argv[argc - 1];
+    nmf_diagnostic_t d = {0};
+    nmf_status_t status;
+    if (argc == 3 && !strcmp(argv[1], "format")) {
+        char *text = NULL;
+        size_t size = 0;
+        status = nmf_unit_format(file, &text, &size, &d);
+        if (status == NMF_OK)
+            fwrite(text, 1, size, stdout);
+        nmf_free(text);
+    } else if (argc >= 3 && !strcmp(argv[1], "load") && argc % 2) {
+        const char *root = NULL, *libraries[64];
+        size_t count = 0;
+        for (int i = 2; i < argc - 1; i += 2) {
+            if (!root && !strcmp(argv[i], "--root"))
+                root = argv[i + 1];
+            else if (count < 64 && !strcmp(argv[i], "--library"))
+                libraries[count++] = argv[i + 1];
+            else
+                goto usage;
+        }
+        nmf_units_t *g = NULL;
+        status = nmf_units_load(file, root, libraries, count, &g, &d);
+        if (status == NMF_OK)
+            describe(g);
+        nmf_units_destroy(g);
+    } else {
+usage:
+        fprintf(stderr, "usage: nemoflow-unit format FILE | generate DATA_DIR LIBRARY_DIR | "
+                        "load [--root DIR] [--library DIR]... FILE\n");
         return 1;
     }
-    nmf_buffer_t input = {0};
-    nmf_ast_t *tree = NULL;
-    nmf_diagnostic_t d = {0};
-    char *text = NULL;
-    size_t size = 0;
-    nmf_status_t status = nmf_file_read(argv[2], SIZE_MAX - 1, &input);
-    if (status == NMF_OK)
-        status = nmf_syntax_read((nmf_source_t){argv[2], input.data, input.size}, &tree, &d);
-    if (status == NMF_OK)
-        status = nmf_ast_print(tree, &text, &size);
-    if (status == NMF_OK)
-        fwrite(text, 1, size, stdout);
-    else
-        fprintf(stderr, "%s:%zu:%zu: %s\n", argv[2], d.line, d.column, d.detail ? d.detail : "cannot read source");
+    if (status != NMF_OK)
+        fprintf(stderr, "%s:%zu:%zu: %s\n", d.path ? d.path : file, d.line, d.column,
+                d.detail ? d.detail : "unit failed");
     nmf_diagnostic_release(&d);
-    nmf_ast_destroy(tree);
-    free(input.data);
-    free(text);
     return status == NMF_OK ? 0 : 2;
 }
