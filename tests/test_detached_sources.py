@@ -15,9 +15,6 @@ def main():
                "--target", "nmo-ext", "--profile", "libnmo-message-v1"]
     counts = Counter()
     failures = []
-    required = {"accept-parameter-type-value", "accept-script-identity-root", "scratch-063",
-                "accept-wire-conditional", "accept-import-library-instance-body", "for-loops",
-                "accept-block-in-place", "accept-type-components", "design-033"}
 
     def run(cwd, *args):
         return subprocess.run([*command, *args], cwd=cwd, capture_output=True, text=True)
@@ -41,9 +38,7 @@ def main():
                 continue
             text = exported.read_text(encoding="utf-8")
             assert not re.search(r'(?m)^\s*(?:records\s*:|raw\s|// nmf raw sidecar|@\[file_id:)', text), name
-            if path.stem in required:
-                assert re.search(r"(?m)^script ", text), name
-                required.remove(path.stem)
+            assert re.search(r"(?m)^script ", text), name
             assert not exported.with_suffix(".raw.nmf").exists(), name
             # Neither the graph nor any companion is available to the second process.
             before = original.read_bytes()
@@ -65,7 +60,6 @@ def main():
                         assert invalid.returncode == 2 and "E_FLOW_" in invalid.stderr, invalid.stderr
     print(f'{counts["identical"]}/{counts["new"]} independent first builds byte-identical')
     assert not failures, failures
-    assert not required, required
     assert counts["new"] >= 134, counts
 
 
