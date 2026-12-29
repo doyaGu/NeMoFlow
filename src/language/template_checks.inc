@@ -113,6 +113,12 @@ static bool uses_parameter(const root_t *r, capture_t *state)
     return false;
 }
 
+static bool has_path(const expr_t *x, void *user)
+{
+    (void)user;
+    return x->kind == NMF_EXPR_PATH;
+}
+
 static bool invalid_default(const expr_t *x, void *user)
 {
     env_t *e = user;
@@ -122,15 +128,21 @@ static bool invalid_default(const expr_t *x, void *user)
         ref_t ref;
         args_t args;
         if (nmf_operation_call_name(x, &ref, &args))
-            return !is(ref.name, "vec3") && !is(ref.name, "rgba") && !definition(e, ref, NMF_ROOT_TYPE);
+            return !is(ref.name, "str") && !is(ref.name, "vec3") && !is(ref.name, "rgba") && !definition(e, ref, NMF_ROOT_TYPE);
         if (x->as.path.postfix[0].kind == NMF_POSTFIX_MEMBER && qualified(e, x->as.path.name))
             return false;
         return !find(e, x->as.path.name, false);
     }
-    if (x->kind == NMF_EXPR_BINARY && !strcmp(x->as.binary.op, "+")) {
-        bool value;
-        if (nmf_static_bool(x->as.binary.left, &value) || nmf_static_bool(x->as.binary.right, &value))
-            return true;
+    /* Closed operators must type-check even when the default is overridden.
+     * Dependent operations are checked at the instance that selects them. */
+    if (x->kind == NMF_EXPR_BINARY || x->kind == NMF_EXPR_UNARY || x->kind == NMF_EXPR_CONDITIONAL) {
+        const nmf_ast_search_t dependencies = {.expression = has_path};
+        if (!nmf_ast_search_expr(&dependencies, x)) {
+            nmf_diagnostics_t quiet = {.quiet = true};
+            nmf_static_t st = {.arena = e->c->st.arena, .diagnostics = &quiet, .type_only = true};
+            nmf_static_scope_t scope = {0};
+            return !nmf_static_eval(&st, &scope, x, 0);
+        }
     }
     return x->value_expr || x->type_args;
 }

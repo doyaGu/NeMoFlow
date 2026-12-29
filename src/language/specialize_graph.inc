@@ -325,6 +325,8 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
     for (size_t i = 0; i < n; i++)
         if (variant(types[i]) || refined(types[i]))
             error(e, last.span, "Nominal block argument is not allowed", last.text.data);
+    if (e->symbolic)
+        return;
     instance_t *inst = instance(e, d, 0, types, given, last.span);
     if (!inst->root) {
         if (++c->depth > DEPTH)
@@ -425,6 +427,25 @@ static const item_t *timer_named(env_t *e, name_t name)
     return NULL;
 }
 
+static void local_name(env_t *e, name_t name)
+{
+    binding_t *prior = find(e, name, false);
+    if (prior && (e->symbolic || variant(prior->value.type)))
+        error(e, name.span, "Duplicate or shadowed local binding", name.text.data);
+}
+
+static const item_t *graph_item(env_t *e, name_t name)
+{
+    for (; e; e = e->parent)
+        for (size_t i = 0; i < e->graph_items.count; i++) {
+            const item_t *item = e->graph_items.data[i];
+            const name_t *n = nmf_ast_item_name(item);
+            if (n && same(*n, name))
+                return item;
+        }
+    return NULL;
+}
+
 static body_t statements_result(env_t *outer, body_t input, bool *normal)
 {
     env_t local = child(outer), *e = &local;
@@ -438,6 +459,7 @@ static body_t statements_result(env_t *outer, body_t input, bool *normal)
         switch (s->kind) {
         case NMF_STMT_LET: {
             name_t n = s->as.let.name;
+            local_name(e, n);
             type_t *t = resolve(e, s->as.let.annotation);
             term_t v = solve(e, s->as.let.value, t);
             if (bottom(v.range))
@@ -474,6 +496,8 @@ static body_t statements_result(env_t *outer, body_t input, bool *normal)
         }
         case NMF_STMT_ASSIGN: {
             binding_t *b = find(e, s->as.assign.name, false);
+            if (e->symbolic && (!b || b->stable))
+                error(e, s->span, "Unknown or immutable assignment target", s->as.assign.name.text.data);
             term_t v = solve(e, s->as.assign.value, b ? b->value.type : NULL);
             if (variant(v.type))
                 error(e, s->span, "Cannot store a variant", NULL);
@@ -507,11 +531,18 @@ static body_t statements_result(env_t *outer, body_t input, bool *normal)
             }
             break;
         }
+        case NMF_STMT_EMIT:
+            if (e->symbolic && s->as.emit->kind == NMF_EXPR_PATH &&
+                !graph_item(e, s->as.emit->as.path.name))
+                error(e, s->span, "Unknown emit target", s->as.emit->as.path.name.text.data);
+            break;
         case NMF_STMT_CALL: {
             ref_t name;
             args_t args;
             if (!nmf_operation_call_name(s->as.call, &name, &args))
                 break;
+            if (e->symbolic && !graph_item(e, s->as.call->as.path.name))
+                error(e, s->span, "Unknown call target", s->as.call->as.path.name.text.data);
             s->as.call = COPY(c, s->as.call);
             args = copy_call(c, s->as.call);
             for (size_t j = 0; j < args.count; ++j) {
@@ -538,6 +569,7 @@ static body_t statements_result(env_t *outer, body_t input, bool *normal)
             s->as.if_let.value = value.expr;
             e->unreachable |= bottom(value.range);
             env_t yes = child(e);
+            local_name(e, s->as.if_let.name);
             bind(&yes, s->as.if_let.name, term(s->as.if_let.err ? NULL : c->integer, NULL), true, false);
             s->as.if_let.then = statements(&yes, s->as.if_let.then);
             s->as.if_let.otherwise = statements(e, s->as.if_let.otherwise);
@@ -561,6 +593,7 @@ static body_t statements_result(env_t *outer, body_t input, bool *normal)
                 index.range = bounds(b.range.lo + !r->inclusive, a.range.hi);
             env_t loop = child(e);
             loop.unreachable |= bottom(index.range) || bottom(a.range) || bottom(b.range) || bottom(step);
+            local_name(e, s->as.loop.name);
             bind(&loop, s->as.loop.name, index, true, false);
             s->as.loop.body = statements(&loop, s->as.loop.body);
             break;
@@ -664,7 +697,7 @@ static nmf_ast_items_t graph(env_t *outer, nmf_ast_items_t items)
         item_t *a = out.data[i];
         switch (a->kind) {
         case NMF_ITEM_NODE:
-            if (!e->symbolic && !a->as.node.prototype_guid)
+            if (!a->as.node.prototype_guid)
                 instantiate(e, &a->as.node.type, a->as.node.suffix, a->as.node.arguments, a);
             a->as.node.suffix = NULL;
             a->as.node.body = graph(e, a->as.node.body);
@@ -673,9 +706,12 @@ static nmf_ast_items_t graph(env_t *outer, nmf_ast_items_t items)
         case NMF_ITEM_STATE:
             a->as.graph.items = graph(e, a->as.graph.items);
             break;
-        case NMF_ITEM_GENERATE:
-            a->as.generate.items = graph(e, a->as.generate.items);
+        case NMF_ITEM_GENERATE: {
+            env_t generated = child(e);
+            bind(&generated, a->as.generate.variable, term(c->integer, NULL), true, false);
+            a->as.generate.items = graph(&generated, a->as.generate.items);
             break;
+        }
         case NMF_ITEM_FSM:
             a->as.fsm.items = graph(e, a->as.fsm.items);
             break;
@@ -693,6 +729,10 @@ static nmf_ast_items_t graph(env_t *outer, nmf_ast_items_t items)
         case NMF_ITEM_HANDLER: {
             ref_t name;
             args_t args;
+            expr_t *event = a->as.handler.event;
+            if (e->symbolic && event && event->kind == NMF_EXPR_PATH && !event->as.path.count &&
+                !graph_item(e, event->as.path.name))
+                error(e, event->span, "Unknown handler event", event->as.path.name.text.data);
             if (nmf_operation_call_name(a->as.handler.event, &name, &args) && !name.qualifier.text.data &&
                 args.count == 1 && (is(name.name, "rise") || is(name.name, "fall") || is(name.name, "change"))) {
                 a->as.handler.event = COPY(c, a->as.handler.event);

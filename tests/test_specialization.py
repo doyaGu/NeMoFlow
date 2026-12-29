@@ -222,6 +222,15 @@ operation Triangle<A,B,C> { (a:Edge<A,B>,b:Edge<B,C>,c:Edge<C,A>)->int=1; }
     for actual in ("", "(x:0,y:1.5)", "(y:1.5,x:0)"):
         check(mix + actual + ";")
     check(mix + "<int>;", "int")
+    for default in ("!1", "1&&3", "1?true:false", "true?false:1", "-true"):
+        check(block.replace("x:T=0", "x:T=" + default) + "B<bool>(x:true);", "default")
+    for statement, why in (("let a=missing;", "Unknown value"), ("call missing();", "Unknown call"),
+                           ("emit Missing;", "Unknown emit"), ("missing=1;", "assignment target"),
+                           ("let a=1; let a=2;", "Duplicate")):
+        check("block B<T>{pin v:T; in Run; on Run as go {" + statement + "}}" + script(""), why)
+    check("block B<T>{pin v:T; on Missing as go {}}" + script(""), "Unknown handler")
+    check("block B<T>{pin v:T; node next:B<T>;}" + script(""), "Recursive")
+    check("block A<T>{pin v:T; node b:B<T>;} block B<T>{pin v:T; node a:A<T>;}" + script(""), "Recursive")
     check(block.replace("x:T=0", "x:T=missing") + "B(x:true);", "default")
     check(block.replace("x:T=0", "x:T=true+false") + "B(x:true);", "default")
     check("block D<T>(x:T,y:T=x+x){pin value:T=y;} script Main=D<bool>(x:true,y:false);")
@@ -291,6 +300,8 @@ def check_values(folder):
     check(types + "operation Narrow { (x:P,y:int)->P=x<0 || y==50 ? y : 0; }" + script(""))
     check(types + "operation Bad { (x:int,y:int)->P=x<0 || y==50 ? y : 0; }" + script(""), "Cannot prove")
     check(types + "operation Dup { (x:P)->int=x; (x:H)->int=x; }" + script(""), "Duplicate erased")
+    for statement in ("let v=2;output=v;", "for v in 0..1 {output=v;}"):
+        check("variant Box { B(int); }" + script("let v=make Box::B(3);" + statement), "shadowed")
     check(NOMINAL.replace("100 : x", "101 : x"), "Cannot prove")
     check(NOMINAL.replace("Empty()=>fallback;", ""), "Non-exhaustive")
     check(NOMINAL.replace("Some(v)=>v", "Some(x)=>x"), "shadowing")

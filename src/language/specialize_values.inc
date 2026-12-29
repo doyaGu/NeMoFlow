@@ -526,6 +526,9 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
             if (is(name.name, "vec3"))
                 return term(simple(e, name.name), x);
         }
+        if (e->symbolic && !e->pure && !x->as.path.base && !x->as.path.count &&
+            !is(x->as.path.name, "NotFound"))
+            mismatch(e, x->span, "Unknown value in generic block");
         if (x->type_args || e->pure)
             mismatch(e, x->span, "Unknown name or operation in pure expression");
         return term(NULL, x);
