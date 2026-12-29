@@ -698,7 +698,6 @@ nmo_status_t nmf_indexed_export(nmo_document_t *doc, const char *path, const nmf
         nmf_ast_destroy(view);
         nmf_report_release(&trial);
     }
-#ifdef NMF_UNIT_FRONTEND
     if (st == NMO_OK && lift && roots && !verified) {
         nmf_buffer_t explicit = {0};
         tree = NULL;
@@ -713,7 +712,6 @@ nmo_status_t nmf_indexed_export(nmo_document_t *doc, const char *path, const nmf
         free(source.data);
         source = explicit;
     }
-#endif
     if (st == NMO_OK && !verified)
         st = nmf_prove_objects(doc, libraries, &source, sha, report);
     if (st == NMO_OK) {

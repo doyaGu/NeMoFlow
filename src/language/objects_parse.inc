@@ -43,7 +43,7 @@ static nmf_ast_value_t *object_value(parser_t *p, unsigned depth, object_context
         return NULL;
     }
     size_t begin = p->lex.span.begin;
-    if (NMF_UNIT_FRONTEND && object_constructor(p, "bytes_file")) {
+    if (object_constructor(p, "bytes_file")) {
         advance(p);
         nmf_resource_t *resource = allocate(p, sizeof(*resource));
         if (!resource || !need(p, '(') || !string(p, &resource->path) || !need(p, ')'))
@@ -307,7 +307,7 @@ static bool authored_object(parser_t *p, nmf_ast_root_t *root, nmf_root_kind_t k
                 return false;
     }
     root->as.object.fields = object_fields(p, 0, schema ? OBJECT_SCHEMA : OBJECT_BODY);
-    if (NMF_UNIT_FRONTEND && root->as.object.fields)
+    if (root->as.object.fields)
         storage_syntax(p, root->as.object.fields, kind == NMF_ROOT_DOCUMENT ? DOC : OTHER);
     return root->as.object.fields != NULL && !p->failed;
 }

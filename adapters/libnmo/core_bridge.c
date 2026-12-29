@@ -1,8 +1,6 @@
 /* Translate between the standalone language core and the libnmo edit API. */
 #include "expand.h"
-#ifdef NMF_UNIT_FRONTEND
 #include "src/language/unit_link.h"
-#endif
 #include "structure.h"
 #include "src/build/script.h"
 
@@ -89,7 +87,6 @@ nmo_status_t nmf_source_elaborate_ex(nmo_context_t *ctx, const nmf_sources_t *so
 {
     const nmf_catalog_t catalog = nmf_libnmo_catalog(ctx);
     nmf_diagnostic_t diagnostic = {0};
-#ifdef NMF_UNIT_FRONTEND
     nmf_sources_t edit;
     if (!sources->linked) {
         const nmf_ast_t *tree = sources->units[0].tree;
@@ -106,7 +103,6 @@ nmo_status_t nmf_source_elaborate_ex(nmo_context_t *ctx, const nmf_sources_t *so
             break;
         }
     }
-#endif
     nmf_status_t status =
         nmf_build_expand_ex(&catalog, sources, realization, out, report ? &diagnostic : NULL);
     nmo_status_t result = nmf_core_status(report, status, &diagnostic);

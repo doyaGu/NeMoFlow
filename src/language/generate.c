@@ -8,11 +8,7 @@
 
 /* All declarations emitted from the public catalog tables form the
  * generated interface. Comments about omitted records remain comments. */
-#ifdef NMF_UNIT_FRONTEND
 #define PUBLIC_EXTERN "export extern "
-#else
-#define PUBLIC_EXTERN "extern "
-#endif
 
 #include "ast.h"
 #include "literal.h"

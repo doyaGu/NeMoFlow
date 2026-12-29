@@ -2312,12 +2312,10 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                 nmf_ast_t *tree = NULL;
                 nmf_buffer_t pretty = {0};
                 status = nmf_source_parse((nmf_source_t){"objects.nmf", source, size}, &tree, report);
-#ifdef NMF_UNIT_FRONTEND
                 for (size_t i = 0; status == NMO_OK && i < tree->root_count; ++i)
                     if (tree->roots[i]->kind == NMF_ROOT_DOCUMENT &&
                         nmf_ast_record_field(tree->roots[i]->as.object.fields, "script_bindings"))
                         standalone = true; /* Already printed and independently verified. */
-#endif
                 if (status == NMO_OK && !standalone)
                     status = nmf_render_verified_document(document, libraries, sha, tree, kept, lift, false,
                                                           &pretty, report);

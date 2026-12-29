@@ -19,9 +19,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifndef NMF_UNIT_FRONTEND
-#define NMF_UNIT_FRONTEND 0
-#endif
 
 enum {
     VALUE_DEPTH = 256,     /* Nested arrays and records. */
@@ -919,7 +916,7 @@ static nmf_ast_expr_t *primary(parser_t *p, unsigned depth)
     }
     size_t begin = p->lex.span.begin;
     int kind = p->lex.kind;
-    if (NMF_UNIT_FRONTEND && kind == '&')
+    if (kind == '&')
         return value_expr(p, identity_ref(p));
     if (kind == '!' || kind == '+' || kind == '-') {
         if (kind == '-') {
@@ -1231,32 +1228,6 @@ static nmf_ast_range_t range(parser_t *p)
     return r;
 }
 
-/* Only structural pulse positions determine direction without consulting
- * declarations. Leave data links, qualified values, generators and lifecycle
- * events untouched. Reuse ordinary label lookup, including ambiguity checks. */
-static void named_pulse(parser_t *p, nmf_ast_expr_t *e, const char *lane)
-{
-    /* In a unit, a dotted tail may name an inline member rather than
-     * a pulse alias. Only the resolved interface can decide. */
-    if (NMF_UNIT_FRONTEND || p->failed || !e || e->kind != NMF_EXPR_PATH || e->as.path.base ||
-        e->as.path.count != 1 || nmf_text_is(e->as.path.name.text, "lifecycle"))
-        return;
-    nmf_ast_postfix_t *step = e->as.path.postfix;
-    if (step->kind != NMF_POSTFIX_MEMBER)
-        return;
-    nmf_ast_name_t key = step->as.member;
-    if (!key.quoted && port_lane(key.text))
-        return;
-    nmf_ast_value_t *label = new_value(p, NMF_VALUE_STRING, key.span.begin);
-    if (!label)
-        return;
-    label->span = key.span;
-    label->as.text = key.text;
-    *step = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_PORT};
-    step->as.port.lane = (nmf_ast_name_t){.text = {lane, strlen(lane)}, .span = key.span};
-    step->as.port.index = value_expr(p, label);
-    step->as.port.short_pulse = true;
-}
 
 /* A pulse name, a generated pulse or a terminal sibling pulse port.
  * Names, ordinals and aliases are resolved during checking. */
@@ -1279,7 +1250,7 @@ static bool pulse_path(const nmf_ast_expr_t *e, const char *lane)
                 return false;
         return nmf_text_is(last->as.port.lane.text, lane);
     }
-    if (NMF_UNIT_FRONTEND && last->kind == NMF_POSTFIX_MEMBER) {
+    if (last->kind == NMF_POSTFIX_MEMBER) {
         for (size_t i = 0; i < count; ++i) {
             if (steps[i].kind == NMF_POSTFIX_INDEX && i + 1 < count)
                 ++i;
@@ -1481,8 +1452,6 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
     } else if (word(p, "emit")) {
         s.kind = NMF_STMT_EMIT;
         s.as.emit = selector(p, 0);
-        if (p->native_flow)
-            named_pulse(p, s.as.emit, "in");
         if (!p->failed && !pulse_path(s.as.emit, "in"))
             fail_at(p, s.as.emit->span, "Expected a pulse output after emit");
         s.loops = word(p, "loops");
@@ -1691,7 +1660,7 @@ static bool signed_link_delay(const nmf_ast_value_t *v)
 /* from -> to; after `link`, or name = from -> to followed by two delays. */
 static nmf_ast_expr_t *link_endpoint(parser_t *p, bool saved)
 {
-    if (!NMF_UNIT_FRONTEND || !at_word(p, "anchor"))
+    if (!at_word(p, "anchor"))
         return selector(p, 0);
     nmf_lexer_t next = p->lex;
     nmf_lexer_next(&next);
@@ -1731,10 +1700,6 @@ static void connection(parser_t *p, nmf_ast_item_t *item, bool saved)
     item->as.connect.from = link_endpoint(p, saved);
     arrow(p);
     item->as.connect.to = link_endpoint(p, saved);
-    if (item->as.connect.delivery || (named && !item->as.connect.file_id)) {
-        named_pulse(p, item->as.connect.from, "out");
-        named_pulse(p, item->as.connect.to, "in");
-    }
     if (named && !p->failed) {
         const size_t begin = p->lex.span.begin;
         if (!need(p, '{'))
@@ -1814,7 +1779,6 @@ static nmf_span_t event_error_span(const parser_t *p, const nmf_ast_expr_t *e)
 
 static void flow_endpoint(parser_t *p, nmf_ast_expr_t *e, const char *lane)
 {
-    named_pulse(p, e, lane);
     if (p->failed)
         return;
     if (e->grouping || !pulse_path(e, lane)) {
@@ -2003,10 +1967,6 @@ static void handler_item(parser_t *p, nmf_ast_item_t *item)
     nmf_ast_expr_t *event = selector(p, 0);
     if (p->failed)
         return;
-    if (p->native_flow)
-        named_pulse(p, event, "out");
-    if (p->failed)
-        return;
     if (!event_shape(p, event)) {
         fail_at(p, event_error_span(p, event), "Expected a pulse or event in 'on event as name'");
         return;
@@ -2106,7 +2066,7 @@ static item_annotation_t item_annotation(const parser_t *p, nmf_span_t *span)
         span->end = ahead.span.end;
         nmf_lexer_next(&ahead);
     } while (ahead.kind == '@');
-    if (NMF_UNIT_FRONTEND && nmf_lexer_is(&ahead, "export"))
+    if (nmf_lexer_is(&ahead, "export"))
         nmf_lexer_next(&ahead);
     if (nmf_lexer_is(&ahead, "node"))
         return ANNOTATION_NODE;
@@ -2226,7 +2186,7 @@ static nmf_ast_items_t node_overrides(parser_t *p)
          * `without out NAME;` a pulse; `without target;` says it has no
          * target and works on its script's owner. `add` adds a dynamic slot
          * after the block's own. */
-        bool exported = NMF_UNIT_FRONTEND && word(p, "export");
+        bool exported = word(p, "export");
         if (exported && (!p->flat || !at_word(p, "pout"))) {
             fail(p, "Only a node output in an inline block can be exported");
             break;
@@ -2450,7 +2410,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             fail(p, "An enter or exit block belongs inside a state");
             break;
         }
-        if (NMF_UNIT_FRONTEND && word(p, "export")) {
+        if (word(p, "export")) {
             item.exported = true;
             item.writable = at_word(p, "inout") && next_word(p, "local");
             if (item.writable)
@@ -2463,13 +2423,13 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
                 break;
             }
         }
-        if (NMF_UNIT_FRONTEND && (at_word(p, "bundle") ||
+        if ((at_word(p, "bundle") ||
             (item.exported && (at_word(p, "read") || at_word(p, "inout"))))) {
             if (body != BODY_GRAPH || p->node_slots || p->external)
                 fail(p, "A binding belongs in a graph");
             else
                 binding_item(p, &item);
-        } else if (NMF_UNIT_FRONTEND && word(p, "inline")) {
+        } else if (word(p, "inline")) {
             if (body != BODY_GRAPH || p->node_slots || p->external)
                 fail(p, "An inline instance belongs in a graph");
             item.kind = NMF_ITEM_NODE;
@@ -2622,7 +2582,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
         } else if (word(p, "graph")) {
             item.kind = NMF_ITEM_GRAPH;
             structural_name(p, &item.as.graph.name);
-            if (NMF_UNIT_FRONTEND && p->lex.kind == '(')
+            if (p->lex.kind == '(')
                 item.as.graph.bindings = dependencies(p, true);
             item.as.graph.items = items(p, depth + 1, BODY_GRAPH);
         } else if (word(p, "operation")) {
@@ -3055,7 +3015,7 @@ static void parameters(parser_t *p, nmf_ast_root_t *root)
     }
     while (!p->failed) {
         nmf_ast_parameter_t parameter = {0};
-        if (NMF_UNIT_FRONTEND && dependency_kind(p)) {
+        if (dependency_kind(p)) {
             parameter.dependency = allocate(p, sizeof(*parameter.dependency));
             if (!parameter.dependency || !dependency(p, parameter.dependency, DEP_PARAM, root->flat))
                 break;
@@ -3068,7 +3028,7 @@ static void parameters(parser_t *p, nmf_ast_root_t *root)
                 parameter.fallback = selector(p, 0);
         }
         PUSH(p, list, parameter);
-        if (!take(p, ',') || (NMF_UNIT_FRONTEND && p->lex.kind == ')'))
+        if (!take(p, ',') || (p->lex.kind == ')'))
             break;
     }
     need(p, ')');
@@ -3808,14 +3768,12 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
     size_t begin = hosted ? p->lex.span.begin : root->name.span.end;
     uint64_t owner = 0;
     const nmf_ast_value_t *public_name = attribute(root, "name");
-    if (public_name && ((!NMF_UNIT_FRONTEND && !hosted) || anchored || public_name->kind != NMF_VALUE_STRING ||
+    if (public_name && (anchored || public_name->kind != NMF_VALUE_STRING ||
                         !public_name->as.text.size || has_nul(public_name->as.text))) {
-        fail_at(p, public_name->span, NMF_UNIT_FRONTEND
-                    ? "A public name requires an unanchored script and a nonempty string without NUL"
-                    : "A public name requires a hosted script and a nonempty string without NUL");
+        fail_at(p, public_name->span, "A public name requires an unanchored script and a nonempty string without NUL");
         return false;
     }
-    if (NMF_UNIT_FRONTEND && hosted && !anchored) {
+    if (hosted && !anchored) {
         root->as.script.host_identity = identity_ref(p);
         if (!root->as.script.host_identity)
             return false;
@@ -3823,9 +3781,6 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
          * Document linking replaces it with the resolved instance key. */
         const nmf_ast_value_t *host = root->as.script.host_identity;
         root->as.script.owner_symbol = (nmf_ast_name_t){.text = host->as.text, .span = host->span};
-    } else if (hosted && !anchored) {
-        if (!identifier(p, &root->as.script.owner_symbol))
-            return false;
     } else if (hosted) {
         if (!need_word(p, "object") || !need(p, '(') || !need_word(p, "file_id") || !need(p, ':'))
             return false;
@@ -4075,7 +4030,7 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
     bool annotated = p->lex.kind == '@';
     if (annotated && !attributes(p, out, false))
         return false;
-    out->exported = NMF_UNIT_FRONTEND && word(p, "export");
+    out->exported = word(p, "export");
     if (out->exported && (at_word(p, "document") || at_word(p, "overlay") ||
                           at_word(p, "import") || at_word(p, "mount"))) {
         fail(p, "Only a definition or named instance can be exported");
@@ -4098,20 +4053,20 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
             external(p, out->as.item);
         return true;
     }
-    if (NMF_UNIT_FRONTEND && word(p, "inline")) {
+    if (word(p, "inline")) {
         out->flat = true;
         return need_word(p, "block") && block_declaration(p, out, false, 0);
     }
-    if (NMF_UNIT_FRONTEND && word(p, "bundle")) {
+    if (word(p, "bundle")) {
         out->kind = NMF_ROOT_BUNDLE;
         if (!identifier(p, &out->name))
             return false;
         out->as.bundle = dependencies(p, false);
         return !p->failed;
     }
-    if (NMF_UNIT_FRONTEND && word(p, "saved"))
+    if (word(p, "saved"))
         return saved_declaration(p, out);
-    bool mount = NMF_UNIT_FRONTEND && word(p, "mount");
+    bool mount = word(p, "mount");
     if (mount || word(p, "import")) {
         if (annotated) {
             fail_at(p, span_from(p, start), "An import cannot have attributes");
@@ -4128,7 +4083,7 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
         out->as.import.path = path_text.text;
         out->as.import.path_span = path_text.span;
         out->as.import.mount = mount;
-        if (NMF_UNIT_FRONTEND && !p->failed) {
+        if (!p->failed) {
             const char *s = path_text.text.data;
             size_t n = path_text.text.size;
             if (mount && out->as.import.library)
@@ -4221,7 +4176,7 @@ nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
     parser_t p = {.source = &ast->source, .arena = &arena, .diagnostics = diagnostics};
     p.resource_tail = &ast->resources;
     nmf_lexer_start(&p.lex, ast->source);
-    if (NMF_UNIT_FRONTEND && !nmf_literal_valid_utf8(text))
+    if (!nmf_literal_valid_utf8(text))
         fail(&p, "Expected a UTF-8 source file");
     if (p.lex.error)
         fail(&p, p.lex.error);
@@ -4234,7 +4189,7 @@ nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
         nmf_ast_root_t *declaration = allocate(&p, sizeof(*declaration));
         if (!declaration || !root(&p, declaration))
             break;
-        if (NMF_UNIT_FRONTEND && declaration->kind == NMF_ROOT_IMPORT &&
+        if (declaration->kind == NMF_ROOT_IMPORT &&
             !declaration->as.import.mount && roots.count) {
             const nmf_ast_root_t *last = roots.items[roots.count - 1];
             if (last->kind != NMF_ROOT_IMPORT || last->as.import.mount)
@@ -4248,7 +4203,7 @@ nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
         declaration->origin = p.source;
         PUSH(&p, roots, declaration);
     }
-    if (NMF_UNIT_FRONTEND && !p.failed) {
+    if (!p.failed) {
         const nmf_ast_root_t *saved = NULL;
         bool document = false;
         for (size_t i = 0; i < roots.count; ++i) {

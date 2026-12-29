@@ -528,26 +528,6 @@ static const scope_t *enclosing(const topology_t *topology, const scope_t *scope
     return entry ? entry->parent : NULL;
 }
 
-/* Whether a name declared in `owner` reads as itself in `scope`: owner is
- * scope or holds it, and no graph from scope up to owner declares the same
- * name. */
-static bool reaches(const topology_t *topology, const scope_t *scope, const scope_t *owner, nmf_text_t name)
-{
-#ifdef NMF_UNIT_FRONTEND
-    /* A saved endpoint in another graph must start at the document root,
-     * including when the owner is a visible ancestor. */
-    if (scope != owner)
-        return false;
-#endif
-    for (const scope_t *s = scope; s; s = enclosing(topology, s)) {
-        if (s == owner)
-            return true;
-        if (nmf_set_find(&s->names, nmf_hash_text(name), &name))
-            return false;
-    }
-    return false;
-}
-
 static nmo_status_t qualified(const topology_t *, const scope_t *, const record_entry_t *, nmf_ast_expr_t **);
 static nmo_status_t path_to(const topology_t *, const scope_t *, const scope_t *, nmf_ast_name_t,
                             const nmf_ast_postfix_t *, nmf_ast_expr_t **);
@@ -564,7 +544,7 @@ static nmo_status_t outer_port(const topology_t *topology, const scope_t *scope,
     nmf_ast_expr_t *port = nmf_decompile_selector(topology->arena, owner->symbol, lane, index);
     if (!port || port->kind != NMF_EXPR_PATH || port->as.path.count != 1)
         return port ? NMO_OK : NMO_ERR_NOMEM;
-    if (owner->parent == scope || reaches(topology, scope, owner->parent, owner->symbol.text)) {
+    if (owner->parent == scope) {
         *out = port;
         return NMO_OK;
     }
@@ -575,7 +555,7 @@ static nmf_ast_expr_t *data_selector(const topology_t *topology, const scope_t *
                                        const nmo_object_t *object)
 {
     const record_entry_t *entry = record_of(topology, object->file_id);
-    if (entry && entry->port_scope && reaches(topology, scope, entry->port_scope, entry->port_name.text))
+    if (entry && entry->port_scope && scope == entry->port_scope)
         return nmf_decompile_selector(topology->arena, entry->port_name, NULL, 0);
     if (entry && entry->port_scope) {
         nmf_ast_expr_t *path = NULL;
@@ -672,25 +652,6 @@ static bool one_script_named(const topology_t *topology, nmf_text_t name)
     return found == 1;
 }
 
-/* Whether `scope`'s name read in `reader` names scope: the graph that holds
- * scope is reader or holds it and nothing between declares that name, or
- * scope is a script, no graph from reader up declares its name and no other
- * script has it. */
-static bool names_scope(const topology_t *topology, const scope_t *reader, const scope_t *scope, nmf_text_t name)
-{
-#ifdef NMF_UNIT_FRONTEND
-    return scope->root && one_script_named(topology, name);
-#endif
-    const scope_t *holder = scope->root ? NULL : enclosing(topology, scope);
-    for (const scope_t *s = reader; s; s = enclosing(topology, s)) {
-        if (s == holder)
-            return true;
-        if (nmf_set_find(&s->names, nmf_hash_text(name), &name))
-            return false;
-    }
-    return !holder && one_script_named(topology, name);
-}
-
 /* A Local declared where reader cannot name it, by the shortest path that
  * names it there: a graph or script that holds its owner, then each graph
  * down to the owner, then the Local, as Balls_Init."Misc Sound". NULL when
@@ -714,7 +675,7 @@ static nmo_status_t path_to(const topology_t *topology, const scope_t *reader, c
         const nmf_ast_name_t head = scope_symbol(topology, from);
         if (!head.text.size)
             return NMO_OK;
-        if (!names_scope(topology, reader, from, head.text))
+        if (!from->root || !one_script_named(topology, head.text))
             continue;
         nmf_ast_expr_t *e = nmf_arena_alloc(topology->arena, sizeof(*e));
         nmf_ast_postfix_t *chain = nmf_arena_alloc(topology->arena, steps * sizeof(*chain));
@@ -730,9 +691,7 @@ static nmo_status_t path_to(const topology_t *topology, const scope_t *reader, c
         if (!text.data)
             return NMO_ERR_NOMEM;
         *e = (nmf_ast_expr_t){.kind = NMF_EXPR_PATH};
-#ifdef NMF_UNIT_FRONTEND
         e->saved_anchor = holder != reader;
-#endif
         e->as.path.name.text = text;
         e->as.path.postfix = chain;
         e->as.path.count = steps;
@@ -1188,7 +1147,7 @@ static nmf_ast_expr_t *declared_end(const topology_t *topology, const scope_t *s
     const record_entry_t *entry = record_of(topology, (uint32_t)file_id);
     if (!entry || !entry->moved || !entry->port_scope)
         return e;
-    if (reaches(topology, scope, entry->port_scope, entry->port_name.text))
+    if (scope == entry->port_scope)
         return nmf_decompile_selector(topology->arena, entry->port_name, NULL, 0);
     nmf_ast_expr_t *path = NULL;
     if (qualified(topology, scope, entry, &path) != NMO_OK)

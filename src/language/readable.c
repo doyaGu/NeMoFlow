@@ -34,7 +34,6 @@ bool nmf_readable_reserve(nmf_set_t *names, nmf_text_t name)
     return reserve(names, name) != NULL;
 }
 
-#ifdef NMF_UNIT_FRONTEND
 static void reserve_local(const nmf_ast_name_t *name, void *user)
 {
     if (name && name->text.size)
@@ -48,13 +47,11 @@ static bool reserve_item(const nmf_ast_item_t *item, void *user)
         reserve_local(&item->as.port.alias, user);
     return false;
 }
-#endif
 
 /* A native script can have the same saved name as one of its members.
  * Pick a fresh root identifier without changing the graph or its API. */
 void nmf_readable_standalone(nmf_buffer_t *out, nmf_arena_t *arena, const nmf_ast_root_t *root)
 {
-#ifdef NMF_UNIT_FRONTEND
     nmf_set_t used = {.arena = arena, .same = nmf_set_same_text};
     nmf_ast_search_t scan = {.item = reserve_item, .local = reserve_local, .user = &used};
     nmf_ast_search_items(&scan, root->as.script.items);
@@ -72,9 +69,6 @@ void nmf_readable_standalone(nmf_buffer_t *out, nmf_arena_t *arena, const nmf_as
         nmf_ast_write_root(out, &fresh);
         return;
     }
-#else
-    (void)arena;
-#endif
     nmf_ast_write_root(out, root);
 }
 
@@ -752,17 +746,9 @@ static nmf_text_t original_name(const nmf_readable_kept_t *k, const nmf_ast_valu
 static nmf_text_t kept_at(const nmf_readable_kept_t *k, const nmf_ast_value_t *id, uint32_t pulse)
 {
     nmf_text_t name = original_name(k, id, pulse);
-#ifdef NMF_UNIT_FRONTEND
     nmf_text_t parent = nmf_ref_parent(name);
     if (parent.size)
         name = (nmf_text_t){name.data + parent.size + 1, name.size - parent.size - 1};
-#else
-    for (size_t i = name.size; i; i--)
-        if (!name.data[i - 1] || name.data[i - 1] == '.') {
-            name = (nmf_text_t){name.data + i, name.size - i};
-            break;
-        }
-#endif
     return nmf_literal_plain_name(name) ? name : (nmf_text_t){0};
 }
 nmf_text_t nmf_readable_kept(const nmf_readable_kept_t *k, const nmf_ast_value_t *id)
