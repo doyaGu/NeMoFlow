@@ -202,6 +202,9 @@ static val *write_editor(interface_writer *w, const val *layout, bool save_empty
 {
     saved_file *f = &w->file;
     val *editor = make(f->arena, NMF_VALUE_ARRAY, length(layout) + length(f->bindings));
+    nmf_set_t index = {.arena = f->arena, .same = nmf_set_same_text};
+    if (length(layout) && !drawing_index(&index, f->bindings))
+        return NULL;
     if (!save_empty)
         each(i, f->bindings)
         {
@@ -230,8 +233,11 @@ static val *write_editor(interface_writer *w, const val *layout, bool save_empty
             !length(get(box, "routes")) && !length(get(box, "operations")) && !length(get(box, "comments"))) {
             put(v, "position", get(box, "position"));
             put(v, "size", get(box, "size"));
-        } else
+        } else {
+            if (!drawing_defaults(&index, parts, get(b, "symbol"), true))
+                return NULL;
             put(v, "drawings", drawing(f, parts, &w->names));
+        }
         push(editor, v);
     }
     return editor;

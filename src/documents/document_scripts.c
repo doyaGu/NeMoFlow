@@ -7053,6 +7053,7 @@ static bool stub_scripts(lowering *l, nmf_ast_t *a, root *doc)
 }
 
 #include "persistent.inc"
+#include "drawing_defaults.inc"
 #include "persistent_lift.inc"
 
 bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t *entry, root *doc, root ***scripts_out,
@@ -7216,6 +7217,8 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t
             hosted++;
         }
     }
+    if (l->expected_ids && !complete_drawings(l, ids))
+        return false;
     /* A label is marked once by its table, then once by its only reader. */
     if (l->constants)
         for (size_t i = 0; i < a->root_count; i++) {

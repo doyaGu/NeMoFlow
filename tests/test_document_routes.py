@@ -232,6 +232,24 @@ object host: Group { id: 120; name: "Host"; members: []; }
     assert not re.search(r'script_bindings:|object_order:|&Behavior(?:Link|IO)?_', view)
     assert view.count('current_delay: 2, initial_delay: 7') == 1
     assert compile_new(view, 'isolated').read_bytes() == original.read_bytes()
+    # The original drawing has reversed lane types. Preserve both explicit
+    # endpoints, but infer standard ones from physical links after binding.
+    assert 'out_type: 13' in view and 'in_type: 12' in view
+    standard = fixture().replace('out_type:13', 'out_type:12').replace('in_type:12', 'in_type:13')
+    drawn = compile_new(standard, 'standard')
+    minimal = export(drawn, '--lift')
+    drawing = minimal.split('    editor: ', 1)[1]
+    assert 'link: {ref: 39}' in drawing and '[39, 42]' in drawing
+    assert not re.search(r'\b(?:from|to|in_index|out_index|style|operations|comments):', drawing)
+    assert compile_new(minimal).read_bytes() == drawn.read_bytes()
+    # Reconnecting a pulse updates the drawing without a matching edit
+    # to its geometry. The two parallel edges stay distinct.
+    moved = standard.replace('from:&startPort, to:&otherPort', 'from:&startPort, to:&finishPort')
+    moved = moved.replace('in_index:1,', 'in_index:0,')
+    expected = compile_new(moved, 'redrawn')
+    reconnect = 'link reroute = start -> finish { current_delay: 0, initial_delay: 0 };'
+    assert compile_new(minimal.replace('link start -> other;', reconnect)).read_bytes() == expected.read_bytes()
+
     for old_value, new_value in [('current_delay: 2', 'current_delay: 8'),
                                  ('initial_delay: 7', 'initial_delay: 3'),
                                  ('[39, 42]', '[67, 18]')]:
