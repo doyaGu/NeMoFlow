@@ -266,7 +266,7 @@ def main():
                                            cwd=directory, env=dict(os.environ, LEAN_PATH=tmp), text=True)
 
         for module in ("Source", "Effects", "Kernel", "Generic", "Inference", "Values", "Lowering",
-                       "Variants", "ValueEffects", "Range", "Folded", "Schedule", "Listener", "KeyEvent", "Replay", "Frames", "Witness", "NestedReplay", "Check"):
+                       "Variants", "ValueEffects", "Range", "Folded", "Schedule", "Listener", "KeyEvent", "VM", "Replay", "Frames", "Witness", "NestedReplay", "VMRun", "Check"):
             path = PROOF / f"{module}.lean"
             (directory / path.name).write_bytes(path.read_bytes())
             output = check(module)
@@ -290,6 +290,12 @@ def main():
             "Native.DispatchSafe", "Native.WakeNodup", "Native.StepSafe", "Native.NoRelease",
             "Native.RetailUnreachable", "Native.RepeatVisit", "Native.ReplaySound",
             "Native.NoReleaseLink", "Native.HostKeyPoll", "Native.VMKeyPoll",
+            "Native.VM.LowBit", "Native.VM.PrepareQueue", "Native.VM.ShiftOrder",
+            "Native.VM.Enqueue", "Native.VM.TailJump", "Native.VM.Publish",
+            "Native.VM.Sample", "Native.VM.Sleep", "Native.VM.Expiry",
+            "Native.VM.LastEdge", "Native.VM.DispatchEq", "Native.VM.BeginChild",
+            "Native.VM.KeyOp", "Native.VM.RefineStep", "Native.VM.Simulate",
+            "Native.VM.Unreachable", "Native.VMVisit", "Native.VMBatch",
             "Native.Frames.ReturnQueued", "Native.Frames.PinClearsRisk",
             "Native.Frames.EnterValid", "Native.Frames.ResumeValid",
             "Native.Frames.CallValid", "Native.Frames.FrameDrained",

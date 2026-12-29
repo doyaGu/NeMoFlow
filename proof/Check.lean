@@ -1,4 +1,4 @@
-import NestedReplay
+import VMRun
 import Folded
 import Inference
 import Variants
@@ -185,3 +185,21 @@ example : matchPacket demo [] choices (.ok [2, 77, 99, 6]) = .ok [6] := by decid
 example : matchPacket demo [] choices (.ok [-1, 0, 0, 6]) = .invalid := by decide
 example : matchPacket demo [] choices (.ok [1, 0, 0, 6]) =
     .failed .div [.value .rx 9, .value .ry 0, .arithFault .div 9 0] := by decide
+#print axioms Flow.Native.VM.LowBit
+#print axioms Flow.Native.VM.PrepareQueue
+#print axioms Flow.Native.VM.ShiftOrder
+#print axioms Flow.Native.VM.Enqueue
+#print axioms Flow.Native.VM.TailJump
+#print axioms Flow.Native.VM.Publish
+#print axioms Flow.Native.VM.Sample
+#print axioms Flow.Native.VM.Sleep
+#print axioms Flow.Native.VM.Expiry
+#print axioms Flow.Native.VM.LastEdge
+#print axioms Flow.Native.VM.DispatchEq
+#print axioms Flow.Native.VM.BeginChild
+#print axioms Flow.Native.VM.KeyOp
+#print axioms Flow.Native.VM.RefineStep
+#print axioms Flow.Native.VM.Simulate
+#print axioms Flow.Native.VM.Unreachable
+#print axioms Flow.Native.VMVisit
+#print axioms Flow.Native.VMBatch
