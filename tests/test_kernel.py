@@ -291,6 +291,8 @@ def main():
             "Native.DispatchSafe", "Native.WakeNodup", "Native.StepSafe", "Native.NoRelease",
             "Native.RetailUnreachable", "Native.RepeatVisit", "Native.ReplaySound",
             "Native.NoReleaseLink", "Native.HostKeyPoll", "Native.VMKeyPoll",
+            "Native.VM.Code.Indexed", "Native.VM.Code.CallOperand", "Native.VM.Code.DelayOperand",
+            "Native.VM.Code.GuardedJump", "Native.VM.Probe.Skipped",
             "Native.VM.Word.Dispatch", "Native.VM.Cache.SafeSkip", "Native.VM.Probe.Simulate",
             "Native.VM.Word.SlotsSucc", "Native.VM.Word.ClearLow", "Native.VM.Word.Pop64",
             "Native.VM.Word.SlotBit", "Native.VM.Word.Prepared", "Native.VM.Word.WriteBit",

@@ -91,10 +91,6 @@ def inspected (g : Graph) : List (Nat × Visit) → List (List Mark × List Mark
     samplesMatch g (kind == 7) v.expected ps && inspected g vs marks more
   | _, _, _ => false
 
-end Flow.Native.VM
-
-namespace Flow.Native.VM
-
 -- A checked instruction implements the same Dispatch.sample used by
 -- visitWith and batchWith, for arbitrary live values at the two slots.
 theorem Probe.Simulate (p : Probe) (ok : p.block = true) (word : Word.W)
@@ -110,10 +106,6 @@ theorem Probe.Simulate (p : Probe) (ok : p.block = true) (word : Word.W)
   dsimp only
   rw [mask,DispatchEq]
   exact Code.ExecuteKey _ _ _ _ _ emit values _ _ [p.pressed,p.released] word true p.on p.off rfl rfl
-
-end Flow.Native.VM
-
-namespace Flow.Native.VM
 
 -- A tiny diagnostic record with a nontrivial 24-bit key index and
 -- high state bit. Mutate only the certificate, never an engine event.
@@ -134,5 +126,21 @@ example : {record with controls := 2^61}.sleep = false := by decide
 example : {record with dirty := 1}.sleep = false := by decide
 example : {record with keyboard := 4}.sleep = false := by decide
 example : {record with held := 256}.sleep = false := by decide
+
+-- A physical cache hit is also checked independently of the history
+-- invariant. Its actual word and input lanes must make a real call quiet.
+theorem Probe.Skipped (p : Probe) (valid : p.block = true) (skipped : p.sleep = true) :
+    hostKey ⟨true,p.held != 0,p.controls.testBit (p.on%64),p.controls.testBit (p.off%64)⟩
+      [p.down != 0] = (⟨true,p.held != 0,false,false⟩,.silent) := by
+  simp only [block,Bool.and_eq_true,beq_iff_eq,decide_eq_true_eq] at valid
+  have mask := valid.1.1.1.1.2
+  have first := valid.1.1.1.1.1.1.2
+  simp only [sleep,idle,Bool.and_eq_true,beq_iff_eq,bne_iff_ne] at skipped
+  obtain ⟨⟨⟨⟨nz,clear⟩,_⟩,held⟩,_⟩ := skipped
+  rw [mask] at nz
+  rw [first,mask] at clear
+  have bit := Code.PollClean _ _ p.controls nz clear
+  rw [bit p.on (by simp),bit p.off (by simp),held]
+  cases p.down != 0 <;> rfl
 
 end Flow.Native.VM

@@ -151,10 +151,6 @@ theorem Deferred (w : Watch) (s : Live) (clean : quiet w s)
   rw [clean.1,clean.2 on start,clean.2 off stop]
   cases down w s <;> rfl
 
-end Flow.Native.VM.Cache
-
-namespace Flow.Native.VM.Cache
-
 theorem SafeSkip (w : Watch) (armed : Live) (events : List Change) (known : quiet w armed)
     (hitNow : hit armed (events.foldl (applyChange w) armed) = true)
     (on off : Nat) (start : on ∈ w.ports) (stop : off ∈ w.ports) :

@@ -235,3 +235,8 @@ example : matchPacket demo [] choices (.ok [1, 0, 0, 6]) =
 #print axioms Flow.Native.VM.Word.Dispatch
 #print axioms Flow.Native.VM.Cache.SafeSkip
 #print axioms Flow.Native.VM.Probe.Simulate
+#print axioms Flow.Native.VM.Code.Indexed
+#print axioms Flow.Native.VM.Code.CallOperand
+#print axioms Flow.Native.VM.Code.DelayOperand
+#print axioms Flow.Native.VM.Code.GuardedJump
+#print axioms Flow.Native.VM.Probe.Skipped

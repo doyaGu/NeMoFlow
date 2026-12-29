@@ -100,10 +100,6 @@ theorem PollLane (word mask : W) (first j : Nat) :
       (word.getLsbD (first % 64 + j) && mask.getLsbD j) := by
   rw [BitVec.getLsbD_and, BitVec.getLsbD_ushiftRight]
 
-end Flow.Native.VM.Word
-
-namespace Flow.Native.VM.Word
-
 -- The actual word scan implements the next pop of the projected queue.
 theorem Dispatch (word : W) (nz : word.toNat ≠ 0) :
     pop (prepare (List.range 64) (slots word.toNat 64)) =
