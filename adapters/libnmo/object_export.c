@@ -38,6 +38,7 @@ typedef struct projection {
     const nmo_object_t *current;
     char prefix[32];
     bool raw_initial, projected_initial;
+    size_t inferred_plugins;
 } projection_t;
 
 static void string(nmf_buffer_t *b, const char *s)
@@ -650,7 +651,9 @@ static bool project(projection_t *p, nmo_document_t *doc, const nmf_libraries_t 
         reference(p, nmo_ref_from_id(o->id));
     }
     nmf_printf(b, "];\n");
-    if (!metadata(b,nmo_document_get_file_state(doc))) return false;
+    const nmo_file_state_t *file = nmo_document_get_file_state(doc);
+    p->inferred_plugins = !n && file && !file->manager_data_count && file->plugin_dep_count ? b->size : 0;
+    if (!metadata(b, file)) return false;
     if (n) {
         nmf_printf(b, "    files: [\n");
         for (size_t i = 0; i < n; ++i) {
@@ -744,6 +747,15 @@ nmo_status_t nmf_export_objects(nmo_document_t *doc, const nmf_ast_t *tree,
                         "E_FLOW_OBJECT: document requires --records or anchored decompile at class %u, file_id %u",
                         (unsigned)p.current->class_id, p.current->file_id)
             : nmf_error(report, NMO_ERR_INVALID_FORMAT, "E_FLOW_OBJECT: document requires --records or anchored decompile");
+    /* Explicit plugin overrides repack both compressed streams. If the
+     * native writer already derives the same table, try its original
+     * compression path as well. Only an exact file match may omit it. */
+    if (st == NMO_ERR_INVALID_FORMAT && p.inferred_plugins && !p.current && !p.text.failed) {
+        p.text.size = p.inferred_plugins;
+        nmf_printf(&p.text, "}\n");
+        nmf_report_clear_diagnostic(report);
+        st = p.text.failed ? NMO_ERR_NOMEM : nmf_prove_objects(doc, libraries, &p.text, sha, report);
+    }
     if (st != NMO_OK && p.projected_initial) {
         /* A position alone cannot describe a rotation or additional sections. */
         free(p.text.data);
