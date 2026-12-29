@@ -18,9 +18,23 @@ See [the two-scene example](examples/document.nmf) and
 [the object model tests](tests/file_document_model.cmake).
 The parser, formatter and decompiler use [syntax 0.2](docs/syntax-proposal/README.md).
 Use `block` for reusable graphs, `script Name { … }` for a standalone root and
-`script Name for host { … }` to attach it to an object. Apply edits with
+`script Name for &host { … }` to attach it to an object. Apply edits with
 `overlay Name for …`. Keep each source set with the compiler, declarations,
 original files, maps and patches that produced it.
+
+## Build the module candidate
+
+The examples, [declarations](library/) and BallanceSource U6 sources use
+[module syntax 0.2](docs/syntax-proposal/modules/README.md). Use this
+revision's library and configure with `-DNMF_MODULE_SUITE=ON`. This opt-in
+build runs the module tests alongside the full suite and stages the candidate
+package in a private prefix for consumer tests. The release default stays unchanged.
+
+`import "./objects.nmf" as World;` makes exported names available in the
+current module. A document entry uses `mount "./objects.nmf" as World;`
+to include those instances in the scene. Attach a script with
+`script Start for &World.level { … }`. Pass storage to child graphs with
+`read` or `inout`. The import itself grants no write permission.
 
 ## Try NeMoFlow
 
@@ -35,22 +49,21 @@ Run these commands from the repository root in a POSIX shell.
 
 ```sh
 scratch=$(mktemp -d)
-cmake -S . -B "$scratch/core"
+cmake -S . -B "$scratch/core" -DNMF_MODULE_SUITE=ON
 cmake --build "$scratch/core"
 (cd "$scratch/core" && ctest --output-on-failure)
-cmake --install "$scratch/core" --prefix "$scratch/install"
 
 cmake -S examples/check-source -B "$scratch/example" \
-  -DCMAKE_PREFIX_PATH="$scratch/install"
+  -DNMF_SOURCE_DIR="$PWD" -DNMF_MODULE_SUITE=ON
 cmake --build "$scratch/example"
-"$scratch/example/check-source" examples/merge.nmf "$scratch/install/share/nemoflow/library"
+"$scratch/example/check-source" examples/merge.nmf "$PWD/library"
 ```
 
 The last command reports one checked behavior, runs it for reference from its
 source and from its step form, and synthesizes its native graph. Its second
 argument is where the libraries of declarations are (see below). The
-[example consumer](examples/check-source) uses `find_package(NeMoFlow CONFIG REQUIRED)`
-and links `nmf::core`.
+[example consumer](examples/check-source) links the matching `nmf::core`
+from the source tree.
 
 ### Checking source syntax
 
@@ -184,19 +197,26 @@ cmake -S /path/to/libnmo -B "$scratch/libnmo" \
 cmake --build "$scratch/libnmo"
 cmake --install "$scratch/libnmo" --prefix "$scratch/libnmo-install"
 
-cmake -S . -B "$scratch/files" -DNMF_WITH_LIBNMO=ON \
+cmake -S . -B "$scratch/files" -DNMF_MODULE_SUITE=ON -DNMF_WITH_LIBNMO=ON \
   -DCMAKE_PREFIX_PATH="$scratch/libnmo-install"
 cmake --build "$scratch/files"
 (cd "$scratch/files" && ctest --output-on-failure)
-cmake --install "$scratch/files" --prefix "$scratch/install"
 
-cli="$scratch/install/bin/nemoflow"
+export NMO_DATA_DIR="$scratch/libnmo-install/share/libnmo/data"
+export NMF_LIBRARY_DIR="$PWD/library"
+export NEMOFLOW_UNIT="$scratch/files/nemoflow-unit"
+export NEMOFLOW="$scratch/files/cli/nemoflow"
+"$NEMOFLOW_UNIT" compile --root "$PWD" --library "$NMF_LIBRARY_DIR" \
+  -o "$scratch/document.cmo" examples/document.nmf
+
+cli="$NEMOFLOW"
 "$cli" compile --new examples/merge.nmf -o "$scratch/merge.nms"
 "$cli" decompile "$scratch/merge.nms" -o "$scratch/merge.level0.nmf"
 "$cli" check "$scratch/merge.level0.nmf" "$scratch/merge.nms"
 "$cli" compile --new examples/document.nmf -o "$scratch/world.cmo"
 "$cli" decompile --objects "$scratch/world.cmo" -o "$scratch/world.nmf"
 "$cli" compile --new "$scratch/world.nmf" -o "$scratch/rebuilt.cmo"
+cmp "$scratch/document.cmo" "$scratch/world.cmo"
 cmp "$scratch/world.cmo" "$scratch/rebuilt.cmo"
 ```
 
