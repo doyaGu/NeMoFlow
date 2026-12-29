@@ -145,7 +145,7 @@ static nmf_ast_expr_t *flow_end(elaboration_t *e, nmf_ast_items_t items, nmf_ast
     }
     slots_t ports = pulse_slots(e, child, from ? NMF_PORT_OUT : NMF_PORT_IN);
     if (bare && ports.count != 1) {
-        fail(e, x->span, "A bare child in flow requires one pulse %s, '%s' has %zu",
+        fail(e, x->span, "A bare child requires one pulse %s, '%s' has %zu",
              from ? "output" : "input", x->as.path.name.text.data, ports.count);
         return NULL;
     }
@@ -321,6 +321,40 @@ static void check_claims(forwarding_t *f)
     }
 }
 
+/* Explicit links keep their position, delays and delivery mode. Resolve a
+ * bare child only after expansion has fixed the size of each pulse lane.
+ * A bare parameter or internal pulse still goes to the normal link binder. */
+static void link_children(elaboration_t *e, nmf_ast_items_t items)
+{
+    for (size_t i = 0; i < items.count && !e->st.failed; ++i) {
+        const nmf_ast_item_t *v = items.data[i];
+        if (v->kind != NMF_ITEM_CONNECT || v->as.connect.remote_from || v->as.connect.remote_to)
+            continue;
+        nmf_ast_item_t *copy = NULL;
+        for (int end = 0; end < 2; ++end) {
+            nmf_ast_expr_t *x = end ? v->as.connect.to : v->as.connect.from;
+            if (!x || x->kind != NMF_EXPR_PATH || x->as.path.base || x->as.path.count)
+                continue;
+            const nmf_ast_item_t *child = flow_target(items, x);
+            if (!child || (child->kind != NMF_ITEM_GRAPH && child->kind != NMF_ITEM_NODE))
+                continue;
+            nmf_ast_expr_t *port = flow_end(e, items, x, !end);
+            if (!port)
+                return;
+            if (!copy) {
+                copy = clone(e, v);
+                if (!copy)
+                    return;
+                items.data[i] = copy;
+            }
+            if (end)
+                copy->as.connect.to = port;
+            else
+                copy->as.connect.from = port;
+        }
+    }
+}
+
 static void forwarding_links(elaboration_t *e, item_list_t *output)
 {
     /* A queue must include even ordinary links using another spelling
@@ -344,6 +378,9 @@ static void forwarding_links(elaboration_t *e, item_list_t *output)
     }
     forwarding_t f = {.e = e, .items = {output->items, output->count},
                       .sources = {.same = same_flow_source, .arena = e->st.arena}};
+    link_children(e, f.items);
+    if (e->st.failed)
+        return;
     size_t first = 0;
     while (first < output->count && output->items[first]->kind != NMF_ITEM_FLOW)
         ++first;

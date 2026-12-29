@@ -433,9 +433,13 @@ In a structural script, use an explicit activation queue when the targets
 share state. Each instruction creates an immediate edge at its own position.
 
 ```nmf
-enqueue start -> copy.in[0];
-dispatch start -> inspect.in[0];
+enqueue start -> copy;
+dispatch start -> inspect;
 ```
+
+In `flow`, `link`, `enqueue` and `dispatch`, a child name selects its only
+output on the left or its only input on the right. Multiple ports in that
+direction require an explicit choice, even if one of them is numbered zero.
 
 This queues both inputs before the graph resumes. At graph entry the
 engine builds the initial stack from active children. At a child output it

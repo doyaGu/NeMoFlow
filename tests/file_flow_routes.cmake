@@ -30,6 +30,16 @@ equivalent(generated "generate lane for i in 0..2 {node n: Nop; flow Go -> n;}"
     "generate lane for i in 0..2 {node n: Nop;} link Go -> lane[1].n.in[0]; link Go -> lane[0].n.in[0];")
 equivalent(graph "graph g { in A; out B; flow A -> B; } flow Go -> g -> Done;"
     "graph g { in A; out B; link A -> B; } link Go -> g.in[0]; link g.out[0] -> Done;")
+equivalent(singlePortLinks
+    "link later = Go -> a {current_delay: 1, initial_delay: 2};
+     enqueue a -> b; dispatch a.out[0] -> Other; link b -> Done;"
+    "link later = Go -> a.in[0] {current_delay: 1, initial_delay: 2};
+     link a.out[0] -> b.in[0]; link a.out[0] -> Other; link b.out[0] -> Done;")
+lift(singlePortLinks)
+equivalent(onlyLinks "link Go -> a; link a -> Done;" "link Go -> a.in[0]; link a.out[0] -> Done;")
+reject(linkMulti "link t -> Done;" "one pulse output")
+reject(queueMulti "enqueue t -> Done; dispatch t -> Other;" "one pulse output")
+reject(linkNoInput "graph g { out Ok; } link Go -> g;" "one pulse input")
 reject(notLoop "flow Go -> a loops;" "nothing 'a' starts leads back")
 reject(unmarked "flow Go -> a; flow a -> b; flow b -> a;" "E_FLOW_ZERO_DELAY")
 equivalent(feedback "flow Go -> a; flow a -> b; flow b -> a loops;")
