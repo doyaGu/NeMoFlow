@@ -7,8 +7,7 @@ bound rebuild is byte-identical. Dropping the bindings subjects each graph to
 ordinary pulse conflict and prototype checks. Verify the exact retail refusals
 separately from portable scripts. With --compare verify physical order, and
 with --dispatch also compare the four-frame execution of each script.
-With --project replace all documents at once. Additional tutorial runs
-use the bound recompile of Intro and fresh IDs for the other scripts.
+With --project replace every document at once, including the tutorial dependencies.
 """
 
 import argparse
@@ -150,44 +149,69 @@ def project_stream(text, docs, paths, side):
             yield line
 
 
-def project(dispatch, root, rebuilt, paths, points):
+def replay_pair(dispatch, root, rebuilt, paths, points, job):
     from itertools import zip_longest
     from document_inventory import paired_samples, run_project
-    from document_replay import FANS, LOW_MEMORY, PAUSED, PROJECT_CASES, PROJECT_WINDOWS, SETTINGS
-    docs = [root / 'base.cmo'] + sorted(p for p in rebuilt if root / '3D Entities' in p.parents)
-    follow_up = [(mode, case) for mode, cases in PROJECT_CASES.items()
-                 for case in cases if case in PROJECT_WINDOWS]
-    for mode, replay in [('menu', SETTINGS), ('gameplay', PAUSED), ('physics', FANS), *follow_up]:
-        # Intro teardown changes the registration order of the level-one
-        # placeholders (first visible at frame 1466). Keep its byte-checked
-        # *recompile* for these extra runs. Never reorder activation events.
-        replacements, identities = rebuilt, paths
-        if mode == 'tutorial':
-            intro = root / '3D Entities/Intro.nmo'
-            replacements = {**rebuilt, intro: rebuilt[intro].with_suffix('.bound.nmo')}
-            identities = {**paths, intro: [paths[intro][0]] * 2}
-        unresolved = 5 if replay == LOW_MEMORY else 0
-        runs = [run_project(dispatch, root, files, 'portable-' + mode, docs, points, replay, portable=True)
-                for files in ({p: p for p in docs}, replacements)]
-        for result, _ in runs:
-            if result.returncode or f'missing=0 unresolved={unresolved}\n' not in result.stdout:
-                raise ValueError(f'{mode}: {result.stderr[-500:]} {result.stdout[-250:]}')
-            if replay == FANS:
+    from document_replay import FANS, LOW_MEMORY, RELOAD, TRIAL
+    mode, replay, docs = job
+    label = f'{mode} ({replay.title if replay else docs[0].name})'
+    level = {'physics-3': 'Level_03', 'physics-8': 'Level_08', 'finale': 'Level_12'}.get(mode)
+    positions = points[level] if level else points['default']
+    frames = replay.frames if replay else (16 if mode == 'hosted' else 1600 if mode == 'boot' else 2300)
+    count = 0
+    saved = None
+    for action in (replay, RELOAD) if replay and replay.saves else (replay,):
+        if action == RELOAD:
+            mode = 'menu'
+            frames += action.frames
+        unresolved = 5 if action in (TRIAL, LOW_MEMORY) else 0
+        runs = [run_project(dispatch, root, files, 'portable-' + mode, docs, positions, action, saved, portable=True)
+                for files in ({p: p for p in docs}, rebuilt)]
+        for side, (result, _) in zip(('original', 'standalone'), runs):
+            expected = action.frames if action else frames
+            if (result.returncode or f'missing=0 unresolved={unresolved}\n' not in result.stdout
+                    or f'frames={expected} executions=' not in result.stdout):
+                raise ValueError(f'{label} {side} status {result.returncode}: '
+                                 f'{result.stderr[-500:]} {result.stdout[-250:]}')
+            if action == FANS:
                 # Nine successful On/Off pairs and 3,233 intervening ticks.
-                count = len(paired_samples(result.stdout, 'fan_gain'))
-                if count != 3251:
-                    raise ValueError(f'portable fan gain samples: expected 3251, found {count}')
+                samples = len(paired_samples(result.stdout, 'fan_gain'))
+                if samples != 3251:
+                    raise ValueError(f'portable fan gain samples: expected 3251, found {samples}')
         if runs[0][1] != runs[1][1]:
-            raise ValueError(f'{mode}: player database differs')
-        streams = [project_stream(r.stdout, docs, identities, i) for i, (r, _) in enumerate(runs)]
+            raise ValueError(f'{label}: player database differs')
+        saved = (runs[0][1],)
+        streams = [project_stream(r.stdout, docs, paths, i) for i, (r, _) in enumerate(runs)]
         for i, (a, b) in enumerate(zip_longest(*streams)):
             if a != b:
-                raise ValueError(f'{mode} event {i}: {a} != {b}')
-        count = sum(line.startswith('step ') for line in runs[0][0].stdout.splitlines())
-        if not count:
-            raise ValueError(f'{mode}: empty event stream')
-        label = 'tutorial with bound Intro' if mode == 'tutorial' else mode
-        print(f'{label} ({replay.title}): {count} execution and link events, activations, messages and player data matched')
+                raise ValueError(f'{label} event {i}: {a} != {b}')
+        steps = runs[0][0].stdout.count('\nstep ')
+        if not steps:
+            raise ValueError(f'{label}: empty event stream')
+        count += steps
+    return label, frames, count
+
+
+def project(dispatch, root, rebuilt, paths, points, workers):
+    from concurrent.futures import ProcessPoolExecutor
+    from functools import partial
+    from document_inventory import hosted_documents
+    from document_replay import CLOUDS, EXTENDED, GAMEPLAY, HOST_CASES, PROJECT_CASES, SETTINGS
+    entities = root / '3D Entities'
+    docs = [root / 'base.cmo'] + sorted(p for p in rebuilt if entities in p.parents)
+    points['default'] = dict(points['Level_02'])
+    points['default'].update((k, v) for k, v in points['Tutorial'].items() if k.startswith('Tut_'))
+    jobs = [('boot', None, docs)] + [(f'level-{n}', None, docs) for n in range(1, 14)]
+    jobs.extend(('hosted', None, group) for group in hosted_documents(entities, paths))
+    for suite in ({'menu': (SETTINGS, CLOUDS), 'gameplay': GAMEPLAY}, EXTENDED, HOST_CASES, PROJECT_CASES):
+        jobs.extend((mode, case, docs) for mode, cases in suite.items() for case in cases)
+    run = partial(replay_pair, dispatch, root, rebuilt, paths, points)
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        total = 0
+        for label, frames, count in pool.map(run, jobs):
+            total += frames
+            print(f'{label}: {count} execution and link events, activations, messages and player data matched')
+        print(f'{total} paired frames matched')
 
 
 def check(cli, path, compare, dispatch, retail, root, project_dir, paths, points):
@@ -212,17 +236,9 @@ def check(cli, path, compare, dispatch, retail, root, project_dir, paths, points
             return 'bound compile', first_error(result)
         if bound.read_bytes() != path.read_bytes():
             return 'bound bytes', 'first rebuild differs'
-        if not re.search(r'^script ', text, re.M):
-            if re.search(r'^object .*: Behavior ', text, re.M):
-                return 'records only', ''
-            if project_dir:
-                target = project_dir / path.relative_to(root)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(bound.read_bytes())
-                if path.stem in ('Tutorial', 'Level_02'):
-                    from document_replay import level_positions
-                    points.update(level_positions(text))
-            return 'no scripts', ''
+        scripts = re.search(r'^script ', text, re.M)
+        if not scripts and re.search(r'^object .*: Behavior ', text, re.M):
+            return 'records only', ''
         if retail and path.name in CONFLICTS:
             # Plain deletion still fails. Never grant an exemption to an
             # unbound graph or retry with an unchecked native binding.
@@ -235,6 +251,7 @@ def check(cli, path, compare, dispatch, retail, root, project_dir, paths, points
         isolated = work / 'portable'
         isolated.mkdir()
         source = isolated / 'only.nmf'
+        built = isolated / 'only.nmo'
         free = standalone(text)
         if re.search(r'^(?:    (?:script_bindings|object_order|layout|records):| +order )', free, re.M):
             return 'native tables retained', ''
@@ -242,6 +259,17 @@ def check(cli, path, compare, dispatch, retail, root, project_dir, paths, points
         result = run('compile', '--new', source, '-o', built)
         if result.returncode:
             return 'compile', first_error(result)
+        if not scripts:
+            if built.read_bytes() != path.read_bytes():
+                return 'data document', 'standalone bytes differ'
+            if project_dir:
+                target = project_dir / path.relative_to(root)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(built.read_bytes())
+                if path.stem in ('Tutorial', 'Level_02', 'Level_03', 'Level_08', 'Level_12'):
+                    from document_replay import level_positions
+                    points[path.stem] = level_positions(free)
+            return 'no scripts', ''
         result = run('decompile', '--objects', '--lift', built, '-o', work / 'again.nmf')
         if result.returncode:
             return 'relift', first_error(result)
@@ -270,8 +298,6 @@ def check(cli, path, compare, dispatch, retail, root, project_dir, paths, points
             target = project_dir / path.relative_to(root)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(built.read_bytes())
-            if path.name == 'Intro.nmo':
-                target.with_suffix('.bound.nmo').write_bytes(bound.read_bytes())
         return 'ok', free.count(' dispatch ')
 
 
@@ -287,7 +313,7 @@ def main():
     args.add_argument('--retail', action='store_true',
                       help='require the exact unbound conflict diagnostics in the retail corpus')
     args.add_argument('--dispatch', type=Path, help='compare script execution after structural checks')
-    args.add_argument('--project', action='store_true', help='compare full project runs, retaining Intro bindings in tutorial runs')
+    args.add_argument('--project', action='store_true', help='compare full project runs with all replacements')
     opts = args.parse_args()
     if opts.project and not (opts.retail and opts.dispatch):
         args.error('--project requires --retail and --dispatch')
@@ -322,7 +348,7 @@ def main():
         if failures:
             raise SystemExit('\n'.join(failures))
         if opts.project:
-            project(dispatch, root, {p: directory / p.relative_to(root) for p in paths}, locations, points)
+            project(dispatch, root, {p: directory / p.relative_to(root) for p in paths}, locations, points, opts.jobs)
 
 
 if __name__ == '__main__':
