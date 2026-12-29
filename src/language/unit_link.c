@@ -2,6 +2,7 @@
  * namespace. Only the entry's ordered mount sites give document membership.
  * No recursive expansion of imports or textual substitution is involved. */
 #include "unit_link.h"
+#include "../model/set.h"
 #include <stdio.h>
 
 typedef nmf_ast_root_t root_t;
@@ -17,9 +18,16 @@ typedef struct linker {
     nmf_status_t status;
     nmf_ast_search_t walk;
     const root_t *owner;
+    nmf_ast_items_t graph;
+    size_t graph_depth;
+    bool slot_overrides;
     size_t unit;
     bool mounted[NMF_SOURCE_UNITS];
     nmf_instance_view_t *plan;
+    nmf_set_t ids;
+    struct {
+        nmf_set_t paths, identities;
+    } names[NMF_SOURCE_UNITS];
 } linker_t;
 
 static bool fail(linker_t *l, nmf_span_t span, const char *phase, const char *why, nmf_text_t name)
@@ -92,15 +100,25 @@ static bool belongs(const root_t *r, space_t space)
     return false;
 }
 
+typedef struct declaration {
+    nmf_text_t name;
+    const root_t *root;
+} declaration_t;
+
 static const root_t *lookup(const linker_t *l, size_t unit, nmf_text_t name, space_t space)
 {
-    const nmf_ast_t *tree = l->files->units[unit].tree;
-    for (size_t i = 0; i < tree->root_count; i++) {
-        const root_t *r = tree->roots[i];
-        if (belongs(r, space) && nmf_text_equal(declared(r).text, name))
-            return r;
-    }
-    return NULL;
+    const nmf_set_t *symbols = space == IDENTITY ? &l->names[unit].identities : &l->names[unit].paths;
+    const declaration_t *found = nmf_set_find(symbols, nmf_hash_text(name), &name);
+    return found && belongs(found->root, space) ? found->root : NULL;
+}
+
+static void insert(linker_t *l, nmf_set_t *symbols, declaration_t *d)
+{
+    const declaration_t *p = nmf_set_add(symbols, nmf_hash_text(d->name), d);
+    if (!p)
+        l->status = NMF_OUT_OF_MEMORY;
+    else if (p != d)
+        bad(l, declared(d->root), "duplicate declaration");
 }
 
 static const root_t *member(linker_t *l, size_t unit, name_t n, space_t kind, bool external)
@@ -137,6 +155,8 @@ static void declare_files(linker_t *l)
     for (size_t u = 0; u < l->files->count && !l->status; ++u) {
         l->unit = u;
         const nmf_ast_t *tree = l->files->units[u].tree;
+        l->names[u].paths = l->names[u].identities =
+            (nmf_set_t){.arena = l->arena, .same = nmf_set_same_text};
         for (size_t i = 0; i < tree->root_count && !l->status; ++i) {
             const root_t *r = tree->roots[i];
             name_t n = declared(r);
@@ -146,17 +166,17 @@ static void declare_files(linker_t *l)
             shadow(l, n, false);
             if (r->kind == NMF_ROOT_EXTERN && r->exported)
                 bad(l, n, "a host contract cannot be exported as a document instance");
-            for (size_t j = 0; j < i; ++j) {
-                const root_t *p = tree->roots[j];
-                if (p->kind == NMF_ROOT_IMPORT || !nmf_text_equal(n.text, declared(p).text))
-                    continue;
-                /* '&' has its own namespace. A script is also a path root. */
-                if ((r->kind == NMF_ROOT_OBJECT && !instance(p)) ||
-                    (p->kind == NMF_ROOT_OBJECT && !instance(r)))
-                    continue;
-                bad(l, n, "duplicate declaration");
-                break;
+            declaration_t *d = nmf_arena_alloc(l->arena, sizeof(*d));
+            if (!d) {
+                l->status = NMF_OUT_OF_MEMORY;
+                return;
             }
+            *d = (declaration_t){n.text, r};
+            /* A script is both an identity and a state path root. */
+            if (instance(r))
+                insert(l, &l->names[u].identities, d);
+            if (r->kind != NMF_ROOT_OBJECT)
+                insert(l, &l->names[u].paths, d);
         }
     }
     l->unit = 0;
@@ -172,6 +192,11 @@ static uint64_t explicit_id(const root_t *r)
     return id && id->kind == NMF_VALUE_UNSIGNED ? id->as.unsigned_integer : 0;
 }
 
+static bool same_id(const void *x, const void *y)
+{
+    return explicit_id(x) == explicit_id(y);
+}
+
 static void include_instance(linker_t *l, size_t u, root_t *r)
 {
     nmf_instance_site_t *site = nmf_arena_alloc(l->arena, sizeof(*site));
@@ -180,22 +205,29 @@ static void include_instance(linker_t *l, size_t u, root_t *r)
         return;
     }
     size_t i = l->files->instance_count++;
-    *site = (nmf_instance_site_t){u, i, r->name.text};
+    const char *path = l->files->units[u].path;
+    /* Length-prefix the path so punctuation inside a path or a quoted
+     * identifier cannot merge two declarations. Neither aliases nor mount
+     * order are part of identity. Only the document view sees this key. */
+    size_t capacity = strlen(path) + r->name.text.size + 32;
+    char *key = nmf_arena_alloc(l->arena, capacity);
+    if (!key) {
+        l->status = NMF_OUT_OF_MEMORY;
+        return;
+    }
+    int n = snprintf(key, capacity, "%zu:%s%s", strlen(path), path, r->name.text.data);
+    *site = (nmf_instance_site_t){u, i, r->name.text, {key, (size_t)n}};
     r->site = site;
-    l->plan[i] = (nmf_instance_view_t){l->files->units[u].path, r->name.text.data, script(r)};
+    l->plan[i] = (nmf_instance_view_t){path, r->name.text.data, script(r)};
     uint64_t id = explicit_id(r);
     if (!id)
         return;
-    for (size_t j = 0; j < l->files->count; ++j) {
-        const nmf_ast_t *t = l->files->units[j].tree;
-        for (size_t k = 0; k < t->root_count; ++k) {
-            const root_t *p = t->roots[k];
-            if (p != r && p->site && explicit_id(p) == id) {
-                l->unit = u;
-                fail(l, r->name.span, "LINK", "duplicate persistent ID on", r->name.text);
-                return;
-            }
-        }
+    const root_t *first = nmf_set_add(&l->ids, id, r);
+    if (!first)
+        l->status = NMF_OUT_OF_MEMORY;
+    else if (first != r) {
+        l->unit = u;
+        fail(l, r->name.span, "LINK", "duplicate persistent ID on", r->name.text);
     }
 }
 
@@ -205,6 +237,7 @@ static void assemble(linker_t *l)
     const root_t *mount = NULL, *document = NULL;
     bool objects = false;
     l->mounted[0] = true;
+    l->ids = (nmf_set_t){.arena = l->arena, .same = same_id};
     for (size_t i = 0; i < entry->root_count && !l->status; ++i) {
         root_t *r = entry->roots[i];
         if (instance(r)) {
@@ -304,25 +337,15 @@ static void block_use(linker_t *l, nmf_ast_type_name_t path)
 {
     if (path.count == 2)
         qualified(l, path.segments[0], path.segments[1], BLOCK);
+    else if (path.count == 1 && imported(l, path.segments[0].text) != SIZE_MAX)
+        bad(l, path.segments[0], "module alias used as block");
     else if (path.count > 2 && imported(l, path.segments[0].text) != SIZE_MAX)
         bad(l, path.segments[1], "cannot follow another module's import");
 }
 
-/* Compact document-local symbols are only keys for the native builder.
- * They are never inserted into a source scope or used as display names. */
-static nmf_text_t key(linker_t *l, const root_t *r)
-{
-    char buf[48];
-    int n = snprintf(buf, sizeof buf, "@instance%zu", r->site->order);
-    nmf_text_t s = nmf_arena_text(l->arena, buf, (size_t)n);
-    if (!s.data)
-        l->status = NMF_OUT_OF_MEMORY;
-    return s;
-}
-
 static bool available(linker_t *l, size_t u, const root_t *d, nmf_span_t use)
 {
-    if (l->owner->kind == NMF_ROOT_BLOCK || l->owner->kind == NMF_ROOT_OPERATION_DEFINITION ||
+    if (l->graph_depth || l->owner->kind == NMF_ROOT_BLOCK || l->owner->kind == NMF_ROOT_OPERATION_DEFINITION ||
         l->owner->kind == NMF_ROOT_CONST)
         return !fail(l, use, "NAME", "definition captures a concrete instance", d->name.text);
     if (d->site || !l->mounted[l->unit])
@@ -369,7 +392,7 @@ static const root_t *identity(linker_t *l, value_t *v, bool saved)
     }
     if (!d->site)
         return d;
-    nmf_text_t target = key(l, d);
+    nmf_text_t target = d->site->key;
     if (rest.size && !l->status) {
         char *p = nmf_arena_alloc(l->arena, target.size + rest.size + 2);
         if (!p) {
@@ -416,6 +439,48 @@ static void fields(linker_t *l, value_t *v, bool public)
         type(l, v->as.type, TYPE, public);
 }
 
+static const nmf_ast_item_t *named_item(nmf_ast_items_t items, nmf_text_t name)
+{
+    for (size_t i = 0; i < items.count; ++i) {
+        const nmf_ast_item_t *v = items.data[i];
+        const name_t *n = v->kind == NMF_ITEM_BINDING ? &v->as.binding.declaration.name : nmf_ast_item_name(v);
+        if (n && nmf_text_equal(n->text, name))
+            return v;
+    }
+    return NULL;
+}
+
+/* A direct child's structural interface is distinct from its private
+ * positions. Do not grant access to the child's children by path. */
+static void child_path(linker_t *l, const expr_t *e)
+{
+    if (!e->as.path.count || e->as.path.postfix->kind != NMF_POSTFIX_MEMBER)
+        return;
+    const nmf_ast_item_t *v = named_item(l->graph, e->as.path.name.text);
+    if (!v)
+        return;
+    nmf_ast_items_t body;
+    if (v->kind == NMF_ITEM_GRAPH)
+        body = v->as.graph.items;
+    else if (v->kind == NMF_ITEM_NODE && !v->flat) {
+        nmf_ast_type_name_t t = v->as.node.type;
+        const root_t *b = t.count == 1 ? lookup(l, l->unit, t.segments[0].text, BLOCK)
+                         : t.count == 2 ? qualified(l, t.segments[0], t.segments[1], BLOCK) : NULL;
+        if (!b || b->as.block.external)
+            return;
+        body = b->as.block.items;
+    } else
+        return;
+    name_t field = e->as.path.postfix->as.member;
+    const nmf_ast_item_t *member = named_item(body, field.text);
+    if (!member || member->exported)
+        return;
+    if (member->kind == NMF_ITEM_PORT && member->as.port.lane != NMF_PORT_LOCAL &&
+        member->as.port.lane != NMF_PORT_SETTING)
+        return;
+    bad(l, field, "private graph member");
+}
+
 static void script_path(linker_t *l, expr_t *e, size_t u, const root_t *r, size_t offset)
 {
     if (!available(l, u, r, e->span))
@@ -430,20 +495,14 @@ static void script_path(linker_t *l, expr_t *e, size_t u, const root_t *r, size_
         return;
     }
     nmf_ast_items_t items = r->as.script.items;
-    const nmf_ast_item_t *found = NULL;
-    for (size_t i = 0; i < items.count; ++i) {
-        const nmf_ast_item_t *item = items.data[i];
-        const name_t *n =
-            item->kind == NMF_ITEM_BINDING ? &item->as.binding.declaration.name : nmf_ast_item_name(item);
-        if (n && nmf_text_equal(n->text, post->as.member.text))
-            found = item;
-    }
+    const nmf_ast_item_t *found = named_item(items, post->as.member.text);
     if (!found || !found->exported) {
         bad(l, post->as.member, found ? "private script member" : "missing script member");
         return;
     }
     if (r->site) {
-        e->as.path.name.text = key(l, r);
+        e->as.path.script_site = r->site;
+        e->as.path.name.text = r->site->key;
         e->as.path.postfix = post;
         e->as.path.count -= offset;
     }
@@ -466,11 +525,15 @@ static bool expression(const expr_t *expr, void *user)
         const root_t *r = lookup(l, l->unit, first.text, SCRIPT);
         if (r)
             script_path(l, e, l->unit, r, 0);
+        else
+            child_path(l, e);
         return l->status != NMF_OK;
     }
     if (!e->as.path.count || e->as.path.postfix->kind != NMF_POSTFIX_MEMBER)
         return bad(l, first, "expected a public name after module");
     name_t n = e->as.path.postfix->as.member;
+    if (!lookup(l, u, n.text, ANY) && lookup(l, u, n.text, IDENTITY))
+        return bad(l, n, "object identity requires '&' before");
     const root_t *r = member(l, u, n, ANY, true);
     if (!r)
         return true;
@@ -510,7 +573,7 @@ static bool item(const nmf_ast_item_t *v, void *user)
 {
     linker_t *l = user;
     const name_t *n = nmf_ast_item_name(v);
-    if (n)
+    if (n && !l->slot_overrides)
         shadow(l, *n, true);
     bool public = l->owner->exported && v->exported;
     switch (v->kind) {
@@ -552,6 +615,21 @@ static bool item(const nmf_ast_item_t *v, void *user)
     default:
         break;
     }
+    nmf_ast_items_t children;
+    if (!l->status && nmf_ast_item_children(v, &children)) {
+        nmf_ast_items_t outer = l->graph;
+        bool overrides = l->slot_overrides;
+        l->slot_overrides = v->kind == NMF_ITEM_NODE;
+        if (v->kind == NMF_ITEM_GRAPH) {
+            l->graph = children;
+            ++l->graph_depth;
+        }
+        nmf_ast_search_items(&l->walk, children);
+        if (v->kind == NMF_ITEM_GRAPH)
+            --l->graph_depth;
+        l->graph = outer;
+        l->slot_overrides = overrides;
+    }
     return l->status != NMF_OK;
 }
 
@@ -559,6 +637,9 @@ static void check_root(linker_t *l, root_t *r)
 {
     const root_t *previous = l->owner;
     l->owner = r;
+    nmf_ast_items_t outer = l->graph;
+    if (!nmf_ast_root_children(r, &l->graph))
+        l->graph = (nmf_ast_items_t){0};
     bool public = r->exported;
     for (size_t i = 0; i < r->parameters.count; ++i)
         shadow(l, r->parameters.items[i], true);
@@ -643,6 +724,7 @@ static void check_root(linker_t *l, root_t *r)
         default:
             break;
         }
+    l->graph = outer;
     l->owner = previous;
 }
 
@@ -656,7 +738,7 @@ nmf_status_t nmf_link_modules(nmf_sources_t *files, nmf_arena_t *arena, nmf_inst
                                 .statement = statement,
                                 .local = local,
                                 .user = &l,
-                                .values_only = true};
+                                .values_only = true, .shallow = true};
     declare_files(&l);
     assemble(&l);
     for (l.unit = 0; l.unit < files->count && !l.status; ++l.unit) {
@@ -670,7 +752,7 @@ nmf_status_t nmf_link_modules(nmf_sources_t *files, nmf_arena_t *arena, nmf_inst
         nmf_ast_t *t = files->units[u].tree;
         for (size_t j = 0; j < t->root_count; ++j)
             if (t->roots[j]->site)
-                t->roots[j]->name.text = key(&l, t->roots[j]);
+                t->roots[j]->name.text = t->roots[j]->site->key;
     }
     *plan = l.plan;
     files->linked = l.status == NMF_OK;

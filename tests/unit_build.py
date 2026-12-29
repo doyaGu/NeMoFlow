@@ -167,6 +167,27 @@ document {}'''
         self.build(source.replace('Player.State', 'Menu.State'), 'private script member')
         self.build(source.replace('Player.State', 'State'), 'E_FLOW_STATIC')
 
+    def test_namespaces_and_graph_boundaries(self):
+        top = 'export object table: Group {}'
+        const = 'export const table: int = 7;'
+        use = ('mount "./provider.nmf" as D; script S { in start; out done; '
+               'local table: int = D.table; local g: CKGroup = &D.table; flow start -> done; }')
+        self.put('provider.nmf', top + const)
+        first = self.build(use)
+        self.put('provider.nmf', const + top)
+        self.assertEqual(self.build(use), first)
+        self.build(use.replace('&D.table', '&table'), 'required kind')
+        self.put('provider.nmf', 'export object cam: Camera { fov: 270deg; }')
+        msg = self.build('mount "./provider.nmf" as D;', "relationships in 'cam'")
+        self.assertIn('provider.nmf:1:', msg)
+        src = ('script S { in go; out done; local x: int = 1; graph kid { export local a: int = 4; } '
+               'node n: Identity with { pin "pIn 0": int = kid.a; pout "pOut 0": int; } flow go -> n -> done; }')
+        self.build(src)
+        self.build(src.replace('export ', ''), 'private graph member')
+        self.build(src.replace('= 4;', '= x;'), 'not a constant')
+        self.build(src.replace('kid {', 'kid(read input: int = x) {'), 'cannot be lowered')
+        self.build('object q: Group {} script S { graph kid { local g: CKGroup = &q; } }', 'captures')
+
     def test_cycles_and_publication(self):
         self.put('b.nmf', 'import "./main.nmf" as A; export const y: int = A.x;')
         msg = self.build('import "./b.nmf" as B; export const x: int = B.y; script S {}',

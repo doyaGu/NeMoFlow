@@ -706,7 +706,7 @@ void nmf_doc_check(nmf_static_t *s, const nmf_sources_t *sources, nmf_ast_t *a)
         if (!valid_fields(s, a, r, r->as.object.class_id)) return;
         if (!constraints(a, r)) {
             nmf_static_fail(s, r->span, "Invalid fields, dimensions or relationships in '%s'",
-                            r->name.text.size ? r->name.text.data : "document");
+                            r->site ? r->site->spelling.data : r->name.text.size ? r->name.text.data : "document");
             return;
         }
     }

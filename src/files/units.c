@@ -77,12 +77,13 @@ static nmf_status_t issue(loader_t *l, const char *reason, const char *name)
     return s;
 }
 
-static nmf_status_t read_tree(const char *file, nmf_ast_t **out, nmf_diagnostic_t *d)
+static nmf_status_t read_tree(const char *file, bool placements, nmf_ast_t **out, nmf_diagnostic_t *d)
 {
     nmf_buffer_t bytes = {0};
     nmf_status_t status = nmf_file_read(file, SIZE_MAX - 1, &bytes);
     if (status == NMF_OK)
-        status = nmf_syntax_read((nmf_source_t){file, bytes.data ? bytes.data : "", bytes.size}, out, d);
+        status = (placements ? nmf_source_read : nmf_syntax_read)(
+            (nmf_source_t){file, bytes.data ? bytes.data : "", bytes.size}, out, d);
     else
         nmf_core_error(d, status, "Cannot read file %s", file);
     free(bytes.data);
@@ -95,7 +96,7 @@ nmf_status_t nmf_unit_format(const char *file, char **text, size_t *size, nmf_di
     if (!file || !text)
         return NMF_INVALID_ARGUMENT;
     nmf_ast_t *tree = NULL;
-    nmf_status_t status = read_tree(file, &tree, d);
+    nmf_status_t status = read_tree(file, false, &tree, d);
     if (status == NMF_OK)
         status = nmf_ast_print(tree, text, size);
     nmf_ast_destroy(tree);
@@ -208,7 +209,7 @@ static nmf_status_t module(loader_t *l, const char *owner, const char *path, boo
     if (!u->path)
         return NMF_OUT_OF_MEMORY;
     u->library = library;
-    status = read_tree(file, &u->tree, l->error);
+    status = read_tree(file, true, &u->tree, l->error);
     if (status != NMF_OK)
         return status;
     const nmf_source_t *source = &u->tree->source;

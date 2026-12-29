@@ -864,6 +864,13 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_ar
     const nmf_ast_root_t *root = definition->declaration->root;
     const nmf_ast_parameter_t *parameters = root->as.block.parameters;
     size_t parameter_count = root->as.block.parameter_count;
+    if (e->sources->linked) {
+        for (size_t i = 0; i < parameter_count; ++i)
+            if (parameters[i].dependency) {
+                fail(e, site, "Dependency parameters cannot be lowered by this target yet");
+                return false;
+            }
+    }
     nmf_static_scope_t actual = {0}, env = {.parent = around};
     for (size_t i = 0; i < args.count; i++) {
         const nmf_ast_expr_t *key = args.items[i].key;
@@ -2990,7 +2997,9 @@ static bool qualified_slot(elaboration_t *e, nmf_static_scope_t *env, const symb
     }
     const nmf_ast_t *entry = e->document;
     for (size_t i = 0; i < entry->root_count; i++)
-        if (entry->roots[i]->kind == NMF_ROOT_SCRIPT && nmf_text_equal(entry->roots[i]->name.text, first))
+        if (entry->roots[i]->kind == NMF_ROOT_SCRIPT &&
+            (entry->roots[i]->site ? entry->roots[i]->site == v->as.path.script_site
+                                  : nmf_text_equal(entry->roots[i]->name.text, first)))
             return true;
     return false;
 }
@@ -4084,6 +4093,16 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         fail(e, input.count ? input.data[0]->span : (nmf_span_t){0}, "Graphs are nested too deeply");
         return;
     }
+    if (e->sources->linked) {
+        for (size_t i = 0; i < input.count; ++i) {
+            const nmf_ast_item_t *v = input.data[i];
+            if (v->kind == NMF_ITEM_BINDING || v->flat ||
+                (v->kind == NMF_ITEM_GRAPH && v->as.graph.bindings.count)) {
+                fail(e, v->span, "Graph bindings and inline blocks cannot be lowered by this target yet");
+                return;
+            }
+        }
+    }
     /* A graph body sees the graph around it, which `around` gives when it
      * is not expanded inside it. */
     native_math_t *math = NULL;
@@ -4277,8 +4296,9 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
             if (region_name(e, overlay, v->as.graph.name) && (o = clone(e, v))) {
                 /* A graph body is a scope of its own, not prefixed by its name. */
                 item_list_t body = {0};
-                e->around = &syms;
-                expand(e, env, NULL, v->as.graph.items, &body, (nmf_text_t){0}, depth + 1, false);
+                e->around = e->sources->linked ? NULL : &syms;
+                nmf_static_scope_t *parent_scope = e->sources->linked ? &e->globals[e->unit] : env;
+                expand(e, parent_scope, NULL, v->as.graph.items, &body, (nmf_text_t){0}, depth + 1, false);
                 e->around = NULL;
                 o->as.graph.name = scoped(e, prefix, v->as.graph.name);
                 o->as.graph.items = (nmf_ast_items_t){body.items, body.count};

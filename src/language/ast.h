@@ -240,6 +240,7 @@ struct nmf_ast_expr {
         } list;
         struct {
             nmf_ast_name_t name;
+            const struct nmf_instance_site *script_site; /* Resolved public script path. */
             nmf_ast_expr_t *base; /* Non-name primary, e.g. [1, 2][0]. */
             nmf_ast_postfix_t *postfix;
             size_t count;
@@ -885,7 +886,7 @@ typedef struct nmf_ast_stub {
  * from the document key, even for two objects with identical display names. */
 typedef struct nmf_instance_site {
     size_t unit, order;
-    nmf_text_t spelling;
+    nmf_text_t spelling, key;
 } nmf_instance_site_t;
 
 typedef struct nmf_ast_root {
