@@ -58,6 +58,10 @@ static bool declare_instance(lowering *l, val *ids, const val *id, nmf_text_t na
         if (!node && !graph && !pulse && x->kind != NMF_ITEM_CONNECT)
             continue;
         const val *child = declared_id(x);
+        /* Unnumbered data links are compiled with the authored fragment.
+         * Defer classification until forward pulse references resolve. */
+        if (!child && x->kind == NMF_ITEM_CONNECT)
+            continue;
         if (!child)
             return reject(l, x->span, "expected an id on each graph, node, pulse and link");
         if (node || graph) {
@@ -145,6 +149,11 @@ static bool declared_routes(lowering *l, const val *id, nmf_ast_items_t items)
         const item *x = items.data[i];
         if (x->kind != NMF_ITEM_CONNECT)
             continue;
+        if (!declared_id(x)) {
+            if (saved_item(l, id, items, x))
+                return reject(l, x->span, "expected an id on each pulse link");
+            continue;
+        }
         const val *from = resolve(l, id, items, x->as.connect.from, false);
         const val *to = resolve(l, id, items, x->as.connect.to, true);
         if (!from || !to || j >= length(routes))

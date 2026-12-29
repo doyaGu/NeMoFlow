@@ -661,21 +661,17 @@ static void count_faulting_wire_reads(const nmo_engine_event_t *event, void *use
  * into an existing v8 graph. Reload and read its public output in the engine. */
 static bool check_document_code(nmo_context_t *ctx, const char *scratch, bool bound)
 {
-    const char *binding =
-        bound ? "script_bindings: [{instance:&Compute, symbol:&saved, index:0, id:2, name:\"Compute\","
-                "settings:{flags:2}, inputs:[{symbol:&entry,index:1,id:3,name:\"Run\",flags:1}]}];"
-              : "";
     nmf_buffer_t text = {0};
     nmf_printf(&text,
                "object host: Group { id: 1; name: \"Host\"; scripts: []; members: []; }\n"
-               "script Compute for host {\n"
-               "  in Run; pin Ready:bool; pout Sample:int = 12; pout Result:int = 0;\n"
+               "%sscript Compute for &host {\n"
+               "  %sin Run; pin Ready:bool; pout Sample:int = 12; pout Result:int = 0;\n"
                "  wire Check:bool = Sample > 10; link Check -> Ready;\n"
                "  on Run as calculate { let value = Sample + 1; if Ready { update { Result = value; } } }\n"
                "}\n"
                "document { format:8; engine:318906370; mode:8; max_id:10; product:3; build:33619982;"
-               " compression:[5,2,6,2]; managers:[]; plugins:[]; files:[]; %s }\n",
-               binding);
+               " compression:[5,2,6,2]; managers:[]; plugins:[]; files:[]; }\n",
+               bound ? "@[id: 2] " : "", bound ? "@[id: 3] " : "");
     nmf_report_t report = {0};
     nmo_document_t *doc = text.failed
                               ? NULL

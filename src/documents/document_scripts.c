@@ -2813,8 +2813,12 @@ static bool flat_record(nmf_buffer_t *out, const val *v, nmf_text_t key, size_t 
     if (!record && !is(v, ARRAY)) {
         /* An object of the document, which a script names as it is named
          * there. */
-        if (is(v, REF) && !v->port)
+        if (is(v, REF) && !v->port) {
+#ifdef NMF_UNIT_FRONTEND
+            nmf_append(out, "&", 1);
+#endif
             nmf_append(out, v->as.text.data, v->as.text.size);
+        }
         else if (is(v, UNSIGNED) && nmf_text_is(key, "flags") && v->as.unsigned_integer <= UINT32_MAX)
             nmf_printf(out, "0x%08X", (unsigned)v->as.unsigned_integer);
         else
@@ -4337,7 +4341,8 @@ typedef struct {
 typedef struct {
     nmf_static_t *st;
     const nmf_ast_t *source;
-    const nmf_ast_t *entry; /* The source as written, with its imports. */
+    const nmf_ast_t *entry;
+    const nmf_sources_t *sources;
     nmf_arena_t *arena;
     root **objects, **scripts;
     unsigned char *constants;
@@ -4647,9 +4652,19 @@ static const val *resolve_prototype(nmf_arena_t *arena, const nmf_ast_t *source,
         result->as.text = nmf_arena_text(arena, guid, 17);
     return result;
 }
+/* Library aliases are lexical, even when the document which binds the
+ * graph lives in another file. Synthetic items belong to the entry. */
+static const nmf_ast_t *declaring_module(const lowering *l, const item *x)
+{
+    if (x->origin)
+        for (size_t i = 0; i < l->sources->count; ++i)
+            if (nmf_sources_text(l->sources, i) == x->origin)
+                return l->sources->units[i].tree;
+    return l->entry;
+}
 static const val *node_prototype(lowering *l, const item *x)
 {
-    return resolve_prototype(l->arena, l->entry, l->st->native_catalog, x);
+    return resolve_prototype(l->arena, declaring_module(l, x), l->st->native_catalog, x);
 }
 static const item *child_node(nmf_ast_items_t items, nmf_text_t name)
 {
@@ -4882,7 +4897,7 @@ static bool restore_wire(lowering *l, const val *ops, size_t *cursor, const item
         infix = e->as.binary.op;
         first = e->as.binary.left;
         second = e->as.binary.right;
-    } else if (native_call(l->entry, e)) {
+    } else if (native_call(declaring_module(l, x), e)) {
         callee = native_callee(e);
         nmf_ast_arguments_t args = e->as.path.postfix[e->as.path.count - 1].as.call;
         if (!args.count || args.count > 2 || args.items[0].key || (args.count == 2 && args.items[1].key))
@@ -6944,7 +6959,9 @@ static bool encode_records(lowering *l, nmf_ast_items_t items)
                 uint32_t saved = is(item, EXPRESSION) ? nmf_selector_stored_id(nmf_selector_argument(
                                                             item->as.expression, "object"))
                                                       : 0;
-                if (is(item, TYPE) && !item->as.type.qualifier.text.size)
+                if (is(item, REF) && !item->port)
+                    id = get(source_fields(l, item), "id");
+                else if (!l->source->linked_document && is(item, TYPE) && !item->as.type.qualifier.text.size)
                     id = get(source_fields(l, ref(l->arena, item->as.type.name.text)), "id");
                 if (is(id, UNSIGNED) && id->as.unsigned_integer && id->as.unsigned_integer < UINT32_MAX)
                     saved = (uint32_t)id->as.unsigned_integer;
@@ -7150,10 +7167,11 @@ static bool stub_scripts(lowering *l, nmf_ast_t *a, root *doc)
 #include "drawing_defaults.inc"
 #include "persistent_lift.inc"
 
-bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t *entry, root *doc, root ***scripts_out,
+bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_sources_t *sources, root *doc, root ***scripts_out,
                                  size_t *count_out)
 {
-    lowering state = {.document = doc, .source = a, .entry = entry, .st = st, .arena = st->arena}, *l = &state;
+    lowering state = {.document = doc, .source = a, .sources = sources,
+                      .entry = sources->units[0].tree, .st = st, .arena = st->arena}, *l = &state;
     if ((a->linked_document && !copy_saved_inputs(l, a)) || !restore_persistent(l) || !attach_layouts(l))
         return false;
     const val *ids = get(doc->as.object.fields, "script_bindings");
