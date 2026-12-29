@@ -51,6 +51,7 @@ typedef struct parser {
     bool native_flow;
     bool identified; /* Hosted script with declaration-local object IDs. */
     bool hosted; /* Inside a script for a named document object. */
+    nmf_resource_t **resource_tail;
     bool flat, node_slots;
     bool external; /* In an extern block's body. */
     bool failed;
@@ -1677,7 +1678,38 @@ static bool signed_link_delay(const nmf_ast_value_t *v)
 }
 
 /* from -> to; after `link`, or name = from -> to followed by two delays. */
-static void connection(parser_t *p, nmf_ast_item_t *item)
+static nmf_ast_expr_t *link_endpoint(parser_t *p, bool saved)
+{
+    if (!NMF_UNIT_FRONTEND || !at_word(p, "anchor"))
+        return selector(p, 0);
+    nmf_lexer_t next = p->lex;
+    nmf_lexer_next(&next);
+    if (next.kind != '(')
+        return selector(p, 0);
+    if (!saved) {
+        fail(p, "anchor requires a saved link endpoint");
+        return NULL;
+    }
+    advance(p);
+    need(p, '(');
+    nmf_ast_name_t root;
+    if (!structural_name(p, &root))
+        return NULL;
+    nmf_ast_expr_t *e = path(p, 0, root, NULL, true);
+    if (!e || !need(p, ')'))
+        return NULL;
+    if (!e->as.path.count)
+        fail_at(p, e->span, "Expected a root and a saved endpoint");
+    for (size_t i = 0; i < e->as.path.count; ++i) {
+        nmf_postfix_kind_t k = e->as.path.postfix[i].kind;
+        if (k != NMF_POSTFIX_MEMBER && !(k == NMF_POSTFIX_PORT && i + 1 == e->as.path.count))
+            fail_at(p, e->span, "Expected a saved endpoint path");
+    }
+    e->saved_anchor = true;
+    return e;
+}
+
+static void connection(parser_t *p, nmf_ast_item_t *item, bool saved)
 {
     item->kind = NMF_ITEM_CONNECT;
     nmf_lexer_t ahead = p->lex;
@@ -1685,9 +1717,9 @@ static void connection(parser_t *p, nmf_ast_item_t *item)
     const bool named = item->as.connect.file_id || ahead.kind == '=';
     if (named && (!structural_name(p, &item->as.connect.name) || !need(p, '=')))
         return;
-    item->as.connect.from = selector(p, 0);
+    item->as.connect.from = link_endpoint(p, saved);
     arrow(p);
-    item->as.connect.to = selector(p, 0);
+    item->as.connect.to = link_endpoint(p, saved);
     if (item->as.connect.delivery || (named && !item->as.connect.file_id)) {
         named_pulse(p, item->as.connect.from, "out");
         named_pulse(p, item->as.connect.to, "in");
@@ -2569,11 +2601,11 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
                 word(p, "dispatch");
                 item.as.connect.delivery = NMF_DISPATCH;
             }
-            connection(p, &item);
+            connection(p, &item, false);
             if (!p->failed && item.as.connect.delays)
                 fail_at(p, item.as.connect.name.span, "Native dispatch requires anonymous immediate edges");
         } else if (word(p, "link")) {
-            connection(p, &item);
+            connection(p, &item, false);
         } else if (word(p, "expose")) {
             exposure(p, &item);
         } else if (word(p, "graph")) {
@@ -3526,7 +3558,7 @@ static bool records(parser_t *p, unsigned depth, bool document, bool lifted, con
                 } else {
                     record.item->as.connect.file_id = record.file_id;
                     record.file_id = 0;
-                    connection(p, record.item);
+                    connection(p, record.item, true);
                     record.symbol = record.item->as.connect.name;
                 }
             }
@@ -4145,7 +4177,10 @@ nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
     ast->revision = revision;
     ast->source = (nmf_source_t){path, text.data, text.size};
     parser_t p = {.source = &ast->source, .arena = &arena, .diagnostics = diagnostics};
+    p.resource_tail = &ast->resources;
     nmf_lexer_start(&p.lex, ast->source);
+    if (NMF_UNIT_FRONTEND && !nmf_literal_valid_utf8(text))
+        fail(&p, "Expected a UTF-8 source file");
     if (p.lex.error)
         fail(&p, p.lex.error);
     struct {
@@ -4170,6 +4205,20 @@ nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
         declaration->span = span_from(&p, begin);
         declaration->origin = p.source;
         PUSH(&p, roots, declaration);
+    }
+    if (NMF_UNIT_FRONTEND && !p.failed) {
+        const nmf_ast_root_t *saved = NULL;
+        bool document = false;
+        for (size_t i = 0; i < roots.count; ++i) {
+            const nmf_ast_root_t *r = roots.items[i];
+            document |= r->kind == NMF_ROOT_DOCUMENT;
+            if (r->kind == NMF_ROOT_SAVED)
+                saved = r;
+            if (r->exported && (r->kind == NMF_ROOT_EXACT_SCRIPT || r->kind == NMF_ROOT_EXACT_OBJECT))
+                fail_at(&p, r->span, "An anchored assertion cannot be exported");
+        }
+        if (saved && document)
+            fail_at(&p, saved->span, "saved belongs in a module without document");
     }
     if (!p.failed && p.lex.saw_comments)
         nmf_trivia_collect(ast, &arena);

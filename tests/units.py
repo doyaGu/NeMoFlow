@@ -100,5 +100,35 @@ export inline block Save<T>(source sourcePin, sink sinkPin) {
                 self.reject(fragment, 'main.nmf:')
 
 
+    def test_anchor(self):
+        body = '@[file_id: 1, base_sha256: "' + '0' * 64 + '"] script Ready { '
+        endpoint = 'anchor(Elsewhere.Borrow.pout[0])'
+        self.assertIn(endpoint, self.roundtrip(body + 'link ' + endpoint + ' -> Pause.pin[0]; }'))
+        for bad in ('Wait', 'Other.f()', 'Other[1]', 'Other.pout[0].tail'):
+            self.reject(body + f'link anchor({bad}) -> Pause.pin[0]; }}', 'main.nmf:')
+
+    def test_storage(self):
+        text = self.roundtrip("""document {
+    storage: [{parameter: &Params.modeCell, local: &Boot.run.scan.installedMode}];
+    script_bindings: [{symbol: &node1, settings: {
+        pins: [{constant: &v, packed: &P.input}], pouts: [{packed: &Params.result}]}}];
+}
+""")
+        self.assertIn('&Boot.run.scan.installedMode', text)
+        self.assertIn('&Params.result', text)
+        self.roundtrip('export saved value: ParameterOut;')
+        for fragment in ('saved x: ParameterOut;', 'export saved x: Group;',
+                         'export saved x: Behavior; document {}',
+                         'object O: Level { storage: []; }', 'document { storage: []; }',
+                         'document { storage: [{pin: &x}]; }',
+                         'document { storage: [{pin: &x, pin: &y, parameter: &p}]; }',
+                         'document { storage: [{pin: &x, parameter: &a.b.c}]; }',
+                         'document { table: [{packed: &p}]; }',
+                         'document { script_bindings: [{settings: {pouts: [{packed: &p, constant: &v}]}}]; }',
+                         'script S { link anchor(Ready.Wait) -> P.pin[0]; }'):
+            with self.subTest(fragment=fragment):
+                self.reject(fragment, 'main.nmf:')
+
+
 if __name__ == '__main__':
     unittest.main()

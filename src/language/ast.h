@@ -134,7 +134,13 @@ typedef struct nmf_ast_field {
     nmf_ast_value_t *value;
 } nmf_ast_field_t;
 
+typedef struct nmf_resource {
+    nmf_ast_name_t path;
+    struct nmf_resource *next;
+} nmf_resource_t;
+
 struct nmf_ast_value {
+    const nmf_resource_t *resource;
     nmf_value_kind_t kind;
     /* Optional object literal syntax, independent of the stored value. */
     bool vector_literal;
@@ -220,6 +226,7 @@ typedef struct nmf_grouping {
 struct nmf_ast_expr {
     nmf_expr_kind_t kind;
     nmf_span_t span;
+    bool saved_anchor;
     nmf_grouping_t *grouping;
     nmf_type_args_t *type_args;
     nmf_value_expr_t *value_expr;
@@ -988,6 +995,7 @@ struct nmf_ast {
     const nmf_ast_warning_t *warnings; /* Of an elaborated tree, in source order. */
     /* Only an original parse carries comment trivia. Its spans name source. */
     struct nmf_trivia *trivia;
+    nmf_resource_t *resources;
     nmf_ast_root_t **roots;
     size_t root_count;
 };

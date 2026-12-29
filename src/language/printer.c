@@ -154,6 +154,12 @@ static void expression(out_t *b, const nmf_ast_expr_t *e);
 
 static void value(out_t *b, const nmf_ast_value_t *v, unsigned depth)
 {
+    if (v->resource) {
+        text(b, "bytes_file(");
+        nmf_literal_write_string(b->text, v->resource->path.text);
+        text(b, ")");
+        return;
+    }
     switch (v->kind) {
     case NMF_VALUE_NONE:
         text(b, "none");
@@ -493,6 +499,12 @@ static void type_name(out_t *b, nmf_ast_type_name_t type)
  * there, else the expression. */
 static void endpoint(out_t *b, const nmf_ast_expr_t *e, const nmf_ast_record_t *record)
 {
+    if (e->saved_anchor) {
+        text(b, "anchor(");
+        expression(b, e);
+        text(b, ")");
+        return;
+    }
     const uint32_t id = record && b->script ? nmf_ast_file_selector(e) : 0;
     for (size_t i = 0; id && i < b->script->as.script.parameter_name_count; i++)
         if (b->script->as.script.parameter_names[i].file_id == id) {

@@ -43,6 +43,24 @@ static nmf_ast_value_t *object_value(parser_t *p, unsigned depth, object_context
         return NULL;
     }
     size_t begin = p->lex.span.begin;
+    if (NMF_UNIT_FRONTEND && object_constructor(p, "bytes_file")) {
+        advance(p);
+        nmf_resource_t *resource = allocate(p, sizeof(*resource));
+        if (!resource || !need(p, '(') || !string(p, &resource->path) || !need(p, ')'))
+            return NULL;
+        nmf_text_t file = resource->path.text;
+        if (!file.size || has_nul(file) || *file.data == '/' || strpbrk(file.data, "\\:")) {
+            fail_at(p, resource->path.span, "Expected a relative resource path");
+            return NULL;
+        }
+        nmf_ast_value_t *v = new_value(p, NMF_VALUE_BYTES, begin);
+        if (v) {
+            v->resource = resource;
+            *p->resource_tail = resource;
+            p->resource_tail = &resource->next;
+        }
+        return v;
+    }
     if (context == OBJECT_EDIT && object_constructor(p, "object")) {
         nmf_ast_name_t name = word_name(p);
         nmf_ast_expr_t *ref = path(p, 0, name, NULL, false);
@@ -201,6 +219,72 @@ static nmf_ast_value_t *object_fields(parser_t *p, unsigned depth, object_contex
     return v;
 }
 
+/* Recognize definitions only in the schema positions that can supply
+ * them. Deciding whether a particular slot exists needs the linked graph. */
+typedef enum { OTHER, DOC, SCRIPTS, SETTINGS, INPUTS, SLOTS, STORAGE } storage_site_t;
+
+static bool identity_value(const nmf_ast_value_t *v)
+{
+    if (!v || v->kind != NMF_VALUE_REF || v->port)
+        return false;
+    const char *sep = memchr(v->as.text.data, 0, v->as.text.size);
+    return !sep || !memchr(sep + 1, 0, v->as.text.size - (size_t)(sep + 1 - v->as.text.data));
+}
+
+static void storage_syntax(parser_t *p, const nmf_ast_value_t *v, storage_site_t site)
+{
+    if (v->kind != NMF_VALUE_RECORD)
+        return;
+    const nmf_ast_value_t *packed = nmf_ast_record_field(v, "packed");
+    if (packed || site == INPUTS || site == SLOTS) {
+        const nmf_ast_value_t *constant = nmf_ast_record_field(v, "constant");
+        if ((site != INPUTS && site != SLOTS) || !identity_value(packed) ||
+            (constant && (site != INPUTS || !identity_value(constant))) ||
+            v->as.record.count != 1 + (size_t)!!constant)
+            fail_at(p, v->span, "Expected a packed slot, with optional constant only for an input");
+        return;
+    }
+    if (site == STORAGE) {
+        static const char *const roles[] = {"local", "pin", "pout", "setting", "target", "wire", "expose"};
+        const nmf_ast_value_t *position = NULL;
+        for (size_t i = 0; !position && i < sizeof roles / sizeof *roles; ++i)
+            position = nmf_ast_record_field(v, roles[i]);
+        if (!position || position->kind != NMF_VALUE_REF || position->port ||
+            !identity_value(nmf_ast_record_field(v, "parameter")) || v->as.record.count != 2)
+            fail_at(p, v->span, "Expected one storage role and one parameter reference");
+        return;
+    }
+    for (size_t i = 0; i < v->as.record.count && !p->failed; ++i) {
+        const nmf_ast_field_t *field = v->as.record.fields + i;
+        const nmf_ast_value_t *child = field->value;
+        nmf_text_t key = field->key;
+        storage_site_t next = OTHER;
+        if (nmf_text_is(key, "storage")) {
+            if (site != DOC || child->kind != NMF_VALUE_ARRAY || !child->as.array.count) {
+                fail_at(p, child->span, "storage requires a nonempty list in document");
+                return;
+            }
+            next = STORAGE;
+        } else if (site == DOC && nmf_text_is(key, "script_bindings"))
+            next = SCRIPTS;
+        else if (site == SCRIPTS && nmf_text_is(key, "settings"))
+            next = SETTINGS;
+        else if (site == SETTINGS && nmf_text_is(key, "pins"))
+            next = INPUTS;
+        else if (site == SETTINGS && (nmf_text_is(key, "locals") || nmf_text_is(key, "pouts")))
+            next = SLOTS;
+        if (child->kind == NMF_VALUE_ARRAY) {
+            for (size_t j = 0; j < child->as.array.count && !p->failed; ++j) {
+                const nmf_ast_value_t *row = child->as.array.items[j];
+                if (next == STORAGE && row->kind != NMF_VALUE_RECORD)
+                    fail_at(p, row->span, "Expected a storage row");
+                storage_syntax(p, row, next);
+            }
+        } else
+            storage_syntax(p, child, next == SETTINGS ? SETTINGS : OTHER);
+    }
+}
+
 static bool authored_object(parser_t *p, nmf_ast_root_t *root, nmf_root_kind_t kind)
 {
     root->kind = kind;
@@ -222,7 +306,9 @@ static bool authored_object(parser_t *p, nmf_ast_root_t *root, nmf_root_kind_t k
                 return false;
     }
     root->as.object.fields = object_fields(p, 0, schema ? OBJECT_SCHEMA : OBJECT_BODY);
-    return root->as.object.fields != NULL;
+    if (NMF_UNIT_FRONTEND && root->as.object.fields)
+        storage_syntax(p, root->as.object.fields, kind == NMF_ROOT_DOCUMENT ? DOC : OTHER);
+    return root->as.object.fields != NULL && !p->failed;
 }
 
 static bool object_assignment(parser_t *p, nmf_ast_argument_t *update)
