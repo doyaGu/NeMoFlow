@@ -1752,8 +1752,10 @@ static nmf_status_t resolve_remotes(declaring_t *c)
         bool complete = path && path[n - 1];
         c->at = r->at;
         int found = -1;
-        bool here = false;
-        for (int g = r->owner; complete && g >= 0 && !here; g = s->roles[g].parent)
+        bool here = e->as.path.rooted;
+        if (complete && here)
+            found = nmf_structure_path(s, s->root, path, n);
+        for (int g = r->owner; complete && g >= 0 && !here && !e->as.path.script_site; g = s->roles[g].parent)
             for (int k = nmf_structure_named(s, g, path[0]); k >= 0; k = nmf_structure_named_next(s, k))
                 /* A graph's slot, or a node's output a graph around reads. */
                 if (s->roles[k].kind == NMF_ROLE_GRAPH || s->roles[k].kind == NMF_ROLE_NATIVE) {

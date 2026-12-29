@@ -13,7 +13,7 @@ typedef struct {
  * around it. */
 static const nmf_ast_item_t *compact_named(const compact_graph_t *v, const nmf_ast_expr_t *x)
 {
-    if (!x || x->kind != NMF_EXPR_PATH || x->as.path.base || x->as.path.count)
+    if (!x || x->kind != NMF_EXPR_PATH || x->as.path.base || x->as.path.bound_slot || x->as.path.count)
         return NULL;
     nmf_text_t name = x->as.path.name.text;
     for (size_t i = 0; i < v->count; i++) {
@@ -49,6 +49,8 @@ static const nmf_ast_item_t *qualified_item(const compact_graph_t *v, const nmf_
  * Empty for literals and unnamed expressions. */
 static nmf_ast_type_ref_t compact_slot_type(const compact_graph_t *v, const nmf_ast_expr_t *x)
 {
+    if (x && x->kind == NMF_EXPR_PATH && x->as.path.bound_slot)
+        return x->as.path.bound_slot->as.port.type;
     const nmf_ast_item_t *d = compact_named(v, x);
     if (!d && x && x->kind == NMF_EXPR_PATH && !x->as.path.base && !x->as.path.count) {
         const nmf_static_binding_t *binding = nmf_static_find(v->env, x->as.path.name.text);
@@ -590,7 +592,8 @@ static bool compact_types(const compact_graph_t *g, compact_node_t *c)
             const nmf_ast_expr_t *to = dest->kind == NMF_EXPR_LIST ? dest->as.list.items[i] : dest;
             nmf_text_t name;
             nmf_ast_expr_t path = {.kind = NMF_EXPR_PATH};
-            if (nmf_ast_endpoint_name(to, &name)) {
+            if (!(to->kind == NMF_EXPR_PATH && to->as.path.bound_slot) &&
+                nmf_ast_endpoint_name(to, &name)) {
                 path.as.path.name.text = name;
                 to = &path;
             }

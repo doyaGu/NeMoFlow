@@ -8,6 +8,9 @@ import unittest
 
 TOOL, VERIFY = (Path(sys.argv.pop(1)).resolve() for _ in range(2))
 DATA = os.environ.get("NMO_DATA_DIR")
+ENGINE = "--engine" in sys.argv
+if ENGINE:
+    sys.argv.remove("--engine")
 
 
 @unittest.skipUnless(DATA, 'requires native catalog in NMO_DATA_DIR')
@@ -209,7 +212,7 @@ document {}'''
         self.build(src)
         self.build(src.replace('export ', ''), 'private graph member')
         self.build(src.replace('= 4;', '= x;'), 'not a constant')
-        self.build(src.replace('kid {', 'kid(read input: int = x) {'), 'cannot be lowered')
+        self.build(src.replace('kid {', 'kid(read input: int = x) {'))
         self.build('object q: Group {} script S { graph kid { local g: CKGroup = &q; } }', 'captures')
 
     def test_fixed_script_and_host_roles(self):
@@ -243,6 +246,139 @@ script Main for &world {
                 self.build(main.replace(old, new), reason)
         self.build(main.replace('node reader:', 'local current: Script = none; node reader:')
                    .replace('page: &Main', 'page: current'), 'Expected script identity')
+
+    @unittest.skipUnless(ENGINE, 'requires native engine and Virtools prototypes')
+    def test_live_and_captured_positions(self):
+        source = '''block Sample(read observed: int, inout changed: int, inout answer: int) {
+    in start; out done;
+    flow on start as send {
+        let before = observed;
+        changed = 9;
+        answer = before;
+        emit done;
+    }
+}
+script Main { in go; out done;
+ local points: int = 4;
+ local result: int = 0;
+ graph relay(inout score: int = points, inout last: int = result) {
+    in start; out done;
+    node copy: Sample(observed: score, changed: score, answer: last);
+    flow start -> copy -> done;
+ }
+ flow go -> relay -> done;
+}'''
+        self.build(source)
+        subprocess.run([VERIFY, self.out, 'capture'], check=True)
+        live = source.replace('let before = observed;', '').replace('answer = before;', 'answer = observed;')
+        self.build(live)
+        subprocess.run([VERIFY, self.out, 'live'], check=True)
+        for old, new, reason in [
+                ('inout score', 'read score', "Cannot grant inout 'changed'"),
+                ('inout answer', 'read answer', "read-only 'answer'"),
+                ('score: int = points', 'score: int = points + 1', 'Expected a position'),
+                ('last: int', 'last: bool', 'requires exactly bool'),
+                ('local points', 'setting points', 'read-only view')]:
+            with self.subTest(new=new):
+                self.build(source.replace(old, new), reason)
+
+    def test_forwarded_interface(self):
+        source = '''script Main {
+    in go; out done;
+    local selected: int = 0;
+    graph picker {
+        graph keyboard { export inout local activeRow: int = 0; export inout local oldRow: int = 0; }
+        export read selectedRow: int = keyboard.activeRow;
+        in start; out done;
+        flow on start as set { keyboard.oldRow = keyboard.activeRow; keyboard.activeRow = 4; emit done; }
+    }
+    flow go -> picker;
+    flow on picker.out[0] as select { selected = picker.selectedRow; emit done; }
+}'''
+        first = self.build(source)
+        self.assertEqual(first, self.build(source.replace('selectedRow', 'row')))
+        self.build(source.replace('selected = picker.selectedRow', 'picker.selectedRow = 9'),
+                   "read-only 'picker'")
+        self.build(source.replace('picker.selectedRow', 'picker.keyboard.activeRow'), 'private graph member')
+        self.build(source.replace('= keyboard.activeRow;', '= selectedRow;', 1), 'direct public interface')
+        self.build(source.replace('export read', 'export inout').replace('inout local activeRow', 'local activeRow'),
+                   "Cannot grant inout")
+        self.build(source.replace('export read', 'export inout').replace('selected = picker.selectedRow',
+                                                                      'picker.selectedRow = 9'))
+
+    def test_shared_publication_conflict(self):
+        source = '''script Main { in go; out done;
+ local points: int = 4;
+ graph child(inout a: int = points, inout b: int = points) {
+    in start; out done;
+    node one: Identity(3) writes a;
+    node two: Identity(2) writes b;
+    flow start -> one;
+    flow start -> two;
+ }
+ flow go -> child -> done;
+}'''
+        message = self.build(source, "Pulse conflict")
+        self.assertIn("'points'", message)
+        self.build(source.replace('flow start -> two;', 'flow one -> two;'))
+        self.build('''script S {
+ local n: int = 1;
+ graph child(inout x: int = n) {
+    in start; in stop; lifecycle(start: start, stop: stop);
+    in go; out done;
+    on go as set { x = 1; emit done; }
+ }
+}''', 'not a register')
+
+    def test_cross_script_position(self):
+        source = '''script Game { export inout local taken: bool = false; }
+script Tutorial { in run; out done;
+ graph lesson(inout curr: bool = Game.taken) { in arrive; out leave;
+   graph step(inout flag: bool = curr) { in start; out end; node put: Identity(true) writes flag; flow start -> put -> end; }
+   flow arrive -> step -> leave;
+ }
+ flow run -> lesson -> done;
+}'''
+        game, tutorial = source.split('\n', 1)
+        self.put('game.nmf', 'export ' + game)
+        entry = 'mount "./game.nmf" as G; document {}' + tutorial.replace('Game.taken', 'G.Game.taken')
+        self.build(entry)
+        self.put('game.nmf', 'export ' + game.replace('inout ', ''))
+        self.build(entry, 'read-only view')
+        self.put('game.nmf', 'export ' + game.replace('export inout ', ''))
+        self.build(entry, 'private script member')
+
+    def test_six_physics_positions(self):
+        source = '''script Main {
+    in go; out done;
+    graph birth {
+        graph body {
+            export inout local friction: float = 0;
+            export inout local elasticity: float = 0;
+            export inout local mass: float = 0;
+            export inout local collisionGroup: string = "";
+            export inout local linearDamping: float = 0;
+            export inout local angularDamping: float = 0;
+        }
+        export inout friction: float = body.friction;
+        export inout elasticity: float = body.elasticity;
+        export inout mass: float = body.mass;
+        export inout collisionGroup: string = body.collisionGroup;
+        export inout linearDamping: float = body.linearDamping;
+        export inout angularDamping: float = body.angularDamping;
+    }
+    graph apply(inout f: float = birth.friction, inout b: float = birth.elasticity, inout m: float = birth.mass,
+                inout group: string = birth.collisionGroup, inout ld: float = birth.linearDamping, inout ad: float = birth.angularDamping) {
+        in start; out done;
+        flow on start as change { f = 0.5; b = 0.25; m = 2.0; group = "Ball"; ld = 0.5; ad = 0.5; emit done; }
+    }
+    flow go -> apply -> done;
+}'''
+        self.build(source)
+        for field in ('mass', 'linearDamping', 'angularDamping', 'friction', 'elasticity', 'collisionGroup'):
+            with self.subTest(field=field):
+                self.build(source.replace('export inout ' + field, 'export read ' + field),
+                           'read-only view')
 
     def test_cycles_and_publication(self):
         self.put('b.nmf', 'import "./main.nmf" as A; export const y: int = A.x;')

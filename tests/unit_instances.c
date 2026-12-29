@@ -99,6 +99,33 @@ static bool roles(nmo_document_t *doc)
     return locals == 4 && hosts == 2 && table && script && data == table && page == script;
 }
 
+#ifdef NMF_UNIT_ENGINE
+#include "engine_objects.h"
+#include "bb/nmo_bb_virtools.h"
+
+static bool execute(nmo_document_t *doc, const char *mode)
+{
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_object_id_t script = behavior_named(repo, "Main");
+    nmo_object_id_t points = local_named(repo, "points"), result = local_named(repo, "result");
+    nmo_engine_t *engine = NULL;
+    int32_t before, after, sampled;
+    bool ok = points && result && bind_control_script(doc, script) &&
+              nmo_engine_create(doc, NULL, &engine) == NMO_OK &&
+              nmo_bb_virtools_register(engine) == NMO_OK &&
+              nmo_engine_start(engine, NMO_ENGINE_START_NONE) == NMO_OK &&
+              nmo_engine_activate_script(engine, script, true, true) == NMO_OK &&
+              word(engine, points, &before) && before == 4 &&
+              nmo_engine_behavior_activate_input(engine, script, 0) &&
+              nmo_engine_step(engine, 16.0f) == NMO_OK &&
+              word(engine, points, &after) && after == 9 &&
+              word(engine, result, &sampled) && sampled == (!strcmp(mode, "live") ? 9 : 4);
+    if (engine)
+        nmo_engine_destroy(engine);
+    return ok;
+}
+#endif
+
 int main(int argc, char **argv)
 {
     if (argc != 3)
@@ -106,7 +133,11 @@ int main(int argc, char **argv)
     nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = getenv("NMO_DATA_DIR")});
     nmo_document_t *doc = NULL;
     bool ok = ctx && nmo_document_load_file(ctx, argv[1], NULL, &doc) == NMO_OK &&
-              (!strcmp(argv[2], "roles") ? roles(doc) : shared(doc, argv[2]));
+              (!strcmp(argv[2], "roles") ? roles(doc) :
+#ifdef NMF_UNIT_ENGINE
+               (!strcmp(argv[2], "live") || !strcmp(argv[2], "capture")) ? execute(doc, argv[2]) :
+#endif
+               shared(doc, argv[2]));
     if (doc)
         nmo_document_release(doc);
     if (ctx)

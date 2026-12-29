@@ -268,6 +268,9 @@ static void subscribe(propagation_t *p, graph_t *g, const nmf_ast_expr_t *e, bin
 static binding_t *qualified_data(graph_t *g, const nmf_ast_expr_t *e)
 {
     binding_t *slot = NULL;
+    if (e->as.path.rooted)
+        while (g->around)
+            g = g->around;
     for (; g && !slot; g = g->around)
         slot = named(g, e->as.path.name.text);
     for (size_t i = 0; slot && i < e->as.path.count; ++i) {

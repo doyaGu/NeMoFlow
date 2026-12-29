@@ -240,6 +240,8 @@ struct nmf_ast_expr {
         } list;
         struct {
             nmf_ast_name_t name;
+            const struct nmf_ast_item *bound_slot; /* Original physical declaration. */
+            bool rooted; /* Path starts at this script, never a lexical lookup. */
             const struct nmf_instance_site *script_site; /* Resolved public script path. */
             nmf_ast_expr_t *base; /* Non-name primary, e.g. [1, 2][0]. */
             nmf_ast_postfix_t *postfix;

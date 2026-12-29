@@ -2842,7 +2842,7 @@ static const nmf_ast_item_t *named_slot(nmf_static_scope_t *env, const symbols_t
                                         const nmf_ast_expr_t *v)
 {
     if (!v || v->kind != NMF_EXPR_PATH || v->as.path.base || v->as.path.count ||
-        nmf_static_find(env, v->as.path.name.text))
+        v->as.path.bound_slot || nmf_static_find(env, v->as.path.name.text))
         return NULL;
     bool outside = false;
     for (const symbols_t *s = scope; s;) {
@@ -2994,6 +2994,8 @@ static bool qualified_slot(elaboration_t *e, nmf_static_scope_t *env, const symb
                            const nmf_ast_expr_t *v)
 {
     (void)env; /* A graph or script by that name comes before a constant: scripts are constants too. */
+    if (v && v->kind == NMF_EXPR_PATH && v->as.path.bound_slot)
+        return true;
     if (!v || v->kind != NMF_EXPR_PATH || v->as.path.base || !v->as.path.count)
         return false;
     for (size_t i = 0; i < v->as.path.count; i++)
@@ -4106,7 +4108,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
     if (e->sources->linked) {
         for (size_t i = 0; i < input.count; ++i) {
             const nmf_ast_item_t *v = input.data[i];
-            if (v->kind == NMF_ITEM_BINDING || v->flat) {
+            if ((v->kind == NMF_ITEM_BINDING && v->as.binding.declaration.kind == NMF_DEP_BUNDLE) || v->flat) {
                 fail(e, v->span, "Graph bindings and inline blocks cannot be lowered by this target yet");
                 return;
             }

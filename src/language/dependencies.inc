@@ -5,6 +5,8 @@ typedef struct dependency_value {
     nmf_dep_kind_t role;
     nmf_ast_expr_t *source;
     unsigned class_id;
+    size_t scope;
+    const nmf_ast_item_t *slot;
 } dependency_value_t;
 
 typedef struct dependency_entry {
@@ -85,16 +87,171 @@ static dependency_value_t dependency_identity(elaboration_t *e, nmf_ast_expr_t *
             }
             const nmf_ast_root_t *owner =
                 dependency_instance(e, e->frame->script->as.script.owner_symbol.text);
-            return (dependency_value_t){NMF_DEP_HOST, x, instance_class(e, owner)};
+            return (dependency_value_t){.role = NMF_DEP_HOST, .source = x, .class_id = instance_class(e, owner)};
         }
     }
     if (x->kind == NMF_EXPR_VALUE && x->as.value->kind == NMF_VALUE_REF) {
         const nmf_ast_root_t *r = dependency_instance(e, x->as.value->as.text);
         if (r && (r->kind == NMF_ROOT_INSTANCE || r->kind == NMF_ROOT_SCRIPT))
-            return (dependency_value_t){NMF_DEP_SCRIPT, x, 0};
+            return (dependency_value_t){.role = NMF_DEP_SCRIPT, .source = x};
         if (r && r->kind == NMF_ROOT_OBJECT)
-            return (dependency_value_t){NMF_DEP_OBJECT, x, instance_class(e, r)};
+            return (dependency_value_t){.role = NMF_DEP_OBJECT, .source = x, .class_id = instance_class(e, r)};
     }
+    return (dependency_value_t){0};
+}
+
+static bool dependency_type(elaboration_t *e, dependency_value_t v, size_t scope, const nmf_dependency_t *d,
+                            nmf_span_t site)
+{
+    const nmf_extern_type_t *a = NULL, *b = NULL;
+    nmf_ast_type_ref_t actual = v.slot->as.port.type;
+    if (!nmf_extern_types_require(&e->st, &e->blocks.types, &e->blocks.scopes, v.scope, actual, &a) ||
+        !nmf_extern_types_require(&e->st, &e->blocks.types, &e->blocks.scopes, scope, d->type, &b))
+        return false;
+    if (!nmf_extern_types_same(actual.name.text.data, a, d->type.name.text.data, b)) {
+        fail(e, site, "Position '%s' requires exactly %s, got %s from '%s'", d->name.text.data,
+             d->type.name.text.data, actual.name.text.data, v.slot->as.port.name.text.data);
+        return false;
+    }
+    if (d->kind == NMF_DEP_INOUT && v.role != NMF_DEP_INOUT) {
+        fail(e, site, "Cannot grant inout '%s' through a read-only view of '%s'",
+             d->name.text.data, v.slot->as.port.name.text.data);
+        return false;
+    }
+    return true;
+}
+
+/* Store a path of individual segments, rooted at the owning script. In
+ * particular a nearer declaration with the same spelling cannot capture
+ * any part of a forwarded path. Keep the type in its declaring scope. */
+static dependency_value_t dependency_slot(elaboration_t *e, dependency_frame_t *owner,
+                                           const nmf_ast_item_t *slot, bool public, nmf_span_t site)
+{
+    if (!slot || slot->kind != NMF_ITEM_PORT || slot->as.port.pulse ||
+        !slot->as.port.type.name.text.size ||
+        (public && !slot->exported && slot->as.port.lane == NMF_PORT_LOCAL)) {
+        fail(e, site, "Expected a readable position with a declared type");
+        return (dependency_value_t){0};
+    }
+    bool local = slot->as.port.lane == NMF_PORT_LOCAL;
+    bool write = (local && (!public || slot->writable)) || slot->as.port.lane == NMF_PORT_OUT;
+    bool rooted = owner->script == e->frame->script;
+    nmf_ast_name_t reverse[NESTING + 3];
+    size_t n = 0;
+    reverse[n++] = slot->as.port.name;
+    for (dependency_frame_t *f = owner; f; f = f->parent) {
+        if (!f->name.text.size)
+            continue;
+        if (n > NESTING) {
+            fail(e, site, "Position path is too deep");
+            return (dependency_value_t){0};
+        }
+        reverse[n++] = f->name;
+    }
+    if (!rooted)
+        reverse[n++] = owner->script->name;
+    nmf_ast_expr_t *x = new_path(e, reverse[--n], site);
+    if (!x)
+        return (dependency_value_t){0};
+    x->as.path.rooted = rooted;
+    x->as.path.script_site = rooted ? NULL : owner->script->site;
+    x->as.path.bound_slot = slot;
+    x->as.path.count = n;
+    if (n) {
+        x->as.path.postfix = nmf_static_alloc(&e->st, n * sizeof(*x->as.path.postfix));
+        if (!x->as.path.postfix)
+            return (dependency_value_t){0};
+        for (size_t i = 0; i < n; ++i)
+            x->as.path.postfix[i] = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_MEMBER,
+                                                       .as.member = reverse[n - i - 1]};
+    }
+    return (dependency_value_t){.role = write ? NMF_DEP_INOUT : NMF_DEP_READ, .source = x,
+                                .slot = slot, .scope = owner->scope};
+}
+
+static dependency_value_t dependency_place(elaboration_t *, dependency_frame_t *, const nmf_ast_expr_t *,
+                                            bool, size_t);
+
+static dependency_value_t dependency_member(elaboration_t *e, dependency_frame_t *owner,
+        nmf_ast_name_t name, bool public, nmf_span_t site, size_t hops)
+{
+    const nmf_ast_item_t *v = dependency_item(owner->items, name.text);
+    if (!v) {
+        fail(e, site, "No declared position '%s'", name.text.data);
+        return (dependency_value_t){0};
+    }
+    if (public && !v->exported && !(v->kind == NMF_ITEM_PORT &&
+        (v->as.port.lane == NMF_PORT_IN || v->as.port.lane == NMF_PORT_OUT))) {
+        fail(e, site, "Private graph position '%s'", name.text.data);
+        return (dependency_value_t){0};
+    }
+    if (v->kind != NMF_ITEM_BINDING)
+        return dependency_slot(e, owner, v, public, site);
+    const nmf_dependency_t *d = &v->as.binding.declaration;
+    if (d->kind != NMF_DEP_READ && d->kind != NMF_DEP_INOUT) {
+        fail(e, site, "Expected a single position for '%s'", name.text.data);
+        return (dependency_value_t){0};
+    }
+    dependency_value_t place = dependency_place(e, owner, d->argument, true, hops + 1);
+    if (place.slot && dependency_type(e, place, owner->scope, d, site))
+        place.role = d->kind;
+    return place;
+}
+
+static bool dependency_child(elaboration_t *e, dependency_frame_t *f, const nmf_ast_item_t *v,
+                             dependency_frame_t *child)
+{
+    if (!v)
+        return false;
+    if (v->kind == NMF_ITEM_GRAPH) {
+        child->unit = f->unit;
+        child->name = v->as.graph.name;
+        child->items = v->as.graph.items;
+        child->scope = dependency_scope(e, child);
+    } else if (v->kind == NMF_ITEM_NODE && v->as.node.type.count) {
+        const nmf_block_t *b = nmf_blocks_resolve(&e->blocks, f->scope, v->as.node.type);
+        if (!b || b->info.external)
+            return false;
+        child->name = v->as.node.name;
+        child->items = b->declaration->root->as.block.items;
+        child->scope = b->declaration->body;
+        child->unit = b->declaration->unit;
+    } else
+        return false;
+    child->parent = f;
+    child->script = f->script;
+    return true;
+}
+
+static dependency_value_t dependency_place(elaboration_t *e, dependency_frame_t *f, const nmf_ast_expr_t *x,
+                                           bool forward, size_t hops)
+{
+    if (!x || x->kind != NMF_EXPR_PATH || x->as.path.base || hops > NESTING) {
+        fail(e, x ? x->span : (nmf_span_t){0}, "Expected a position, not a value or cyclic alias");
+        return (dependency_value_t){0};
+    }
+    nmf_ast_name_t name = x->as.path.name;
+    if (!x->as.path.count && !forward) {
+        dependency_entry_t *p = dependency_entry(f, name.text);
+        if (p)
+            return p->value;
+        return dependency_member(e, f, name, false, x->span, hops);
+    }
+    dependency_frame_t child = {0};
+    if (x->as.path.count == 1 && x->as.path.postfix->kind == NMF_POSTFIX_MEMBER) {
+        if (x->as.path.script_site && !forward && !f->parent) {
+            child.script = dependency_instance(e, name.text);
+            if (child.script) {
+                child.items = child.script->as.script.items;
+                child.unit = child.script->site->unit;
+                child.scope = dependency_scope(e, &child);
+            }
+        } else if (!x->as.path.script_site)
+            dependency_child(e, f, dependency_item(f->items, name.text), &child);
+        if (child.script)
+            return dependency_member(e, &child, x->as.path.postfix->as.member, true, x->span, hops);
+    }
+    fail(e, x->span, "A position must come from a direct public interface at '%s'", name.text.data);
     return (dependency_value_t){0};
 }
 
@@ -133,6 +290,17 @@ static bool bind_dependency(elaboration_t *e, dependency_frame_t *child, const n
             v.class_id = want; /* A forwarded base contract cannot narrow again. */
             child->host |= v.role == NMF_DEP_HOST;
         }
+    } else if (d->kind == NMF_DEP_READ || d->kind == NMF_DEP_INOUT) {
+        v = dependency_place(e, e->frame, x, false, 0);
+        if (e->st.failed)
+            return false;
+        if (!v.slot) {
+            fail(e, x->span, "Expected a position for '%s'", name);
+            return false;
+        }
+        if (!dependency_type(e, v, child->scope, d, x->span))
+            return false;
+        v.role = d->kind;
     } else {
         fail(e, x->span, "Dependency '%s' cannot be lowered by this target", name);
         return false;
@@ -228,6 +396,23 @@ static nmf_ast_expr_t *dependency_use(elaboration_t *e, nmf_ast_expr_t *x, bool 
         dependency_entry_t *entry = dependency_entry(e->frame, key);
         if (!x->as.path.count && nmf_text_is(key, "self"))
             dependency_identity(e, x);
+        const nmf_ast_item_t *v = dependency_item(e->frame->items, key);
+        dependency_frame_t child = {0};
+        bool public_path = x->as.path.count && x->as.path.postfix->kind == NMF_POSTFIX_MEMBER &&
+            (x->as.path.script_site || dependency_child(e, e->frame, v, &child));
+        if ((entry && entry->value.slot) || (v && v->kind == NMF_ITEM_BINDING) || public_path) {
+            dependency_value_t p = dependency_place(e, e->frame, x, false, 0);
+            if (!p.slot || e->st.failed)
+                return x;
+            if (write && p.role != NMF_DEP_INOUT) {
+                fail(e, x->span, "Cannot publish through read-only '%s' to '%s'", key.data,
+                     p.slot->as.port.name.text.data);
+                return x;
+            }
+            *out = *p.source;
+            out->span = x->span;
+            return out;
+        }
         if (entry) {
             if (write || x->as.path.count) {
                 fail(e, x->span, "Invalid use of %s dependency '%s'", nmf_dep_word(entry->value.role), key.data);
@@ -288,6 +473,18 @@ static nmf_ast_items_t dependency_uses(elaboration_t *e, nmf_ast_items_t items)
     item_list_t out = {0};
     for (size_t i = 0; !e->st.failed && i < items.count; ++i) {
         nmf_ast_item_t *a = items.data[i], *v = a;
+        if (a->kind == NMF_ITEM_BINDING) {
+            nmf_ast_name_t n = a->as.binding.declaration.name;
+            if (dependency_item(items, n.text) != a)
+                fail(e, n.span, "Duplicate position '%s'", n.text.data);
+            else
+                dependency_member(e, e->frame, n, false, n.span, 0);
+            continue;
+        }
+        const nmf_ast_name_t *name = nmf_ast_item_name(a);
+        if (name && dependency_item(items, name->text) != a &&
+            dependency_item(items, name->text)->kind == NMF_ITEM_BINDING)
+            fail(e, name->span, "Duplicate position '%s'", name->text.data);
         if (a->kind == NMF_ITEM_NODE) {
             v = clone(e, a);
             if (!v)
@@ -303,6 +500,29 @@ static nmf_ast_items_t dependency_uses(elaboration_t *e, nmf_ast_items_t items)
             v->as.node.body = (nmf_ast_items_t){body.items, body.count};
         } else if (a->kind == NMF_ITEM_PORT)
             v = dependency_port(e, a);
+        else if (a->kind == NMF_ITEM_CONNECT) {
+            v = clone(e, a);
+            if (!v)
+                break;
+            nmf_ast_expr_t **ends[] = {&v->as.connect.from, &v->as.connect.to};
+            for (size_t j = 0; j < 2; ++j) {
+                nmf_ast_expr_t *x = *ends[j];
+                if (!x || x->kind != NMF_EXPR_PATH || x->as.path.base)
+                    continue;
+                const nmf_ast_item_t *item = dependency_item(items, x->as.path.name.text);
+                if (!dependency_entry(e->frame, x->as.path.name.text) &&
+                    !(item && item->kind == NMF_ITEM_BINDING) && !x->as.path.script_site &&
+                    !(x->as.path.count == 1 && x->as.path.postfix->kind == NMF_POSTFIX_MEMBER))
+                    continue;
+                x = *ends[j] = dependency_use(e, x, j == 1);
+                if (x->kind == NMF_EXPR_PATH && x->as.path.bound_slot) {
+                    if (j)
+                        v->as.connect.remote_to = true;
+                    else
+                        v->as.connect.remote_from = true;
+                }
+            }
+        }
         append(e, &out, v);
     }
     return (nmf_ast_items_t){out.items, out.count};
