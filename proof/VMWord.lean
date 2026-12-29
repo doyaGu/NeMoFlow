@@ -62,11 +62,26 @@ theorem Prepared (word : W) :
 def write (word mask : W) (on : Bool) :=
   if on then word ||| mask else word &&& ~~~mask
 
+private theorem highMask (w i : Nat) (lt : i < w) :
+    (2^w-1 : Nat).testBit i = true := by
+  induction w generalizing i with
+  | zero => omega
+  | succ w ih =>
+    have pos : 0 < 2^w := Nat.two_pow_pos _
+    rw [Nat.pow_succ]
+    cases i with
+    | zero => rw [Nat.testBit_zero, decide_eq_true (by omega)]
+    | succ j =>
+      rw [Nat.testBit_succ,show (2^w*2-1)/2 = 2^w-1 by omega]
+      exact ih j (by omega)
+
 theorem WriteBit (word mask : W) (on : Bool) (i : Nat) (bound : i < 64) :
     (write word mask on).getLsbD i =
       if mask.getLsbD i then on else word.getLsbD i := by
+  have ones : (BitVec.allOnes 64).getLsbD i = true := highMask _ _ bound
   cases on <;> simp only [write, Bool.false_eq_true, ↓reduceIte, BitVec.getLsbD_or,
-    BitVec.getLsbD_and, BitVec.getLsbD_not, decide_eq_true bound] <;>
+    BitVec.getLsbD_and, BitVec.not_def, BitVec.getLsbD_xor,
+    ones] <;>
     cases mask.getLsbD i <;> cases word.getLsbD i <;> rfl
 
 theorem WakeBit (word : W) (on : Bool) (i j : Nat) (bound : j < 64) :
@@ -84,5 +99,20 @@ theorem PollLane (word mask : W) (first j : Nat) :
     ((word >>> (first % 64)) &&& mask).getLsbD j =
       (word.getLsbD (first % 64 + j) && mask.getLsbD j) := by
   rw [BitVec.getLsbD_and, BitVec.getLsbD_ushiftRight]
+
+end Flow.Native.VM.Word
+
+namespace Flow.Native.VM.Word
+
+-- The actual word scan implements the next pop of the projected queue.
+theorem Dispatch (word : W) (nz : word.toNat ≠ 0) :
+    pop (prepare (List.range 64) (slots word.toNat 64)) =
+      some (low 64 word.toNat,slots (word &&& (word-1)).toNat 64) := by
+  rw [Prepared,Pop64 word nz]
+  rfl
+
+example : low 64 (2^63) = 63 := by decide
+example : slots ((1#64 <<< 63) ||| 1).toNat 64 = [0,63] := by decide
+example : write (1#64 <<< 63) (1#64 <<< 63) false = 0 := by decide
 
 end Flow.Native.VM.Word
