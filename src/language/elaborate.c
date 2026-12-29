@@ -53,6 +53,7 @@ typedef struct activation {
 typedef struct elaboration {
     nmf_static_t st;
     const nmf_sources_t *sources;
+    const nmf_ast_t *document; /* Ordered instances, independent of lexical scopes. */
     const nmf_frontend_catalog_t *catalog;
     nmf_behavior_check_fn check_behavior; /* Set by nmf_elaborate. */
     nmf_static_scope_t *globals; /* One scope per source unit. */
@@ -2948,7 +2949,7 @@ static const nmf_ast_item_t *qualified_member(elaboration_t *e, const nmf_ast_it
     if (at && at->kind == NMF_ITEM_GRAPH)
         items = at->as.graph.items;
     else if (!at) {
-        const nmf_ast_t *entry = e->sources->units[0].tree;
+        const nmf_ast_t *entry = e->document;
         for (size_t i = 0; i < entry->root_count; i++)
             if (entry->roots[i]->kind == NMF_ROOT_SCRIPT &&
                 nmf_text_equal(entry->roots[i]->name.text, x->as.path.name.text))
@@ -2987,7 +2988,7 @@ static bool qualified_slot(elaboration_t *e, nmf_static_scope_t *env, const symb
         if (item)
             return item->kind == NMF_ITEM_GRAPH || item->kind == NMF_ITEM_NODE;
     }
-    const nmf_ast_t *entry = e->sources->units[0].tree;
+    const nmf_ast_t *entry = e->document;
     for (size_t i = 0; i < entry->root_count; i++)
         if (entry->roots[i]->kind == NMF_ROOT_SCRIPT && nmf_text_equal(entry->roots[i]->name.text, first))
             return true;
@@ -4403,40 +4404,8 @@ static void expand(elaboration_t *e, nmf_static_scope_t *parent, symbols_t *oute
 
 /* ---- Units and roots --------------------------------------------------- */
 
-/* Bind a unit's extern objects and evaluate its constants. Its blocks are
- * declared and checked in block.c. */
-static void declare_unit(elaboration_t *e, size_t unit)
+static void declare_implicit_objects(elaboration_t *e, const nmf_ast_t *tree, nmf_static_scope_t *globals)
 {
-    const nmf_ast_t *tree = e->sources->units[unit].tree;
-    nmf_static_scope_t *globals = &e->globals[unit];
-    enter(e, unit);
-    for (size_t i = 0; i < tree->root_count && !e->st.failed; i++) {
-        const nmf_ast_root_t *root = tree->roots[i];
-        if (root->kind != NMF_ROOT_EXTERN || root->as.item->kind != NMF_ITEM_EXTERN_OBJECT)
-            continue;
-        const nmf_ast_item_t *object = root->as.item;
-        const nmf_ast_expr_t *value =
-            nmf_static_eval(&e->st, globals, object->as.extern_object.value, 0);
-        if (e->st.failed)
-            return;
-        if (!nmf_text_is(object->as.extern_object.type.text, "Entity3D") || !nmf_static_entity(value)) {
-            fail(e, object->span, "An extern object is written 'name: Entity3D = object(\"exact name\")'");
-            return;
-        }
-        nmf_static_bind(&e->st, globals, object->as.extern_object.name.text,
-                         object->as.extern_object.name.span, value);
-    }
-    for (size_t i = 0; i < tree->root_count && !e->st.failed; i++) {
-        const nmf_ast_root_t *root = tree->roots[i];
-        if (root->kind != NMF_ROOT_CONST)
-            continue;
-        if (root->attribute_count) {
-            fail(e, root->span, "A constant cannot have attributes");
-            return;
-        }
-        nmf_static_define(&e->st, globals, root->name, root->as.constant.type,
-                           root->as.constant.value);
-    }
     /* An object the source declares is a constant of the scripts beside it:
      * the reference to that object, object(file_id: N) when the source saves
      * it under a number. */
@@ -4478,9 +4447,80 @@ static void declare_unit(elaboration_t *e, size_t unit)
         if (ref)
             nmf_static_bind(&e->st, into, root->name.text, root->name.span, ref);
     }
+}
+
+/* Bind a unit's extern objects and evaluate its constants. Its blocks are
+ * declared and checked in block.c. */
+static void declare_unit(elaboration_t *e, size_t unit)
+{
+    const nmf_ast_t *tree = e->sources->units[unit].tree;
+    nmf_static_scope_t *globals = &e->globals[unit];
+    enter(e, unit);
+    for (size_t i = 0; i < tree->root_count && !e->st.failed; i++) {
+        const nmf_ast_root_t *root = tree->roots[i];
+        if (root->kind != NMF_ROOT_EXTERN || root->as.item->kind != NMF_ITEM_EXTERN_OBJECT)
+            continue;
+        const nmf_ast_item_t *object = root->as.item;
+        const nmf_ast_expr_t *value =
+            nmf_static_eval(&e->st, globals, object->as.extern_object.value, 0);
+        if (e->st.failed)
+            return;
+        if (!nmf_text_is(object->as.extern_object.type.text, "Entity3D") || !nmf_static_entity(value)) {
+            fail(e, object->span, "An extern object is written 'name: Entity3D = object(\"exact name\")'");
+            return;
+        }
+        nmf_static_bind(&e->st, globals, object->as.extern_object.name.text,
+                         object->as.extern_object.name.span, value);
+    }
+    for (size_t i = 0; i < tree->root_count && !e->st.failed; i++) {
+        const nmf_ast_root_t *root = tree->roots[i];
+        if (root->kind != NMF_ROOT_CONST)
+            continue;
+        if (root->attribute_count) {
+            fail(e, root->span, "A constant cannot have attributes");
+            return;
+        }
+        nmf_static_define(&e->st, globals, root->name, root->as.constant.type,
+                           root->as.constant.value);
+    }
+    /* Linked documents carry explicit references. Never add their
+     * instances to the namespace of unqualified compile-time values. */
+    if (!e->sources->linked)
+        declare_implicit_objects(e, tree, globals);
     /* Constants name types from the unit's top level, once there is one. */
     e->unit_types[unit] = (unit_types_t){e, unit, {unit_type, &e->unit_types[unit]}};
     globals->types = &e->unit_types[unit].types;
+}
+
+/* Forward exported constants to the original lazy cell. This is done
+ * after declaring every file so import cycles need no evaluation order. */
+static void import_constants(elaboration_t *e)
+{
+    for (size_t i = 0; i < e->sources->import_count && !e->st.failed; ++i) {
+        const nmf_import_t *edge = &e->sources->imports[i];
+        const nmf_ast_t *t = e->sources->units[edge->to].tree;
+        nmf_static_scope_t *from = &e->globals[edge->from], *to = &e->globals[edge->to];
+        for (size_t j = 0; j < t->root_count && !e->st.failed; ++j) {
+            const nmf_ast_root_t *r = t->roots[j];
+            if (r->kind != NMF_ROOT_CONST || !r->exported)
+                continue;
+            nmf_static_binding_t *cell = nmf_static_find(to, r->name.text);
+            if (!cell)
+                continue;
+            size_t index = (size_t)(cell - to->bindings);
+            size_t n = strlen(edge->alias) + 1 + r->name.text.size;
+            char *path = nmf_static_alloc(&e->st, n + 1);
+            if (!path)
+                return;
+            snprintf(path, n + 1, "%s.%s", edge->alias, r->name.text.data);
+            nmf_ast_name_t name = {.text = {path, n}, .span = r->name.span};
+            if (nmf_static_define(&e->st, from, name, r->as.constant.type, r->as.constant.value)) {
+                nmf_static_binding_t *alias = &from->bindings[from->count - 1];
+                alias->provider = to;
+                alias->index = index;
+            }
+        }
+    }
 }
 
 /* Every constant of a unit, once the types its constants name are known. */
@@ -4494,7 +4534,7 @@ static void evaluate_unit(elaboration_t *e, size_t unit)
 
 static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *root)
 {
-    nmf_static_scope_t *globals = &e->globals[0];
+    nmf_static_scope_t *globals = &e->globals[e->unit];
     nmf_ast_root_t *out = nmf_static_alloc(&e->st, sizeof(*out));
     if (!out)
         return NULL;
@@ -4564,7 +4604,7 @@ static bool prepare_elaboration(elaboration_t *e, nmf_arena_t *arena,
 {
     const nmf_ast_t *entry = sources->units[0].tree;
     *e = (elaboration_t){.st = {.arena = arena, .diagnostics = diagnostics, .source = &entry->source},
-                         .sources = sources,
+                         .sources = sources, .document = entry,
                          .catalog = catalog};
     e->st.work_limit = NMF_STATIC_WORK;
     for (size_t unit = 0; unit < sources->count; unit++)
@@ -4578,6 +4618,8 @@ static bool prepare_elaboration(elaboration_t *e, nmf_arena_t *arena,
         nmf_static_out_of_memory(&e->st);
     for (size_t unit = 0; unit < sources->count && !e->st.failed; unit++)
         declare_unit(e, unit);
+    if (sources->linked)
+        import_constants(e);
     if (!e->st.failed)
         nmf_blocks_declare(&e->st, e->globals, sources, &e->blocks);
     for (size_t unit = 0; unit < sources->count && !e->st.failed; unit++)
@@ -4862,6 +4904,34 @@ static bool bound_script(const nmf_ast_t *entry, nmf_text_t name)
     return false;
 }
 
+/* Keep declarations where they were written through specialization and
+ * scope collection. Only materialized roots participate in native ordering. */
+static const nmf_ast_t *document_view(nmf_arena_t *a, const nmf_sources_t *s)
+{
+    const nmf_ast_t *entry = s->units[0].tree;
+    if (!s->linked)
+        return entry;
+    nmf_ast_t *out = nmf_arena_alloc(a, sizeof(*out));
+    if (!out)
+        return NULL;
+    out->source = entry->source;
+    out->root_count = s->instance_count;
+    out->roots = nmf_arena_alloc(a, (out->root_count + 1) * sizeof(*out->roots));
+    if (!out->roots)
+        return NULL;
+    for (size_t i = 0; i < s->count; ++i) {
+        const nmf_ast_t *tree = s->units[i].tree;
+        for (size_t j = 0; j < tree->root_count; ++j) {
+            nmf_ast_root_t *r = tree->roots[j];
+            if (r->site)
+                out->roots[r->site->order] = r;
+            else if (!i && r->kind == NMF_ROOT_DOCUMENT)
+                out->roots[out->root_count++] = r;
+        }
+    }
+    return out;
+}
+
 nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_check_fn check_behavior,
                          const nmf_document_hooks_t *documents, const nmf_sources_t *sources,
                          nmf_blocks_t *blocks, nmf_diagnostics_t *diagnostics)
@@ -4872,13 +4942,19 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_che
         nmf_arena_release(&arena);
         return NULL;
     }
-    const nmf_ast_t *entry = sources->units[0].tree;
+    const nmf_ast_t *entry = document_view(&arena, sources);
+    if (!entry) {
+        nmf_diagnostics_add(diagnostics, NMF_DIAGNOSTIC_MEMORY, NULL, (nmf_span_t){0}, "Out of memory");
+        nmf_arena_release(&arena);
+        return NULL;
+    }
     elaboration_t e;
     nmf_ast_t *ast = NULL;
     nmf_ast_root_t **roots = NULL;
     size_t count = 0;
     const bool indexed = documents && documents->indexed(entry);
     bool prepared = prepare_elaboration(&e, &arena, catalog, sources, diagnostics, &ast);
+    e.document = entry;
     e.check_behavior = check_behavior;
     if (prepared) {
         roots = nmf_arena_alloc(&arena, (entry->root_count + 1) * sizeof(*roots));
@@ -4896,6 +4972,7 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_che
     }
     for (size_t i = 0; i < entry->root_count && !e.st.failed; i++) {
         const nmf_ast_root_t *root = entry->roots[i];
+        enter(&e, root->site ? root->site->unit : 0);
         if (root->kind == NMF_ROOT_OBJECT_OVERLAY)
             nmf_fact_root(&e.st, root);
         const bool identified = root->kind == NMF_ROOT_SCRIPT &&
@@ -4950,13 +5027,16 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_che
         ast->source = entry->source;
         ast->roots = roots;
         ast->root_count = count;
+        enter(&e, 0);
         if (documents)
             documents->check(&e.st, sources, ast);
         /* Re-enter ordinary expansion for authored portions of an indexed graph. */
         if (indexed && !e.st.failed && !arena.failed && ast->root_count &&
             ast->roots[0]->kind == NMF_ROOT_DOCUMENT)
-            for (size_t i = 1; i < ast->root_count && !e.st.failed; ++i)
+            for (size_t i = 1; i < ast->root_count && !e.st.failed; ++i) {
+                enter(&e, ast->roots[i]->site ? ast->roots[i]->site->unit : 0);
                 ast->roots[i] = elaborate_root(&e, ast->roots[i]);
+            }
         ast->warnings = e.warnings;
     }
     nmf_static_check_host_conflicts(&e.st);

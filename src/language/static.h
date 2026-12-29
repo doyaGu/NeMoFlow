@@ -31,6 +31,9 @@ typedef struct nmf_static_binding {
     const nmf_source_t *source;       /* Where the definition was written. */
     nmf_span_t span;
     bool resolving;
+    /* Imported constant. Index survives growth of the declaring scope. */
+    struct nmf_static_scope *provider;
+    size_t index;
 } nmf_static_binding_t;
 
 typedef struct nmf_static_scope {

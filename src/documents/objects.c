@@ -639,7 +639,7 @@ void nmf_doc_check(nmf_static_t *s, const nmf_sources_t *sources, nmf_ast_t *a)
     for (size_t i = 0; i < a->root_count; ++i) {
         root_t *r = a->roots[i];
         if (r->kind == NMF_ROOT_OBJECT)
-            r->as.object.class_id = resolve(sources, 0, r->as.object.type);
+            r->as.object.class_id = resolve(sources, r->site ? r->site->unit : 0, r->as.object.type);
     }
     unsigned format = private_format(a);
     /* Keep declared identities and field spans before private sections and
@@ -653,7 +653,7 @@ void nmf_doc_check(nmf_static_t *s, const nmf_sources_t *sources, nmf_ast_t *a)
     for (size_t i = 0; i < a->root_count; ++i) {
         root_t *r = a->roots[i];
         if (r->kind != NMF_ROOT_OBJECT || !nmf_plugin_class(r->as.object.class_id)) continue;
-        const root_t *schema = schema_for(sources, 0, r->as.object.type);
+        const root_t *schema = schema_for(sources, r->site ? r->site->unit : 0, r->as.object.type);
         if (schema && nmf_ast_attribute(schema, "section") && !lower_private(s,a,r,schema,format))
             return;
     }
@@ -661,6 +661,7 @@ void nmf_doc_check(nmf_static_t *s, const nmf_sources_t *sources, nmf_ast_t *a)
     bool document = false;
     for (size_t i = 0; i < a->root_count; ++i) {
         root_t *r = a->roots[i];
+        if (sources->linked) s->source = r->origin;
         if (r->kind == NMF_ROOT_DOCUMENT && !document) {
             document = true;
             continue;
@@ -683,6 +684,7 @@ void nmf_doc_check(nmf_static_t *s, const nmf_sources_t *sources, nmf_ast_t *a)
     }
     for (size_t i = 0; i < a->root_count; ++i) {
         root_t *r = a->roots[i];
+        if (sources->linked) s->source = r->origin;
         if (r->kind == NMF_ROOT_SCRIPT) {
             nmf_ast_name_t owner = r->as.script.owner_symbol;
             size_t j = nmf_doc_index(a, owner.text);

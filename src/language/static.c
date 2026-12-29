@@ -115,6 +115,8 @@ static nmf_static_scope_t *owner_of(nmf_static_scope_t *scope, const nmf_static_
 static const nmf_ast_expr_t *static_value_at(nmf_static_t *c, nmf_static_scope_t *owner,
                                              nmf_static_binding_t *b, nmf_span_t use, unsigned depth)
 {
+    if (b->provider)
+        return static_value_at(c, b->provider, &b->provider->bindings[b->index], use, depth);
     if (b->value)
         return b->value;
     if (b->resolving) {
@@ -398,12 +400,12 @@ static const nmf_ast_expr_t *literal(nmf_static_t *c, const nmf_ast_expr_t *e)
     case NMF_VALUE_TIME:
     case NMF_VALUE_ANGLE:
     case NMF_VALUE_BYTES:
+    case NMF_VALUE_REF:
         return e;
     case NMF_VALUE_GUID:
     case NMF_VALUE_ARRAY:
     case NMF_VALUE_RECORD:
     case NMF_VALUE_EXPRESSION:
-    case NMF_VALUE_REF:
     case NMF_VALUE_TYPE:
         break;
     }
