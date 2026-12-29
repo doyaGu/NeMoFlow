@@ -14,8 +14,8 @@ extern "C" {
  * (`import Logics as L;`); a resolver finds them (nmf_libraries_t,
  * nmf/common.h). nmf/export.h makes them from the original's export. */
 
-/* Libraries kept as files in directories, searched in order: the library of
- * a name is the first `<directory>/<name>.nmf` there is. A name is a file's
+/* Libraries kept as files in explicit roots. A name must resolve to one
+ * exact spelling across all roots. A name is a file's
  * only when it reads back unquoted, as `import` writes it; a file that is
  * there but cannot be read is NMF_INVALID_SOURCE. */
 typedef struct nmf_library_path nmf_library_path_t;

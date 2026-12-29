@@ -13,7 +13,7 @@ export block Relay {
 ]=])
 
 function(run_cli expected diagnostic)
-    execute_process(COMMAND "${CLI}" --library "${SCRATCH}/lib" ${ARGN}
+    execute_process(COMMAND "${CLI}" --library "${SCRATCH}/lib" --library "${CMAKE_CURRENT_LIST_DIR}/../library" ${ARGN}
         RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
     if(NOT result EQUAL expected OR NOT error MATCHES "${diagnostic}")
         message(FATAL_ERROR "nemoflow ${ARGN}: ${result}, expected ${expected} ${diagnostic}\n${output}${error}")

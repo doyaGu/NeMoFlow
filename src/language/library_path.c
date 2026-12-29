@@ -2,6 +2,8 @@
 #include "nmf/library.h"
 
 #include "frontend.h"
+#include "../model/unit_path.h"
+#include <stdio.h>
 #include "literal.h"
 #include "../model/common.h"
 
@@ -22,26 +24,37 @@ static nmf_status_t read_library(void *user, const char *name, const char **text
      * directory and nothing outside it. */
     if (!nmf_literal_plain_name((nmf_text_t){name, strlen(name)}))
         return NMF_SOURCE_UNAVAILABLE;
+    char leaf[NMF_PATH_CAPACITY], file[NMF_PATH_CAPACITY];
+    if (snprintf(leaf, sizeof leaf, "%s.nmf", name) >= (int)sizeof leaf)
+        return NMF_INVALID_SOURCE;
+    bool found = false;
     for (size_t i = 0; i < path->count; i++) {
-        nmf_buffer_t file = {0};
-        nmf_printf(&file, "%s/%s.nmf", path->directories[i], name);
-        path->text.size = 0;
-        path->text.failed = false;
-        nmf_status_t status =
-            file.failed ? NMF_OUT_OF_MEMORY : nmf_file_read(file.data, NMF_LIBRARY_SIZE, &path->text);
-        free(file.data);
-        if (status == NMF_SOURCE_UNAVAILABLE)
+        char root[NMF_PATH_CAPACITY], candidate[NMF_PATH_CAPACITY];
+        if (!nmf_path_canonical(path->directories[i], root))
+            return NMF_SOURCE_UNAVAILABLE;
+        if (!nmf_path_exact_child(root, leaf))
             continue;
-        if (status != NMF_OK)
-            return status;
-        nmf_append(&path->text, "", 0); /* Text there is, however short. */
-        if (path->text.failed)
-            return NMF_OUT_OF_MEMORY;
-        *text = path->text.data;
-        *size = path->text.size;
-        return NMF_OK;
+        if (found || snprintf(candidate, sizeof candidate, "%s/%s", root, leaf) >= (int)sizeof candidate ||
+            !nmf_path_canonical(candidate, file))
+            return NMF_INVALID_SOURCE;
+        size_t n = strlen(root);
+        if (strncmp(file, root, n) || (root[n - 1] != '/' && file[n] != '/'))
+            return NMF_INVALID_SOURCE;
+        found = true;
     }
-    return NMF_SOURCE_UNAVAILABLE;
+    if (!found)
+        return NMF_SOURCE_UNAVAILABLE;
+    path->text.size = 0;
+    path->text.failed = false;
+    nmf_status_t status = nmf_file_read(file, NMF_LIBRARY_SIZE, &path->text);
+    if (status != NMF_OK)
+        return status;
+    nmf_append(&path->text, "", 0);
+    if (path->text.failed)
+        return NMF_OUT_OF_MEMORY;
+    *text = path->text.data;
+    *size = path->text.size;
+    return NMF_OK;
 }
 
 nmf_status_t nmf_library_path_create(const char *const *directories, size_t count,

@@ -78,8 +78,8 @@ static void usage(FILE *out)
           "decompile --objects --geometry DIR keeps each mesh's faces and vertices in DIR/NAME.bin\n"
           "beside the source, which reads them with bytes_file(\"DIR/NAME.bin\").\n"
           "Use --inline-raw to include the exact records and anchors in the source.\n"
-          "Libraries are looked for in each --library DIR, in order, then in\n"
-          NMF_DEFAULT_LIBRARY_DIR " and in " NMF_SOURCE_LIBRARY_DIR ".\n", out);
+          "Explicit --library roots replace the bundled library. Each library ID\n"
+          "must occur in exactly one root.\n", out);
 }
 
 int main(int argc, char **argv)
@@ -120,8 +120,6 @@ int main(int argc, char **argv)
     };
     const char *pos[3];
     size_t count = 0;
-    /* The directories of libraries, then the installed one and the source
-     * tree's, so that a build that is not installed finds them too. */
     const char **directories = malloc(((size_t)argc + 2) * sizeof(*directories));
     size_t directory_count = 0;
     const char **imports = malloc((size_t)argc * sizeof(*imports));
@@ -247,9 +245,16 @@ int main(int argc, char **argv)
         if (!data_dir || !*data_dir)
             data_dir = NMF_DEFAULT_DATA_DIR;
     }
-    directories[directory_count++] = NMF_DEFAULT_LIBRARY_DIR;
-    if (strcmp(NMF_DEFAULT_LIBRARY_DIR, NMF_SOURCE_LIBRARY_DIR))
-        directories[directory_count++] = NMF_SOURCE_LIBRARY_DIR;
+    if (!directory_count) {
+        const char *root = getenv("NMF_LIBRARY_DIR");
+        if (!root || !*root) {
+            FILE *installed = fopen(NMF_DEFAULT_LIBRARY_DIR "/standard.nmf", "rb");
+            root = installed ? NMF_DEFAULT_LIBRARY_DIR : NMF_SOURCE_LIBRARY_DIR;
+            if (installed)
+                fclose(installed);
+        }
+        directories[directory_count++] = root;
+    }
     nmf_library_path_t *path = NULL;
     nmf_diagnostic_t made = {0};
     nmf_status_t status = nmf_library_path_create(directories, directory_count, &path, &made);

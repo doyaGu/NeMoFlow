@@ -774,7 +774,7 @@ def check_inverse(folder):
     rebuilt = folder / "entry-back.nms"
     cli(*args, "compile", "--new", lifted, "-o", rebuilt)
     assert rebuilt.read_bytes() == graph.read_bytes()
-    command = [CLI, "--data-dir", DATA, *args, "decompile", graph, "--import", "Templates", "--lift"]
+    command = [CLI, "--data-dir", DATA, "--library", LIB, *args, "decompile", graph, "--import", "Templates", "--lift"]
     for count in (1, 2):
         prefix = "import Templates as T; "
         entries = ["script Main = T.Entry<int>(tag:7);", "script Other = T.Entry<bool>(tag:9);"]

@@ -1329,7 +1329,7 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         endif()
         run_cli(0 "" check "${bundled_source}" "${base}")
         # A bundled library that cannot be read leaves the graph unimported.
-        file(MAKE_DIRECTORY "${SCRATCH}/broken-library")
+        file(COPY "${CMAKE_CURRENT_LIST_DIR}/../library/" DESTINATION "${SCRATCH}/broken-library")
         file(WRITE "${SCRATCH}/broken-library/Logics.nmf" "not a library\n")
         set(fallback_source "${SCRATCH}/native-fallback.nmf")
         run_cli(0 "Note: decompiled without libraries.*\\(in Logics\\)" --library "${SCRATCH}/broken-library"
