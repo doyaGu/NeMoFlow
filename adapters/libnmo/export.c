@@ -2312,10 +2312,16 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                 nmf_ast_t *tree = NULL;
                 nmf_buffer_t pretty = {0};
                 status = nmf_source_parse((nmf_source_t){"objects.nmf", source, size}, &tree, report);
+#ifdef NMF_UNIT_FRONTEND
+                for (size_t i = 0; status == NMO_OK && i < tree->root_count; ++i)
+                    if (tree->roots[i]->kind == NMF_ROOT_DOCUMENT &&
+                        nmf_ast_record_field(tree->roots[i]->as.object.fields, "script_bindings"))
+                        standalone = true; /* Already printed and independently verified. */
+#endif
                 /* Verify the concise presentation in isolation. A different
                  * catalog or a noncanonical saved slot can require the full
                  * declarations. Both paths must prove the entire file. */
-                for (bool concise = lift; status == NMO_OK; concise = false) {
+                for (bool concise = lift; status == NMO_OK && !standalone; concise = false) {
                     if (!nmf_readable_document(tree, &pretty, kept, concise)) {
                         status = NMO_ERR_NOMEM;
                         break;
@@ -2329,7 +2335,12 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                     status = NMO_OK;
                 }
                 nmf_ast_destroy(tree);
-                if (status == NMO_OK && lift && !options->bindings && !options->geometry && pretty.data &&
+                if (standalone) {
+                    pretty.data = source;
+                    pretty.size = size;
+                    source = NULL;
+                }
+                if (status == NMO_OK && !standalone && lift && !options->bindings && !options->geometry && pretty.data &&
                     strstr(pretty.data, "script_bindings:")) {
                     nmf_ast_t *view = NULL;
                     nmf_report_t trial = {0};

@@ -100,12 +100,15 @@ typedef struct {
     nmf_text_t owner; /* The graph whose `local` line declares it. */
     nmf_text_t value_of; /* An implied pin's constant: the pin it feeds. */
     bool seen, output_alias;
+    bool implied, position;
+    nmf_text_t companion;
 } rename_entry;
 
 typedef struct {
     const char *source;
     bool indexed, lifted, positional, operations, calls_operation;
-    nmf_set_t aliases, classes;
+    nmf_set_t aliases, classes, packed, scripts;
+    bool units;
     nmf_set_t *visible; /* Names scripts use, and objects they name. */
     const nmf_readable_kept_t *kept;
     nmf_buffer_t *out;
@@ -135,6 +138,12 @@ static bool within(nmf_text_t inner, nmf_text_t outer)
 static void write_scoped(writer *w, nmf_text_t key, nmf_text_t path)
 {
     const rename_entry *e = nmf_set_find(&w->aliases, nmf_hash_text(key), &key);
+    if (w->units) {
+        if ((e && (!e->position || (e->owner.size && !nmf_text_equal(e->owner, path)))) || nmf_set_find(&w->scripts, nmf_hash_text(key), &key))
+            nmf_append(w->out, "&", 1);
+        write_text(w->out, script_alias(w, key));
+        return;
+    }
     if (!e || !e->local.size || !e->scope.size || within(path, e->scope)) {
         write_text(w->out, script_alias(w, key));
         return;
@@ -301,7 +310,9 @@ static bool script(writer *w, const nmf_ast_root_t *r, nmf_set_t *reserve_only, 
                 }
             } else if (!reserve_only) {
                 nmf_append(w->out, body.data + last, lex.span.begin - last);
-                bool owner = r->span.begin + lex.span.begin == r->as.script.owner_symbol.span.begin;
+                bool owner = r->span.begin + lex.span.begin == r->as.script.owner_symbol.span.begin ||
+                             (previous == '&' && r->as.script.host_identity) ||
+                             (w->units && nmf_text_is(word, "script"));
                 if (owner)
                     write_text(w->out, alias(w, key));
                 else if (w->lifted && !slot)
@@ -702,10 +713,29 @@ static bool names_for_objects(writer *w, nmf_ast_t *tree)
         if (r->kind == NMF_ROOT_CLASS && !reserve(&used, r->name.text))
             return false;
     }
+    if (w->units) {
+        for (size_t i = 0; i < tree->root_count; ++i) {
+            const nmf_ast_root_t *r = tree->roots[i];
+            nmf_text_t ignored, input;
+            if (r->kind == NMF_ROOT_SCRIPT &&
+                !nmf_set_add(&w->scripts, nmf_hash_text(r->name.text), &r->name.text))
+                return false;
+            if (r->kind != NMF_ROOT_OBJECT)
+                continue;
+            entries[i].scope = (nmf_text_t){0};
+            entries[i].implied = hint(w, r, NMF_READABLE_IMPLIED_HINT, &ignored);
+            if (hint(w, r, NMF_READABLE_VALUE_HINT, &input)) {
+                rename_entry *pin = (rename_entry *)nmf_set_find(&w->aliases, nmf_hash_text(input), &input);
+                if (!pin || pin->companion.size)
+                    return false;
+                pin->companion = r->name.text;
+            }
+        }
+    }
     /* A parameter a graph declares belongs to that graph; other graphs
      * name it by a path. */
     for (size_t i = 0; i < tree->root_count; i++)
-        if (entries[i].owner.size)
+        if (!w->units && entries[i].owner.size)
             entries[i].scope = entries[i].owner;
     /* Only parameters belong to a graph; other objects keep document names. */
     size_t deepest = 0;
@@ -723,7 +753,7 @@ static bool names_for_objects(writer *w, nmf_ast_t *tree)
      * the document is hidden by it inside the graph. */
     nmf_text_t pin;
     for (size_t i = 0; i < tree->root_count; i++)
-        if (tree->roots[i]->kind == NMF_ROOT_OBJECT && hint(w, tree->roots[i], NMF_READABLE_VALUE_HINT, &pin))
+        if (!w->units && tree->roots[i]->kind == NMF_ROOT_OBJECT && hint(w, tree->roots[i], NMF_READABLE_VALUE_HINT, &pin))
             entries[i].value_of = pin;
     for (size_t level = 0; w->kept && level <= deepest; level++)
     for (size_t i = 0; i < tree->root_count; i++) {
@@ -840,9 +870,20 @@ static bool flat(writer *w, const nmf_ast_value_t *v, nmf_text_t key, size_t end
         }
         nmf_append(b, record ? "}" : v->vector_literal ? ")" : "]", 1);
     } else if (v->kind == NMF_VALUE_REF) {
+        bool packed = w->units && nmf_set_find(&w->packed, nmf_hash_pointer(v), v);
+        if (packed)
+            nmf_printf(b, "{packed: ");
         nmf_append(b, "&", 1);
         nmf_literal_write_ref(b, alias(w, v->as.text), v->port ? &v->port->name : NULL,
                               v->port && v->port->output);
+        if (packed) {
+            const rename_entry *e = nmf_set_find(&w->aliases, nmf_hash_text(v->as.text), &v->as.text);
+            if (e->companion.size) {
+                nmf_printf(b, ", constant: &");
+                nmf_literal_write_name(b, alias(w, e->companion));
+            }
+            nmf_printf(b, "}");
+        }
     } else if (w->indexed && v->kind == NMF_VALUE_UNSIGNED && v->as.unsigned_integer &&
                v->as.unsigned_integer <= UINT32_MAX && hex_field(key))
         nmf_printf(b, "0x%08X", (unsigned)v->as.unsigned_integer);
@@ -923,15 +964,20 @@ void nmf_readable_value(nmf_buffer_t *out, const char *source, const nmf_ast_val
     value(&w, v, (nmf_text_t){0}, indent, line);
 }
 
+#include "readable_slots.inc"
+
 bool nmf_readable_document(nmf_ast_t *tree, nmf_buffer_t *out, const nmf_readable_kept_t *kept, bool positional)
 {
     writer w = {.source = tree->source.text,
+                .units = tree->linked_document,
+                .packed = {.arena = &tree->arena, .same = nmf_set_same_pointer},
+                .scripts = {.arena = &tree->arena, .same = nmf_set_same_text},
                 .out = out,
                 .kept = kept,
                 .positional = positional,
                 .aliases = {.arena = &tree->arena, .same = nmf_set_same_text},
                 .classes = {.arena = &tree->arena, .same = nmf_set_same_text}};
-    if (!names_for_objects(&w, tree))
+    if (!names_for_objects(&w, tree) || (w.units && !project_slots(&w, tree, false)))
         return false;
     for (size_t i = 0; i < tree->root_count; i++) {
         const nmf_ast_root_t *r = tree->roots[i];
@@ -959,6 +1005,8 @@ bool nmf_readable_document(nmf_ast_t *tree, nmf_buffer_t *out, const nmf_readabl
             } else if (w.lifted)
                 nmf_printf(out, "// Document settings\n");
             nmf_append(out, w.source + head, fields->span.begin + 1 - head);
+            if (w.units && w.lifted && r->kind == NMF_ROOT_DOCUMENT && !project_slots(&w, tree, true))
+                return false;
             /* A short object reads on one line: `object x: T { a: 1; b: 2; }`. */
             if (r->kind == NMF_ROOT_OBJECT && fields->as.record.count) {
                 size_t mark = out->size, line = mark;

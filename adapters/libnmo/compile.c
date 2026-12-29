@@ -1,4 +1,7 @@
 #include "internal.h"
+#ifdef NMF_UNIT_FRONTEND
+#include "src/language/unit_link.h"
+#endif
 #include "src/documents/objects.h"
 #include "fs.h"
 #include "file_stage.h"
@@ -186,6 +189,9 @@ static nmo_status_t compile_new(nmo_context_t *ctx, const char *source_path, con
     const nmf_fs_t *fs = nmf_libnmo_fs();
     nmf_buffer_t source = {0}, output = {0};
     nmf_sources_t sources = {0};
+#ifdef NMF_UNIT_FRONTEND
+    nmf_arena_t link_arena = {0};
+#endif
     nmf_diagnostic_t checked = {0}, diag = {0};
     const nmf_file_group_t input_group = {0}, output_group = {.logical = (char *)output_path};
     nmf_ast_t *elaborated = NULL;
@@ -212,6 +218,15 @@ static nmo_status_t compile_new(nmo_context_t *ctx, const char *source_path, con
                                          &output_group, libraries, r ? &diag : NULL),
                 &diag);
     }
+#ifdef NMF_UNIT_FRONTEND
+    /* Detached projections must pass the same namespace and saved-interface
+     * checks as a project build, even for a single generated file. */
+    if (!linked && status == NMO_OK) {
+        nmf_instance_view_t *plan = NULL;
+        nmf_effects_t effects = {0};
+        status = nmf_core_status(r, nmf_link_modules(&sources, &link_arena, &plan, &effects, &diag), &diag);
+    }
+#endif
     if (expected && output_path && status == NMO_OK)
         for (size_t i = 1; i < sources.count; ++i)
             if (!sources.units[i].library && !same_import_root(fs, sources.units[0].path, output_path)) {
@@ -323,6 +338,9 @@ done:
     nmf_ast_destroy(elaborated);
     if (!linked)
         nmf_sources_dispose(&sources);
+#ifdef NMF_UNIT_FRONTEND
+    nmf_arena_release(&link_arena);
+#endif
     if (stage)
         (void)fs->remove_file(fs->user, stage);
     if (directory)
@@ -527,8 +545,6 @@ done:
 }
 
 #ifdef NMF_UNIT_FRONTEND
-#include "src/language/unit_link.h"
-
 nmf_status_t nmf_unit_build(const nmf_unit_plan_t *plan, const char *data_dir, const char *output,
                             nmf_diagnostic_t *d)
 {

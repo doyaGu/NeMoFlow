@@ -1,5 +1,6 @@
 """Compile a linked document, then reopen it outside the compiler."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -7,6 +8,8 @@ import tempfile
 import unittest
 
 TOOL, VERIFY = (Path(sys.argv.pop(1)).resolve() for _ in range(2))
+NATIVE = TOOL.parent / "cli" / ("nemoflow-unit-native" + TOOL.suffix)
+GAME = Path(os.environ.get("BALLANCE_DIR", Path.home() / "Work" / "Ballance"))
 DATA = os.environ.get("NMO_DATA_DIR")
 ENGINE = "--engine" in sys.argv
 if ENGINE:
@@ -1102,6 +1105,82 @@ inline block Save(read val: int, inout dest: int, source tick) {
 script Main {in go; out done;
     generate bank for i in 0..1 {inline r: Part; flow go -> r.relay -> done;}
 }''', 'private graph member')
+
+    def native(self, *args, error=None):
+        p = subprocess.run([NATIVE, '--data-dir', DATA, '--library', self.library, *args],
+                           cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 2 if error else 0, p.stderr[:800])
+        if error:
+            self.assertIn(error, p.stderr)
+        return p.stdout
+
+    def test_detached_host(self):
+        original = self.build('''object level: Level { name: "World"; }
+script Boot for &level { in start; out done; local amount: int = 2; flow start -> done; }
+document {}''')
+        for flags in (['--objects'], ['--objects', '--lift']):
+            source = self.native('decompile', self.out, '--no-import', *flags)
+            self.assertIn('for &world', source)
+            self.out.unlink()
+            self.assertEqual(original, self.build(source))
+            self.assertEqual(source, self.native('decompile', self.out, '--no-import', *flags))
+
+    @unittest.skipUnless((GAME / 'base.cmo').is_file(), 'requires Ballance base.cmo')
+    def test_saved_identity(self):
+        base = GAME / 'base.cmo'
+        original = base.read_bytes()
+        def lifted(path):
+            return self.native('decompile', path, '--no-import', '--objects', '--lift')
+        text = lifted(base)
+        self.assertNotIn('#value', text)
+        pair = '{local: &defaultLevel.screenModes.installedMode, parameter: &installedMode}'
+        self.assertIn(pair, text)
+        self.assertIn('{packed: &installedModeOutput}', text)
+        self.assertIn('as installedModeOutput writes installedMode;', text)
+        self.assertEqual(text.count('source: &subStringOutput}'), 2)
+        self.assertEqual(original, self.build(text))
+        self.assertEqual(text, lifted(self.out))
+        if REFRESH:
+            result = subprocess.run([REFRESH, self.root / 'main.nmf', self.library, self.out],
+                                    input='\n\n', capture_output=True, text=True, check=True)
+            self.assertEqual([s.split()[0] for s in result.stdout.splitlines()], ['reload', 'reuse'], result.stdout)
+            self.assertEqual(original, self.out.read_bytes())
+        # Move the parameter records while retaining the explicit physical order.
+        # The two consumers keep their own identities and one shared output.
+        params = ['export saved result: ParameterOut;', 'export saved firstValue: ParameterLocal;']
+        split = text
+        for name, key, ident in [('subStringInput', 'left', 424), ('subStringInput2', 'right', 426),
+                                 ('installedMode', '"mode.cell"', 486)]:
+            obj = re.search(r'(?ms)^object ' + name + r': Parameter[^{}]*\{.*?\}\n(?=\n)', split)[0]
+            self.assertIn(f'id: {ident};', obj)
+            params.append('export ' + obj.replace('object ' + name, 'object ' + key)
+                          .replace('&subStringOutput', '&result'))
+            split = re.sub(r'&' + name + r'\b', '&P.' + key, split.replace(obj, ''))
+        self.put('params.nmf', '\n'.join(params))
+        split = split.replace('document {', 'mount "./params.nmf" as P;\ndocument {')
+        split = split.replace('&subStringOutput}', '&P.result}')
+        split = re.sub(r'&startingRow\b', '&P.firstValue', split)
+        self.assertEqual(original, self.build(split))
+        self.assertEqual(original, self.build(split.replace('as P;', 'as Cells;').replace('&P.', '&Cells.')))
+        self.assertEqual(original, self.build(text.replace('local installedMode:', 'local selectedMode:')
+                                              .replace('writes installedMode;', 'writes selectedMode;')
+                                              .replace('screenModes.installedMode,', 'screenModes.selectedMode,')))
+        self.assertEqual(original, self.build(text.replace('graph screenModes {', 'graph scan {')
+                                              .replace('screenModes.out[', 'scan.out[').replace('screenModes.in[', 'scan.in[')
+                                              .replace('&defaultLevel.screenModes', '&defaultLevel.scan')))
+        for old, new, error in [
+            (pair + ',', '', 'missing storage pair'),
+            (pair, pair + ', ' + pair, 'duplicate storage position'),
+            (pair, pair.replace('local:', 'pin:'), 'wrong storage role'),
+            (pair, pair.replace('&installedMode}', '&subStringInput}'), 'wrong storage parameter class'),
+            (pair, pair.replace('&installedMode}', '&local22}'), 'absent from graph'),
+            ('{packed: &installedModeOutput}', '&installedModeOutput', 'no declaration'),
+            ('{packed: &subStringOutput}', '{packed: &installedModeOutput}', 'duplicate saved identity'),
+            ('{packed: &startingRowInput, constant: &startingRow}', '&startingRowInput', 'no declaration'),
+        ]:
+            with self.subTest(error=error):
+                self.build(text.replace(old, new), error)
+                self.assertEqual(self.out.read_bytes(), original)
 
     def test_cycles_and_publication(self):
         self.put('b.nmf', 'import "./main.nmf" as A; export const y: int = A.x;')

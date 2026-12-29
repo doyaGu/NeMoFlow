@@ -1755,6 +1755,9 @@ static void root(out_t *b, const nmf_ast_root_t *r)
             value(b, r->as.script.host_identity, 0);
         } else if (r->as.script.owner_symbol.text.size) {
             text(b, " for ");
+#ifdef NMF_UNIT_FRONTEND
+            text(b, "&");
+#endif
             raw(b, r->as.script.owner_symbol);
         } else
             owner(b, r->as.script.owner);
