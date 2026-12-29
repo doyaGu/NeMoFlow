@@ -30,7 +30,8 @@ typedef struct {
     struct nmf_kept_name *entries;
     size_t count;
 } nmf_readable_kept_t;
-bool nmf_readable_keep(const nmf_ast_t *source, nmf_arena_t *, nmf_readable_kept_t *);
+typedef const nmf_ast_value_t *(*nmf_interface_fn)(void *, const nmf_ast_item_t *, const nmf_ast_value_t *);
+bool nmf_readable_keep(const nmf_ast_t *source, nmf_arena_t *, nmf_readable_kept_t *, nmf_interface_fn, void *);
 /* The plain name kept for a file ID, its last path part, or empty. */
 nmf_text_t nmf_readable_kept(const nmf_readable_kept_t *, const nmf_ast_value_t *id);
 /* The name kept for a packed node's pulse, by its node's file ID, its lane

@@ -109,6 +109,49 @@ static saved_shape instance_shape(saved_file *f, const item *node)
     return shape;
 }
 
+/* An unannotated prototype instance follows its preceding sibling in
+ * allocation order. No search for holes or dependence on the spelling of
+ * its name. Extra records (constant feeders, dynamic ports) are explicit. */
+static size_t private_width(const saved_shape *shape)
+{
+    size_t n = 0;
+    for (int k = 0; k < NMF_SLOT_KINDS; ++k) {
+        if (shape->info.slots[k] > UINT32_MAX - n)
+            return 0;
+        n += shape->info.slots[k];
+    }
+    return n;
+}
+
+static const val *next_instance(saved_file *f, const item *x, const val *previous)
+{
+    const val *spec = persistent_item(x), *id = get(previous, "id");
+    if (spec || x->kind != NMF_ITEM_NODE || !is(id, UNSIGNED) || id->as.unsigned_integer >= UINT32_MAX)
+        return spec;
+    saved_shape shape = instance_shape(f, x);
+    size_t n = private_width(&shape);
+    if (!n || n >= UINT32_MAX - id->as.unsigned_integer)
+        return NULL;
+    val *result = make(f->arena, NMF_VALUE_RECORD, 2);
+    if (result) {
+        result->span = x->span;
+        put(result, "id", number(f->arena, id->as.unsigned_integer + n + 1));
+        put(result, "pack", number(f->arena, n));
+    }
+    return result;
+}
+
+static const val *name_interface(void *ctx, const item *x, const val *previous)
+{
+    return next_instance(ctx, x, previous);
+}
+
+bool nmf_document_names(nmf_ast_t *source, const nmf_catalog_t *catalog, nmf_readable_kept_t *out)
+{
+    saved_file f = {.source = source, .catalog = catalog, .arena = &source->arena};
+    return nmf_readable_keep(source, f.arena, out, name_interface, &f);
+}
+
 static const char *port_label(saved_file *f, const saved_shape *shape, int output, size_t i)
 {
     nmf_slot_kind_t kind = output ? NMF_SLOT_PULSE_OUT : NMF_SLOT_PULSE_IN;
@@ -284,11 +327,13 @@ static bool load_interface(saved_file *f, const item *node, const val *spec, nmf
             return false;
         f->occupied[cursor] = 2;
     }
+    const val *previous = NULL;
     for (size_t i = 0; i < items.count; ++i) {
         const item *x = items.data[i];
         if (x->kind != NMF_ITEM_GRAPH && x->kind != NMF_ITEM_NODE)
             continue;
-        const val *child = persistent_item(x);
+        const val *child = next_instance(f, x, previous);
+        previous = child;
         if (child && !load_interface(f, x, child, nmf_ref_join(f->arena, path, item_name(x)->text),
                                      x->kind == NMF_ITEM_GRAPH ? x->as.graph.items : (nmf_ast_items_t){0}))
             return false;

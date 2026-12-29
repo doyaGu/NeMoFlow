@@ -548,8 +548,9 @@ static bool keep_pulses(nmf_readable_kept_t *k, size_t capacity, nmf_arena_t *ar
 /* The local interface travels with its declaration, so no path lookup
  * is necessary when preserving names across an edit. */
 static size_t keep_interface(nmf_readable_kept_t *out, size_t capacity, const nmf_ast_value_t *spec,
-                             nmf_text_t name, nmf_ast_items_t items)
+                             nmf_text_t name, nmf_ast_items_t items, nmf_interface_fn next_spec, void *ctx)
 {
+    const nmf_ast_value_t *previous = NULL;
     const nmf_ast_value_t *id = nmf_ast_record_field(spec, "id");
     if (out)
         keep(out, capacity, id, name);
@@ -569,26 +570,26 @@ static size_t keep_interface(nmf_readable_kept_t *out, size_t capacity, const nm
             }
             ++count;
         }
-        if ((x->kind == NMF_ITEM_NODE || x->kind == NMF_ITEM_GRAPH) && x->annotations) {
-            for (size_t j = 0; j < x->annotations->count; ++j) {
-                const nmf_ast_attribute_t *attr = x->annotations->items + j;
-                if (nmf_text_is(attr->name.text, "persist"))
-                    count += keep_interface(out, capacity, attr->value, nmf_ast_item_name(x)->text,
-                                            x->kind == NMF_ITEM_NODE ? x->as.node.body : x->as.graph.items);
-            }
+        if (x->kind == NMF_ITEM_NODE || x->kind == NMF_ITEM_GRAPH) {
+            previous = next_spec(ctx, x, previous);
+            if (previous)
+                count += keep_interface(out, capacity, previous, nmf_ast_item_name(x)->text,
+                                        x->kind == NMF_ITEM_NODE ? x->as.node.body : x->as.graph.items, next_spec, ctx);
         }
     }
     return count;
 }
 
-bool nmf_readable_keep(const nmf_ast_t *source, nmf_arena_t *arena, nmf_readable_kept_t *out)
+bool nmf_readable_keep(const nmf_ast_t *source, nmf_arena_t *arena, nmf_readable_kept_t *out,
+                       nmf_interface_fn next_spec, void *ctx)
 {
     size_t capacity = 0;
     *out = (nmf_readable_kept_t){0};
     for (size_t i = 0; i < source->root_count; i++) {
         const nmf_ast_root_t *r = source->roots[i];
         if (r->kind == NMF_ROOT_SCRIPT && nmf_ast_attribute(r, "persist"))
-            capacity += keep_interface(NULL, 0, nmf_ast_attribute(r, "persist")->value, r->name.text, r->as.script.items);
+            capacity += keep_interface(NULL, 0, nmf_ast_attribute(r, "persist")->value, r->name.text,
+                                       r->as.script.items, next_spec, ctx);
         if (r->kind == NMF_ROOT_OBJECT)
             capacity++;
         else if (r->kind == NMF_ROOT_DOCUMENT) {
@@ -608,7 +609,8 @@ bool nmf_readable_keep(const nmf_ast_t *source, nmf_arena_t *arena, nmf_readable
         const nmf_ast_root_t *r = source->roots[i];
         const nmf_ast_value_t *f = r->as.object.fields;
         if (r->kind == NMF_ROOT_SCRIPT && nmf_ast_attribute(r, "persist"))
-            keep_interface(out, capacity, nmf_ast_attribute(r, "persist")->value, r->name.text, r->as.script.items);
+            keep_interface(out, capacity, nmf_ast_attribute(r, "persist")->value, r->name.text,
+                           r->as.script.items, next_spec, ctx);
         if (r->kind == NMF_ROOT_OBJECT)
             keep(out, capacity, nmf_ast_record_field(f, "id"), r->name.text);
         if (r->kind != NMF_ROOT_DOCUMENT)

@@ -665,6 +665,30 @@ run(0 "" compile --new "${v8}.private.nmf" -o "${v8}.private.nmo")
 readable("${v8}.private.nmo" "${v8}.private.readable" --lift)
 require_text("${v8}.private.readable.default.nmf" "@[persist: {id: 76, pack: 5}]")
 require_text("${v8}.packed.readable.default.nmf" [=[inputs: ["Trigger"]]=])
+# Standard siblings allocate their own interface from the previous end.
+# Renaming that implicit instance must work in both compilation and name reuse.
+string(REPLACE "nodes: [&twinLeaf]" "nodes: [&twinLeaf, &next]" consecutive "${private}")
+string(REPLACE "object score:" [=[object nextIn: BehaviorIO { id: 77; name: "In 0"; flags: 1; }
+object nextOut: BehaviorIO { id: 78; name: "Out 0"; flags: 2; }
+object next: Behavior {
+    id: 79; name: "Nop";
+    behavior: {flags: 32776, prototype: guid"302561c4-0d282980", version: 65536, inputs: [&nextIn], outputs: [&nextOut]};
+}
+object score:]=] consecutive "${consecutive}")
+file(WRITE "${v8}.siblings.nmf" "${consecutive}")
+run(0 "" compile --new "${v8}.siblings.nmf" -o "${v8}.siblings.nmo")
+readable("${v8}.siblings.nmo" "${v8}.siblings.readable" --lift)
+file(READ "${v8}.siblings.readable.default.nmf" siblings)
+if(NOT siblings MATCHES "node nop: Nop;" OR siblings MATCHES "id: 79")
+    message(FATAL_ERROR "A consecutive private instance needs no saved fields")
+endif()
+string(REPLACE "node nop:" "node forwardPulse:" siblings "${siblings}")
+file(WRITE "${v8}.siblings.renamed.nmf" "${siblings}")
+run(0 "" compile --new "${v8}.siblings.renamed.nmf" -o "${v8}.siblings.renamed.nmo")
+same("${v8}.siblings.nmo" "${v8}.siblings.renamed.nmo")
+run(0 "" decompile --objects --lift --names-from "${v8}.siblings.renamed.nmf"
+    "${v8}.siblings.nmo" -o "${v8}.siblings.kept.nmf")
+require_text("${v8}.siblings.kept.nmf" "node forwardPulse: Nop;")
 file(READ "${v8}.packed.readable.nmf" packed_text)
 if(packed_text MATCHES "id: (46|49|50);|object (aInput|a|\"[^\"]*#value\"):")
     message(FATAL_ERROR "A packed node's records should be left out:\n${packed_text}")

@@ -2251,7 +2251,8 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                 if (status == NMO_OK)
                     status = nmf_source_parse((nmf_source_t){options->names_from, edited.text.data, edited.text.size},
                                               &edited.tree, report);
-                if (status == NMO_OK && !nmf_readable_keep(edited.tree, &edited.tree->arena, &kept_names))
+                nmf_catalog_t catalog = nmf_libnmo_catalog(nmo_document_get_context(document));
+                if (status == NMO_OK && !nmf_document_names(edited.tree, &catalog, &kept_names))
                     status = NMO_ERR_NOMEM;
                 kept = &kept_names;
             }

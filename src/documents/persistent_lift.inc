@@ -79,7 +79,8 @@ static val *explicit_slots(interface_writer *w, const saved_shape *shape, const 
     return result;
 }
 
-static bool write_interface(interface_writer *w, const item *node, nmf_text_t path, nmf_ast_items_t items, size_t start)
+static bool write_interface(interface_writer *w, const item *node, const val *previous, nmf_text_t path,
+                            nmf_ast_items_t items, size_t start)
 {
     saved_file *f = &w->file;
     if (w->next >= length(f->bindings) || start < w->offset)
@@ -184,6 +185,11 @@ static bool write_interface(interface_writer *w, const item *node, nmf_text_t pa
     }
     if (f->arena->failed)
         return false;
+    size_t width = private_width(&shape);
+    if (node && node->kind == NMF_ITEM_NODE && previous && spec->as.record.count == 2 &&
+        same_number(get(spec, "pack"), width) && id->as.unsigned_integer > width &&
+        same_number(previous, id->as.unsigned_integer - width - 1))
+        return true;
     const char *s = w->tree->source.text;
     nmf_append(w->out, s + w->offset, start - w->offset);
     w->offset = start;
@@ -193,13 +199,16 @@ static bool write_interface(interface_writer *w, const item *node, nmf_text_t pa
     nmf_printf(w->out, "@[persist: ");
     nmf_readable_value(w->out, s, spec, (int)column, true);
     nmf_printf(w->out, "]\n%*s", (int)column, "");
+    const val *sibling = NULL;
     for (size_t i = 0; i < items.count; i++) {
         const item *x = items.data[i];
         if (x->kind != NMF_ITEM_GRAPH && x->kind != NMF_ITEM_NODE)
             continue;
-        if (!write_interface(w, x, nmf_ref_join(f->arena, path, item_name(x)->text),
+        size_t child = w->next;
+        if (!write_interface(w, x, sibling, nmf_ref_join(f->arena, path, item_name(x)->text),
                              x->kind == NMF_ITEM_GRAPH ? x->as.graph.items : (nmf_ast_items_t){0}, x->span.begin))
             return false;
+        sibling = get(at(f->bindings, child), "id");
     }
     return true;
 }
@@ -316,7 +325,7 @@ bool nmf_persistent_source(nmf_ast_t *tree, const nmf_catalog_t *catalog, const 
     }
     for (size_t i = 0; i < tree->root_count; ++i) {
         const root *r = tree->roots[i];
-        if (r->kind == NMF_ROOT_SCRIPT && !write_interface(&w, NULL, r->name.text, r->as.script.items, r->span.begin))
+        if (r->kind == NMF_ROOT_SCRIPT && !write_interface(&w, NULL, NULL, r->name.text, r->as.script.items, r->span.begin))
             return false;
     }
     if (w.next != length(list))
