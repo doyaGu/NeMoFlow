@@ -2268,12 +2268,16 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
             else if (status == NMO_OK && options && options->objects) {
                 nmf_ast_t *tree = NULL;
                 status = decompile_tree(document, sha, libraries, imports, import_count, lift, &tree, report);
-                if (status == NMO_OK)
-                    status = nmf_export_objects(document, tree, libraries, sha, &source, &size, report);
-                if (tree && lift && !options->compact && !kept && !options->geometry && detachable_failure(status)) {
-                    status = detached_script(document, tree, libraries, sha, &source, &size, report);
+                if (status == NMO_OK && lift && !options->compact && !kept && !options->geometry) {
+                    nmf_report_t trial = {0};
+                    status = detached_script(document, tree, libraries, sha, &source, &size, &trial);
                     standalone = status == NMO_OK;
+                    nmf_report_release(&trial);
+                    if (detachable_failure(status))
+                        status = NMO_OK;
                 }
+                if (status == NMO_OK && !standalone)
+                    status = nmf_export_objects(document, tree, libraries, sha, &source, &size, report);
                 nmf_ast_destroy(tree);
                 /* Prefer the editable creation view for ordinary v9 files.
                  * Preserved file IDs and legacy section layouts may require
