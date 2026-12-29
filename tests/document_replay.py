@@ -622,6 +622,24 @@ UNLOAD = Replay('主菜单宿主请求卸载已加载的全部文档', 1250, ((1
                 messages=((1241, 'Deleted_All'),),
                 returns=((1240, 'MenuLevel.nmo', 404, 40968, '36691920-3b261630', 'inactive-owner'),))
 
+# Vary only the release frame. At handoff an already-up key cannot arm
+# the second watcher. One frame later the same key must release it.
+def camera_handoff(delay):
+    return Replay(f'镜头插值结束后第 {delay} 帧松开左右键', 2600, RESUME + (
+        (2300, 'down 42'), (2320, 'down 203'), (2336 + delay, 'up 203'),
+        (2380, 'down 205'), (2396 + delay, 'up 205'), (2450, 'up 42')), (START, PAUSE))
+
+
+def resume_handoff(delay):
+    return Replay(f'教程恢复采样后第 {delay} 帧松开回车并再次按下', 2500, (
+        (2050, 'down 1'), (2100, 'down 28'), (2102 + delay, 'up 28'), (2140, 'up 1'), (2370, ENTER)),
+        (START, PAUSE), messages=READY[:2], chapters=FIRST_CHAPTERS[:2])
+
+
+CAMERA_AT, CAMERA_AFTER = camera_handoff(0), camera_handoff(1)
+RESUME_AT, RESUME_AFTER = resume_handoff(0), resume_handoff(1)
+
+
 # Distinguish explicit host requests from player/physics paths. In particular
 # an unconnected primitive is stronger intervention than a graph entry.
 MIPMAP = Replay('第二关纹理映射前请求生成 MipMap，遍历材质和纹理', 2350,
@@ -650,6 +668,11 @@ def project_pass(case):
 
 # Require the complete frame sequence for each entry, including multiplicity.
 PROJECT_WINDOWS = {
+    CAMERA_AT: ('Gameplay.nmo', {2146: (2320,), 2191: (2380,), 2143: (2336, 2396), 2188: (2336, 2396)}),
+    CAMERA_AFTER: ('Gameplay.nmo', {2146: (2320,), 2191: (2380,), 2142: (2336,), 2187: (2396,),
+                                    2144: (2337,), 2145: (2337,), 2189: (2397,), 2190: (2397,)}),
+    RESUME_AT: ('Gameplay.nmo', {9298: (2370,), 9300: (2370,)}),
+    RESUME_AFTER: ('Gameplay.nmo', {9298: (2102, 2370), 9300: (2102, 2370), 9304: (2103,), 9306: (2103,)}),
     MIPMAP: ('Levelinit.nmo', {
         **dict.fromkeys((1156, 1145, 1153, 1152, 1146, 1150, 1151, 1147, 1157), (1493,)),
         1154: (1493,) * 84, 1155: (1493,) * 84, 1148: (1493,) * 118, 1149: (1493,) * 118,
@@ -735,14 +758,17 @@ PROJECT_CASES = {
     'reject-second': (REJECT_SECOND,), 'reject-change': (REJECT_CHANGE,), 'readonly': (NO_WRITE,),
     'menu': (REOPEN, ODD_VOLUME, NO_MOVIE, MENU_HELD, CREDITS_ESC, CREDITS_TEXT, KEYS_HELD, UNLOAD),
     'zone': (ZONE_HELD,), 'finale': (NO_MEDIA,),
-    'tutorial': (NO_TEXT, CHAPTER_KEYS, HELD_RETURN, POINTER_RETURN, APPROACH, SECOND_DETACH, REVISIT, SINGLE_FADE),
+    'tutorial': (NO_TEXT, CHAPTER_KEYS, HELD_RETURN, POINTER_RETURN, APPROACH, SECOND_DETACH, REVISIT, SINGLE_FADE,
+                 RESUME_AT, RESUME_AFTER),
     'physics': (PIECES, PAPER_FLAP, HINGE, FANS, OBSTACLES), 'physics-3': (DOME,), 'physics-8': (SWING,),
     'locked-score': (LOCKED_SCORE,),
     'gameplay': (ROTATE, DEAD_BACK, END_HELD, SCORE_SPACE, SCORE_WAIT, SOUND_EVENTS, FIRST_DETACH,
-                 MIPMAP, ATMO_OFF, LOOKUP_DIAGNOSTIC, TIMER),
+                 MIPMAP, ATMO_OFF, LOOKUP_DIAGNOSTIC, TIMER, CAMERA_AT, CAMERA_AFTER),
 }
 
 FORBIDDEN_LINKS = {
+    CAMERA_AT: [('Gameplay.nmo', {2142, 2144, 2145, 2187, 2189, 2190}, 'early release armed a watcher')],
+    RESUME_AT: [('Gameplay.nmo', {9301, 9304, 9306}, 'early release armed a watcher')],
     DUPLICATE_PROFILE: [('base.cmo', {1026, 1013, 1031}, 'duplicate registration advanced the sequencer')],
     SINGLE_FADE: [('Gameplay.nmo', {8767, 8772}, 'unexpected group fade')],
     TIMER: [('Gameplay.nmo', {4994}, 'unexpected zero energy')],

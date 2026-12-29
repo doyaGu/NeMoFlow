@@ -640,7 +640,7 @@ class ProjectEvidence(unittest.TestCase):
                 with self.subTest(case=case.title, file=name), self.assertRaisesRegex(ValueError, 'missing'):
                     check_links(case, {**required, name: links - {min(links)}})
         entries = {(doc, e) for mapping in PROJECT_LINKS.values() for doc, ids in mapping.items() for e in ids}
-        self.assertEqual(len(entries), 193)
+        self.assertEqual(len(entries), 204)
         positions = {a[0]: (0, 0, 0) for _, a in SOUND_EVENTS.inputs if isinstance(a, tuple)}
         self.assertIn('3150 sound Ball_Off\n', SOUND_EVENTS.schedule(positions))
         self.assertEqual(len(CHAPTER_KEYS.returns), 3)
@@ -658,6 +658,19 @@ class ProjectReplay(unittest.TestCase):
         self.assertIn('Q', missing_condition('Gameplay', source, 9481, {})[1])
         with self.assertRaises(KeyError):
             missing_condition('Gameplay', source, 9486, {})
+
+    def test_release_boundary_pairs_change_only_key_up_frames(self):
+        from document_replay import CAMERA_AT, CAMERA_AFTER, RESUME_AT, RESUME_AFTER
+        for early, late, releases in ((CAMERA_AT, CAMERA_AFTER, {2144, 2189}),
+                                      (RESUME_AT, RESUME_AFTER, {9304})):
+            self.assertEqual(early.frames, late.frames)
+            shifted = tuple((f + int(isinstance(a, str) and a in ('up 203', 'up 205', 'up 28')), a)
+                            for f, a in early.inputs)
+            self.assertEqual(shifted, late.inputs)
+            self.assertNotIn('host ', early.schedule({}))
+            self.assertLessEqual(releases, PROJECT_LINKS[late]['Gameplay.nmo'])
+            with self.assertRaisesRegex(ValueError, 'early release'):
+                check_links(early, {'Gameplay.nmo': PROJECT_LINKS[early]['Gameplay.nmo'] | releases})
 
     def test_initial_listener_requires_same_frame_off_and_cannot_release(self):
         self.assertEqual(len(set(INITIAL_RELEASES)), 8)
