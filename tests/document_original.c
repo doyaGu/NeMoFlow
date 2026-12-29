@@ -492,6 +492,7 @@ typedef struct {
     int file;
     const nmo_object_t *object;
     bool succeeded;
+    nmo_object_id_t key_io[4]; /* On, Off, Pressed, Released in this load */
 } live_object;
 
 typedef struct {
@@ -499,6 +500,7 @@ typedef struct {
     size_t count;
     nmo_document_t **documents;
     nmo_object_id_t chapter;
+    bool sample_keys;
 } live_map;
 
 static int order_id(const void *a, const void *b)
@@ -559,6 +561,26 @@ static bool index_module(nmo_context_t *ctx, const project_files *files, nmo_eng
         }
         if (!map->chapter)
             return false;
+        if (map->sample_keys) {
+            for (size_t i = map->count - n; i < map->count; ++i) {
+                live_object *item = &items[i];
+                const nmo_behavior_state_t *key = item->object->state;
+                if (item->object->class_id != NMO_CID_BEHAVIOR || !key ||
+                    !nmo_guid_equals(key->block_guid, NMO_GUID(0x1af2274b, 0x6b8c1524)) ||
+                    key->in_parameters.count != 1)
+                    continue;
+                if (key->inputs.count != 2 || key->outputs.count != 2 || key->out_parameters.count != 1)
+                    return false;
+                for (unsigned k = 0; k < 4; ++k) {
+                    nmo_object_id_t ref = nmo_behavior_ref_array_get_id(k < 2 ? &key->inputs : &key->outputs, k % 2);
+                    for (size_t j = map->count - n; j < map->count; ++j)
+                        if (items[j].object->id == ref)
+                            item->key_io[k] = items[j].id;
+                    if (!item->key_io[k])
+                        return false;
+                }
+            }
+        }
     }
     qsort(map->items, map->count, sizeof(*items), order_id);
     for (size_t i = 1; i < map->count; i++)
@@ -1394,6 +1416,26 @@ static void portable_event(const nmo_engine_event_t *e, void *user)
     observation *obs = user;
     record(e, obs->log);
     nmo_engine_t *engine = obs->engine;
+    /* EXECUTE is after the block return and before eng_find_next clears
+     * its outputs. Read the real binding and state here, never at frame end. */
+    if (obs->map->sample_keys && e->kind == NMO_ENGINE_EVENT_EXECUTE && obs->map->count) {
+        const live_object *item = live(obs->map, e->behavior_id);
+        if (item && item->key_io[0]) {
+            uint32_t code, state;
+            if (!read_word(engine, nmo_engine_behavior_input_parameter(engine, item->id, 0), &code) ||
+                !read_word(engine, nmo_engine_behavior_output_parameter(engine, item->id, 0), &state)) {
+                obs->log->failed = true;
+                return;
+            }
+            unsigned mask = 0;
+            for (unsigned k = 0; k < 4; ++k)
+                if (nmo_engine_io_is_active(engine, item->key_io[k]))
+                    mask |= 1u << k;
+            printf("key_sample %d %u %d %u %d %u %d %u %d %u\n", obs->side, (unsigned)e->frame + 1,
+                   item->file, item->object->file_id, e->result, code, nmo_engine_is_key_down(engine, code),
+                   state, nmo_engine_behavior_is_active(engine, item->id), mask);
+        }
+    }
     if (e->kind != NMO_ENGINE_EVENT_EFFECT || !e->object_id ||
         nmo_engine_object_class(engine, e->object_id) != NMO_CID_WAVESOUND)
         return;
@@ -1806,6 +1848,9 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
     bool portable = !strncmp(mode, "portable-", 9);
     if (portable)
         mode += 9;
+    bool sample_keys = portable && !strncmp(mode, "schedule-", 9);
+    if (sample_keys)
+        mode += 9;
     bool locked_score = !strcmp(mode, "locked-score");
     bool deny_write = !strcmp(mode, "readonly") || locked_score;
     bool evaluation = !strcmp(mode, "evaluation"), trial = !strcmp(mode, "trial");
@@ -1860,7 +1905,7 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
     nmo_engine_t *engines[2] = {0};
     project_files files[2] = {0};
     nmo_object_id_t depth[2] = {0};
-    live_map map = {.documents = calloc(count, sizeof(nmo_document_t *))};
+    live_map map = {.documents = calloc(count, sizeof(nmo_document_t *)), .sample_keys = sample_keys};
     if (!map.documents)
         return false;
     unsigned chapter = UINT32_MAX;
