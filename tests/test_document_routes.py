@@ -74,6 +74,7 @@ script Compute for host {
             ('id: 5', 'id: 4', 'duplicate id'),
             ('@[id: 5] ', '', 'expected an id'),
             ('in trigger;', 'in other;', 'invalid child endpoint'),
+            ('Bezier Progression', 'Missing Prototype', 'known prototype in the native catalog'),
             ('plugins: [];', 'plugins: []; script_bindings: [];', 'cannot be mixed')):
         compile_new(hosted.replace(before, after), error=error)
 

@@ -63,6 +63,12 @@ static bool declare_instance(lowering *l, val *ids, const val *id, nmf_text_t na
         if (node || graph) {
             if (node && (!x->as.node.exact || x->as.node.has_arguments))
                 return reject(l, x->span, "a node with an id requires an exact slot body");
+            if (node) {
+                nmf_prototype_info_t info;
+                const val *proto = node_prototype(l, x);
+                if (!proto || !describe_prototype(l->st->native_catalog, proto, &info))
+                    return reject(l, x->span, "expected a known prototype in the native catalog for a node with an id");
+            }
             nmf_text_t local = item_name(x)->text;
             nmf_ast_items_t body = node ? x->as.node.body : x->as.graph.items;
             if (!declare_instance(l, ids, child, local, nmf_ref_join(l->arena, path, local), body, false, index))
