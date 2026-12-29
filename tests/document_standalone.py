@@ -149,9 +149,10 @@ def project_stream(text, docs, paths, side):
             yield line
 
 
-def replay_pair(dispatch, root, rebuilt, paths, points, job):
+def replay_pair(dispatch, root, rebuilt, paths, points, listeners, job):
     from itertools import zip_longest
     from document_inventory import paired_samples, run_project
+    from document_listeners import check_listener_steps
     from document_replay import FANS, LOW_MEMORY, TRIAL, reloads
     mode, replay, docs = job
     label = f'{mode} ({replay.title if replay else docs[0].name})'
@@ -159,6 +160,7 @@ def replay_pair(dispatch, root, rebuilt, paths, points, job):
     positions = points[level] if level else points['default']
     frames = replay.frames if replay else (16 if mode == 'hosted' else 1600 if mode == 'boot' else 2300)
     count = 0
+    keys = collections.Counter()
     saved = None
     for action in (replay, *reloads(replay)):
         if saved is not None:
@@ -178,6 +180,11 @@ def replay_pair(dispatch, root, rebuilt, paths, points, job):
                 samples = len(paired_samples(result.stdout, 'fan_gain'))
                 if samples != 3251:
                     raise ValueError(f'portable fan gain samples: expected 3251, found {samples}')
+        # Only the original stream has the saved IDs. The structural join
+        # below requires every corresponding rebuilt event in identical order.
+        gameplay = root / '3D Entities/Gameplay.nmo'
+        if gameplay in docs:
+            keys.update(check_listener_steps(runs[0][0].stdout, docs.index(gameplay), listeners))
         if runs[0][1] != runs[1][1]:
             raise ValueError(f'{label}: player database differs')
         saved = (runs[0][1],)
@@ -189,10 +196,10 @@ def replay_pair(dispatch, root, rebuilt, paths, points, job):
         if not steps:
             raise ValueError(f'{label}: empty event stream')
         count += steps
-    return label, frames, count
+    return label, frames, count, keys
 
 
-def project(dispatch, root, rebuilt, paths, points, workers):
+def project(dispatch, root, rebuilt, paths, points, listeners, workers):
     from concurrent.futures import ProcessPoolExecutor
     from functools import partial
     from document_inventory import hosted_documents
@@ -205,16 +212,25 @@ def project(dispatch, root, rebuilt, paths, points, workers):
     jobs.extend(('hosted', None, group) for group in hosted_documents(entities, paths))
     for suite in ({'menu': (SETTINGS, CLOUDS), 'gameplay': GAMEPLAY}, EXTENDED, HOST_CASES, PROJECT_CASES):
         jobs.extend((mode, case, docs) for mode, cases in suite.items() for case in cases)
-    run = partial(replay_pair, dispatch, root, rebuilt, paths, points)
+    if not listeners:
+        raise ValueError('missing Gameplay listener routes')
+    run = partial(replay_pair, dispatch, root, rebuilt, paths, points, listeners)
     with ProcessPoolExecutor(max_workers=workers) as pool:
         total = 0
-        for label, frames, count in pool.map(run, jobs):
+        keys = collections.Counter()
+        for label, frames, count, observed in pool.map(run, jobs):
+            keys.update(observed)
             total += frames
             print(f'{label}: {count} execution and link events, activations, messages and player data matched')
+        for route in listeners:
+            presses, rearms = keys[route.release - 1], keys[route.rearm]
+            if not presses or not rearms:
+                raise ValueError(f'link {route.release}: no observed shutdown or rearm')
+            print(f'link {route.release}: {presses} same-frame stops, {rearms} rearms via {route.rearm}')
         print(f'{total} paired frames matched')
 
 
-def check(cli, path, compare, dispatch, retail, root, project_dir, paths, points):
+def check(cli, path, compare, dispatch, retail, root, project_dir, paths, points, listeners):
     with tempfile.TemporaryDirectory(prefix='nmf-standalone-') as tmp:
         work = Path(tmp)
         lifted, source, built = work / 'lifted.nmf', work / 'standalone.nmf', work / 'standalone.nmo'
@@ -294,6 +310,9 @@ def check(cli, path, compare, dispatch, retail, root, project_dir, paths, points
             before, after = [{where: g.fields(name)['name'] for where, name in g.scripts} for g in graphs]
             if before != after:
                 return 'public names', 'host lookup differs'
+            if path == root / '3D Entities/Gameplay.nmo':
+                from document_listeners import listener_routes
+                listeners.extend(listener_routes(graphs[0]))
             paths[path] = [positions(g) for g in graphs]
             target = project_dir / path.relative_to(root)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -325,12 +344,12 @@ def main():
     if not paths:
         args.error('no documents found')
     cli = [opts.cli.resolve(), '--data-dir', opts.data_dir.resolve(), '--library', opts.library.resolve()]
-    locations, points = {}, {}
+    locations, points, listeners = {}, {}, []
     with tempfile.TemporaryDirectory(prefix='nmf-standalone-project-') as tmp:
         directory = Path(tmp) if opts.project else None
         with ThreadPoolExecutor(max_workers=opts.jobs) as pool:
             results = list(pool.map(lambda p: check(cli, p, opts.compare, dispatch, opts.retail,
-                                                    root, directory, locations, points), paths))
+                                                    root, directory, locations, points, listeners), paths))
         failures, passed, without, rejected = [], 0, 0, set()
         for path, (stage, why) in zip(paths, results):
             if stage == 'no scripts':
@@ -348,7 +367,8 @@ def main():
         if failures:
             raise SystemExit('\n'.join(failures))
         if opts.project:
-            project(dispatch, root, {p: directory / p.relative_to(root) for p in paths}, locations, points, opts.jobs)
+            rebuilt = {p: directory / p.relative_to(root) for p in paths}
+            project(dispatch, root, rebuilt, locations, points, listeners, opts.jobs)
 
 
 if __name__ == '__main__':
