@@ -327,6 +327,27 @@ def check_values(folder):
     check(NOMINAL.replace("Some(T);", "Some(T); Some();"), "Duplicate constructor")
 
 
+def check_scenario_extensions(folder):
+    # Cover real catalog types, time arithmetic, native calls and profiles.
+    scenarios = Path(__file__).parent / "scenarios"
+    entry = folder / "scenario.nmf"
+    graph = entry.with_suffix(".nms")
+    for path in sorted(scenarios.glob("*.nmf")):
+        profile = ("libnmo-wall-v1" if path.name.startswith("wall-") else
+                   "libnmo-sync-v3" if path.stem == "sync-calls" else None)
+        flags = ("--target", "nmo-ext", "--profile", profile) if profile else ()
+        bound = path.stem in ("array-results", "early-exits", "entity-position")
+        expected = None
+        for suffix in ("", "variant ExtraBox { V(int); }", "operation ExtraId<T>{(v:T)->T=v;}"):
+            entry.write_text(path.read_text() + "\n" + suffix)
+            cli("compile", "--new", entry, "-o", graph, *flags,
+                reject="without base bindings" if bound else None)
+            if not bound:
+                if expected is None:
+                    expected = graph.read_bytes()
+                assert graph.read_bytes() == expected, (path, suffix)
+
+
 def check_execution(folder):
     manifest = []
     for name, program, action in (
@@ -355,6 +376,24 @@ def check_execution(folder):
             scn = rebuilt.with_suffix(".scn")
             scn.write_text(scenario.read_text())
             manifest.append(f"{scn}\t{scenario}")
+    # Drive specialized subexpressions through the real host fixtures.
+    scenarios = Path(__file__).parent / "scenarios"
+    for name, replacements in (
+        ("edge-batch-transition", (("fall(flag)", "fall(Id::<bool>(flag))"),)),
+        ("sync-calls", (("actual: Actual", "actual: Id(Actual)"), ("expected: Expected", "expected: Id(Expected)"))),
+        ("array-results", (("Energy[0]", "Energy[Id::<int>(0)]"),
+                           ("points - 200", "Id(points) - 200"),
+                           ("Points / Divisor", "Id(Points) / Id(Divisor)"))),
+    ):
+        original = scenarios / (name + ".scn")
+        text = original.with_suffix(".nmf").read_text()
+        for old, new in replacements:
+            assert old in text
+            text = text.replace(old, new)
+        changed = folder / original.name
+        changed.write_text(original.read_text())
+        changed.with_suffix(".nmf").write_text("operation Id<T>{(v:T)->T=v;}\n" + text)
+        manifest.append(str(changed))
     compile_source(folder, "payload", PAYLOAD)
     payload = folder / "payload.scn"
     payload.write_text(PAYLOAD_STEPS)
@@ -758,6 +797,7 @@ if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
         check_frontend(Path(tmp))
         check_values(Path(tmp))
+        check_scenario_extensions(Path(tmp))
         check_execution(Path(tmp))
         check_update_values(Path(tmp))
         check_guarded_updates(Path(tmp))

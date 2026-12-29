@@ -405,6 +405,15 @@ static void given_pins(nmf_buffer_t *out, const nmf_behavior_t *b, const char *s
     free(copy);
 }
 
+static bool operation_scope(const nmf_ast_item_t *item, void *user)
+{
+    if (!item->operations)
+        return false;
+    const nmf_ast_t **tree = user;
+    *tree = item->operations->sources->units[0].tree;
+    return true;
+}
+
 /* A source of two parts: the behavior's declarations as a block, printed
  * from the elaborated tree, and a harness script that holds one instance of
  * it, with the pins the scenario gives linked. NULL when memory runs out. */
@@ -417,12 +426,9 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b, cons
                                  .as.block.items = declarations};
     /* Expanded handlers reference the specialized overloads. Print their
      * actual declaration environment when building the standalone unit. */
-    for (size_t i = 0; written->extensions && i < declarations.count; ++i) {
-        const nmf_operation_context_t *ops = declarations.data[i]->operations;
-        if (ops) {
-            written = ops->sources->units[0].tree;
-            break;
-        }
+    if (written->extensions) {
+        const nmf_ast_search_t search = {.item = operation_scope, .user = &written};
+        nmf_ast_search_items(&search, declarations);
     }
     nmf_ast_root_t **roots = calloc(written->root_count + 1, sizeof(*roots));
     if (!roots)
