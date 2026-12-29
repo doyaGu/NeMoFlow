@@ -30,7 +30,9 @@ typedef enum nmf_diagnostic_code {
 
 typedef struct nmf_diagnostic_entry {
     nmf_diagnostic_code_t code;
-    const nmf_source_t *source; /* Borrowed; outlives the list's use. */
+    /* Specialization can release the tree holding this descriptor before
+     * reporting. Only the original path and text are borrowed. */
+    nmf_source_t source;
     nmf_span_t span;
     char *message; /* Owned by the list. */
 } nmf_diagnostic_entry_t;

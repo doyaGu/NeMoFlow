@@ -258,6 +258,17 @@ static void keeps_long_diagnostics(void)
     nmf_diagnostic_release(&public);
     free(text.data);
 
+    /* A specialized tree may be gone when the caller formats an error.
+     * The original input strings are still owned by the source set. */
+    source = (nmf_source_t){.path = "child.nmf", .text = "a\nbc", .size = 4};
+    nmf_diagnostics_add(&diagnostics, NMF_DIAGNOSTIC_STATIC, &source, (nmf_span_t){2, 4}, "bad slot");
+    source = (nmf_source_t){0};
+    REQUIRE(nmf_diagnostics_report(&diagnostics, NULL, &public) == NMF_INVALID_SOURCE);
+    REQUIRE(public.path && !strcmp(public.path, "child.nmf"));
+    REQUIRE(public.line == 2 && public.column == 1 && public.end_column == 3);
+    nmf_diagnostic_release(&public);
+    nmf_diagnostics_release(&diagnostics);
+
     diagnostics.quiet = true;
     nmf_diagnostics_add(&diagnostics, NMF_DIAGNOSTIC_CAPABILITY, NULL, (nmf_span_t){0}, "disabled");
     nmf_diagnostics_add(&diagnostics, NMF_DIAGNOSTIC_MEMORY, NULL, (nmf_span_t){0}, "later error");

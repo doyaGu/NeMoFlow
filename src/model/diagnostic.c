@@ -105,7 +105,8 @@ void nmf_diagnostics_vadd(nmf_diagnostics_t *list, nmf_diagnostic_code_t code,
         list->failed = true;
         return;
     }
-    list->items[list->count++] = (nmf_diagnostic_entry_t){code, source, span, message};
+    list->items[list->count++] = (nmf_diagnostic_entry_t){
+        .code = code, .source = source ? *source : (nmf_source_t){0}, .span = span, .message = message};
 }
 
 void nmf_diagnostics_add(nmf_diagnostics_t *list, nmf_diagnostic_code_t code,
@@ -150,7 +151,7 @@ nmf_status_t nmf_diagnostics_report(const nmf_diagnostics_t *list, const nmf_sou
         return status;
     }
     const nmf_diagnostic_entry_t *d = &list->items[0];
-    const nmf_source_t *source = d->source ? d->source : entry;
+    const nmf_source_t *source = d->source.text ? &d->source : entry;
     nmf_diagnostic_release(out);
     out->status = status;
     nmf_diagnostic_locate(out, source, d->span);
