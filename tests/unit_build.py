@@ -346,6 +346,30 @@ script S for &world { node reader: Use(modes: &table, page: &S, owner: self); }'
         self.build(source.replace('export read', 'export inout').replace('selected = picker.selectedRow',
                                                                       'picker.selectedRow = 9'))
 
+    def test_deferred_wire_operand(self):
+        source = '''script Main {
+    in go; out done;
+    graph sample(read v: int = points, inout change: int = points, inout dest: int = result) {
+        in start; out end;
+        wire value: int = v % 10;
+        node first: Identity(value) writes dest;
+        node next: Identity(9) writes change;
+        flow start -> first -> next -> end;
+    }
+    local points: int = 4;
+    local result: int = 0;
+    flow go -> sample -> done;
+}'''
+        self.build(source)
+        if ENGINE:
+            subprocess.run([VERIFY, self.out, 'wire'], check=True)
+        self.build(source.replace('v % 10', 'v + 1'), 'can overflow int32')
+        self.build(source.replace('v % 10', 'v'))
+        remote = source.replace('read v: int = points', 'read v: int = Store.points')
+        remote += 'script Store { export local points: int = 4; }'
+        self.build(remote)
+        self.build(remote.replace('v % 10', 'v + 1'), 'can overflow int32')
+
     def test_shared_publication_conflict(self):
         source = '''script Main { in go; out done;
  local points: int = 4;
@@ -361,6 +385,11 @@ script S for &world { node reader: Use(modes: &table, page: &S, owner: self); }'
         message = self.build(source, "Pulse conflict")
         self.assertIn("'points'", message)
         self.build(source.replace('flow start -> two;', 'flow one -> two;'))
+        other = 'script Store { export inout local points: int = 4; }'
+        remote = other + source.replace('= points', '= Store.points')
+        self.build(remote, 'Pulse conflict')
+        self.build(remote.replace('flow start -> two;', 'flow one -> two;'))
+        self.build(other.replace('Store', 'Other') + remote.replace('= Store.points', '= Other.points', 1))
         self.build('''script S {
  local n: int = 1;
  graph child(inout x: int = n) {

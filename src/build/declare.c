@@ -986,10 +986,50 @@ static int operation(declaring_t *c, int owner, const nmf_ast_item_t *v, const c
 
 enum { WIRE_DEPTH = 128 };
 
+static nmf_status_t defer_endpoint(declaring_t *c, int owner, int local, bool reads,
+                                   const nmf_ast_expr_t *path)
+{
+    if (c->remote_count == c->remote_capacity) {
+        size_t n = c->remote_capacity ? 2 * c->remote_capacity : 8;
+        pending_remote_t *grown = realloc(c->remotes, n * sizeof(*grown));
+        if (!grown)
+            return NMF_OUT_OF_MEMORY;
+        c->remotes = grown;
+        c->remote_capacity = n;
+    }
+    c->remotes[c->remote_count++] =
+        (pending_remote_t){owner, local, reads, c->s->wire_count, path, c->at};
+    return NMF_OK;
+}
+
+/* A lazy operand can refer to a declaration whose owner has not yet
+ * allocated its roles. Its type is known independently of that order.
+ * Attach its actual source to the consuming pin in resolve_remotes. */
+typedef struct wire_operand {
+    int role;
+    const nmf_ast_expr_t *path;
+    nmf_guid_t type;
+} wire_operand_t;
+
+static wire_operand_t operand(nmf_structure_t *s, int role)
+{
+    return (wire_operand_t){.role = role, .type = role < 0 ? NMF_GUID_NONE : s->roles[role].type};
+}
+
+static bool present(wire_operand_t a)
+{
+    return a.path || a.role >= 0;
+}
+
+static nmf_status_t attach_operand(declaring_t *c, int owner, wire_operand_t a, int pin)
+{
+    return a.path ? defer_endpoint(c, owner, pin, true, a.path) : wire(c, owner, a.role, pin);
+}
+
 typedef struct wire_binding {
     const char *name;
     const nmf_ast_item_t *item;
-    int result;
+    wire_operand_t result;
     bool building;
     size_t parts;
 } wire_binding_t;
@@ -1002,16 +1042,17 @@ static int by_wire_name(const void *a, const void *b)
 static wire_binding_t *find_wire(wire_binding_t *bindings, size_t count, const nmf_ast_expr_t *expr)
 {
     endpoint_ref_t ref;
-    return count && endpoint_ref(expr, &ref) && !ref.lane
+    return count && !(expr->kind == NMF_EXPR_PATH && expr->as.path.bound_slot) &&
+                   endpoint_ref(expr, &ref) && !ref.lane
                ? bsearch(&(wire_binding_t){.name = ref.name}, bindings, count,
                          sizeof(*bindings), by_wire_name)
                : NULL;
 }
 
-static int wire_error(declaring_t *c, const char *detail)
+static wire_operand_t wire_error(declaring_t *c, const char *detail)
 {
     c->role_status = fail(c, detail);
-    return -1;
+    return (wire_operand_t){.role = -1};
 }
 
 static bool scalar_wire_type(nmf_guid_t type)
@@ -1019,12 +1060,12 @@ static bool scalar_wire_type(nmf_guid_t type)
     return nmf_guid_equal(type, NMF_GUID_INT) || nmf_guid_equal(type, NMF_GUID_BOOL);
 }
 
-static int wire_operation_guid(declaring_t *c, int owner, wire_binding_t *binding, nmf_guid_t guid,
-                          int left, int right, nmf_guid_t result)
+static wire_operand_t wire_operation_guid(declaring_t *c, int owner, wire_binding_t *binding, nmf_guid_t guid,
+                                          wire_operand_t left, wire_operand_t right, nmf_guid_t result)
 {
     nmf_structure_t *s = c->s;
-    nmf_operation_function_t signature = {.input1 = s->roles[left].type,
-                                          .input2 = right < 0 ? NMF_GUID_NONE : s->roles[right].type,
+    nmf_operation_function_t signature = {.input1 = left.type,
+                                          .input2 = right.type,
                                           .result = result};
     if (!nmf_contract_operation_function(&s->prototypes.catalog, guid, &signature, NULL))
         return wire_error(c, "wire requires an exact scalar operation signature in the host catalog");
@@ -1033,42 +1074,43 @@ static int wire_operation_guid(declaring_t *c, int owner, wire_binding_t *bindin
     nmf_printf(&key, "/operation/%zu/%08x-%08x", binding->parts++, guid.d1, guid.d2);
     int operation = make_operation(c, owner, &key, NULL, guid, &signature);
     if (operation < 0)
-        return -1;
+        return (wire_operand_t){.role = -1};
     s->roles[operation].wire_internal = true;
     int pin = s->roles[operation].first_child;
-    c->role_status = wire(c, owner, left, pin);
-    if (c->role_status == NMF_OK && right >= 0)
-        c->role_status = wire(c, owner, right, s->roles[pin].next_sibling);
-    return c->role_status == NMF_OK ? s->roles[operation].last_child : -1;
+    c->role_status = attach_operand(c, owner, left, pin);
+    if (c->role_status == NMF_OK && present(right))
+        c->role_status = attach_operand(c, owner, right, s->roles[pin].next_sibling);
+    return operand(s, c->role_status == NMF_OK ? s->roles[operation].last_child : -1);
 }
 
-static int wire_operation(declaring_t *c, int owner, wire_binding_t *binding, nmf_operator_t op,
-                          int left, int right, nmf_guid_t result)
+static wire_operand_t wire_operation(declaring_t *c, int owner, wire_binding_t *binding, nmf_operator_t op,
+                                     wire_operand_t left, wire_operand_t right, nmf_guid_t result)
 {
     return wire_operation_guid(c, owner, binding, nmf_wire_operators[op].guid, left, right, result);
 }
 
-static int wire_remainder(declaring_t *c, int owner, wire_binding_t *binding, int left, int right)
+static wire_operand_t wire_remainder(declaring_t *c, int owner, wire_binding_t *binding,
+                                     wire_operand_t left, wire_operand_t right)
 {
     /* The native Modulo does not have the language's sign rule. As in the
      * checked behavior backend, use a - (a / b) * b. Only the result is named. */
-    int quotient = wire_operation(c, owner, binding, NMF_OP_DIV, left, right, NMF_GUID_INT);
-    if (quotient < 0)
-        return -1;
-    int product = wire_operation(c, owner, binding, NMF_OP_MUL, quotient, right, NMF_GUID_INT);
-    if (product < 0)
-        return -1;
-    int result = wire_operation(c, owner, binding, NMF_OP_SUB, left, product, NMF_GUID_INT);
-    if (result >= 0)
-        c->s->roles[c->s->roles[result].parent].wire_quotient = quotient;
+    wire_operand_t quotient = wire_operation(c, owner, binding, NMF_OP_DIV, left, right, NMF_GUID_INT);
+    if (!present(quotient))
+        return (wire_operand_t){.role = -1};
+    wire_operand_t product = wire_operation(c, owner, binding, NMF_OP_MUL, quotient, right, NMF_GUID_INT);
+    if (!present(product))
+        return (wire_operand_t){.role = -1};
+    wire_operand_t result = wire_operation(c, owner, binding, NMF_OP_SUB, left, product, NMF_GUID_INT);
+    if (present(result))
+        c->s->roles[c->s->roles[result.role].parent].wire_quotient = quotient.role;
     return result;
 }
 
-static int wire_result(declaring_t *, int owner, wire_binding_t *, size_t count,
-                       wire_binding_t *, unsigned depth);
+static wire_operand_t wire_result(declaring_t *, int owner, wire_binding_t *, size_t count,
+                                  wire_binding_t *, unsigned depth);
 
-static int wire_value(declaring_t *c, int owner, wire_binding_t *bindings, size_t count,
-                      wire_binding_t *binding, const nmf_ast_expr_t *expr, unsigned depth)
+static wire_operand_t wire_value(declaring_t *c, int owner, wire_binding_t *bindings, size_t count,
+                                 wire_binding_t *binding, const nmf_ast_expr_t *expr, unsigned depth)
 {
     nmf_structure_t *s = c->s;
     if (depth > WIRE_DEPTH)
@@ -1086,51 +1128,60 @@ static int wire_value(declaring_t *c, int owner, wire_binding_t *bindings, size_
         nmf_printf(&key, "/literal/%zu/%08x-%08x", binding->parts++, type.d1, type.d2);
         int at = keyed(c, &key, NMF_ROLE_LOCAL, NMF_WIRE_LITERAL_NAME, owner, -1, -1);
         if (at < 0)
-            return -1;
+            return (wire_operand_t){.role = -1};
         s->roles[at].type = type;
         s->roles[at].wire_internal = true;
         c->role_status = valued(c, at, expr);
         if (c->role_status == NMF_OK && s->limits.storage && s->storage > s->limits.storage)
             return wire_error(c, "region storage exceeds 16 MiB");
-        return c->role_status == NMF_OK ? at : -1;
+        return operand(s, c->role_status == NMF_OK ? at : -1);
     }
     if (expr->kind == NMF_EXPR_PATH) {
+        if (expr->as.path.bound_slot) {
+            nmf_ast_type_ref_t type = expr->as.path.bound_slot->as.port.type;
+            const nmf_word_t *word = nmf_word_of_name(type.name.text.data);
+            if (!word || !scalar_wire_type(word->guid))
+                return wire_error(c, "wire requires an int or bool position");
+            return (wire_operand_t){.role = -1, .path = expr, .type = word->guid};
+        }
         int at = data_endpoint(s, owner, expr);
         if (at >= 0 && scalar_wire_type(s->roles[at].type))
-            return at;
+            return operand(s, at);
         return wire_error(c, "wire needs an unambiguous int or bool data endpoint");
     }
 
     if (expr->kind == NMF_EXPR_UNARY && expr->as.unary.op == '+') {
-        int value = wire_value(c, owner, bindings, count, binding, expr->as.unary.operand, depth + 1);
-        if (value < 0 || nmf_guid_equal(s->roles[value].type, NMF_GUID_INT))
+        wire_operand_t value = wire_value(c, owner, bindings, count, binding, expr->as.unary.operand, depth + 1);
+        if (!present(value) || nmf_guid_equal(value.type, NMF_GUID_INT))
             return value;
         c->at.span = expr->span;
         return wire_error(c, "wire unary '+' takes an int operand");
     }
 
     if (expr->kind == NMF_EXPR_CONDITIONAL) {
-        int condition = wire_value(c, owner, bindings, count, binding,
-                                   expr->as.conditional.condition, depth + 1);
-        if (condition < 0)
-            return -1;
-        if (!nmf_guid_equal(s->roles[condition].type, NMF_GUID_BOOL))
+        wire_operand_t condition = wire_value(c, owner, bindings, count, binding,
+                                              expr->as.conditional.condition, depth + 1);
+        if (!present(condition))
+            return (wire_operand_t){.role = -1};
+        if (!nmf_guid_equal(condition.type, NMF_GUID_BOOL))
             return wire_error(c, "wire conditional selection requires a bool condition");
-        int yes = wire_value(c, owner, bindings, count, binding, expr->as.conditional.then, depth + 1);
-        if (yes < 0)
-            return -1;
-        int no = wire_value(c, owner, bindings, count, binding, expr->as.conditional.otherwise, depth + 1);
-        if (no < 0)
-            return -1;
+        wire_operand_t yes = wire_value(c, owner, bindings, count, binding, expr->as.conditional.then, depth + 1);
+        if (!present(yes))
+            return (wire_operand_t){.role = -1};
+        wire_operand_t no = wire_value(c, owner, bindings, count, binding, expr->as.conditional.otherwise, depth + 1);
+        if (!present(no))
+            return (wire_operand_t){.role = -1};
         c->at.span = expr->span;
-        nmf_guid_t type = s->roles[yes].type;
-        if (!nmf_guid_equal(type, s->roles[no].type))
+        nmf_guid_t type = yes.type;
+        if (!nmf_guid_equal(type, no.type))
             return wire_error(c, "wire conditional alternatives must have the same scalar type");
         const nmf_operation_function_t select = {.input1 = NMF_GUID_BOOL, .input2 = type, .result = type};
         if (!nmf_contract_operation_function(&s->prototypes.catalog, NMF_WIRE_SELECT, &select, NULL))
             return wire_error(c, "wire conditional selection requires the libnmo-wire-v1 profile");
-        int choices = wire_operation_guid(c, owner, binding, NMF_WIRE_CHOICES, yes, no, type);
-        return choices < 0 ? -1 : wire_operation_guid(c, owner, binding, NMF_WIRE_SELECT, condition, choices, type);
+        wire_operand_t choices = wire_operation_guid(c, owner, binding, NMF_WIRE_CHOICES, yes, no, type);
+        if (!present(choices))
+            return choices;
+        return wire_operation_guid(c, owner, binding, NMF_WIRE_SELECT, condition, choices, type);
     }
 
     bool unary = expr->kind == NMF_EXPR_UNARY;
@@ -1146,20 +1197,20 @@ static int wire_value(declaring_t *c, int owner, wire_binding_t *bindings, size_
                              "int arithmetic (+, -, *, /, %)");
     nmf_operator_t op = (nmf_operator_t)index;
 
-    int left = wire_value(c, owner, bindings, count, binding,
-                          unary ? expr->as.unary.operand : expr->as.binary.left, depth + 1);
-    if (left < 0)
-        return -1;
-    int right = -1;
+    wire_operand_t left = wire_value(c, owner, bindings, count, binding,
+                                     unary ? expr->as.unary.operand : expr->as.binary.left, depth + 1);
+    if (!present(left))
+        return (wire_operand_t){.role = -1};
+    wire_operand_t right = operand(s, -1);
     if (!unary) {
         right = wire_value(c, owner, bindings, count, binding, expr->as.binary.right, depth + 1);
-        if (right < 0)
-            return -1;
+        if (!present(right))
+            return (wire_operand_t){.role = -1};
     }
     c->at.span = expr->span;
-    nmf_guid_t type = s->roles[left].type;
+    nmf_guid_t type = left.type;
     bool arithmetic = op <= NMF_OP_MOD || op == NMF_OP_NEGATE;
-    if (!unary && !nmf_guid_equal(type, s->roles[right].type))
+    if (!unary && !nmf_guid_equal(type, right.type))
         return wire_error(c, "wire operands must have the same scalar type");
     if ((arithmetic || (op >= NMF_OP_LT && op <= NMF_OP_GE)) &&
         !nmf_guid_equal(type, NMF_GUID_INT))
@@ -1173,10 +1224,10 @@ static int wire_value(declaring_t *c, int owner, wire_binding_t *bindings, size_
                           arithmetic ? NMF_GUID_INT : NMF_GUID_BOOL);
 }
 
-static int wire_result(declaring_t *c, int owner, wire_binding_t *bindings, size_t count,
-                       wire_binding_t *binding, unsigned depth)
+static wire_operand_t wire_result(declaring_t *c, int owner, wire_binding_t *bindings, size_t count,
+                                  wire_binding_t *binding, unsigned depth)
 {
-    if (binding->result >= 0)
+    if (present(binding->result))
         return binding->result;
     if (binding->building)
         return wire_error(c, "cyclic wire dependency");
@@ -1192,12 +1243,12 @@ static int wire_result(declaring_t *c, int owner, wire_binding_t *bindings, size
     if (!scalar_wire_type(expected))
         return wire_error(c, "wire type must be int or bool");
     binding->building = true;
-    int result = wire_value(c, owner, bindings, count, binding, v->as.wire.value, depth);
+    wire_operand_t result = wire_value(c, owner, bindings, count, binding, v->as.wire.value, depth);
     binding->building = false;
-    if (result >= 0 && !nmf_guid_equal(c->s->roles[result].type, expected))
+    if (present(result) && !nmf_guid_equal(result.type, expected))
         return wire_error(c, "wire result does not match its declared type");
-    if (result >= 0)
-        c->s->roles[result].wire_read = true;
+    if (result.role >= 0)
+        c->s->roles[result.role].wire_read = true;
     c->at = caller;
     return binding->result = result;
 }
@@ -1249,8 +1300,18 @@ static const char *wire_dependency(const nmf_structure_t *s, int at, wire_fact_t
     fact->range = integer ? (nmf_interval_t){INT32_MIN, INT32_MAX, false}
                           : (nmf_interval_t){0, 1, false};
     if (v->kind == NMF_ROLE_PIN) {
-        if (v->source < 0)
+        if (v->source < 0) {
+            /* The other script is allocated separately. Its declared local
+             * is a storage root, never a promise about the current value. */
+            for (size_t i = 0; i < s->remote_count; ++i) {
+                const nmf_remote_t *r = &s->remotes[i];
+                if (r->role == at && r->reads && r->local_source) {
+                    fact->mark = 2;
+                    return NULL;
+                }
+            }
             return "wire reads an input without a bound source";
+        }
         const char *error = wire_dependency(s, v->source, facts, depth + 1, site);
         if (error)
             return error;
@@ -1498,17 +1559,7 @@ static nmf_status_t connect(declaring_t *c, int owner, const nmf_ast_item_t *v,
             return fail(c, "unbound/ambiguous data endpoint");
         if (reads && s->roles[local].overridden)
             return fail(c, "a slot overridden by 'with' cannot have an explicit data source");
-        if (c->remote_count == c->remote_capacity) {
-            size_t n = c->remote_capacity ? 2 * c->remote_capacity : 8;
-            pending_remote_t *grown = realloc(c->remotes, n * sizeof(*grown));
-            if (!grown)
-                return NMF_OUT_OF_MEMORY;
-            c->remotes = grown;
-            c->remote_capacity = n;
-        }
-        c->remotes[c->remote_count++] =
-            (pending_remote_t){owner, local, reads, s->wire_count, reads ? from : to, c->at};
-        return NMF_OK;
+        return defer_endpoint(c, owner, local, reads, reads ? from : to);
     }
     if (find_wire(bindings, count, to))
         return fail(c, "a wire is read-only");
@@ -1519,7 +1570,7 @@ static nmf_status_t connect(declaring_t *c, int owner, const nmf_ast_item_t *v,
             return fail(c, "a wire can only feed a data input");
         if (s->roles[target].overridden)
             return fail(c, "a slot overridden by 'with' cannot have an explicit data source");
-        return wire(c, owner, source->result, target);
+        return attach_operand(c, owner, source->result, target);
     }
     int a = endpoint(s, owner, from, true), b = endpoint(s, owner, to, false);
     if (v->as.connect.delays && s->roles[owner].kind != NMF_ROLE_GRAPH)
@@ -1551,7 +1602,7 @@ static nmf_status_t connections(declaring_t *c, int owner, nmf_ast_items_t items
             status = fail(c, "wires require a graph with native parameter operations");
             break;
         }
-        bindings[at++] = (wire_binding_t){.name = declared(v), .item = v, .result = -1};
+        bindings[at++] = (wire_binding_t){.name = declared(v), .item = v, .result.role = -1};
     }
     if (status == NMF_OK && count) {
         qsort(bindings, count, sizeof(*bindings), by_wire_name);
@@ -1564,7 +1615,7 @@ static nmf_status_t connections(declaring_t *c, int owner, nmf_ast_items_t items
             }
         }
         for (size_t i = 0; status == NMF_OK && i < count; i++)
-            if (wire_result(c, owner, bindings, count, &bindings[i], 0) < 0)
+            if (!present(wire_result(c, owner, bindings, count, &bindings[i], 0)))
                 status = c->role_status;
     }
     for (size_t i = 0; status == NMF_OK && i < items.count; i++) {
@@ -1799,7 +1850,10 @@ static nmf_status_t resolve_remotes(declaring_t *c)
             else {
                 s->remotes = grown;
                 s->remotes[s->remote_count++] =
-                    (nmf_remote_t){.role = r->role, .reads = r->reads, .path = path, .count = n, .site = site(c)};
+                    (nmf_remote_t){.role = r->role, .reads = r->reads, .path = path, .count = n,
+                                   .local_source = e->as.path.bound_slot &&
+                                       e->as.path.bound_slot->as.port.lane == NMF_PORT_LOCAL,
+                                   .site = site(c)};
                 path = NULL;
             }
         }

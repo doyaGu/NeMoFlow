@@ -66,6 +66,7 @@ struct graph {
     graph_t *around; /* The graph this graph's body is nested in. */
     nmf_set_t declarations, unique_links;
     binding_t *bindings, *active_wire;
+    dependency_t *external; /* Other scripts' slots, shared by this dispatch domain. */
     size_t count;
     size_t owner;
     size_t positions[NMF_FACT_TARGET - NMF_FACT_INPUT + 1];
@@ -324,6 +325,8 @@ static scalar_t guarded(graph_t *g, const nmf_ast_expr_t *e, unsigned depth, boo
     return result;
 }
 
+static binding_t *qualified_data(graph_t *, const nmf_ast_expr_t *);
+
 /* Inspect both branches, even for constant conditions. Never substitute
  * a mutable parameter's initial value for a compile-time constant. */
 static scalar_t evaluate(graph_t *g, const nmf_ast_expr_t *e, unsigned depth)
@@ -333,7 +336,12 @@ static scalar_t evaluate(graph_t *g, const nmf_ast_expr_t *e, unsigned depth)
     if (depth > 128)
         return error(g, e->span, "wire expression or alias chain is nested too deeply");
     if (e->kind == NMF_EXPR_PATH) {
-        endpoint_t x = resolve(g, e);
+        endpoint_t x;
+        if (e->as.path.bound_slot) {
+            x = port(e->as.path.bound_slot, false);
+            x.slot = qualified_data(g, e);
+        } else
+            x = resolve(g, e);
         if (g->active_wire) {
             binding_t *reader = g->active_wire;
             depends(g->st, reader, x.slot, reader->item);

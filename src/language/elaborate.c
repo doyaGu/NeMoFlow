@@ -586,6 +586,8 @@ static nmf_ast_expr_t *wire_expression(elaboration_t *e, nmf_static_scope_t *env
     }
     switch (v->kind) {
     case NMF_EXPR_PATH:
+        if (v->as.path.bound_slot)
+            return (nmf_ast_expr_t *)v;
         if (v->as.path.base || nmf_static_find(env, v->as.path.name.text))
             return (nmf_ast_expr_t *)nmf_static_eval(&e->st, env, v, 0);
         return endpoint(e, env, syms, v);

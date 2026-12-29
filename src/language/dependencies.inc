@@ -568,7 +568,11 @@ static nmf_ast_items_t dependency_uses(elaboration_t *e, nmf_ast_items_t items)
             v->as.node.body = (nmf_ast_items_t){body.items, body.count};
         } else if (a->kind == NMF_ITEM_PORT)
             v = dependency_port(e, a);
-        else if (a->kind == NMF_ITEM_CONNECT) {
+        else if (a->kind == NMF_ITEM_WIRE) {
+            v = clone(e, a);
+            if (v)
+                v->as.wire.value = dependency_use(e, a->as.wire.value, false);
+        } else if (a->kind == NMF_ITEM_CONNECT) {
             v = clone(e, a);
             if (!v)
                 break;

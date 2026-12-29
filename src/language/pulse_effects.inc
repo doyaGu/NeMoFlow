@@ -268,9 +268,27 @@ static void subscribe(propagation_t *p, graph_t *g, const nmf_ast_expr_t *e, bin
 static binding_t *qualified_data(graph_t *g, const nmf_ast_expr_t *e)
 {
     binding_t *slot = NULL;
-    if (e->as.path.rooted)
+    if (e->as.path.rooted || e->as.path.script_site)
         while (g->around)
             g = g->around;
+    if (e->as.path.script_site && e->as.path.bound_slot) {
+        /* Another script's graph isn't indexed in this check. Intern its
+         * declaration path once per dispatch domain so two argument names
+         * and distinct forwarding chains still collide on the same slot. */
+        for (dependency_t *d = g->external; d; d = d->next) {
+            const nmf_ast_expr_t *path = d->slot->selector;
+            if (path->as.path.script_site == e->as.path.script_site && nmf_ast_expr_equal(path, e))
+                return d->slot;
+        }
+        binding_t *b = nmf_static_alloc(g->st, sizeof(*b));
+        if (b) {
+            b->scope = g;
+            b->item = e->as.path.bound_slot;
+            b->selector = e;
+            arc(&g->external, b, b->item);
+        }
+        return b;
+    }
     for (; g && !slot; g = g->around)
         slot = named(g, e->as.path.name.text);
     for (size_t i = 0; slot && i < e->as.path.count; ++i) {

@@ -150,7 +150,7 @@ static bool execute(nmo_document_t *doc, const char *mode)
          nmo_engine_step(engine, 16.0f) == NMO_OK &&
          word(engine, points, &after) && after == 9 &&
          word(engine, result, &sampled) && sampled == (!strcmp(mode, "live") ? 9 : 4);
-    if (ok)
+    if (ok && strcmp(mode, "wire"))
         ok = trace.pulls == (unsigned)(strcmp(mode, "skipped") != 0);
     if (engine)
         nmo_engine_destroy(engine);
@@ -168,7 +168,7 @@ int main(int argc, char **argv)
               (!strcmp(argv[2], "roles") ? roles(doc) :
 #ifdef NMF_UNIT_ENGINE
                (!strcmp(argv[2], "live") || !strcmp(argv[2], "capture") ||
-                !strcmp(argv[2], "skipped")) ? execute(doc, argv[2]) :
+                !strcmp(argv[2], "skipped") || !strcmp(argv[2], "wire")) ? execute(doc, argv[2]) :
 #endif
                shared(doc, argv[2]));
     if (doc)
