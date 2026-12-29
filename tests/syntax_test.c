@@ -704,6 +704,19 @@ static void formats_prototype_guids(void)
 
 static void formats_saved_items(void)
 {
+    const char identified[] =
+        "@[id:20] script Pass for world { @[id:23] in Start; @[id:26] out Finish; "
+        "@[id:28] node relay:Nop { @[id:29] in trigger; } "
+        "@[id:39] link delayed=Start -> Finish { current_delay:2, initial_delay:7 }; }";
+    char *formatted = NULL, *second_pass = NULL;
+    REQUIRE(nmf_ast_format(identified, sizeof(identified) - 1, &formatted, NULL, NULL) == NMF_OK);
+    REQUIRE(strstr(formatted, "@[id: 23] in Start;") && strstr(formatted, "@[id: 29] in trigger;"));
+    REQUIRE(strstr(formatted, "@[id: 39] link delayed = Start -> Finish"));
+    REQUIRE(nmf_ast_format(formatted, strlen(formatted), &second_pass, NULL, NULL) == NMF_OK);
+    REQUIRE(!strcmp(formatted, second_pass));
+    nmf_free(formatted);
+    nmf_free(second_pass);
+
 #define SAVED "@[file_id: 1, base_sha256: \"" \
               "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"] script S { "
     const char annotated[] = SAVED

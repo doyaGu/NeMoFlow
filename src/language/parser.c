@@ -43,6 +43,7 @@ typedef struct parser {
     size_t previous_end; /* End of the last consumed token. */
     unsigned field_depth;
     bool extensions;
+    bool identified; /* Hosted script with declaration-local object IDs. */
     bool hosted; /* Inside a script for a named document object. */
     bool external; /* In an extern block's body. */
     bool failed;
@@ -1936,6 +1937,7 @@ static void lifecycle_fields(parser_t *p, nmf_ast_item_t *item)
 
 static bool definition_in_place(parser_t *p, nmf_ast_root_t *out, unsigned depth);
 static bool item_attributes(parser_t *p, nmf_ast_item_t *item, bool node);
+static bool identity_attribute(parser_t *p, nmf_ast_item_t *item);
 static bool port_attributes(parser_t *p, bool *saved_active, bool *disabled,
                             nmf_ast_name_t *raw_name, const nmf_ast_item_attributes_t **spelling);
 static bool saved_port(parser_t *p, nmf_ast_item_t *item, bool saved_active, bool disabled);
@@ -1952,7 +1954,7 @@ static bool next_word(const parser_t *p, const char *text)
 /* Find the declaration before validating its attributes. Malformed lists
  * are left to the attribute parser. */
 typedef enum item_annotation {
-    ANNOTATION_DEFINITION, ANNOTATION_NODE, ANNOTATION_GRAPH, ANNOTATION_PORT, ANNOTATION_OTHER
+    ANNOTATION_DEFINITION, ANNOTATION_NODE, ANNOTATION_GRAPH, ANNOTATION_PORT, ANNOTATION_LINK, ANNOTATION_OTHER
 } item_annotation_t;
 
 static item_annotation_t item_annotation(const parser_t *p, nmf_span_t *span)
@@ -1980,6 +1982,8 @@ static item_annotation_t item_annotation(const parser_t *p, nmf_span_t *span)
         return ANNOTATION_NODE;
     if (nmf_lexer_is(&ahead, "graph"))
         return ANNOTATION_GRAPH;
+    if (p->identified && nmf_lexer_is(&ahead, "link"))
+        return ANNOTATION_LINK;
     if (nmf_lexer_is(&ahead, "in") || nmf_lexer_is(&ahead, "out") || nmf_lexer_is(&ahead, "pin") ||
         nmf_lexer_is(&ahead, "target"))
         return ANNOTATION_PORT;
@@ -2282,7 +2286,10 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             if ((kind == ANNOTATION_NODE || kind == ANNOTATION_GRAPH) &&
                 !item_attributes(p, &item, kind == ANNOTATION_NODE))
                 break;
-            if (kind == ANNOTATION_PORT && !port_attributes(p, &saved_active, &disabled, NULL, NULL))
+            if (kind == ANNOTATION_LINK || (kind == ANNOTATION_PORT && p->identified)) {
+                if (!identity_attribute(p, &item))
+                    break;
+            } else if (kind == ANNOTATION_PORT && !port_attributes(p, &saved_active, &disabled, NULL, NULL))
                 break;
         }
         if (body == BODY_FSM && !at_word(p, "state")) {
@@ -2521,6 +2528,7 @@ static const struct {
     unsigned on;
     bool type;
 } known_attributes[] = {
+    {"id", ON_SCRIPT | ON_NODE | ON_GRAPH, false},
     {"file_id", ON_SCRIPT | ON_OBJECT, false}, {"base_sha256", ON_SCRIPT | ON_OBJECT | ON_DOCUMENT | ON_OVERLAY, false},
     {"guid", ON_BLOCK | ON_TYPE | ON_OPERATION, false}, {"version", ON_BLOCK, false},
     {"compatible_class", ON_BLOCK, true},  {"variable", ON_BLOCK, false},
@@ -2603,6 +2611,12 @@ static bool attributes(parser_t *p, nmf_ast_root_t *root, bool anchor)
             a.value = !anchor && known_attributes[known].type ? type_value(p) : value(p, 0);
             if (!a.value)
                 return false;
+            if (nmf_text_is(a.name.text, "id") &&
+                (a.value->kind != NMF_VALUE_UNSIGNED || !a.value->as.unsigned_integer ||
+                 a.value->as.unsigned_integer > UINT32_MAX)) {
+                fail_at(p, a.value->span, "Object id must be a positive 32-bit integer");
+                return false;
+            }
             PUSH(p, list, a);
             comma = take(p, ',');
         } while (comma && p->lex.kind != ']');
@@ -2731,11 +2745,35 @@ static bool saved_port(parser_t *p, nmf_ast_item_t *item, bool saved_active, boo
     return true;
 }
 
+static bool identity_attribute(parser_t *p, nmf_ast_item_t *item)
+{
+    nmf_ast_root_t annotation = {0};
+    if (!attributes(p, &annotation, false))
+        return false;
+    if (annotation.attribute_count != 1 || !attribute(&annotation, "id") ||
+        !(at_word(p, "in") || at_word(p, "out") || at_word(p, "link"))) {
+        fail_at(p, annotation.attributes[0].name.span, "Expected only id on a pulse or link");
+        return false;
+    }
+    nmf_ast_item_attributes_t *saved = allocate(p, sizeof(*saved));
+    if (!saved)
+        return false;
+    saved->items = annotation.attributes;
+    saved->count = 1;
+    item->annotations = saved;
+    return true;
+}
+
 static bool item_attributes(parser_t *p, nmf_ast_item_t *item, bool node)
 {
     nmf_ast_root_t annotation = {0};
     if (!attributes(p, &annotation, false))
         return false;
+    const nmf_ast_value_t *id = attribute(&annotation, "id");
+    if (id && !p->identified) {
+        fail_at(p, id->span, "A node or graph id requires a hosted script with an id");
+        return false;
+    }
     const nmf_ast_attribute_t *other = foreign(&annotation, node ? ON_NODE : ON_GRAPH);
     if (other) {
         fail_at(p, other->name.span, "Attribute '%s' is not allowed on a %s",
@@ -3517,6 +3555,11 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
         return false;
     }
     bool hosted = word(p, "for");
+    const nmf_ast_value_t *id = attribute(root, "id");
+    if (id && (!hosted || anchored || root->attribute_count != 1)) {
+        fail_at(p, id->span, "Expected only id on a hosted script declaration");
+        return false;
+    }
     size_t begin = hosted ? p->lex.span.begin : root->name.span.end;
     uint64_t owner = 0;
     const nmf_ast_value_t *public_name = attribute(root, "name");
@@ -3544,6 +3587,10 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
         return false;
     file_id->as.unsigned_integer = owner;
     root->as.script.owner = file_id;
+    if (id && p->lex.kind != '{') {
+        fail_at(p, id->span, "A script with an id requires an explicit body");
+        return false;
+    }
     if (anchored) {
         root->kind = NMF_ROOT_EXACT_SCRIPT;
         return records(p, 0, false, lift != NULL, control_lift, root,
@@ -3562,7 +3609,9 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
     } else {
         root->kind = NMF_ROOT_SCRIPT;
         p->hosted = hosted;
+        p->identified = id != NULL;
         root->as.script.items = items(p, 0, BODY_GRAPH);
+        p->identified = false;
         p->hosted = false;
     }
     return true;
