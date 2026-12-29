@@ -108,3 +108,29 @@ theorem Correspondence (g : Graph) (b : Boundary) (valid : certified g b = true)
   exact ⟨m,path,xs,eq,run,NestedUnreachable g b valid _ false xs _ run⟩
 
 end Flow.Native.Frames
+
+-- Small fixtures for machines without the retail documents. Even a
+-- different sample on immediate re-entry must give Off precedence.
+namespace Flow.Native.Frames
+
+private def viaParent : Circuit := ⟨false,true,true,true⟩
+private def runReturn (cut sampled : Bool) : Option Stage := do
+  let p := start viaParent (fun _ => 0)
+  let s ← beginVisit p
+  let s ← input false false s
+  let s ← sampleKey true true true 4 s
+  let s ← boundary true cut (← leave s)
+  let s ← beginVisit s
+  let s ← sampleKey sampled true false 0 s
+  let s ← boundary false true (← leave s)
+  return s.stage
+
+example : runReturn true true = none := by decide
+example : runReturn false false = some (.parent {held := true} false []) := by decide
+example : runReturn false true = runReturn false false := by decide
+example : (viaParent.closed, {viaParent with importPulse := false}.closed) =
+    (true,false) := by decide
+example : (call {viaParent with returnPulse := false} (fun _ => 0)
+    ⟨true,true,false,false⟩ false [] [] [false]).2 = .released := by decide
+
+end Flow.Native.Frames
