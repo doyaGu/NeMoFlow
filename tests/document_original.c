@@ -498,6 +498,7 @@ typedef struct {
     live_object *items;
     size_t count;
     nmo_document_t **documents;
+    nmo_object_id_t chapter;
 } live_map;
 
 static int order_id(const void *a, const void *b)
@@ -541,6 +542,23 @@ static bool index_module(nmo_context_t *ctx, const project_files *files, nmo_eng
         if (!id || (module >= 0 && id != nmo_engine_loaded_object(engines[1], module, (int)i)))
             return false;
         map->items[map->count++] = (live_object){.id = id, .file = file, .object = o};
+    }
+    /* Resolve Gameplay_Tutorial's first local within this specific load.
+     * Fresh builds rename private locals and assign new file/runtime IDs. */
+    if (module >= 0 && file == file_index(files, "3D Entities/Gameplay.nmo")) {
+        const nmo_object_t *script = nmo_object_repository_find_by_name(repo, "Gameplay_Tutorial");
+        if (!script || script->class_id != NMO_CID_BEHAVIOR || !script->state)
+            return false;
+        const nmo_behavior_state_t *behavior = script->state;
+        nmo_object_id_t local = nmo_behavior_ref_array_get_id(&behavior->local_parameters, 0);
+        map->chapter = 0;
+        for (size_t i = map->count - n; i < map->count; ++i) {
+            const live_object *item = &map->items[i];
+            if (item->object->id == local && item->object->class_id == NMO_CID_PARAMETERLOCAL)
+                map->chapter = item->id;
+        }
+        if (!map->chapter)
+            return false;
     }
     qsort(map->items, map->count, sizeof(*items), order_id);
     for (size_t i = 1; i < map->count; i++)
@@ -2022,8 +2040,7 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
         }
         for (size_t j = 0; j < map.count; j++) {
             const live_object *item = &map.items[j];
-            if (tutorial && item->object->file_id == 6739 && item->object->class_id == NMO_CID_PARAMETERLOCAL &&
-                item->object->name && !strcmp(item->object->name, "Tutorial ID")) {
+            if (tutorial && item->id == map.chapter) {
                 uint32_t value;
                 if (!read_word(engines[0], item->id, &value))
                     goto done;
