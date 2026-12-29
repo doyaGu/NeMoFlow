@@ -242,14 +242,15 @@ nothing.
 
 Ordinary `decompile` declares a local in the graph that owns it. Only
 that graph can use its bare name. Anchored links to other graphs, including
-enclosing graphs, start at the document root. Examples include
-`Levelinit_Init.CurrentLevel`, `Ready.Total` and `Ready.Borrow.pout[0]`.
-A parameter operation's port uses the symbol of its record, as in
-`o_4820.pin[0]`. These paths describe saved endpoints. In new source, pass
-each dependency explicitly with its access role (`read` or `inout`).
-What no name reaches,
-because a nearer declaration hides it or it has no saved name, is declared
-once with its saved type, as in
+enclosing graphs, use a full path from the script root. For example,
+`link anchor(Ready.Total) -> Total.pin[0];` and
+`link anchor(Ready.Borrow.pout[0]) -> Lend.pin[0];` describe existing
+connections. A parameter operation's port uses its record symbol, as in
+`o_12.pin[0]`. In new source, pass each dependency explicitly with its
+access role (`read` or `inout`).
+
+When a saved parameter has no usable name, the export declares it once
+with its saved type, as in
 `ref "parameter": parameter<bool> = parameter(file_id: 773);`, and links
 read it as `"parameter"`. A type takes the name the bundled
 `types` library gives it. Check accepts any name for the same type, and a ref
