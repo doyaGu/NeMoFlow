@@ -22,13 +22,13 @@ Use `block` for reusable graphs, `script Name { … }` for a standalone root and
 `overlay Name for …`. Keep each source set with the compiler, declarations,
 original files, maps and patches that produced it.
 
-## Build the module candidate
+## Build NeMoFlow
 
-The examples, [declarations](library/) and BallanceSource U6 sources use
-[module syntax 0.2](docs/syntax-proposal/modules/README.md). Use this
-revision's library and configure with `-DNMF_MODULE_SUITE=ON`. This opt-in
-build runs the module tests alongside the full suite and stages the candidate
-package in a private prefix for consumer tests. The release default stays unchanged.
+The compiler, library API and BallanceSource use
+[module syntax 0.2](docs/syntax-proposal/modules/README.md) by default.
+Build with the [declarations](library/) from the same checkout.
+Use `nmf::units` or `nemoflow-unit` to inspect a project, verify its
+dependencies or compile an entry with an explicit project root.
 
 `import "./objects.nmf" as World;` makes exported names available in the
 current module. A document entry uses `mount "./objects.nmf" as World;`
@@ -49,12 +49,12 @@ Run these commands from the repository root in a POSIX shell.
 
 ```sh
 scratch=$(mktemp -d)
-cmake -S . -B "$scratch/core" -DNMF_MODULE_SUITE=ON
+cmake -S . -B "$scratch/core"
 cmake --build "$scratch/core"
 (cd "$scratch/core" && ctest --output-on-failure)
 
 cmake -S examples/check-source -B "$scratch/example" \
-  -DNMF_SOURCE_DIR="$PWD" -DNMF_MODULE_SUITE=ON
+  -DNMF_SOURCE_DIR="$PWD"
 cmake --build "$scratch/example"
 "$scratch/example/check-source" examples/merge.nmf "$PWD/library"
 ```
@@ -197,7 +197,7 @@ cmake -S /path/to/libnmo -B "$scratch/libnmo" \
 cmake --build "$scratch/libnmo"
 cmake --install "$scratch/libnmo" --prefix "$scratch/libnmo-install"
 
-cmake -S . -B "$scratch/files" -DNMF_MODULE_SUITE=ON -DNMF_WITH_LIBNMO=ON \
+cmake -S . -B "$scratch/files" -DNMF_WITH_LIBNMO=ON \
   -DCMAKE_PREFIX_PATH="$scratch/libnmo-install"
 cmake --build "$scratch/files"
 (cd "$scratch/files" && ctest --output-on-failure)
@@ -901,9 +901,10 @@ or `NMO_DATA_DIR` to select a catalog directory.
 Sources see the original's parameter types and building blocks through
 libraries of declarations: the standard declaration, `types`, and one library
 per DLL (`import Logics as L;`). They are generated from libnmo's export into
-`library/` and installed in `share/nemoflow/library`. The CLI reads them from
-each `--library DIR` in order, then from the installed directory, then from the
-source tree's `library/`. To regenerate them:
+`library/` and installed in `share/nemoflow/library`. Each `--library DIR` adds an explicit root. When given,
+these roots form the entire library set, including `standard.nmf`.
+A library ID must occur in exactly one root. With no explicit roots the CLI
+uses `NMF_LIBRARY_DIR` or the bundled library. To regenerate them:
 `nemoflow library generate --from path/to/libnmo/data -o library`. On Windows, add libnmo's `bin`
 directory to `PATH` when using a shared build.
 
