@@ -10,9 +10,10 @@ from unittest.mock import patch
 from document_handlers import (Handler, entry_edge, handler_report, handler_sources, probe_report,
                                read_probes, trigger_edges)
 from document_project import missing_condition, project_report, unwired_inputs
-from document_replay import (CHAPTER_KEYS, EDITOR, INSTALLED, LOCKED_SCORE, NO_WRITE, ODD_VOLUME,
-                             APPROACH, FIRST_DETACH, HELD_RETURN, SECOND_DETACH, LOW_MEMORY, PROJECT_CASES, PROJECT_LINKS, PROJECT_WINDOWS,
-                             SCORE_WAIT, SOUND_EVENTS, UNLOAD, check_windows)
+from document_replay import (APPROACH, CHAPTER_KEYS, EDITOR, FIRST_DETACH, HELD_RETURN, INSTALLED,
+                             LOCKED_SCORE, LOW_MEMORY, NO_WRITE, ODD_VOLUME, PROJECT_CASES, PROJECT_LINKS,
+                             PROJECT_WINDOWS, REPLAY_CONTROLS, SCORE_WAIT, SECOND_DETACH, SOUND_EVENTS,
+                             UNLOAD, check_controls, check_windows)
 from document_route_hosts import CASES, CONTROLS, SITES, verify_returns
 from document_inventory import (COPY_PATH, GROUP_QUERIES, LEVEL_STEPS, check_fans, check_level_entry,
                                 group_controls, level_returns, rename_visibility)
@@ -573,6 +574,19 @@ class ProjectEvidence(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'no saved entry'):
                 report(first)
 
+    def test_follow_up_cannot_reclaim_a_previous_fan_in(self):
+        path = Path('root/base.cmo')
+        source = Handler('fixture', 1, 'merged', 'a.out[0], b.out[0]', 'a, b')
+        info = dict(sources=[source], handlers=[{905, 2075}], owners={905: 'a', 2075: 'b'},
+                    project={905, 2075})
+        first = {(path, 2075): (LOW_MEMORY.title, 1), (path, 905): (EDITOR.title, 8)}
+        with TemporaryDirectory() as directory:
+            ledger = Path(directory) / 'entries.tsv'
+            project_report(path.parent, {path: info}, {path: set()}, first, ledger)
+            with ledger.with_name('entries-project.tsv').open() as stream:
+                row, = csv.DictReader(stream, delimiter='\t')
+            self.assertEqual(row['实测入口ID'], '905')
+
     def test_replay_inputs_and_expected_entries_are_complete(self):
         cases = [case for batch in PROJECT_CASES.values() for case in batch]
         self.assertEqual(len(cases), len({case.title for case in cases}))
@@ -590,6 +604,18 @@ class ProjectEvidence(unittest.TestCase):
 
 
 class ProjectReplay(unittest.TestCase):
+    def test_missing_controls_and_wrong_frame_are_not_evidence(self):
+        for case, required in REPLAY_CONTROLS.items():
+            check_controls(case, required)
+            for frame, edges in required.items():
+                with self.assertRaisesRegex(ValueError, f'at frame {frame}'):
+                    check_controls(case, {**required, frame: edges - {min(edges)}, frame + 1: edges})
+        source = Handler('gameplayTutorial/kapitelAktion/tutContinueExit/key2', 1,
+                         'edge9481', 'keyEvent2.out["Released"]', 'Key Event')
+        self.assertIn('Q', missing_condition('Gameplay', source, 9481, {})[1])
+        with self.assertRaises(KeyError):
+            missing_condition('Gameplay', source, 9486, {})
+
     def test_replay_windows_reject_skips_duplicates_and_early_release(self):
         for case in (APPROACH, HELD_RETURN, UNLOAD):
             windows = PROJECT_WINDOWS[case][1]

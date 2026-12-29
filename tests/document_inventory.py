@@ -13,9 +13,9 @@ import tempfile
 from document_handlers import handler_report, handler_sources, probe_report, trigger_edges
 from document_project import project_report, unwired_inputs
 from document_replay import (ADVANCE, CLOUDS, DEAD_BACK, DEBUG, EARLY_STOP, END_EXIT, EXIT, EXTENDED, FANS,
-                             GAME_OVER, GAMEPLAY, HIDDEN_ASSETS, HOST_CASES, INSTALLED, PAUSED, PROJECT_CASES,
-                             LOW_MEMORY, PROJECT_WINDOWS, QUIT, RELOAD, SETTINGS, SLOW, TRIAL, check_database, check_links,
-                             check_profile, check_windows,
+                             GAME_OVER, GAMEPLAY, HIDDEN_ASSETS, HOST_CASES, INSTALLED, LOW_MEMORY, PAUSED,
+                             PROJECT_CASES, PROJECT_WINDOWS, QUIT, RELOAD, REPLAY_CONTROLS, SETTINGS, SLOW, TRIAL,
+                             check_controls, check_database, check_links, check_profile, check_windows,
                              initial_database, level_positions, paired_saves)
 
 
@@ -684,16 +684,22 @@ def project_audit(dispatch, root, rebuilt, coverage, ledger):
         fired = defaultdict(set)
         track = replay and replay in PROJECT_CASES.get(mode, ())
         samples = defaultdict(list)
+        controls = defaultdict(set)
+        frames_to_check = REPLAY_CONTROLS.get(replay, {})
         watched, windows = PROJECT_WINDOWS.get(replay, (None, {}))
         for index, edge, frame in pulses:
-            path, edge = docs[int(index)], int(edge)
-            if not 1 <= int(frame) <= frames:
+            path, edge, frame = docs[int(index)], int(edge), int(frame)
+            if not 1 <= frame <= frames:
                 raise ValueError(f'{mode}: invalid frame {frame}')
             fired[path].add(edge)
+            if frame in frames_to_check and path.name == 'Gameplay.nmo':
+                controls[frame].add(edge)
             if edge in windows and path.name == watched:
-                samples[edge].append(int(frame))
+                samples[edge].append(frame)
             if track:
-                first_pulses.setdefault((path, edge), (title, int(frame)))
+                first_pulses.setdefault((path, edge), (title, frame))
+        if frames_to_check:
+            check_controls(replay, controls)
         if windows:
             check_windows(replay, samples)
         for path, edges in fired.items():
@@ -784,7 +790,11 @@ def project_audit(dispatch, root, rebuilt, coverage, ledger):
     before = {p: info['isolated'] | info['project'] for p, info in scripts.items()}
     levels = {'tutorial': 1, 'gameplay': 2, 'physics': 2, 'locked-score': 2, 'finale': 12,
               'physics-3': 3, 'physics-8': 8}
-    play_suite(PROJECT_CASES, levels)
+    # Attribute the original 49 first. A new replay can also visit those
+    # links, but it cannot retrospectively claim them as new coverage.
+    for follow_up in (False, True):
+        play_suite({mode: tuple(case for case in cases if (case in PROJECT_WINDOWS) == follow_up)
+                    for mode, cases in PROJECT_CASES.items()}, levels)
     breakdown += project_report(root, scripts, before, first_pulses, ledger)
 
     table = ['| 文档 | 单文件 | 跨文件 | 合并命中 / 总数 | 未触发 |', '|---|---:|---:|---:|---:|']
@@ -818,7 +828,7 @@ def project_audit(dispatch, root, rebuilt, coverage, ledger):
     lines = ['', '## 跨文件执行对照', '',
              f'原件和提升源码独立首编结果各自解析工程文件，共 {totals["frames"]} 对帧、'
              f'{totals["executions"]} 次执行、{totals["links"] + totals["dynamic_links"]} 次连线触发。'
-             '逐帧事件、返回值、资源请求、屏幕模式、渲染相机及已保存对象的世界矩阵、可见性、参数、行为标志、组成员和数据表一致。三关配置中五个 Sky_C 贴图请求未解析，逐侧核对了名称和顺序。另在指定回放中把片头媒体、音乐、天空贴图或教程文本映射到不可读路径。'
+             '逐帧事件、返回值、资源请求、屏幕模式、渲染相机及已保存对象的世界矩阵、可见性、参数、行为标志、组成员和数据表一致。三关配置和低内存配置各有五个 Sky_C 贴图请求未解析，逐侧核对了名称和顺序。另在指定回放中把片头媒体、音乐、天空贴图或教程文本映射到不可读路径。'
              f'其中运行时副本执行 {totals["dynamic_nodes"]} 次、触发连线 {totals["dynamic_links"]} 次，'
              '只核对事件、对象类别和执行时的行为标志，不计入源码覆盖。', '',
              f'从 `base.cmo` 默认场景启动，运行 1,600 帧，自动加载 {len(startup)} 份文档。'

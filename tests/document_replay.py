@@ -622,6 +622,26 @@ PROJECT_WINDOWS = {
 }
 
 
+# Negative controls: a press and its immediate Off must occur together.
+# The later Released outputs belong to other listeners, even on the same key.
+REPLAY_CONTROLS = {
+    CAMERA: {2850: {2146, 2148, 2193}, 2930: {2191, 2148, 2193}},
+    POINTER_RETURN: {2142: {9480, 9482}, 2602: {7662, 7664}},
+    HELD_RETURN: {2102: {9298, 9300}, 2632: {10382, 10384}, 3952: {9979, 9981},
+                  7272: {10119, 10121}},
+    # Both normal completion and Ball Off enter moveKeys.fadeOut, take
+    # the group branch, then finish 37 frames later.
+    APPROACH: {3018: {8754, 8767}, 3055: {8772}},
+    TUTORIAL_FALL: {2921: {8754, 8767}, 2958: {8772}},
+}
+
+
+def check_controls(case, fired):
+    for frame, expected in REPLAY_CONTROLS[case].items():
+        if missing := expected - fired.get(frame, set()):
+            raise ValueError(f'{case.title}: missing control links {sorted(missing)} at frame {frame}')
+
+
 def check_windows(case, pulses):
     name, windows = PROJECT_WINDOWS[case]
     for edge, frames in windows.items():
