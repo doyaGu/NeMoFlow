@@ -21,26 +21,26 @@ import TT_Gravity_RT as TT_Gravity_RT;
 document { format: 9; engine: 318906370; mode: 0; max_id: 1; product: 0; build: 0;
            compression: [0,0,0,0]; managers: []; plugins: []; files: []; }
 object host: Group { id: 1; name: "Host"; members: []; }
-script S for host {
+script S for &host {
     in Start;
     in Stop;
     out Done;
     lifecycle(start: Start, stop: Stop);
     local count: int = 0;
-    graph other {
+    graph other(inout count: int = count) {
         in input;
         out output;
-        local total: int = 3;
+        export local total: int = 3;
         node setCount: Identity(2) writes count;
         flow input -> setCount -> output;
     }
-    graph g {
+    graph g(read count: int = count, read total: int = other.total) {
         in input;
         in again;
         out output;
         local blank: string = bytes"00000000";
         local picked: float = 0;
-        wire label: str = O.Convert(other.total);
+        wire label: str = O.Convert(total);
         local greeting: string = "";
         node chooseGreeting: Identity("Select the next challenge before starting the game") writes greeting;
         node speed: TT_Gravity_RT."TT SpeedOMeter" with {
@@ -52,7 +52,7 @@ script S for host {
         node font: TT_CreateFontEx with { pin "Font Name": string = label; }
         node copyLabel: Identity(label) writes blank;
         node pick: "Parameter Selector" with { pin "pIn 1": float = 0.5; pout Selected: float writes picked; }
-        graph inner {
+        graph inner(read count: int = count) {
             in input;
             out output;
             node sw: "Switch On Parameter"(count, [0, 1]);
@@ -85,11 +85,11 @@ foreach(fragment IN ITEMS
         "setting \"Calculate relative speed?\": bool = true;"
         "pin \"Maximum Speed\": float = 100;"
         "local blank: string = bytes\"00000000\";"
-        "wire fontNameOutput: str = O.Convert(other.total);"
-        "node chooseGreeting: Identity(\"Select the next challenge before starting the game\")\n            writes greeting;"
-        "node copyLabel: Identity(fontNameOutput) writes blank;"
-        "node setCount: Identity(2) writes count;"
-        "node sw: \"Switch On Parameter\"(count, [0, 1]);"
+        "wire fontNameOutput: str = O.Convert(&total);"
+        "Identity(\"Select the next challenge before starting the game\")"
+        "Identity(fontNameOutput) writes blank;"
+        "Identity(2) writes &count"
+        "\"Switch On Parameter\"(&count, [0, 1]);"
         "flow sw {" "case 0 -> output;" "case 1 -> output;" "default -> output;"
         "flow input -> pick.in[1];" "flow again -> pick.in[1];")
     string(FIND "${lifted}" "${fragment}" at)
@@ -114,9 +114,9 @@ endforeach()
 
 # No wire imports O here. The only consumer of the sibling's local is
 # a native node, which must still reference the declaration in other.
-string(REPLACE "wire label: str = O.Convert(other.total);" [=[local label: string = "";
+string(REPLACE "wire label: str = O.Convert(total);" [=[local label: string = "";
         node buildLabel: Op<Convert> with {
-            pin p1: int = other.total;
+            pin p1: int = total;
             pin p2: none;
             pout res: string writes label;
         }]=] calls "${source}")
@@ -128,8 +128,8 @@ foreach(version IN ITEMS 8 9)
     run_cli(0 "" compile --new "${prefix}.nmf" -o "${prefix}.nmo")
     run_cli(0 "" decompile --objects --lift "${prefix}.nmo" -o "${prefix}.lift.nmf")
     file(READ "${prefix}.lift.nmf" result)
-    string(FIND "${result}" "node buildLabel: Op(O.Convert(other.total))" at)
-    if(NOT result MATCHES "^import operations as O;" OR at LESS 0)
+    string(FIND "${result}" "node buildLabel: Op(O.Convert(&total))" at)
+    if(NOT result MATCHES "local total: int = 3;" OR at LESS 0)
         message(FATAL_ERROR "Lost the named operation or its cross-graph input in ${prefix}.lift.nmf")
     endif()
     run_cli(0 "" compile --new "${prefix}.lift.nmf" -o "${prefix}.again.nmo")
@@ -138,7 +138,7 @@ foreach(version IN ITEMS 8 9)
 endforeach()
 
 # The lookup name used by Activate Script need not be a source identifier.
-string(REPLACE "script S for host" [=[@[name: "Level_Init script"] script S for host]=] public "${source}")
+string(REPLACE "script S for &host" [=[@[name: "Level_Init script"] script S for &host]=] public "${source}")
 string(REPLACE "node setCount:" [=[@[name: "Reset Counter"] node setCount:]=] public "${public}")
 file(WRITE "${stem}.public.nmf" "${public}")
 run_cli(0 "" compile --new "${stem}.public.nmf" -o "${stem}.public.nmo")
@@ -152,7 +152,7 @@ file(WRITE "${stem}.invalid.nmf" "${invalid}")
 run_cli(2 "A public name requires" compile --new "${stem}.invalid.nmf" -o "${stem}.invalid.nmo")
 
 # A bound switch must validate labels even before its saved choice routes are checked.
-string(REPLACE "(count, [0, 1])" "(count, [0, 0])" duplicate "${lifted}")
+string(REPLACE "(&count, [0, 1])" "(&count, [0, 0])" duplicate "${lifted}")
 file(WRITE "${stem}.duplicate.nmf" "${duplicate}")
 run_cli(2 "Duplicate switch label" compile --new "${stem}.duplicate.nmf" -o "${stem}.duplicate.nmo")
 
@@ -175,7 +175,7 @@ set(exposed [=[
 document { format: 9; engine: 318906370; mode: 0; max_id: 1; product: 0; build: 0;
            compression: [0,0,0,0]; managers: []; plugins: []; files: []; }
 object host: Group { id: 1; name: "Host"; members: []; }
-script S for host {
+script S for &host {
     in Start;
     in Stop;
     out Done;
@@ -225,11 +225,11 @@ endif()
 # wraps as CK's does. Several outputs may write one graph output, which a
 # sibling graph reads by its graph's path.
 set(lacking [=[
+import operations as O;
 document { format: 9; engine: 318906370; mode: 0; max_id: 1; product: 0; build: 0;
            compression: [0,0,0,0]; managers: []; plugins: []; files: []; }
 object host: Group { id: 1; name: "Host"; members: []; }
-import operations as O;
-script S for host {
+script S for &host {
     in Start;
     in Stop;
     out Done;
@@ -263,10 +263,10 @@ script S for host {
         link first.out[0] -> second.in[0];
         link second.out[0] -> output;
     }
-    graph show {
+    graph show(read sample: float = pick.chosen) {
         in input;
         out output;
-        pin seen: float = pick.chosen;
+        pin seen: float = sample;
         link input -> output;
     }
     link Start -> g.in[0];
@@ -284,7 +284,7 @@ foreach(fragment IN ITEMS
         "without pin \"Shadow Distance\";"
         "pin \"Shadow Size\": vector2 = vector2(4, 0);"
         "O.Subtraction("
-        "= pick.chosenOutput;")
+        "= &chosenOutput;")
     string(FIND "${lifted}" "${fragment}" at)
     if(at LESS 0)
         message(FATAL_ERROR "Missing '${fragment}' in ${stem}.lift.nmf")

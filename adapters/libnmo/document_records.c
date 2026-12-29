@@ -520,7 +520,10 @@ static nmo_status_t place_created(nmo_context_t *ctx, const value_t *v, const si
     free(slots);
     nmf_diagnostics_t diagnostics = {.quiet = true};
     nmf_static_t check = {.arena = &tree->arena, .source = &tree->source, .diagnostics = &diagnostics};
-    if (nmf_indexed_lower(&check, tree, tree) && !check.failed && !tree->arena.failed && tree->root_count == 1)
+    /* This generated reconstruction has a single unit and no imports.
+     * The tree remains owned by the caller of the lowering pass. */
+    const nmf_sources_t sources = {.count = 1, .units = {{.tree = tree}}};
+    if (nmf_indexed_lower(&check, tree, &sources) && !check.failed && !tree->arena.failed && tree->root_count == 1)
         st = nmf_records_build(ctx, tree->roots[0]->as.object.fields, out, NULL);
     nmf_diagnostics_release(&diagnostics);
 done:

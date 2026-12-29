@@ -160,7 +160,7 @@ equivalent(vector "node n: Identity(vec3(1, 2, 3)) as v;"
 reject(noTargets "node n: Identity(1) writes [];" "at least one destination")
 
 set(imports "")
-set(pre "local x: int; local y: int; graph inner {local dst: int; pin readOnly: int;}")
+set(pre "local x: int; local y: int; graph inner {export inout local dst: int; pin readOnly: int;}")
 set(explicit "node n: Identity with {pin[0]: int; pout[0]: int;} link x -> n.pin[0];")
 set(local "link n.pout[0] -> y;")
 set(remote [=[link n.pout[0] -> inner.local["dst"];]=])
@@ -171,7 +171,7 @@ file(SHA256 "${SCRATCH}/short.nms" second)
 if(first STREQUAL second)
     message(FATAL_ERROR "Publication order was lost across graph boundaries")
 endif()
-reject(qualifiedPin "node n: Identity(x) writes inner.readOnly;" "Local or graph output")
+reject(qualifiedPin "node n: Identity(x) writes inner.readOnly;" "read-only")
 reject(qualifiedRepeat [=[node n: Identity(x) writes [inner.dst, inner."dst"];]=] "duplicate publication")
 reject(qualifiedLink "node n: Identity(x) writes inner.dst; ${remote}" "duplicate publication")
 
@@ -206,7 +206,7 @@ equivalent(actionCapture [=[
     node swap_step_3: Identity(swap_value_1) writes score;
     flow Run -> swap -> swap_step_2 -> swap_step_3 -> Yes;
 ]=])
-set(pre "${pre} graph hud { local total: int; }")
+set(pre "${pre} graph hud { export inout local total: int; }")
 equivalent(actionRemote "flow on Run as copy { hud.total = score; }"
                         "node copy: Identity(score) writes hud.total; flow Run -> copy.in[0];")
 reject(actionScope "flow on Run as bad { let n = lives; n = 1; }" "cannot be reassigned")

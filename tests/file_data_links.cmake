@@ -597,7 +597,7 @@ set(base "${SCRATCH}/published.nms")
 set(exported "${SCRATCH}/published.back.nmf")
 set(rebuilt "${SCRATCH}/published.again.nms")
 set(publishing [=[
-script Publish {
+@[name: "Publish"] script Publisher {
     in Publish;
     in Reset;
     out Done;

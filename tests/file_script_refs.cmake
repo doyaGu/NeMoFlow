@@ -42,7 +42,7 @@ object noEntity: Parameter {
         }
     };
 }
-script s for host {
+script s for &host {
     in Start;
     out Done;
     graph g {
