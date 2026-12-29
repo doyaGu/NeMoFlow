@@ -147,6 +147,9 @@ typedef struct nmf_decompile_options {
      * in GEOMETRY/NAME.bin beside the source, which refers to it as
      * `geometry: bytes_file("GEOMETRY/NAME.bin")`. NULL: in the source. */
     const char *geometry;
+    /* With lift, return this project entry only after a complete new build
+     * reproduces the input bytes. Relative file imports remain project-local. */
+    const char *restore_source;
 } nmf_decompile_options_t;
 
 /** Owned text; free with nmf_free(). Exports all roots and raw records. A

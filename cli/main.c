@@ -52,7 +52,7 @@ static void usage(FILE *out)
           "  compile --new SOURCE.nmf -o OUTPUT.nms\n"
           "  check SOURCE.nmf BASE [--managed]\n"
           "  decompile GRAPH [-o SOURCE.nmf] [--import LIBRARY... | --no-import] [--inline-raw] [--lift] [--objects [--compact] [--geometry DIR] | --records]\n"
-          "            [--names-from EDITED.nmf]\n"
+          "            [--names-from EDITED.nmf | --lift --restore-source ORIGINAL.nmf]\n"
           "  decompile GRAPH --view [--encoding NAME] [-o VIEW.txt]\n"
           "  compare EXPECTED ACTUAL\n"
           "  apply-patch PATCH BASE -o OUTPUT\n"
@@ -98,6 +98,7 @@ int main(int argc, char **argv)
         {"--map-out", NULL, &request.options.map_output_path},
         {"--emit-patch", NULL, &request.options.emit_patch_path},
         {"--encoding", NULL, &request.encoding},
+        {"--restore-source", NULL, &request.restore_source},
         {"--names-from", NULL, &request.names_from},
         {"--geometry", NULL, &request.geometry},
     };
@@ -225,6 +226,8 @@ int main(int argc, char **argv)
         (request.records && (!decompile || request.objects || request.lift || request.inline_raw || import_count)) ||
         (no_import && (!decompile || import_count)) ||
         (request.encoding && !request.view) ||
+        (request.restore_source && (!decompile || !request.lift || request.names_from ||
+                                    request.compact || request.geometry || import_count)) ||
         (request.names_from && (!decompile || request.view || request.records || (request.objects && !request.lift))) ||
         (request.view && (!decompile || import_count || no_import || request.inline_raw || request.lift ||
                           request.objects || request.records || request.compact)) ||
@@ -263,7 +266,7 @@ int main(int argc, char **argv)
      * that the blocks they declare read as nodes. */
     const char **bundled = NULL;
     char *bundled_names = NULL;
-    if (decompile && !import_count && !no_import && !request.objects && !request.records && !request.view) {
+    if (decompile && !request.restore_source && !import_count && !no_import && !request.objects && !request.records && !request.view) {
         if (!split_bundled(&bundled, &bundled_names, &request.import_count)) {
             fprintf(stderr, "Error: out of memory\n");
             nmf_library_path_destroy(path);

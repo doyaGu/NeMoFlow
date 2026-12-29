@@ -2204,6 +2204,13 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
         (!strcmp(output_path, graph_path) || fs->same_file(fs->user, output_path, graph_path)))
         return nmf_error(report, NMO_ERR_INVALID_ARGUMENT,
                          "decompile output must not overwrite base");
+    if (options && options->restore_source) {
+        if (!options->lift || options->names_from || options->geometry || options->compact ||
+            options->view || options->records || options->import_count)
+            return NMO_ERR_INVALID_ARGUMENT;
+        NMO_RETURN_IF_ERROR(nmf_verify_region_views(ctx, graph_path, options->libraries, report, NULL));
+        return nmf_restore_source(ctx, graph_path, output_path, options, out_source, out_size, report);
+    }
     const nmf_libraries_t *libraries = options ? options->libraries : NULL;
     const char *const *imports = options ? options->imports : NULL;
     size_t import_count = options ? options->import_count : 0;

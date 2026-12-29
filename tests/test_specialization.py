@@ -588,6 +588,38 @@ on Run as run { x=Build(x,y); emit Done; } }""".replace("X",str(x)).replace("Y",
             assert faults == [[ord("/"), *operands]], (side, operands, faults, raw)
 
 
+def check_restore(folder):
+    original = folder / "original.nmf"
+    result = folder / "restore.nmf"
+    library = folder / "api.nmf"
+    library.write_text(KEEP)
+    for text in (SCORE, NOMINAL, 'import "api.nmf" as Lib;\n'
+                 'script A=Lib.Register<int>(initial:1); script B=Lib.Register(initial:false);'):
+        graph = compile_source(folder, original.stem, text)
+        args = ("decompile", graph, "--lift", "--restore-source", original)
+        cli(*args, "-o", result)
+        assert result.read_bytes() == original.read_bytes()
+        assert subprocess.check_output([CLI, "--data-dir", DATA, "--library", LIB, *args]) == result.read_bytes()
+        saved = result.read_bytes()
+        original.unlink()
+        rebuilt = folder / "restored.nms"
+        cli("compile", "--new", result, "-o", rebuilt)
+        assert graph.read_bytes() == rebuilt.read_bytes()
+        original.write_text(script("output=x;"))
+        cli(*args, "-o", result, reject="PRECONDITION")
+        assert result.read_bytes() == saved
+    original.write_text(text)
+    library.write_text(KEEP.replace("current = saved", "current = initial"))
+    cli(*args, "-o", result, reject="PRECONDITION")
+    library.write_text(KEEP)
+    cli(*args, "-o", library, reject="PRECONDITION")
+    assert library.read_text() == KEEP
+    subdir = folder / "without-api"
+    subdir.mkdir()
+    cli(*args, "-o", subdir / result.name, reject="PRECONDITION")
+    assert not (subdir / result.name).exists()
+
+
 def check_inverse(folder):
     path = folder / "Templates.nmf"
     declaration = "block Entry<T>(tag:int) { pin value:T; pin code:int=tag; }"
@@ -708,4 +740,5 @@ if __name__ == "__main__":
         check_guarded_updates(Path(tmp))
         check_capture_order(Path(tmp))
         check_regions(Path(tmp))
+        check_restore(Path(tmp))
         check_inverse(Path(tmp))

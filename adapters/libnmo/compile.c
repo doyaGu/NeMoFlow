@@ -145,14 +145,34 @@ static nmo_status_t create_script(nmo_behavior_execution_t *execution, void *dat
                               &s->order, &s->expected, s->storage, s->report);
 }
 
-nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
-                                  const char *output_path, const nmf_compile_options_t *o,
-                                  nmf_report_t *report)
+static bool same_import_root(const nmf_fs_t *fs, const char *entry, const char *output)
+{
+    char *dest = fs->canonical_path(fs->user, output);
+    if (!dest || !entry) {
+        free(dest);
+        return false;
+    }
+#ifdef _WIN32
+    const char slash = '\\';
+#else
+    const char slash = '/';
+#endif
+    const char *a = strrchr(entry, slash), *b = strrchr(dest, slash);
+    bool same = a && b && a - entry == b - dest && !memcmp(entry, dest, (size_t)(a - entry));
+    free(dest);
+    return same;
+}
+
+/* Restoration uses the same verified save, import checks and source buffer
+ * as --new. No candidate is published before the exact file comparison. */
+static nmo_status_t compile_new(nmo_context_t *ctx, const char *source_path, const char *output_path,
+                                const nmf_compile_options_t *o, nmf_report_t *report,
+                                const char *expected, nmf_buffer_t *verified)
 {
     nmf_report_t *r = report;
     nmf_report_release(r);
     bool dry = o && o->dry_run;
-    if (!ctx || !source_path || (!dry && !output_path))
+    if (!ctx || !source_path || (!dry && !output_path && !expected))
         return NMO_ERR_INVALID_ARGUMENT;
     if (o && (o->managed || o->map_input_path || o->map_output_path || o->emit_patch_path ||
               o->require_schedule_preserved))
@@ -187,6 +207,13 @@ nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
             r, nmf_file_sources_open(fs, &sources, source_path, &source, &input_group,
                                      &output_group, libraries, r ? &diag : NULL),
             &diag);
+    if (expected && output_path && status == NMO_OK)
+        for (size_t i = 1; i < sources.count; ++i)
+            if (!sources.units[i].library && !same_import_root(fs, sources.units[0].path, output_path)) {
+                status = nmf_error(r, NMO_ERR_INVALID_ARGUMENT,
+                                   "relative imports require output beside the source entry");
+                goto done;
+            }
     if (status == NMO_OK && !nmf_doc_authored(sources.units[0].tree))
         status = nmf_core_status(r, nmf_build_check_new(sources.units[0].tree, true, r ? &checked : NULL),
                                  &checked);
@@ -259,6 +286,18 @@ publish:
     if (status == NMO_OK)
         status = nmf_core_status(
             r, nmf_file_sources_recheck(fs, &sources, source_path, r ? &diag : NULL), &diag);
+    if (status == NMO_OK && expected) {
+        nmf_buffer_t graph = {0};
+        status = nmf_read(expected, &graph);
+        if (status == NMO_OK && (graph.size != output.size || memcmp(graph.data, output.data, graph.size)))
+            status = nmf_error(r, NMO_ERR_VALIDATION_FAILED, "rebuilt document bytes differ");
+        free(graph.data);
+        if (status == NMO_OK) {
+            *verified = source;
+            source = (nmf_buffer_t){0};
+        }
+        goto done;
+    }
     if (status == NMO_OK)
         status = nmf_write(output_path, output.data, output.size);
     if (status == NMO_OK && r)
@@ -283,6 +322,38 @@ done:
     free(output.data);
     return status;
 }
+nmo_status_t nmf_libnmo_compile_new(nmo_context_t *ctx, const char *source_path,
+                                  const char *output_path, const nmf_compile_options_t *o,
+                                  nmf_report_t *report)
+{
+    return compile_new(ctx, source_path, output_path, o, report, NULL, NULL);
+}
+
+nmo_status_t nmf_restore_source(nmo_context_t *ctx, const char *graph, const char *output,
+                                const nmf_decompile_options_t *options, char **text, size_t *size,
+                                nmf_report_t *report)
+{
+    nmf_buffer_t source = {0};
+    nmf_compile_options_t build = {.libraries = options->libraries};
+    nmf_report_t trial = {0};
+    nmo_status_t status = compile_new(ctx, options->restore_source, output, &build, &trial, graph, &source);
+    if (status != NMO_OK)
+        nmf_error(report, status, "E_FLOW_PRECONDITION: source restoration failed: %s",
+                  trial.detail ? trial.detail : nmo_error_string(status));
+    else if (output) {
+        status = nmf_write(output, source.data, source.size);
+        if (report)
+            report->artifact_written = status == NMO_OK;
+        free(source.data);
+    } else {
+        *text = source.data;
+        if (size)
+            *size = source.size;
+    }
+    nmf_report_release(&trial);
+    return status;
+}
+
 nmo_status_t nmf_compile_single(nmo_context_t *ctx, const char *source_path,
                                  const char *inline_source, size_t inline_size,
                                  const char *base_path, const char *output_path,

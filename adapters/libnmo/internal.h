@@ -75,6 +75,8 @@ nmo_status_t nmf_bind_script_root(nmo_document_t *, const nmf_ast_root_t *, cons
                                   nmf_bound_anchor_t *, nmf_report_t *);
 nmo_status_t nmf_region_fingerprint(nmo_document_t *, nmf_plan_t *);
 bool nmf_new_bridge_valid(const nmo_object_repository_t *, const nmf_plan_t *);
+nmo_status_t nmf_restore_source(nmo_context_t *, const char *graph, const char *output,
+                                const nmf_decompile_options_t *, char **, size_t *, nmf_report_t *);
 nmo_status_t nmf_require_isolated_context(nmo_context_t *, nmf_report_t *);
 nmo_status_t nmf_complete_plan(nmo_document_t *document, const char *sha, const nmf_ast_t *ast,
                                const struct nmf_instances *instances, nmf_plan_t *plan,
