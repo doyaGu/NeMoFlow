@@ -1,4 +1,6 @@
 include("${CMAKE_CURRENT_LIST_DIR}/lift_helpers.cmake")
+# All explicit library roots must exist from the first decompilation.
+file(MAKE_DIRECTORY "${SCRATCH}/plugin-lib")
 
 function(same a b)
     file(SHA256 "${a}" first)
@@ -1710,7 +1712,6 @@ object w: Widget {
 object a: Entity3D {}
 object b: Entity3D {}
 ]=])
-file(MAKE_DIRECTORY "${SCRATCH}/plugin-lib")
 file(WRITE "${SCRATCH}/plugin-lib/widgets.nmf" "${contract}")
 file(WRITE "${SCRATCH}/widget.nmf" "${contract}${instance}")
 run(0 "" compile --new "${SCRATCH}/widget.nmf" -o "${SCRATCH}/widget.cmo")
