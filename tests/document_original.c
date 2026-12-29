@@ -13,6 +13,7 @@
 #include "engine/nmo_engine_host.h"
 #include "engine/nmo_engine_physics.h"
 #include "engine/nmo_engine_render.h"
+#include "engine/sdk/nmo_engine_block.h"
 #include "engine/sdk/nmo_engine_files.h"
 #include "engine/sdk/nmo_engine_sound.h"
 #include "engine/sdk/nmo_engine_object.h"
@@ -151,6 +152,82 @@ static bool same_state(nmo_engine_t *a, nmo_engine_t *b, nmo_object_id_t id, nmo
 typedef struct {
     size_t scripts, frames, links, executions, unknown, errors, active, clean;
 } totals;
+
+/* Dedicated player profile. The stock host reports 4096 MB and only
+ * 4:3 modes. Supply machine data through the two TT query prototypes,
+ * leaving threshold tests, filtering and path replacement to base.cmo. */
+static int memory_status(nmo_engine_block_t *block)
+{
+    const int32_t load = 50;
+    const float mb[] = {64, 32, 2048, 1536};
+    if (nmo_engine_block_set_output_value(block, 0, &load, sizeof(load)) != NMO_OK)
+        return NMO_ENGINE_BR_GENERICERROR;
+    for (int i = 0; i < 4; ++i)
+        if (nmo_engine_block_set_output_value(block, i + 1, &mb[i], sizeof(mb[i])) != NMO_OK)
+            return NMO_ENGINE_BR_GENERICERROR;
+    nmo_engine_block_activate_output(block, 0, true);
+    return NMO_ENGINE_BR_OK;
+}
+
+static int display_modes(nmo_engine_block_t *block)
+{
+    nmo_engine_t *engine = nmo_engine_block_engine(block);
+    nmo_object_id_t table = nmo_engine_block_get_input_object(block, 1);
+    int32_t driver = -1, current = nmo_engine_screen_mode(engine);
+    int32_t count = nmo_engine_screen_mode_count();
+    if (nmo_engine_block_get_input_value(block, 0, &driver, sizeof(driver)) != NMO_OK || driver ||
+        !table || nmo_engine_array_clear(engine, table) != NMO_OK)
+        return NMO_ENGINE_BR_GENERICERROR;
+    while (nmo_engine_array_column_count(engine, table) > 0)
+        if (nmo_engine_array_remove_column(engine, table, 0) != NMO_OK)
+            return NMO_ENGINE_BR_GENERICERROR;
+    for (int i = 0; i < 4; ++i)
+        if (nmo_engine_array_insert_column(engine, table, -1, CKARRAYTYPE_INT, NMO_GUID_NULL) != NMO_OK)
+            return NMO_ENGINE_BR_GENERICERROR;
+    for (int32_t i = 0; i < count + 2; ++i) {
+        int32_t row[] = {i, 1280, i == count ? 1024 : 720, 32};
+        if ((i < count && !nmo_engine_screen_mode_info(i, &row[1], &row[2], &row[3])) ||
+            nmo_engine_array_insert_row(engine, table, -1, NULL) != NMO_OK)
+            return NMO_ENGINE_BR_GENERICERROR;
+        for (int c = 0; c < 4; ++c) {
+            nmo_engine_cell_t cell = {.type = CKARRAYTYPE_INT, .value = row[c]};
+            if (nmo_engine_array_set_cell(engine, table, i, c, &cell) != NMO_OK)
+                return NMO_ENGINE_BR_GENERICERROR;
+        }
+    }
+    if (nmo_engine_block_set_output_value(block, 0, &current, sizeof(current)) != NMO_OK)
+        return NMO_ENGINE_BR_GENERICERROR;
+    nmo_engine_block_activate_output(block, 0, true);
+    return NMO_ENGINE_BR_OK;
+}
+
+static bool register_machine(nmo_engine_t *engine)
+{
+    const nmo_engine_block_desc_t memory = {
+        NMO_GUID_INIT(0x3b826e04, 0x6e764285), "TT GetMemoryStatus", memory_status, NULL, NULL};
+    const nmo_engine_block_desc_t modes = {
+        NMO_GUID_INIT(0x4e7a0194, 0x040328fd), "TT List ScreenModes", display_modes, NULL, NULL};
+    /* getPath strips the four-character Bin suffix before TT_ReplacePath. */
+    return nmo_engine_set_current_directory(engine, "C:\\Ballance\\Bin") == NMO_OK &&
+           nmo_engine_add_path(engine, 2, "C:\\Ballance\\Sounds\\") == NMO_OK &&
+           nmo_engine_register_block(engine, &memory) == NMO_OK &&
+           nmo_engine_register_block(engine, &modes) == NMO_OK;
+}
+
+static bool filtered_modes(nmo_engine_t *engine)
+{
+    nmo_object_id_t table = nmo_engine_object_named(engine, "ScreenModes", NMO_CID_DATAARRAY);
+    int rows = nmo_engine_array_row_count(engine, table);
+    if (!table || rows <= 0 || nmo_engine_array_column_count(engine, table) != 4)
+        return false;
+    for (int r = 0; r < rows; ++r) {
+        nmo_engine_cell_t id = {0};
+        if (nmo_engine_array_get_cell(engine, table, r, 0, &id) != NMO_OK ||
+            id.type != CKARRAYTYPE_INT || id.value >= (uint32_t)nmo_engine_screen_mode_count())
+            return false;
+    }
+    return true;
+}
 
 static bool make_engine(nmo_document_t *doc, nmo_engine_t **out)
 {
@@ -298,7 +375,7 @@ typedef struct {
     event_log requests;
     size_t unresolved;
     unsigned writes;
-    bool deny_write, trial;
+    bool deny_write, trace_missing;
 } project_files;
 
 static unsigned path_char(unsigned char ch)
@@ -331,7 +408,7 @@ static const char *resolve_file(void *user, const char *name)
     project_files *files = user;
     int index = file_index(files, name);
     if (index < 0) {
-        if (files->trial)
+        if (files->trace_missing)
             printf("absent %d %s\n", files->side, name);
         else if (!files->side)
             fprintf(stderr, "unresolved resource %s\n", name);
@@ -1656,7 +1733,8 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
     bool installed = !strcmp(mode, "installed"), editor = installed || !strcmp(mode, "interface");
     bool reject = !strcmp(mode, "reject"), reject_change = !strcmp(mode, "reject-change");
     bool reject_second = !strcmp(mode, "reject-second");
-    bool menu = !strcmp(mode, "menu") || !strcmp(mode, "readonly") || evaluation || trial || editor ||
+    bool machine = !strcmp(mode, "low-memory");
+    bool menu = machine || !strcmp(mode, "menu") || !strcmp(mode, "readonly") || evaluation || trial || editor ||
                 reject || reject_change || reject_second;
     bool physics = !strcmp(mode, "physics") || !strcmp(mode, "physics-3") || !strcmp(mode, "physics-8");
     bool finale = !strcmp(mode, "finale");
@@ -1713,9 +1791,11 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
         if (nmo_document_load_file(ctx, paths[1 + i], NULL, &docs[i]) != NMO_OK ||
             !make_engine(docs[i], &engines[i]))
             goto done;
+        if (machine && !register_machine(engines[i]))
+            goto done;
         nmo_engine_set_file_resolver(engines[i], resolve_file, &files[i]);
         files[i].deny_write = deny_write;
-        files[i].trial = trial;
+        files[i].trace_missing = trial || machine;
         if (physics) {
             nmo_engine_physics_provider_t provider = {
                 .user_data = &files[i], .create_object = body_create, .time = body_clock
@@ -1954,11 +2034,13 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
         logs[0].count = logs[1].count = 0;
     }
     printf("dynamic_links=%u dynamic_nodes=%u\n", dynamic_links, dynamic_nodes);
+    if (machine && (!filtered_modes(engines[0]) || !filtered_modes(engines[1])))
+        goto done;
     printf("frames=%u executions=%u links=%u errors=%u missing=%u unresolved=%zu\n", limit, executions, links,
            errors, missed, files[0].unresolved);
     /* The project audit checks each sampled return against the input timeline. */
     ok = links > 0 && executions > 0 && (level || menu || !errors) && !missed &&
-         files[0].unresolved == (trial ? 5u : 0u) && files[1].unresolved == files[0].unresolved;
+         files[0].unresolved == (trial || machine ? 5u : 0u) && files[1].unresolved == files[0].unresolved;
 done:
     if (!ok)
         fprintf(stderr, "%s %s frame %u events %zu/%zu objects %zu: %s\n", mode, paths[0], frame,

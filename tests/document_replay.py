@@ -589,12 +589,14 @@ SECOND_DETACH = Replay('石球变身成功后木球丢失 TrafoType', 5870,
     tuple(item for item in TUTORIAL.inputs if item[0] <= 5500) + ((5510, 'detach wood'),),
     TUTORIAL.menus, messages=TUTORIAL.messages[:10], chapters=TUTORIAL.chapters[:8])
 
+LOW_MEMORY = Replay('64 MB 主机枚举 5:4 和 16:9 模式并切换低配资源', 1250, ((1230, 57),), ())
 UNLOAD = Replay('主菜单宿主请求卸载已加载的全部文档', 1250, ((1240, 'unload all'),), (),
                 messages=((1241, 'Deleted_All'),),
                 returns=((1240, 'MenuLevel.nmo', 404, 40968, '36691920-3b261630', 'inactive-owner'),))
 
 # Require the complete frame sequence for each entry, including multiplicity.
 PROJECT_WINDOWS = {
+    LOW_MEMORY: ('base.cmo', {2075: (1,), 2044: (1,), 2084: (1,), 700: (1,), 701: (1,)}),
     FIRST_DETACH: ('AnimTrafo.nmo', {405: (3825,)}),
     SECOND_DETACH: ('AnimTrafo.nmo', {405: (5525,)}),
     UNLOAD: ('base.cmo', {146: (1240,) * 9, 148: (1240,) * 589, 150: (1240,) * 9, 152: (1241,) * 9}),
@@ -617,6 +619,7 @@ def check_windows(case, pulses):
 
 
 PROJECT_CASES = {
+    'low-memory': (LOW_MEMORY,),
     'installed': (INSTALLED,), 'interface': (EDITOR,), 'reject': (REJECT_FIRST,),
     'reject-second': (REJECT_SECOND,), 'reject-change': (REJECT_CHANGE,), 'readonly': (NO_WRITE,),
     'menu': (REOPEN, ODD_VOLUME, NO_MOVIE, MENU_HELD, CREDITS_ESC, CREDITS_TEXT, KEYS_HELD, UNLOAD),
@@ -710,9 +713,10 @@ def check_profile(case, trace, initial, saved):
     if denied != ([f'{i} {frame} 4730' for i in (0, 1)] if frame else []):
         raise ValueError(f'{case.title}: unexpected denied writes {denied}')
     absent = re.findall(r'^absent (.+)$', trace, re.M)
-    sky = [rf'{side} Textures\sky\Sky_C_{face}.jpg' for side in (0, 1)
+    folder, extension = ('sky_low', 'bmp') if case == LOW_MEMORY else ('sky', 'jpg')
+    sky = [rf'{side} Textures\{folder}\Sky_C_{face}.{extension}' for side in (0, 1)
            for face in ('Back', 'Right', 'Front', 'Left', 'Down')]
-    if absent != (sky if case == TRIAL else []):
+    if absent != (sky if case in (TRIAL, LOW_MEMORY) else []):
         raise ValueError(f'{case.title}: unexpected missing assets {absent}')
     if case == LEGACY:
         old, new = database_tables(initial), database_tables(saved)

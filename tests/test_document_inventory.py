@@ -11,7 +11,7 @@ from document_handlers import (Handler, entry_edge, handler_report, handler_sour
                                read_probes, trigger_edges)
 from document_project import missing_condition, project_report, unwired_inputs
 from document_replay import (CHAPTER_KEYS, EDITOR, INSTALLED, LOCKED_SCORE, NO_WRITE, ODD_VOLUME,
-                             APPROACH, FIRST_DETACH, HELD_RETURN, SECOND_DETACH, PROJECT_CASES, PROJECT_LINKS, PROJECT_WINDOWS,
+                             APPROACH, FIRST_DETACH, HELD_RETURN, SECOND_DETACH, LOW_MEMORY, PROJECT_CASES, PROJECT_LINKS, PROJECT_WINDOWS,
                              SCORE_WAIT, SOUND_EVENTS, UNLOAD, check_windows)
 from document_route_hosts import CASES, CONTROLS, SITES, verify_returns
 from document_inventory import (COPY_PATH, GROUP_QUERIES, LEVEL_STEPS, check_fans, check_level_entry,
@@ -503,7 +503,9 @@ class HostProfiles(unittest.TestCase):
         denied = 'denied 0 580 4730\ndenied 1 580 4730\n'
         sky = ''.join(rf'absent {side} Textures\sky\Sky_C_{face}.jpg' + '\n'
                       for side in (0, 1) for face in ('Back', 'Right', 'Front', 'Left', 'Down'))
-        for case, trace in ((READONLY, denied), (TRIAL, sky), (NO_WRITE, denied.replace('580', '1571')),
+        low = sky.replace('sky\\', 'sky_low\\').replace('.jpg', '.bmp')
+        for case, trace in ((READONLY, denied), (TRIAL, sky), (LOW_MEMORY, low),
+                            (NO_WRITE, denied.replace('580', '1571')),
                             (LOCKED_SCORE, denied.replace('580', '4263'))):
             check_profile(case, trace, b'', b'')
             for bad in ('', trace.split('\n', 1)[1], trace + trace):
@@ -581,7 +583,7 @@ class ProjectEvidence(unittest.TestCase):
                 with self.subTest(case=case.title, file=name), self.assertRaisesRegex(ValueError, 'missing'):
                     check_links(case, {**required, name: links - {min(links)}})
         entries = {(doc, e) for mapping in PROJECT_LINKS.values() for doc, ids in mapping.items() for e in ids}
-        self.assertEqual(len(entries), 130)
+        self.assertEqual(len(entries), 135)
         positions = {a[0]: (0, 0, 0) for _, a in SOUND_EVENTS.inputs if isinstance(a, tuple)}
         self.assertIn('3150 sound Ball_Off\n', SOUND_EVENTS.schedule(positions))
         self.assertEqual(len(CHAPTER_KEYS.returns), 3)

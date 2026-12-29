@@ -14,7 +14,7 @@ from document_handlers import handler_report, handler_sources, probe_report, tri
 from document_project import project_report, unwired_inputs
 from document_replay import (ADVANCE, CLOUDS, DEAD_BACK, DEBUG, EARLY_STOP, END_EXIT, EXIT, EXTENDED, FANS,
                              GAME_OVER, GAMEPLAY, HIDDEN_ASSETS, HOST_CASES, INSTALLED, PAUSED, PROJECT_CASES,
-                             PROJECT_WINDOWS, QUIT, RELOAD, SETTINGS, SLOW, TRIAL, check_database, check_links,
+                             LOW_MEMORY, PROJECT_WINDOWS, QUIT, RELOAD, SETTINGS, SLOW, TRIAL, check_database, check_links,
                              check_profile, check_windows,
                              initial_database, level_positions, paired_saves)
 
@@ -659,7 +659,7 @@ def project_audit(dispatch, root, rebuilt, coverage, ledger):
         success = [(docs[int(i)], int(node)) for i, node in re.findall(r'^success (\d+) (\d+)$', trace, re.M)]
         frames = replay.frames if replay else 2300 if number else 1600 if mode == 'boot' else 16
         if (result.returncode or stats.get('frames') != frames
-                or stats.get('missing') != 0 or stats.get('unresolved') != (5 if replay == TRIAL else 0)
+                or stats.get('missing') != 0 or stats.get('unresolved') != (5 if replay in (TRIAL, LOW_MEMORY) else 0)
                 or (not number and not replay and stats.get('errors') != 0)
                 or (number and not (stats.get('dynamic_links') and stats.get('dynamic_nodes')))
                 or not stats.get('executions') or not pulses or stats.get('links') != len(pulses)
