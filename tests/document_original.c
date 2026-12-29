@@ -512,7 +512,7 @@ typedef struct {
     size_t count;
     nmo_document_t **documents;
     nmo_object_id_t chapter;
-    bool sample_keys;
+    bool sample_keys, physical;
 } live_map;
 
 static int order_id(const void *a, const void *b)
@@ -1431,7 +1431,33 @@ static void portable_event(const nmo_engine_event_t *e, void *user)
         const live_object *graph = obs->map->count ? live(obs->map, e->object_id) : NULL;
         if (!obs->side)
             obs->log->failed = true;
-        if (node && graph)
+        bool deferred = e->result == NMO_ENGINE_VM_KEY_POLL || e->result == NMO_ENGINE_VM_KEY_SLEEP;
+        if (obs->map->physical && node && graph && node->key_io[0] &&
+            (deferred || e->result == NMO_ENGINE_VM_KEY_EVENT)) {
+            nmo_engine_vm_key_info_t k;
+            uint32_t code, held;
+            if (!nmo_engine_vm_key_info(obs->engine, node->id, &k) ||
+                !read_word(obs->engine, nmo_engine_behavior_input_parameter(obs->engine, node->id, 0), &code) ||
+                !read_word(obs->engine, nmo_engine_behavior_output_parameter(obs->engine, node->id, 0), &held)) {
+                obs->log->failed = true;
+                return;
+            }
+            const uint64_t fields[] = {
+                k.ordinal, k.pc, k.next_pc, k.exit_pc, k.source, k.state, k.source_width, k.state_width,
+                k.io[0], k.io[1], k.io[2], k.io[3], k.first, k.mask,
+                k.enter, k.dispatch, k.instruction, k.route, k.exit,
+                k.program_epoch, k.program_visibility, k.program_types, k.program_ops,
+                k.live_epoch, k.live_visibility, k.live_types, k.live_ops,
+                k.active, k.ready, k.controls, k.keyboard, k.armed_keyboard, k.dirty, k.watches_keys,
+                k.wake, k.readers, code, held, nmo_engine_is_key_down(obs->engine, code)
+            };
+            printf("vm_code %u %d %u %u %d", (unsigned)e->frame + 1, node->file,
+                   graph->object->file_id, node->object->file_id, e->result);
+            for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i)
+                printf(" %llu", (unsigned long long)fields[i]);
+            putchar('\n');
+        }
+        if (!deferred && node && graph)
             printf("vm %u %d %u %u %d\n", (unsigned)e->frame + 1, node->file,
                    graph->object->file_id, node->object->file_id, e->result);
         return;
@@ -1440,7 +1466,7 @@ static void portable_event(const nmo_engine_event_t *e, void *user)
     nmo_engine_t *engine = obs->engine;
     /* EXECUTE is after the block return and before eng_find_next clears
      * its outputs. Read the real binding and state here, never at frame end. */
-    if (obs->map->sample_keys && e->kind == NMO_ENGINE_EVENT_EXECUTE && obs->map->count) {
+    if (obs->map->sample_keys && !obs->map->physical && e->kind == NMO_ENGINE_EVENT_EXECUTE && obs->map->count) {
         const live_object *item = live(obs->map, e->behavior_id);
         if (item && item->key_io[0]) {
             uint32_t code, state;
@@ -1930,7 +1956,8 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
     nmo_engine_t *engines[2] = {0};
     project_files files[2] = {0};
     nmo_object_id_t depth[2] = {0};
-    live_map map = {.documents = calloc(count, sizeof(nmo_document_t *)), .sample_keys = sample_keys};
+    live_map map = {.documents = calloc(count, sizeof(nmo_document_t *)),
+                    .sample_keys = sample_keys || physical, .physical = physical};
     if (!map.documents)
         return false;
     unsigned chapter = UINT32_MAX;

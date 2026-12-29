@@ -123,7 +123,7 @@ class Scope:
         self.term = (f'⟨⟨{route.node},{route.release},{pressed},{off},{links(map(edge, path))}⟩,'
                      f'{on},{released},{priorities},{inputs},{links(edges)},{array(keys)}⟩')
 
-    def visits(self, steps, down, readings, dispatch):
+    def visits(self, steps, down, readings, dispatch, probes):
         def render(call):
             obj, rc, fired = call
             if obj in self.codes or obj in self.nested:
@@ -173,7 +173,14 @@ class Scope:
                     at, marks = stream.popleft()
                     require(at == frame, f'VM frame mismatch {self.graph} at {frame}')
                     rows.append(array(marks))
-                yield term, f'({rows[0]},{rows[1]})'
+                evidence = []
+                for n, _, _ in calls:
+                    if n in self.codes:
+                        require(probes, f'missing key instruction {frame} {n}')
+                        at, node, record, _ = probes.popleft()
+                        require((at, node) == (frame, n), f'wrong VM instruction {frame} {n}')
+                        evidence.append(record)
+                yield term, f'({rows[0]},{rows[1]})', array(evidence)
                 pins, calls, expected = [], [], []
                 started = None
             elif kind == 3:
@@ -199,7 +206,11 @@ class Scope:
             for frame, pressed in enumerate(samples(case, code)):
                 if pressed:
                     down[frame].append(code)
-        streams = [d[self.graph] for d in dispatch]
+        logical_trace, physical_trace, (code, counts) = dispatch
+        streams = [logical_trace[self.graph], physical_trace[self.graph]]
+        probes = code[self.graph]
+        for _, _, _, kind in probes:
+            counts[kind] += 1
         logical, physical = ({op for _, row in stream for op, _ in row} for stream in streams)
         require(logical == {1, 2, 3, 4, 5} and 6 not in physical and {5, 7, 9, 10, 11} <= physical,
                 f'incomplete VM dispatch or side exit in graph {self.graph}')
@@ -209,13 +220,15 @@ class Scope:
                     f'wrong physical key handoff {self.route.node}')
         else:
             require(8 in physical, 'no direct jump in camera graph')
-        visits = list(self.visits(steps, down, readings, streams))
+        visits = list(self.visits(steps, down, readings, streams, probes))
+        require(not probes, f'extra VM instruction for {self.graph}')
         require(not any(streams), f'extra VM entry for {self.graph}')
         require(not any(readings[n] for n in self.codes), f'extra key sample {self.graph}')
         require(visits, f'no visits for {self.graph}')
-        self.observed = deque(v for v, _ in visits)
-        groups = [(len(list(group)), v, marks) for (v, marks), group in groupby(visits)]
-        return array(f'({count},{v})' for count, v, _ in groups), array(m for _, _, m in groups)
+        self.observed = deque(v for v, _, _ in visits)
+        groups = [(len(list(group)), *row) for row, group in groupby(visits)]
+        self.probes = array(row for _, _, _, row in groups)
+        return array(f'({count},{v})' for count, v, _, _ in groups), array(m for _, _, m, _ in groups)
 
     def theorem(self, steps, case, readings, dispatch):
         release = self.route.release
@@ -229,6 +242,9 @@ theorem checked{release} : ∃ t, (expand v{release}).foldlM (visit g{release}) 
   ReplaySound (visit g{release}) {{}} v{release} (by decide +kernel)
 #print axioms checked{release}
 def marks{release} : List (List VM.Mark × List VM.Mark) := {marks}
+theorem code{release} : VM.inspected g{release} v{release} marks{release} {self.probes} = true :=
+  by decide +kernel
+#print axioms code{release}
 theorem vmChecked{release} : VM.aligned b{release}.scope v{release} marks{release} = true ∧
     (marks{release}.all fun row => !row.2.contains (10,g{release}.route.key)) = true ∧
     ∃ t, (expand v{release}).foldlM (visitWith VM.compiled g{release}) {{}} = some t := by
@@ -271,7 +287,11 @@ def batches : List (Nat × Batch) := {runs}
 theorem cameraRun : ∃ t, (expand batches).foldlM (batch camera children) {{}} = some t :=
   ReplaySound (batch camera children) {{}} batches (by decide +kernel)
 #print axioms cameraRun
-theorem vmCamera : VM.aligned {parent.graph} (batches.map fun (n,b) => (n,b.caller)) {marks} = true ∧
+def parentMarks : List (List VM.Mark × List VM.Mark) := {marks}
+theorem parentCode : VM.inspected camera (batches.map fun (n,b) => (n,b.caller))
+    parentMarks {parent.probes} = true := by decide +kernel
+#print axioms parentCode
+theorem vmCamera : VM.aligned {parent.graph} (batches.map fun (n,b) => (n,b.caller)) parentMarks = true ∧
     ∃ t, (expand batches).foldlM (batchWith VM.compiled camera children) {{}} = some t := by
   refine ⟨by decide +kernel, ?_⟩
   rw [VMBatch]
@@ -290,6 +310,20 @@ def vm_dispatch(trace, file):
         require(stream and stream[-1][0] == frame, f'VM dispatch outside graph {scope} at {frame}')
         stream[-1][1].append((kind, node))
     return visits
+
+
+def vm_probes(trace, file, counts):
+    """Preserve every raw word, including repeated visits and both generation stamps."""
+    rows = defaultdict(deque)
+    for match in re.finditer(rf'^vm_code (\d+) {file} (\d+) (\d+) (\d+) ([\d ]+)$', trace, re.M):
+        frame, graph, node, kind = map(int, match.groups()[:4])
+        fields = match[5].split()
+        require(len(fields) == 39 and kind in (5, 12, 13), f'invalid key probe {frame} {node}')
+        for i in (23, 19):
+            fields[i:i+4] = ['⟨' + ','.join(fields[i:i+4]) + '⟩']
+        record = f"⟨{node},{kind},{','.join(fields)}⟩"
+        rows[graph].append((frame, node, record, kind))
+    return rows, counts
 
 
 def key_samples(trace, file):
@@ -314,7 +348,7 @@ CASES = (('gameplay', CAMERA_AFTER, {2147: 203, 2192: 205}),
          ('tutorial', POINTER_RETURN, {7663: 28, 9481: 16}),
          ('tutorial', HELD_RETURN, {9299: 28, 9980: 28, 10120: 28, 10383: 28}))
 
-HEADER = """import VMRun
+HEADER = """import VMProbe
 open Flow.Native
 set_option maxRecDepth 16000
 set_option maxHeartbeats 10000000
@@ -358,7 +392,8 @@ example : replay {g2147 with edges := g2147.edges.filter (fun e => e.id != 2148)
 
 
 def prove(lean, work, source):
-    for module in ('Schedule', 'Listener', 'KeyEvent', 'VM', 'Replay', 'Frames', 'Witness', 'NestedReplay', 'VMRun', 'Observed'):
+    for module in ('Schedule', 'Listener', 'KeyEvent', 'VM', 'Replay', 'Frames', 'Witness',
+                   'NestedReplay', 'VMRun', 'VMWord', 'VMCode', 'VMCache', 'VMProbe', 'Observed'):
         path = work / f'{module}.lean'
         if module == 'Observed':
             path.write_text(source)
@@ -369,9 +404,9 @@ def prove(lean, work, source):
                                 stdout=subprocess.PIPE, text=True)
         if result.returncode:
             raise ValueError(f'{module}: {result.stdout[:2000]}')
-    names = ('checked', 'unreachable', 'nested', 'paired', 'vmChecked', 'vmSafe')
-    audit(result.stdout, r"'((?:\w+)\d+|cameraRun|vmCamera)'",
-          {f'{name}{i}' for i in INITIAL_RELEASES for name in names} | {'cameraRun', 'vmCamera'})
+    names = ('checked', 'unreachable', 'nested', 'paired', 'vmChecked', 'vmSafe', 'code')
+    audit(result.stdout, r"'((?:\w+)\d+|cameraRun|vmCamera|parentCode)'",
+          {f'{name}{i}' for i in INITIAL_RELEASES for name in names} | {'cameraRun', 'vmCamera', 'parentCode'})
 
 
 def paired_vm(dispatch, root, mode, docs, points, case):
@@ -433,13 +468,15 @@ def main():
         points.update({k: v for k, v in level_positions(source('Tutorial.nmo')).items() if k.startswith('Tut_')})
         terms = HEADER
         samples_checked = 0
+        probes_checked = {5: 0, 12: 0, 13: 0}
         for mode, case, codes in CASES:
             trace, physical = paired_vm(dispatch, root, mode, docs, points, case)
             case.check(trace, docs.index(entities / 'Menu.nmo'))
             routes = listener_routes(graph, codes)
             steps = observations(trace, docs.index(gameplay), routes)
             readings = key_samples(trace, docs.index(gameplay))
-            markers = [vm_dispatch(log, docs.index(gameplay)) for log in (trace, physical)]
+            file = docs.index(gameplay)
+            markers = vm_dispatch(trace, file), vm_dispatch(physical, file), vm_probes(physical, file, probes_checked)
             before = sum(map(len, readings.values()))
             scopes = [Scope(graph, route, codes[route.release]) for route in routes]
             for scope in scopes:
@@ -447,9 +484,13 @@ def main():
             if case == CAMERA_AFTER:
                 terms += camera(graph, routes, scopes, steps, case, readings, markers)
             samples_checked += before - sum(map(len, readings.values()))
+        require(all(probes_checked.values()) and sum(probes_checked.values()) == samples_checked,
+                f'incomplete key evidence {probes_checked}')
         extracted = array(f'g{i}.route' for i in INITIAL_RELEASES)
         terms += f'example : {extracted} = retail := by decide +kernel\n'
         prove(args.lean, work, terms + NEGATIVES)
+        print(f'VM key instructions {probes_checked[5]}, deferred polls {probes_checked[12]}, '
+              f'cached polls {probes_checked[13]}')
         print(f'Eight saved routes, nested camera execution and {samples_checked} key samples checked')
 
 
