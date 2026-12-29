@@ -1,10 +1,10 @@
 /* Resolve lexical names while the generator's environment is available.
  * Bind each segment only after all children have their final slots. */
 static nmf_ast_expr_t *route_step(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms,
-                                   const nmf_ast_expr_t *step)
+                                   const nmf_ast_expr_t *step, bool from)
 {
     if (step->kind != NMF_EXPR_LIST)
-        return endpoint(e, env, syms, step);
+        return route_endpoint(e, env, syms, step, from);
     nmf_ast_expr_t *copy = nmf_static_alloc(&e->st, sizeof(*copy));
     if (!copy)
         return NULL;
@@ -13,7 +13,7 @@ static nmf_ast_expr_t *route_step(elaboration_t *e, nmf_static_scope_t *env, sym
     if (!copy->as.list.items)
         return NULL;
     for (size_t i = 0; i < step->as.list.count && !e->st.failed; ++i)
-        copy->as.list.items[i] = endpoint(e, env, syms, step->as.list.items[i]);
+        copy->as.list.items[i] = route_endpoint(e, env, syms, step->as.list.items[i], from);
     return copy;
 }
 
@@ -23,7 +23,7 @@ static void expand_route(elaboration_t *e, nmf_static_scope_t *env, symbols_t *s
     nmf_ast_item_t *table = clone(e, v);
     if (!table)
         return;
-    table->as.flow.source = route_step(e, env, syms, v->as.flow.source);
+    table->as.flow.source = route_step(e, env, syms, v->as.flow.source, true);
     size_t count = v->as.flow.count;
     if (count) {
         size_t bytes = count * sizeof(*v->as.flow.choices);
@@ -41,7 +41,7 @@ static void expand_route(elaboration_t *e, nmf_static_scope_t *env, symbols_t *s
         if (!path->steps)
             return;
         for (size_t k = 0; k < path->count && !e->st.failed; ++k)
-            path->steps[k] = route_step(e, env, syms, original->steps[k]);
+            path->steps[k] = route_step(e, env, syms, original->steps[k], false);
     }
     append(e, output, table);
 }
@@ -400,6 +400,15 @@ static void forwarding_links(elaboration_t *e, item_list_t *output)
     }
     forwarding_t f = {.e = e, .items = {output->items, output->count},
                       .sources = {.same = same_flow_source, .arena = e->st.arena}};
+    /* Even an unused formal must designate exactly one real port. */
+    for (pulse_argument_t *p = e->frame ? e->frame->pulses : NULL; p && !e->st.failed; p = p->next) {
+        if (p->actual->as.path.count && !port_path(p->actual, p->from ? "out" : "in"))
+            fail(e, p->actual->span, "Wrong lane for pulse argument");
+        else
+            flow_end(e, f.items, p->actual, p->from);
+    }
+    if (e->st.failed)
+        return;
     link_children(e, f.items);
     if (e->st.failed)
         return;

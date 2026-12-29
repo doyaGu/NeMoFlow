@@ -162,6 +162,7 @@ static void check_block(def_t *d)
     }
     env_t scope = applied(d, types);
     scope.symbolic = true;
+    scope.inline_block = r->flat ? r : NULL;
     nmf_ast_items_t body = r->as.block.items;
     for (size_t i = 0; i < body.count; i++)
         if (body.data[i]->kind == NMF_ITEM_DECLARATION)

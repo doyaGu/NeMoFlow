@@ -472,6 +472,7 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
         out->name = unique(c, "block", r->name.span);
         out->parameters = (nmf_type_params_t){0};
         out->as.block.specialized = true;
+        scope.inline_block = r->flat ? r : NULL;
         out->as.block.parameters = params;
         for (size_t i = 0; i < m; i++) {
             const nmf_dependency_t *dep = params[i].dependency;
@@ -593,6 +594,19 @@ static const item_t *graph_item(env_t *e, name_t name)
     return NULL;
 }
 
+static bool template_pulse(env_t *e, nmf_text_t name, bool from)
+{
+    for (; e; e = e->parent) {
+        const root_t *r = e->inline_block;
+        for (size_t i = 0; r && i < r->as.block.parameter_count; ++i) {
+            const nmf_dependency_t *d = r->as.block.parameters[i].dependency;
+            if (d && d->kind == (from ? NMF_DEP_SOURCE : NMF_DEP_SINK) && nmf_text_equal(name, d->name.text))
+                return true;
+        }
+    }
+    return false;
+}
+
 static void check_pulse(env_t *e, const expr_t *x, nmf_port_kind_t lane)
 {
     nmf_text_t name;
@@ -606,6 +620,8 @@ static void check_pulse(env_t *e, const expr_t *x, nmf_port_kind_t lane)
         }
         return;
     }
+    if (template_pulse(e, name, lane == NMF_PORT_IN))
+        return;
     if (lane == NMF_PORT_IN && x->kind == NMF_EXPR_PATH && nmf_text_is(name, "frame"))
         return;
     const item_t *item = graph_item(e, (name_t){.text = name});
@@ -1075,9 +1091,17 @@ static root_t *transform(env_t *e, const root_t *root)
     case NMF_ROOT_SCRIPT:
         r->as.script.items = graph(e, r->as.script.items);
         break;
-    case NMF_ROOT_BLOCK:
-        r->as.block.items = graph(e, r->as.block.items);
+    case NMF_ROOT_BLOCK: {
+        env_t scope = child(e);
+        scope.inline_block = r->flat ? r : NULL;
+        for (size_t i = 0; i < r->as.block.parameter_count; ++i) {
+            const nmf_dependency_t *d = r->as.block.parameters[i].dependency;
+            if (typed_position(d))
+                bind(&scope, d->name, term(slot_type(&scope, d->type), NULL), false, false);
+        }
+        r->as.block.items = graph(&scope, r->as.block.items);
         break;
+    }
     case NMF_ROOT_OVERLAY:
         r->as.overlay.items = graph(e, r->as.overlay.items);
         break;

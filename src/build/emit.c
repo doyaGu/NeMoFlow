@@ -87,12 +87,13 @@ static int made(nmf_structure_t *s, const nmf_builder_t *b, const nmf_objects_t 
         [NMF_ROLE_LOCAL] = NMF_PARAMETER_LOCAL,  [NMF_ROLE_SETTING] = NMF_PARAMETER_SETTING,
         [NMF_ROLE_TARGET] = NMF_PARAMETER_TARGET,
     };
+    const char *name = nmf_role_label(v);
     switch (v->kind) {
     case NMF_ROLE_GRAPH:
         return b->graph(b->user, parent, v->name, &v->id);
     case NMF_ROLE_NOP:
     case NMF_ROLE_NATIVE:
-        return b->node(b->user, parent, v->prototype->guid, v->name, v->priority, &v->id);
+        return b->node(b->user, parent, v->prototype->guid, name, v->priority, &v->id);
     case NMF_ROLE_CLOCK_WAVE:
         return b->object(b->user, NMF_CLASS_WAVE_SOUND, v->name, &v->id);
     case NMF_ROLE_OPERATION:
@@ -102,7 +103,7 @@ static int made(nmf_structure_t *s, const nmf_builder_t *b, const nmf_objects_t 
         return b->pulse(b->user, parent, v->kind == NMF_ROLE_OUT, v->name, &v->id);
     default: {
         int status = b->parameter(b->user, parent, v->self_ref ? NMF_PARAMETER_THIS : parameters[v->kind],
-                                  v->type, v->name, &v->id);
+                                  v->type, name, &v->id);
         if (!status && valued(v)) {
             nmf_store_t value = stored(s, objects, v, members, member_count, held);
             status = b->store(b->user, v->id, &value);

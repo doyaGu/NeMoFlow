@@ -191,6 +191,21 @@ static bool brought_in(const graph_t *g, nmf_text_t name)
 /* Pulse names are structural, independent of the arguments that will
  * instantiate a block. Check them in the definition, even if unused.
  * The behavior checker resolves sibling port indices at the use site. */
+static const nmf_dependency_t *pulse_formal(graph_t *g, nmf_text_t name)
+{
+    size_t body = body_around(g, g->scope);
+    if (body == NMF_NO_SCOPE)
+        return NULL;
+    const nmf_ast_root_t *r = block_at(g, scope_at(g, body)->block)->declaration->root;
+    for (size_t i = 0; r->flat && i < r->as.block.parameter_count; ++i) {
+        const nmf_dependency_t *d = r->as.block.parameters[i].dependency;
+        if (d && (d->kind == NMF_DEP_SOURCE || d->kind == NMF_DEP_SINK) &&
+            nmf_text_equal(name, d->name.text))
+            return d;
+    }
+    return NULL;
+}
+
 static bool missing_pulse(graph_t *g, const nmf_ast_expr_t *e, bool event, bool input)
 {
     nmf_text_t name;
@@ -214,6 +229,9 @@ static bool missing_pulse(graph_t *g, const nmf_ast_expr_t *e, bool event, bool 
     }
     const nmf_ast_item_t *item = nmf_scopes_declaration(g->scopes, g->scope, name);
     bool path = e->kind == NMF_EXPR_PATH && e->as.path.count;
+    const nmf_dependency_t *pulse = pulse_formal(g, name);
+    if (!path && pulse && pulse->kind == (input ? NMF_DEP_SOURCE : NMF_DEP_SINK))
+        return false;
     if (item && (path ? (item->kind == NMF_ITEM_NODE || item->kind == NMF_ITEM_GRAPH ||
                          item->kind == NMF_ITEM_GENERATE)
                       : (item->kind == NMF_ITEM_PULSE ||
@@ -228,11 +246,11 @@ static bool missing_pulse(graph_t *g, const nmf_ast_expr_t *e, bool event, bool 
 /* The head of a structural endpoint is lexical even when a later
  * subscript depends on an instance argument. Do not instantiate a template
  * or enter a possibly empty generator just to look up that declaration. */
-static bool scan_endpoint(graph_t *g, const nmf_ast_expr_t *e)
+static bool scan_endpoint(graph_t *g, const nmf_ast_expr_t *e, bool source, bool terminal)
 {
     if (e->kind == NMF_EXPR_LIST) {
         for (size_t i = 0; i < e->as.list.count; ++i)
-            if (scan_endpoint(g, e->as.list.items[i]))
+            if (scan_endpoint(g, e->as.list.items[i], source, terminal))
                 return true;
         return false;
     }
@@ -242,6 +260,14 @@ static bool scan_endpoint(graph_t *g, const nmf_ast_expr_t *e)
         name = e->as.path.name.text;
     else if (!nmf_static_string(e, &name))
         return false; /* Expression shape is diagnosed by expansion. */
+    const nmf_dependency_t *d = pulse_formal(g, name);
+    if (d) {
+        if (terminal && d->kind == (source ? NMF_DEP_SOURCE : NMF_DEP_SINK) &&
+            e->kind == NMF_EXPR_PATH && !e->as.path.count)
+            return false;
+        nmf_static_fail(g->st, e->span, "Invalid pulse direction or selector for '%s'", name.data);
+        return true;
+    }
     if (nmf_scopes_declares(g->scopes, g->scope, name))
         return false;
     g->st->source = nmf_sources_text(g->sources, scope_at(g, g->scope)->unit);
@@ -262,18 +288,18 @@ static bool scan_item(const nmf_ast_item_t *v, void *user)
                  v->kind == NMF_ITEM_EXIT || v->kind == NMF_ITEM_REG ||
                  v->kind == NMF_ITEM_TIMER;
     if (v->kind == NMF_ITEM_CONNECT) {
-        if (scan_endpoint(g, v->as.connect.from) || scan_endpoint(g, v->as.connect.to))
+        if (scan_endpoint(g, v->as.connect.from, true, true) || scan_endpoint(g, v->as.connect.to, false, true))
             return true;
     } else if (v->kind == NMF_ITEM_FLOW) {
-        if (scan_endpoint(g, v->as.flow.source))
+        if (scan_endpoint(g, v->as.flow.source, true, true))
             return true;
         const nmf_ast_route_t *path;
         for (size_t i = 0; (path = nmf_ast_flow_route(v, i)); ++i)
             for (size_t j = 0; j < path->count; ++j)
-                if (scan_endpoint(g, path->steps[j]))
+                if (scan_endpoint(g, path->steps[j], false, j + 1 == path->count))
                     return true;
     } else if (v->kind == NMF_ITEM_EXPOSE) {
-        if (scan_endpoint(g, v->as.expose.parameter))
+        if (scan_endpoint(g, v->as.expose.parameter, true, false))
             return true;
     } else if (v->kind == NMF_ITEM_NODE) {
         size_t target = nmf_scopes_resolve(g->scopes, g->scope, v->as.node.type);

@@ -799,7 +799,7 @@ bool nmf_structure_valid(const nmo_object_repository_t *repo, const nmf_plan_t *
         if (!o || o->class_id != cid || !o->state || o->file_id || o->flags || o->save_flags ||
             o->chunk || o->type_guid.d1 || o->type_guid.d2 ||
             ((nmo_object_state_t *)o->state)->visibility_flags != NMO_CKOBJECT_VISIBLE ||
-            (v->name ? !eq(o->name, v->name) : o->name != NULL))
+            (nmf_role_label(v) ? !eq(o->name, nmf_role_label(v)) : o->name != NULL))
             return false;
         nmf_saved_state_t saved;
         nmf_role_saved_state(v, &saved);

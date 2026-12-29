@@ -402,11 +402,15 @@ static void dependency(linker_t *l, nmf_dependency_t *decl, bool public)
     nmf_ast_search_expr(&l->walk, d.argument);
 }
 
-static void block_use(linker_t *l, nmf_ast_type_name_t path)
+static void block_use(linker_t *l, nmf_ast_type_name_t path, bool flat)
 {
-    if (path.count == 2)
-        qualified(l, path.segments[0], path.segments[1], BLOCK);
-    else if (path.count == 1 && imported(l, path.segments[0].text) != SIZE_MAX)
+    const root_t *def = path.count == 1 ? lookup(l, l->unit, path.segments[0].text, BLOCK)
+                       : path.count == 2 ? qualified(l, path.segments[0], path.segments[1], BLOCK) : NULL;
+    if (path.count && flat != (def && def->flat))
+        bad(l, path.segments[path.count - 1], flat ? "expected an inline block" : "use inline for block");
+    if (l->owner->flat && def && !def->flat && !def->as.block.external)
+        bad(l, path.segments[path.count - 1], "inline body cannot create a physical graph");
+    if (path.count == 1 && imported(l, path.segments[0].text) != SIZE_MAX)
         bad(l, path.segments[0], "module alias used as block");
     else if (path.count > 2 && imported(l, path.segments[0].text) != SIZE_MAX)
         bad(l, path.segments[1], "cannot follow another module's import");
@@ -578,7 +582,7 @@ static void child_path(linker_t *l, expr_t *e)
     nmf_ast_items_t body;
     if (v->kind == NMF_ITEM_GRAPH)
         body = v->as.graph.items;
-    else if (v->kind == NMF_ITEM_NODE && !v->flat) {
+    else if (v->kind == NMF_ITEM_NODE) {
         nmf_ast_type_name_t t = v->as.node.type;
         const root_t *b = t.count == 1 ? lookup(l, l->unit, t.segments[0].text, BLOCK)
                          : t.count == 2 ? qualified(l, t.segments[0], t.segments[1], BLOCK) : NULL;
@@ -591,6 +595,20 @@ static void child_path(linker_t *l, expr_t *e)
         return;
     name_t field = e->as.path.postfix->as.member;
     const nmf_ast_item_t *member = named_item(body, field.text);
+    if (v->flat && !member) {
+        for (size_t i = 0; i < body.count; ++i) {
+            const nmf_ast_item_t *node = body.data[i];
+            if (node->kind != NMF_ITEM_NODE)
+                continue;
+            for (size_t j = 0; j < node->as.node.body.count; ++j) {
+                const nmf_ast_item_t *p = node->as.node.body.data[j];
+                if (p->exported && p->kind == NMF_ITEM_PORT && nmf_text_equal(p->as.port.alias.text, field.text))
+                    return;
+            }
+        }
+        bad(l, field, "unknown or private inline member");
+        return;
+    }
     if (!member || member->exported) {
         if (member && member->kind == NMF_ITEM_BINDING)
             select_field(l, e, u, &member->as.binding.declaration, 1);
@@ -716,12 +734,16 @@ static bool item(const nmf_ast_item_t *v, void *user)
         type(l, v->as.operation.operation, OPERATION, false);
         function(l, v->as.operation.function, false);
         break;
-    case NMF_ITEM_CONNECT:
-        publication(l, v->as.connect.to);
+    case NMF_ITEM_CONNECT: {
+        const expr_t *to = v->as.connect.to;
+        const nmf_dependency_t *d = to && to->kind == NMF_EXPR_PATH ? formal(l, to->as.path.name.text) : NULL;
+        if (!d || d->kind != NMF_DEP_SINK)
+            publication(l, to);
         break;
+    }
     case NMF_ITEM_NODE:
         publication(l, v->as.node.destination);
-        block_use(l, v->as.node.type);
+        block_use(l, v->as.node.type, v->flat);
         shadow(l, v->as.node.alias, true);
         arguments(l, v->as.node.suffix, false);
         break;
@@ -812,7 +834,7 @@ static void check_root(linker_t *l, root_t *r)
                 r->as.script.owner_symbol = (name_t){.text = v->as.text, .span = v->span};
             }
             if (r->kind == NMF_ROOT_INSTANCE) {
-                block_use(l, r->as.script.type);
+                block_use(l, r->as.script.type, false);
                 arguments(l, r->type_args, false);
                 for (size_t i = 0; i < r->as.script.arguments.count; ++i)
                     nmf_ast_search_expr(&l->walk, r->as.script.arguments.items[i].value);

@@ -47,6 +47,12 @@ static ref_t position_field(nmf_ast_items_t items, name_t n)
             return v->as.port.type;
         if (v->kind == NMF_ITEM_BINDING && same(v->as.binding.declaration.name, n))
             return v->as.binding.declaration.type;
+        if (v->kind == NMF_ITEM_NODE)
+            for (size_t j = 0; j < v->as.node.body.count; ++j) {
+                const item_t *p = v->as.node.body.data[j];
+                if (p->kind == NMF_ITEM_PORT && p->exported && same(p->as.port.alias, n))
+                    return p->as.port.type;
+            }
     }
     return (ref_t){0};
 }

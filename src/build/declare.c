@@ -662,6 +662,7 @@ static nmf_status_t parameter(declaring_t *c, int owner, const nmf_ast_item_t *v
     if (at < 0)
         return c->role_status;
     s->roles[at].type = type;
+    s->roles[at].inline_name = v->inline_name;
     s->roles[at].overridden = v->as.port.overridden;
     s->roles[at].disabled = v->as.port.disabled;
     const char *object_role = v->as.port.role.text.data;
@@ -705,7 +706,19 @@ static nmf_status_t parameter(declaring_t *c, int owner, const nmf_ast_item_t *v
         int holder = native && s->roles[owner].parent >= 0 ? s->roles[owner].parent : owner;
         nmf_buffer_t b = {0};
         nmf_printf(&b, "%s/value", s->roles[at].key);
-        int local = keyed(c, &b, NMF_ROLE_LOCAL, b.data, holder, -1, -1);
+        /* Default parameter labels derive from the visible node. Only the
+         * private role key carries its lexical scope. */
+        nmf_buffer_t label = {0};
+        const nmf_role_t *node = s->roles + owner;
+        if (native && node->inline_name && node->prototype) {
+            nmf_guid_t guid = node->prototype->guid;
+            nmf_printf(&label, "%s/node:%zu:%s/%08x-%08x%s/value", s->roles[holder].key,
+                       strlen(node->inline_name), node->inline_name, guid.d1, guid.d2,
+                       s->roles[at].key + strlen(node->key));
+        }
+        b.failed |= label.failed;
+        int local = keyed(c, &b, NMF_ROLE_LOCAL, label.data ? label.data : b.data, holder, -1, -1);
+        free(label.data);
         if (local < 0)
             return c->role_status;
         s->roles[local].type = type;
@@ -1701,6 +1714,7 @@ static nmf_status_t members(declaring_t *c, int owner, nmf_ast_items_t items, un
                 nmf_status_t status = NMF_OK;
                 if (!nmf_ast_item_children(v, &body))
                     body = (nmf_ast_items_t){0};
+                s->roles[at].inline_name = v->inline_name;
                 s->roles[at].prototype = proto;
                 if (v->annotations) {
                     s->roles[at].layout = v->annotations->layout;
@@ -1780,6 +1794,16 @@ static declaring_t begun(nmf_structure_t *s, const nmf_objects_t *objects, nmf_d
     return (declaring_t){.s = s, .objects = objects, .d = d};
 }
 
+/* A deferred connection occupies its authored position even if the other
+ * end was declared later. Editor routing depends on this order too. */
+static void restore_wire_order(nmf_structure_t *s, size_t at)
+{
+    size_t last = s->wire_count - 1;
+    nmf_wire_t wire = s->wires[last];
+    memmove(s->wires + at + 1, s->wires + at, (last - at) * sizeof(*s->wires));
+    s->wires[at] = wire;
+}
+
 /* Each qualified path names a slot of this script, found from the graph
  * of its link outward, or of another script, which the document's builder
  * connects. */
@@ -1818,9 +1842,11 @@ static nmf_status_t resolve_remotes(declaring_t *c)
             status = NMF_OUT_OF_MEMORY;
         else if (here && found < 0)
             status = fail(c, "the qualified path names no slot of that graph or node");
-        else if (here && r->reads)
+        else if (here && r->reads) {
             status = wire(c, r->owner, found, r->role);
-        else if (here) {
+            if (status == NMF_OK && e->as.path.bound_slot)
+                restore_wire_order(s, r->wire_position + inserted++);
+        } else if (here) {
             const nmf_role_t *dst = &s->roles[found];
             if ((dst->kind != NMF_ROLE_LOCAL && dst->kind != NMF_ROLE_POUT) ||
                 dst->parent < 0 || s->roles[dst->parent].kind != NMF_ROLE_GRAPH)
@@ -1835,12 +1861,8 @@ static nmf_status_t resolve_remotes(declaring_t *c)
                     }
             if (status == NMF_OK)
                 status = wire(c, r->owner, r->role, found);
-            if (status == NMF_OK) {
-                size_t at = r->wire_position + inserted++, last = s->wire_count - 1;
-                nmf_wire_t publication = s->wires[last];
-                memmove(s->wires + at + 1, s->wires + at, (last - at) * sizeof(*s->wires));
-                s->wires[at] = publication;
-            }
+            if (status == NMF_OK)
+                restore_wire_order(s, r->wire_position + inserted++);
         } else if (!s->standalone)
             status = fail(c, "the qualified path names no graph here");
         else {

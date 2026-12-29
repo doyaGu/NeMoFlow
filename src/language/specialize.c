@@ -120,6 +120,7 @@ struct env {
     env_t *parent;
     def_t *defs;
     nmf_ast_items_t graph_items;
+    const root_t *inline_block;
     supplier_t *suppliers;
     size_t supplier_count;
     nmf_static_scope_t constants;

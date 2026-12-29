@@ -472,6 +472,15 @@ static void declare_symbol(elaboration_t *e, symbols_t *scope, const nmf_ast_ite
  * its own declarations only, not those of the graph that instantiates it. A
  * graph body also sees a Local or setting of a graph around it, unless a
  * nearer declaration has the name. */
+/* A lexical instance gets a scope key within its owner. It never becomes
+ * a native name, and a path must resolve its head before entering it. */
+static nmf_ast_name_t inline_key(elaboration_t *e, const nmf_ast_item_t *item)
+{
+    nmf_ast_name_t name = item->as.node.name;
+    name.text = formatted(e, "@%zu", name.span.begin);
+    return name;
+}
+
 static bool symbol(elaboration_t *e, symbols_t *scope, nmf_ast_name_t name, nmf_ast_name_t *out)
 {
     bool outside = false;
@@ -481,7 +490,7 @@ static bool symbol(elaboration_t *e, symbols_t *scope, nmf_ast_name_t name, nmf_
             if (outside && !(item->kind == NMF_ITEM_PORT && (item->as.port.lane == NMF_PORT_LOCAL ||
                                                              item->as.port.lane == NMF_PORT_SETTING)))
                 break;
-            *out = scoped(e, s->prefix, name);
+            *out = scoped(e, s->prefix, item->flat ? inline_key(e, item) : name);
             return out->text.data != NULL;
         }
         if (s->parent)
@@ -852,7 +861,8 @@ static size_t enter(elaboration_t *e, size_t unit)
 /* The body of one instance. Arguments are evaluated where the instance is
  * written; defaults are evaluated inside the template, where they see the
  * parameters before them. */
-static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_arguments_t args,
+static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, symbols_t *symbols,
+                        nmf_ast_arguments_t args,
                         nmf_span_t site, nmf_ast_name_t instance_name, const nmf_block_t *definition, unsigned depth,
                         nmf_ast_items_t *out, const nmf_static_scope_t **instance)
 {
@@ -873,7 +883,8 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_ar
     size_t parameter_count = root->as.block.parameter_count;
     dependency_frame_t frame = {.parent = e->frame, .name = instance_name,
         .script = e->frame ? e->frame->script : NULL, .unit = definition->declaration->unit,
-        .items = root->as.block.items, .scope = definition->declaration->body};
+        .items = root->as.block.items, .scope = definition->declaration->body,
+        .definition = root, .caller = caller, .symbols = symbols};
     if (e->sources->linked && !bind_parameters(e, &frame, root, args, site, definition))
         return false;
     nmf_static_scope_t actual = {0}, env = {.parent = around};
@@ -945,7 +956,8 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, nmf_ast_ar
     e->depth++;
     if (e->sources->linked)
         e->frame = &frame;
-    expand(e, &env, NULL, root->as.block.items, &body, (nmf_text_t){0}, depth + 1, false);
+    nmf_text_t prefix = root->flat ? scoped(e, symbols->prefix, instance_name).text : (nmf_text_t){0};
+    expand(e, &env, NULL, root->as.block.items, &body, prefix, depth + 1, false);
     e->frame = frame.parent;
     e->depth--;
     enter(e, outer_unit);
@@ -2363,7 +2375,8 @@ static const nmf_ast_item_t *op_node(elaboration_t *e, const nmf_ast_item_t *v, 
     return copy && op_values(e, copy, guid) ? copy : NULL;
 }
 
-static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast_item_t *v,
+static void expand_node(elaboration_t *e, nmf_static_scope_t *env, symbols_t *symbols,
+                        const nmf_ast_item_t *v,
                         nmf_text_t prefix, unsigned depth, item_list_t *output)
 {
     nmf_ast_type_name_t type = v->as.node.type;
@@ -2379,6 +2392,19 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
     const nmf_block_t *block = host || explicit_guid ? NULL
         : nmf_blocks_resolve(&e->blocks, e->active->scope, type);
     bool body = block && !block->info.external;
+    if (v->flat) {
+        if (!body || !block->declaration->root->flat) {
+            fail(e, v->span, "Expected an inline block");
+            return;
+        }
+        nmf_ast_items_t items = {0};
+        const nmf_static_scope_t *instance = NULL;
+        if (instantiate(e, env, symbols, v->as.node.arguments, v->span, inline_key(e, v),
+                        block, depth, &items, &instance))
+            for (size_t i = 0; i < items.count; ++i)
+                append(e, output, items.data[i]);
+        return;
+    }
     if (body && block->info.identity && e->catalog && e->catalog->realize_registered &&
         e->catalog->realize_registered(e->catalog->user, block)) {
         if (!nmf_block_is_pure_behavior(block)) {
@@ -2445,7 +2471,7 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
         /* A block with a body: its instance is a graph (with identity,
          * inline). */
         nmf_ast_item_t *graph = new_item(e, NMF_ITEM_GRAPH, v->span);
-        if (graph && instantiate(e, env, v->as.node.arguments, v->span,
+        if (graph && instantiate(e, env, symbols, v->as.node.arguments, v->span,
                                  scoped(e, prefix, v->as.node.name), block, depth,
                                  &graph->as.graph.items, &graph->instance)) {
             if (v->as.node.exact)
@@ -2499,6 +2525,8 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, const nmf_ast
         return;
     node->as.node.private_behavior = block && !block->info.external && !body;
     node->as.node.name = scoped(e, prefix, v->as.node.name);
+    if (inline_frame(e->frame))
+        node->inline_name = v->as.node.name.text.data;
     /* An extern block is the host's prototype of its guid, found by its name
      * where a host cannot look a guid up. */
     if (block) {
@@ -4108,15 +4136,6 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         fail(e, input.count ? input.data[0]->span : (nmf_span_t){0}, "Graphs are nested too deeply");
         return;
     }
-    if (e->sources->linked) {
-        for (size_t i = 0; i < input.count; ++i) {
-            const nmf_ast_item_t *v = input.data[i];
-            if (v->flat) {
-                fail(e, v->span, "Graph bindings and inline blocks cannot be lowered by this target yet");
-                return;
-            }
-        }
-    }
     /* A graph body sees the graph around it, which `around` gives when it
      * is not expanded inside it. */
     native_math_t *math = NULL;
@@ -4126,7 +4145,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
     if (e->st.failed)
         return;
     input = compact_nodes(e, env, input, outer ? outer : e->around, false, &math);
-    if (e->frame && !prefix.size)
+    if (e->frame && !outer)
         e->frame->expanded = input;
     if (e->st.failed)
         return;
@@ -4259,14 +4278,14 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
                     o->as.connect.name = scoped(e, prefix, v->as.connect.name);
                 /* The builder resolves a qualified path's end. */
                 if (!v->as.connect.remote_from)
-                    o->as.connect.from = endpoint(e, env, &syms, v->as.connect.from);
+                    o->as.connect.from = route_endpoint(e, env, &syms, v->as.connect.from, true);
                 if (!v->as.connect.remote_to) {
                     const nmf_ast_item_t *target = named_slot(env, &syms, v->as.connect.to);
                     if (target && target->kind == NMF_ITEM_PORT && target->as.port.alias_owner.text.data) {
                         fail(e, v->as.connect.to->span, "An output alias is read-only");
                         return;
                     }
-                    o->as.connect.to = endpoint(e, env, &syms, v->as.connect.to);
+                    o->as.connect.to = route_endpoint(e, env, &syms, v->as.connect.to, false);
                 }
                 append(e, output, o);
             }
@@ -4335,7 +4354,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
             }
             break;
         case NMF_ITEM_NODE:
-            expand_node(e, env, v, prefix, depth, output);
+            expand_node(e, env, &syms, v, prefix, depth, output);
             break;
         case NMF_ITEM_OPERATION:
             expand_operation(e, v, prefix, output);
@@ -4345,6 +4364,8 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         case NMF_ITEM_PORT:
             if ((o = clone(e, v))) {
                 o->as.port.name = scoped(e, prefix, v->as.port.name);
+                if (inline_frame(e->frame))
+                    o->inline_name = v->as.port.name.text.data;
                 if (!v->as.port.pulse)
                     o->as.port.declared = port_type(e, v);
                 if (v->as.port.value && !e->st.failed)
@@ -4633,7 +4654,7 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
         out->as.script.type = (nmf_ast_type_name_t){0};
         out->as.script.arguments = (nmf_ast_arguments_t){0};
         const nmf_static_scope_t *instance = NULL;
-        if (!instantiate(e, globals, root->as.script.arguments, root->span, (nmf_ast_name_t){0}, definition, 0,
+        if (!instantiate(e, globals, NULL, root->as.script.arguments, root->span, (nmf_ast_name_t){0}, definition, 0,
                          &out->as.script.items, &instance))
             return NULL;
         if (instance)
