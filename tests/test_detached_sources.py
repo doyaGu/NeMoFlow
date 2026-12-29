@@ -40,7 +40,15 @@ def main():
             assert not re.search(r'(?m)^\s*(?:records\s*:|raw\s|// nmf raw sidecar|@\[file_id:)', text), name
             assert re.search(r"(?m)^script ", text), name
             assert not exported.with_suffix(".raw.nmf").exists(), name
-            if path.stem in {"accept-behavior-beside-any", "accept-behavior-kept-slot",
+            if not document:
+                assert not re.search(r"(?m)^document |script_bindings:|sectioned:|@\[layout:|\$flow\.block", text), name
+                counts["plain"] += 1
+            if path.stem in {"accept-block-identity-instance", "accept-script-identity-root",
+                             "accept-type-components", "accept-pin-link-block-default"}:
+                assert "block " in text and "@[guid:" in text, name
+            if path.stem in {"accept-behavior-beside-any", "accept-behavior-beside-graph",
+                             "accept-block-identity-gate", "accept-block-identity-exact-body",
+                             "accept-script-identity-gate", "accept-pin-link-block-default", "accept-behavior-kept-slot",
                              "accept-behavior-parameter-read", "accept-behavior-shares-data",
                              "design-033"}:
                 assert "    on " in text and "script_bindings:" not in text, name
@@ -68,14 +76,14 @@ def main():
                     continue
                 counts["identical"] += 1
                 if path.stem == "scratch-087":
-                    assert "sectioned: true" in structured and "flow " in structured
+                    assert "sectioned: true" in structured and "routes:" in structured
                     for mutation in ("sectioned: false", "sectioned: true, extra: 1"):
                         source.write_text(structured.replace("sectioned: true", mutation), encoding="utf-8")
                         invalid = run(empty, "compile", "--new", source, "--dry-run")
                         assert invalid.returncode == 2 and "E_FLOW_" in invalid.stderr, invalid.stderr
     print(f'{counts["identical"]}/{counts["new"]} independent first builds byte-identical')
     assert not failures, failures
-    assert counts["new"] >= 134, counts
+    assert counts["new"] >= 134 and counts["plain"] >= 131, counts
 
 
 if __name__ == "__main__":

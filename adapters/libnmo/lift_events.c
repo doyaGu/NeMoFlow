@@ -3,6 +3,9 @@
  * For staged updates, check private cell and commit position renamings
  * before simplifying redundant immutable copies in the printed program. */
 #include "lift.h"
+#include "type_names.h"
+#include "object/nmo_context.h"
+#include "src/model/original_values.h"
 #include "src/decompile/flow.h"
 #include "internal.h"
 #include "structure.h"
@@ -49,6 +52,7 @@ typedef struct event_storage {
     bool unbound, wired;
     bool shared; /* A local that is no register: the start does not set it. */
     const char *text;
+    const nmo_parameter_state_t *typed;
 } event_storage_t;
 
 static bool is_register(const event_storage_t *s)
@@ -87,6 +91,7 @@ typedef struct events {
     unsigned arm_depth;
     nmo_object_id_t routine_exit;
     bool no_lifecycle, ordinary, staged;
+    struct graph_lift *standalone;
 } events_t;
 
 static const nmo_object_t *event_object(const events_t *e, nmo_object_id_t id, nmo_class_id_t type)
@@ -175,9 +180,10 @@ static bool capture_storage(events_t *e, const nmo_array_t *ports, nmf_port_kind
         const nmo_parameter_state_t *value = NULL;
         if (lane == NMF_PORT_IN) {
             const nmo_parameterin_state_t *pin = slot->state;
-            if (pin->is_disabled || pin->is_shared)
+            if (pin->is_disabled || (pin->is_shared && !e->standalone))
                 return false;
-            if (pin->source.state == NMO_REF_NONE) {
+            if (pin->source.state == NMO_REF_NONE || pin->is_shared ||
+                (e->standalone && !graph_parameter(e, nmo_parameterin_source_id(pin), NMO_SCRIPT_PARAM_LOCAL))) {
                 storage.initial.type = scalar_type(pin->type_guid);
                 if (storage.initial.type == NMF_TYPE_INVALID)
                     return false;
@@ -218,8 +224,11 @@ static bool capture_storage(events_t *e, const nmo_array_t *ports, nmf_port_kind
                 (marker && !nmf_block_identity_read(text, &guid, &version)))
                 return false;
             storage.text = text;
-        } else if (marker || !scalar(value, &storage.initial))
-            return false;
+        } else if (marker || !scalar(value, &storage.initial)) {
+            if (marker || !e->standalone || !value)
+                return false;
+            storage.typed = value;
+        }
         e->storage[e->storage_count++] = storage;
     }
     return true;
@@ -2363,8 +2372,10 @@ static bool verify_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate, nmf
 
 #include "lift_ordinary.inc"
 
-static nmo_status_t project_events(nmo_document_t *doc, const events_t *e, const nmf_libraries_t *libraries,
-                                   nmf_arena_t *arena, nmf_event_projection_t *out)
+static nmf_ast_item_t *typed_storage(struct graph_lift *, nmf_arena_t *, const event_storage_t *);
+
+static nmo_status_t event_items(const events_t *e, nmf_arena_t *arena, nmf_ast_items_t *result,
+                                nmf_ast_item_t **lifecycle, bool *has_order)
 {
     const size_t inputs = e->graph->inputs.count;
     const size_t pulse_count = e->graph->outputs.count + inputs;
@@ -2390,8 +2401,12 @@ static nmo_status_t project_events(nmo_document_t *doc, const events_t *e, const
         items[i] = item;
     }
     size_t at = pulse_count;
-    for (size_t i = 0; i < e->storage_count; i++)
-        items[at++] = storage_item(arena, &e->storage[i]);
+    for (size_t i = 0; i < e->storage_count; i++) {
+        const event_storage_t *s = &e->storage[i];
+        items[at] = s->typed ? typed_storage(e->standalone, arena, s) : storage_item(arena, s);
+        if (!items[at++])
+            return arena->failed ? NMO_ERR_NOMEM : NMO_OK;
+    }
     nmf_ast_item_t *life = NULL;
     if (!e->no_lifecycle) {
         life = nmf_arena_alloc(arena, sizeof(*life));
@@ -2423,12 +2438,27 @@ static nmo_status_t project_events(nmo_document_t *doc, const events_t *e, const
     }
     if (e->ordinary)
         ordinary_order(e, items);
+    *lifecycle = life;
+    *has_order = try_order;
+    *result = (nmf_ast_items_t){items, at + e->frame_first};
+    return arena->failed ? NMO_ERR_NOMEM : NMO_OK;
+}
+
+static nmo_status_t project_events(nmo_document_t *doc, const events_t *e, const nmf_libraries_t *libraries,
+                                   nmf_arena_t *arena, nmf_event_projection_t *out)
+{
+    nmf_ast_items_t list = {0};
+    nmf_ast_item_t *life = NULL;
+    bool try_order = false;
+    nmo_status_t built = event_items(e, arena, &list, &life, &try_order);
+    if (built != NMO_OK || !list.data)
+        return built;
     const nmf_ast_name_t name = event_name(arena, e->root->name);
     if (arena->failed)
         return NMO_ERR_NOMEM;
     nmf_ast_value_t no_owner = {.kind = NMF_VALUE_UNSIGNED};
     nmf_ast_root_t candidate = {.kind = NMF_ROOT_SCRIPT, .name = name,
-        .as.script = {.owner = &no_owner, .items = {.data = items, .count = at + e->frame_first}}};
+        .as.script = {.owner = &no_owner, .items = list}};
     nmf_libnmo_snapshot_t *original = NULL;
     nmo_status_t status = nmf_snapshot_native(doc, e->detached_ids, NULL, 0, &original);
     bool valid = status == NMO_OK && verify_candidate(doc, &candidate, life, libraries, original, e, arena);
@@ -2444,7 +2474,7 @@ static nmo_status_t project_events(nmo_document_t *doc, const events_t *e, const
 
     if (e->protocol && (e->staged || e->protocol->renamed_cells))
         simplify_samples(candidate.as.script.items);
-    items = candidate.as.script.items.data;
+    nmf_ast_item_t **items = candidate.as.script.items.data;
     const size_t total = candidate.as.script.items.count;
     nmf_ast_record_t *records = nmf_arena_alloc(arena, total * sizeof(*records));
     if (!records)
@@ -2578,3 +2608,5 @@ nmo_status_t nmf_lift_events(nmo_document_t *doc, const nmo_script_model_t *mode
     nmo_arena_destroy(scratch);
     return arena->failed ? NMO_ERR_NOMEM : status;
 }
+
+#include "lift_graph.inc"

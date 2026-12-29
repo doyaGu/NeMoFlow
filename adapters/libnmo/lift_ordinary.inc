@@ -86,12 +86,16 @@ static bool ordinary_parameter(const events_t *e, nmf_arena_t *a, const nmo_scri
     return slot->as.port.value && !a->failed;
 }
 
+static bool nested_graph(events_t *, nmf_arena_t *, const nmo_object_t *);
+
 static bool ordinary_node(events_t *e, nmf_arena_t *a, const nmo_object_t *o)
 {
     size_t ni, np;
     const nmo_script_io_t *ios = nmo_script_model_ios(e->model, &ni);
     const nmo_script_param_t *params = nmo_script_model_params(e->model, &np);
     const nmo_script_node_t *n = o ? nmo_script_model_find_node(e->model, o->id) : NULL;
+    if (n && n->kind == NMO_SCRIPT_NODE_GRAPH && e->standalone)
+        return nested_graph(e, a, o);
     if (!n || n->kind != NMO_SCRIPT_NODE_BUILDING_BLOCK || !identifier(n->name) ||
         !n->prototype_name || !*n->prototype_name || n->first_io > ni || n->first_param > np)
         return false;
@@ -146,7 +150,7 @@ static bool ordinary_graph(events_t *e, nmf_arena_t *a)
         const nmo_behavior_state_t *node = o->state;
         has_data |= node->in_parameters.count || node->out_parameters.count;
         const nmf_ast_item_t *item = e->declarations.data[i];
-        if (item->as.node.exact)
+        if (item->kind == NMF_ITEM_NODE && item->as.node.exact)
             continue;
         /* An abbreviated instance still needs its explicit incoming sources.
          * Append these after the nodes so ordinary_order sees the same prefix. */
@@ -164,7 +168,7 @@ static bool ordinary_graph(events_t *e, nmf_arena_t *a)
                 return false;
         }
     }
-    return has_data && protocol_links(e, a);
+    return (has_data || e->standalone) && protocol_links(e, a);
 }
 
 /* Native creation can interleave graph inputs, outputs, locals and nodes.

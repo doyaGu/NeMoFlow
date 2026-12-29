@@ -15,6 +15,7 @@
 #include "constant_pins.h"
 #include "type_names.h"
 #include "src/language/literal.h"
+#include "src/language/block.h"
 #include "src/documents/objects.h"
 #include "src/language/readable.h"
 #include "src/model/ascii.h"
