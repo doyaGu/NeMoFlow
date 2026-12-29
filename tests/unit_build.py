@@ -1393,6 +1393,26 @@ overlay Edit for script("Main") {
         self.assertIn('on Pick as ', lifted)
         self.assertEqual(original, self.build(lifted))
 
+    @unittest.skipUnless((GAME / 'base.cmo').is_file(), 'requires Ballance base.cmo')
+    def test_edit_saved_graph(self):
+        def lift(path):
+            return self.native('decompile', path, '--objects', '--lift', '--no-import')
+
+        source = lift(GAME / 'base.cmo')
+        edge = 'flow start -> iteratorRegisterNmo.in[0];'
+        branch = 'on start as auditBranch { let limit = 4; if limit > 1 { emit iteratorRegisterNmo.in[0]; } }'
+        self.assertIn(edge, source)
+        counter = Path(__file__).with_name('document_counter.nmf').read_text()
+        edited = source.replace(edge, branch + '\n    ' + edge, 1)
+        edited += '\n' + counter.replace('script AuditCounter {', 'script AuditCounter for &level {')
+        original = self.build(edited)
+        again = lift(self.out)
+        self.assertIn('script auditCounter for &level', again)
+        self.assertGreater(again.split('script auditCounter', 1)[0].count('node flowGate'),
+                           source.count('node flowGate'))
+        self.out.unlink()
+        self.assertEqual(original, self.build(again))
+
     def test_cycles_and_publication(self):
         self.put('b.nmf', 'import "./main.nmf" as A; export const y: int = A.x;')
         msg = self.build('import "./b.nmf" as B; export const x: int = B.y; script S {}',
