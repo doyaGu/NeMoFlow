@@ -145,6 +145,42 @@ static val *instance_slots(saved_file *f, const saved_shape *shape, size_t pos, 
     return f->arena->failed ? NULL : result;
 }
 
+/* Graph allocation is links in physical order, inputs, outputs, graph.
+ * A flow step connects the Cartesian product of its adjacent groups.
+ * A choice starts each path with a single output, even for an empty arm. */
+static size_t graph_edges(nmf_ast_items_t items, size_t limit)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < items.count; ++i) {
+        const item *x = items.data[i];
+        if (x->kind == NMF_ITEM_CONNECT) {
+            if (++n > limit)
+                return SIZE_MAX;
+        } else if (x->kind == NMF_ITEM_FLOW) {
+            const nmf_ast_expr_t *src = x->as.flow.source;
+            size_t arms = x->as.flow.count;
+            for (size_t j = 0; j < (arms ? arms : 1); ++j) {
+                nmf_ast_route_t path = arms ? x->as.flow.choices[j].path : x->as.flow.path;
+                size_t from = !arms && src->kind == NMF_EXPR_LIST ? src->as.list.count : 1;
+                for (size_t k = 0; k < path.count; ++k) {
+                    const nmf_ast_expr_t *step = path.steps[k];
+                    size_t to = step->kind == NMF_EXPR_LIST ? step->as.list.count : 1;
+                    if (from && to > (limit - n) / from)
+                        return SIZE_MAX;
+                    n += from * to;
+                    from = to;
+                }
+            }
+        }
+    }
+    return n;
+}
+
+static size_t graph_ports(const val *b)
+{
+    return length(get(b, "inputs")) + length(get(b, "outputs"));
+}
+
 static bool load_interface(saved_file *f, const item *node, const val *spec, nmf_text_t path, nmf_ast_items_t items)
 {
     if (!is(spec, RECORD) || !path.data || length(f->bindings) == f->count)
@@ -169,12 +205,24 @@ static bool load_interface(saved_file *f, const item *node, const val *spec, nmf
     put(b, "activity", get(spec, "activity"));
     size_t fields = 1 + !!pack + !!slots + !!get(spec, "name") + !!get(spec, "activity");
     size_t cursor = pos - n;
+    bool graph = !node || node->kind == NMF_ITEM_GRAPH;
+    size_t ports = graph_ports(spec), first = ports < f->ids[pos] ? f->ids[pos] - ports : 0;
     for (int k = 0; k < 3; k++) {
         const char *key = k == 2 ? "edges" : lane(k);
         const val *list = get(spec, key);
         if (list)
             ++fields;
-        else if (k != 2 && n && shape.info.slots[k]) {
+        else if (k == 2 && graph) {
+            size_t count = graph_edges(items, f->count);
+            if (!count)
+                continue;
+            if (count >= first)
+                return false;
+            val *edges = make(f->arena, NMF_VALUE_ARRAY, count);
+            for (size_t j = 0; j < count; ++j)
+                push(edges, number(f->arena, first - count + j));
+            list = edges;
+        } else if (k != 2 && n && shape.info.slots[k]) {
             if (shape.info.slots[k] > n)
                 return false;
             val *ports = make(f->arena, NMF_VALUE_ARRAY, shape.info.slots[k]);
@@ -210,6 +258,8 @@ static bool load_interface(saved_file *f, const item *node, const val *spec, nmf
             const val *name = (is(v, STRING) || is(v, BYTES)) ? v : get(v, "name");
             if (is(v, RECORD) && v->as.record.count != !!key_id + !!name + (size_t)(k == 2 ? 0 : !!get(v, "flags")))
                 return false;
+            if (graph && k != 2 && !key_id && first)
+                key_id = number(f->arena, first + (k ? length(get(spec, "inputs")) : 0) + i);
             if (k != 2 && !name && is(v, UNSIGNED)) {
                 const char *label = port_label(f, &shape, k, i);
                 if (label)

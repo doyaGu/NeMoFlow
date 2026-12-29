@@ -105,6 +105,8 @@ static bool write_interface(interface_writer *w, const item *node, nmf_text_t pa
     const val *settings = get(b, "settings");
     saved_shape shape = instance_shape(f, node);
     bool packed = start_slot != pos;
+    bool graph = !node || node->kind == NMF_ITEM_GRAPH;
+    size_t ports = graph_ports(b), first_port = ports < f->ids[pos] ? f->ids[pos] - ports : 0;
     if (packed && shape.entry && is(settings, RECORD))
         settings = explicit_slots(w, &shape, settings);
     if (is(settings, RECORD) && settings->as.record.count)
@@ -146,6 +148,8 @@ static bool write_interface(interface_writer *w, const item *node, nmf_text_t pa
                 at(dest, rank) = edge;
                 continue;
             }
+            if (graph && first_port && same_number(key, first_port + (k ? length(get(b, "inputs")) : 0) + i))
+                key = NULL;
             const char *label = port_label(f, &shape, k, i);
             bool matches = label && is(name, STRING) && nmf_text_is(name->as.text, label);
             standard &= matches && !key && !get(v, "flags");
@@ -161,12 +165,14 @@ static bool write_interface(interface_writer *w, const item *node, nmf_text_t pa
         }
         if (standard)
             drop(spec, lane(k));
-        if (k == 2 && length(dest) > 2 && is(at(dest, 0), UNSIGNED)) {
+        if (k == 2 && is(at(dest, 0), UNSIGNED)) {
             uint64_t first = at(dest, 0)->as.unsigned_integer;
             size_t j = 1;
             while (j < length(dest) && same_number(at(dest, j), first + j))
                 ++j;
-            if (j == length(dest)) {
+            if (j == length(dest) && graph && first + j == first_port && j == graph_edges(items, f->count))
+                drop(spec, "edges");
+            else if (j == length(dest) && j > 2) {
                 val *series = make(f->arena, NMF_VALUE_RECORD, 2);
                 put(series, "first", at(dest, 0));
                 put(series, "count", number(f->arena, j));

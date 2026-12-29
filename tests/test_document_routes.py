@@ -79,6 +79,14 @@ script Compute for host {
         compile_new(hosted.replace(before, after), error=error)
 
     original = (root / 'examples/native-document.nmf').read_text()
+    # Physical edge, input, output and graph occupy one consecutive range
+    # even though the saved repository visits the graph first.
+    sequential = original.replace('id: 23;', 'id: 18;').replace('id: 26;', 'id: 19;').replace('id: 39;', 'id: 17;')
+    sequential = sequential.replace('flags: 2, links:', 'flags: 16402, compatible_class: 23, links:')
+    graph = compile_new(sequential, 'sequential')
+    simple = export(graph, '--lift')
+    assert 'inputs: ["Start"], outputs: ["Finish"]' in simple and 'edges:' not in simple
+    assert compile_new(simple).read_bytes() == graph.read_bytes()
     direct = """@[id: 20]
 script Pass for world {
     @[id: 23] in Start;
