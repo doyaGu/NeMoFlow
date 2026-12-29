@@ -14,7 +14,7 @@ const char *nmf_doc_edit_error(const nmf_ast_t *, nmf_span_t *site);
 /* IDs in the Virtools class registry. Never parameter or prototype GUIDs. */
 typedef enum {
     NMF_DOC_OBJECT = 1, NMF_DOC_SCRIPT = 8, NMF_DOC_SCENE = 10, NMF_DOC_SCENE_OBJECT = 11,
-    NMF_DOC_BE = 19, NMF_DOC_LEVEL = 21, NMF_DOC_GROUP = 23, NMF_DOC_MATERIAL = 30,
+    NMF_DOC_BE = 19, NMF_DOC_LEVEL = 21, NMF_DOC_GROUP = 23, NMF_DOC_ENTITY2D = 27, NMF_DOC_MATERIAL = 30,
     NMF_DOC_TEXTURE = 31, NMF_DOC_MESH = 32, NMF_DOC_ENTITY = 33, NMF_DOC_CAMERA = 34,
     NMF_DOC_TARGET_CAMERA = 35, NMF_DOC_LIGHT = 38, NMF_DOC_TARGET_LIGHT = 39, NMF_DOC_3DOBJECT = 41, NMF_DOC_PARAMETER = 46, NMF_DOC_ARRAY = 52
 } nmf_doc_class_t;
