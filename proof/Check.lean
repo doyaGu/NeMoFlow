@@ -113,6 +113,8 @@ example : Tag.fault ∈ F (.act (.calc .div) .done) := by
 #print axioms Flow.Native.RepeatVisit
 #print axioms Flow.Native.ReplaySound
 #print axioms Flow.Native.NoReleaseLink
+#print axioms Flow.Native.HostKeyPoll
+#print axioms Flow.Native.VMKeyPoll
 
 -- S5. The declaration symbol and the ordered type arguments are nominal.
 private def percent : Ty := .bounded 11 0 100

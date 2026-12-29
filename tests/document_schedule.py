@@ -1,5 +1,6 @@
 """Recheck retail Key Event schedules with Lean and live libnmo project runs."""
 import argparse
+from collections import defaultdict, deque
 from itertools import groupby
 import os
 from pathlib import Path
@@ -38,7 +39,7 @@ def samples(case, code):
 
 
 class Scope:
-    def __init__(self, graph, route):
+    def __init__(self, graph, route, code):
         self.route = route
         names = {number(fields['id']): name for name, (_, fields) in graph.objects.items()}
 
@@ -79,14 +80,41 @@ class Scope:
         def links(edges):
             return array('⟨%d,%d,%d,%d,%d⟩' % e for e in edges)
 
+        # Resolve the whole handoff, including the second Key Event and
+        # the independent Esc watcher. Camera bindings come from the profile.
+        self.codes = {}
+        keys = []
+        for n in children:
+            body = graph.body(n)
+            if str(body.get('prototype')) != 'guid"1af2274b-6b8c1524"':
+                continue
+            state, = body['pouts']
+            require(str(graph.fields(state.name)['parameter']['value']) == 'false'
+                    and state.name not in graph.writers and state.name not in graph.results,
+                    f'non-private key latch {n}')
+            pin, = body['pins']
+            seen = set()
+            source = pin.name
+            while 'parameter' not in graph.fields(source):
+                require(source not in seen, f'cyclic key binding {source}')
+                seen.add(source)
+                fields = graph.fields(source)
+                source = (fields.get('shared') or fields['direct'])['source'].name
+            value = number(graph.fields(source)['parameter']['value'])
+            binding = {'camLeft': 203, 'camRight': 205}.get(source, value)
+            self.codes[oid(n)] = binding
+            a, b = ports(n, 'inputs')
+            x, y = ports(n, 'outputs')
+            keys.append(f'({oid(n)},⟨{binding},{a},{b},{x},{y}⟩)')
+        require(self.codes[route.node] == code, f'wrong key for {route.node}')
         self.term = (f'⟨⟨{route.node},{route.release},{pressed},{off},{links(map(edge, path))}⟩,'
-                     f'{on},{released},{priorities},{inputs},{links(edges)}⟩')
+                     f'{on},{released},{priorities},{inputs},{links(edges)},{array(keys)}⟩')
 
-    def visits(self, steps, down):
+    def visits(self, steps, down, readings):
         def render(call):
             obj, rc, fired = call
-            if obj == self.route.node:
-                return '⟨false,[]⟩'  # watched node gets no oracle
+            if obj in self.codes:
+                return '⟨false,[]⟩'  # no key gets an oracle
             # Supply only opaque sibling effects in declared output order.
             ports = [io for io in self.outputs[obj] if io in fired]
             return f'⟨{bit(rc)},{ports}⟩'
@@ -108,12 +136,18 @@ class Scope:
                     pins.append(self.incoming[obj])
             elif obj == self.graph:
                 require(kind == 3 and rc == 0, f'incomplete graph {obj} at {frame}')
-                yield f'⟨{bit(down[frame-1])},{pins},{array(map(render, calls))},{array(expected)}⟩'
+                yield f'⟨{down[frame-1]},{pins},{array(map(render, calls))},{array(expected)}⟩'
                 pins, calls, expected = [], [], []
                 started = None
             elif kind == 3:
                 require(rc in (0, 1), f'unexpected result {obj} at {frame}')
                 expected.append(f'.run {obj} {bit(rc)}')
+                if obj in self.codes:
+                    require(readings[obj], f'missing key sample {frame} {obj}')
+                    at, result, code, pressed, held, active, mask = readings[obj].popleft()
+                    require((at, result) == (frame, rc) and {pressed, held, active} <= {0, 1},
+                            f'invalid key sample {frame} {obj}')
+                    expected.append(f'.sample {obj} {code} {bit(pressed)} {bit(held)} {bit(active)} {mask}')
                 calls.append((obj, rc, set()))
             elif kind == 5:
                 expected.append(f'.queued {obj} {rc}')
@@ -122,9 +156,15 @@ class Scope:
                 expected.append(('.fire ' if kind == 4 else '.arrive ') + str(obj))
         require(not (pins or calls or expected), f'unfinished visit for {self.graph}')
 
-    def theorem(self, steps, case, code):
+    def theorem(self, steps, case, readings):
         release = self.route.release
-        visits = list(self.visits(steps, list(samples(case, code))))
+        down = [[] for _ in range(case.frames)]
+        for code in sorted(set(self.codes.values())):
+            for frame, pressed in enumerate(samples(case, code)):
+                if pressed:
+                    down[frame].append(code)
+        visits = list(self.visits(steps, down, readings))
+        require(not any(readings[n] for n in self.codes), f'extra key sample {release}')
         require(visits, f'no visits for {release}')
         runs = array(f'({len(list(group))},{v})' for v, group in groupby(visits))
         print(f'{release}: {len(visits)} visits')
@@ -139,6 +179,16 @@ theorem unreachable{release} (p : Priority) (xs : List Input) :
   NoReleaseLink g{release} (by decide +kernel) p xs
 #print axioms unreachable{release}
 """
+
+
+def key_samples(trace, file):
+    sides = [defaultdict(deque), defaultdict(deque)]
+    for line in re.findall(rf'^key_sample ([01]) (\d+) {file} (\d+) (-?\d+) (\d+) (\d+) (\d+) (\d+) (\d+)$',
+                           trace, re.M):
+        side, frame, node, *sample = map(int, line)
+        sides[side][node].append((frame, *sample))
+    require(sides[0] and sides[0] == sides[1], 'missing or divergent live key state')
+    return sides[0]
 
 
 def observations(trace, file, routes):
@@ -168,7 +218,7 @@ example : replay {g9299 with children := g9299.children.map (fun c => (c.1, 0))}
 example : replay {g9299 with edges := g9299.edges.map (fun e =>
     if e.id == 9314 then {e with current := 2} else e)}
     {} v9299 = false := by decide +kernel
-example : replay g2147 {} (v2147.map fun (n,v) => (n, {v with down := false})) =
+example : replay g2147 {} (v2147.map fun (n,v) => (n, {v with down := []})) =
     false := by decide +kernel
 example : replay {g2147 with edges := g2147.edges.filter (fun e => e.id != 2148)}
     {} v2147 = false := by decide +kernel
@@ -176,7 +226,7 @@ example : replay {g2147 with edges := g2147.edges.filter (fun e => e.id != 2148)
 
 
 def prove(lean, work, source):
-    for module in ('Schedule', 'Listener', 'Replay', 'Observed'):
+    for module in ('Schedule', 'Listener', 'KeyEvent', 'Replay', 'Observed'):
         path = work / f'{module}.lean'
         if module == 'Observed':
             path.write_text(source)
@@ -218,7 +268,7 @@ def main():
         points.update({k: v for k, v in level_positions(source('Tutorial.nmo')).items() if k.startswith('Tut_')})
         terms = HEADER
         for mode, case, codes in CASES:
-            result, _ = run_project(dispatch, root, {p: p for p in docs}, 'portable-' + mode,
+            result, _ = run_project(dispatch, root, {p: p for p in docs}, 'portable-schedule-' + mode,
                                     docs, points, case, portable=True)
             trace = result.stdout
             require(result.returncode == 0 and 'missing=0 unresolved=0\n' in trace
@@ -227,8 +277,9 @@ def main():
             case.check(trace, docs.index(entities / 'Menu.nmo'))
             routes = listener_routes(graph, codes)
             steps = observations(trace, docs.index(gameplay), routes)
+            readings = key_samples(trace, docs.index(gameplay))
             for route in routes:
-                terms += Scope(graph, route).theorem(steps, case, codes[route.release])
+                terms += Scope(graph, route, codes[route.release]).theorem(steps, case, readings)
         extracted = array(f'g{i}.route' for i in INITIAL_RELEASES)
         terms += f'example : {extracted} = retail := by decide +kernel\n'
         prove(args.lean, work, terms + NEGATIVES)

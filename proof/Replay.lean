@@ -1,10 +1,17 @@
-import Listener
+import KeyEvent
 
 /- A trace checker for one complete Key Event subgraph, from first entry.
    Child order is the loader's order. Inputs are latched by parent links.
    Opaque siblings supply their return bit and emitted ports, never the next
    child, fan-out order, enqueue/arrival decisions or watched key outputs. -/
 namespace Flow.Native
+
+structure KeyPorts where
+  code : Nat
+  start : Nat
+  stop : Nat
+  pressed : Nat
+  released : Nat
 
 structure Graph where
   route : Route
@@ -13,6 +20,7 @@ structure Graph where
   children : List (Nat × Int)
   inputs : List (Nat × Nat)  -- destination IO → child
   edges : List Edge
+  keys : List (Nat × KeyPorts)
 
 -- Project the key's signals through the actual saved output connections.
 -- No other source may share the released link's identity.
@@ -52,6 +60,7 @@ theorem NoReleaseLink (g : Graph) (wired : g.wired = true) (p : Priority)
 
 inductive Event where
   | run (node : Nat) (again : Bool)
+  | sample (node code : Nat) (down held active : Bool) (mask : Nat)
   | fire (id : Nat)
   | queued (id delay : Nat)
   | arrive (id : Nat)
@@ -60,7 +69,7 @@ inductive Event where
 structure Machine where
   active : List Nat := []
   pins : List Nat := []
-  held : Bool := false
+  held : List Nat := []
   waiting : List Timer := []
   spent : List Nat := []
   stack : List Nat := []
@@ -103,28 +112,32 @@ structure Call where
   ports : List Nat
   deriving Repr
 
-def executeChild (g : Graph) (down : Bool) (s : Machine) (input : Call) : Option Machine := do
+def executeChild (g : Graph) (down : List Nat) (s : Machine) (input : Call) : Option Machine := do
   let n :: rest := s.stack | none
   let pins := s.pins.filter fun io => g.inputs.lookup io != some n
-  let (again, ports, held, remaining) :=
-    if n == g.route.key then
-      let k : Key := ⟨true,s.held,s.pins.contains g.onIO,s.pins.contains g.route.offIO⟩
-      let (next, signal) := poll k down
+  let (again, ports, held, remaining, samples) :=
+    match g.keys.lookup n with
+    | some io =>
+      let k : Key := ⟨true,s.held.contains n,s.pins.contains io.start,s.pins.contains io.stop⟩
+      let pressed := down.contains io.code
+      let (next, signal) := hostKey k [pressed]
       let sent := match signal with
         | .silent => []
-        | .pressed => [g.route.pressedIO]
-        | .released => [g.releaseIO]
-      (next.active, sent, next.held, if next.start then latch g.onIO pins else pins)
-    else (input.again, input.ports, s.held, pins)
+        | .pressed => [io.pressed]
+        | .released => [io.released]
+      let sample := Event.sample n io.code pressed next.held next.active (next.mask signal)
+      (next.active, sent, if next.held then latch n s.held else s.held.erase n,
+        if next.start then latch io.start pins else pins, [sample])
+    | none => (input.again, input.ports, s.held, pins, [])
   let t : Machine :=
     {s with stack := rest, held, pins := remaining,
             active := if again then s.active else s.active.erase n,
-            events := s.events ++ [.run n again]}
+            events := s.events ++ [.run n again] ++ samples}
   -- Child output order precedes per-port link order (eng_find_next).
   return ports.foldl (fun acc io => fanout g [io] acc) t
 
 structure Visit where
-  down : Bool
+  down : List Nat
   inputs : List Nat
   calls : List Call
   expected : List Event
@@ -184,12 +197,12 @@ theorem ReplaySound (g : Graph) (s : Machine) (runs : List (Nat × Visit))
 -- destination and an immediate one. Arrival cannot run before the next pass.
 private def sample : Graph :=
   ⟨⟨99,100,101,102,[]⟩,103,104,[(2,10),(1,0),(3,0)],[(11,1),(12,2),(13,3)],
-   [⟨1,10,11,0,0⟩,⟨2,10,11,0,0⟩,⟨3,20,12,0,0⟩,⟨4,20,13,3,1⟩]⟩
+   [⟨1,10,11,0,0⟩,⟨2,10,11,0,0⟩,⟨3,20,12,0,0⟩,⟨4,20,13,3,1⟩],[]⟩
 private def firstPass : Visit :=
-  ⟨false,[10],[⟨false,[20]⟩,⟨false,[]⟩],
+  ⟨[],[10],[⟨false,[20]⟩,⟨false,[]⟩],
    [.fire 1,.fire 2,.run 1 false,.fire 3,.queued 4 3,.run 2 false,.arrive 4]⟩
 
-example : replay sample {} [(1,firstPass),(1,⟨false,[],[⟨false,[]⟩],[.run 3 false]⟩)] =
+example : replay sample {} [(1,firstPass),(1,⟨[],[],[⟨false,[]⟩],[.run 3 false]⟩)] =
     true := by decide
 example : replay sample {} [(2,firstPass)] = false := by decide
 example : replay sample {} [(1,{firstPass with expected := firstPass.expected.reverse})] =
