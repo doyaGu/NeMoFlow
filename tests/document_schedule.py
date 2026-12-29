@@ -125,7 +125,9 @@ class Scope:
 
         pins, calls, expected = [], [], []
         started = None
-        for frame, kind, obj, rc in steps:
+        ends = [frame for frame, kind, obj, _ in steps if obj == self.graph and kind == 3]
+        following = iter(ends[1:] + [None])
+        for pos, (frame, kind, obj, rc) in enumerate(steps):
             if obj not in self.objects:
                 continue
             require(1 <= frame <= len(down), f'invalid frame {frame}')
@@ -140,7 +142,19 @@ class Scope:
                     pins.append(self.incoming[obj])
             elif obj == self.graph:
                 require(kind == 3 and rc == 0, f'incomplete graph {obj} at {frame}')
-                yield f'⟨{down[frame-1]},{pins},{array(map(render, calls))},{array(expected)}⟩'
+                # Parent fanout is emitted immediately after the graph returns.
+                # Do not infer it from a later poll or a subsequent Off.
+                returned = False
+                if len(self.route.shutdown) == 2:
+                    for j in range(pos + 1, len(steps)):
+                        at, event, edge, _ = steps[j]
+                        if at != frame or event not in (4, 5):
+                            break
+                        if event == 4 and edge == self.route.shutdown[0]:
+                            returned = True
+                end = next(following) != frame
+                yield (f'⟨{down[frame-1]},{pins},{array(map(render, calls))},{array(expected)},'
+                       f'{bit(returned)},{bit(end)}⟩')
                 pins, calls, expected = [], [], []
                 started = None
             elif kind == 3:
@@ -177,7 +191,7 @@ def g{release} : Graph := {self.term}
 def b{release} : Frames.Boundary := {self.boundary}
 def v{release} : List (Nat × Visit) := {runs}
 theorem checked{release} : ∃ t, (expand v{release}).foldlM (visit g{release}) {{}} = some t :=
-  ReplaySound g{release} {{}} v{release} (by decide +kernel)
+  ReplaySound (visit g{release}) {{}} v{release} (by decide +kernel)
 #print axioms checked{release}
 theorem unreachable{release} (p : Priority) (xs : List Input) :
     {release} ∉ g{release}.keyLinks p xs :=
@@ -188,6 +202,9 @@ theorem nested{release} (p : Priority) (held : Bool) (xs : List Signal) (t : Fra
     {release} ∉ Frames.links g{release} xs :=
   Frames.NestedUnreachable _ _ (by decide +kernel) p held xs t run
 #print axioms nested{release}
+def paired{release} := Frames.Correspondence g{release} b{release}
+  (by decide +kernel) v{release} (by decide +kernel)
+#print axioms paired{release}
 """
 
 
@@ -213,7 +230,7 @@ CASES = (('gameplay', CAMERA_AFTER, {2147: 203, 2192: 205}),
          ('tutorial', POINTER_RETURN, {7663: 28, 9481: 16}),
          ('tutorial', HELD_RETURN, {9299: 28, 9980: 28, 10120: 28, 10383: 28}))
 
-HEADER = """import Frames
+HEADER = """import Witness
 open Flow.Native
 set_option maxRecDepth 16000
 set_option maxHeartbeats 10000000
@@ -223,6 +240,11 @@ set_option maxHeartbeats 10000000
 # Change only the mathematical input to the checker. No event is injected
 # into the live player. Each mutation must contradict the recorded run.
 NEGATIVES = """
+open Flow.Native.Frames
+example : compressed (joint g2147) ({}, start (connect g2147 b2147) g2147.priority)
+    (v2147.map fun (n,v) => (n, {v with frameEnd := true})) = false := by decide +kernel
+example : compressed (joint g2192) ({}, start (connect g2192 b2192) g2192.priority)
+    (v2192.map fun (n,v) => (n, {v with returned := false})) = false := by decide +kernel
 example : Frames.certified g2147 {b2147 with edges := b2147.edges.filter (fun e => e.id != 2236)} = false := by decide +kernel
 example : Frames.certified g2192 {b2192 with edges := b2192.edges.map (fun e => if e.id == 2237 then {e with initial := 1} else e)} =
     false := by decide +kernel
@@ -239,7 +261,7 @@ example : replay {g2147 with edges := g2147.edges.filter (fun e => e.id != 2148)
 
 
 def prove(lean, work, source):
-    for module in ('Schedule', 'Listener', 'KeyEvent', 'Replay', 'Frames', 'Observed'):
+    for module in ('Schedule', 'Listener', 'KeyEvent', 'Replay', 'Frames', 'Witness', 'Observed'):
         path = work / f'{module}.lean'
         if module == 'Observed':
             path.write_text(source)
@@ -250,8 +272,8 @@ def prove(lean, work, source):
                                 stdout=subprocess.PIPE, text=True)
         if result.returncode:
             raise ValueError(f'{module}: {result.stdout[:2000]}')
-    audit(result.stdout, r"'((?:checked|unreachable|nested)\d+)'",
-          {f'{name}{i}' for i in INITIAL_RELEASES for name in ('checked', 'unreachable', 'nested')})
+    audit(result.stdout, r"'((?:checked|unreachable|nested|paired)\d+)'",
+          {f'{name}{i}' for i in INITIAL_RELEASES for name in ('checked', 'unreachable', 'nested', 'paired')})
 
 
 def main():

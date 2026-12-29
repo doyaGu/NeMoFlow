@@ -141,6 +141,8 @@ structure Visit where
   inputs : List Nat
   calls : List Call
   expected : List Event
+  returned : Bool
+  frameEnd : Bool
   deriving Repr
 
 def visit (g : Graph) (s : Machine) (v : Visit) : Option Machine := do
@@ -151,16 +153,16 @@ def visit (g : Graph) (s : Machine) (v : Visit) : Option Machine := do
   return {endState with events := []}
 
 -- Fold identical consecutive observations only after proving a fixed point.
-def replay (g : Graph) (s : Machine) : List (Nat × Visit) → Bool
+def compressed {α : Type} [DecidableEq α] (step : α → Visit → Option α) (s : α) : List (Nat × Visit) → Bool
   | [] => true
   | (count,v) :: more =>
-    match visit g s v with
+    match step s v with
     | none => false
-    | some t => count > 0 && (count == 1 || decide (visit g t v = some t)) && replay g t more
+    | some t => count > 0 && (count == 1 || decide (step t v = some t)) && compressed step t more
 
-theorem RepeatVisit (g : Graph) (s t : Machine) (v : Visit)
-    (first : visit g s v = some t) (stable : visit g t v = some t) (n : Nat) :
-    (List.replicate (n+1) v).foldlM (visit g) s = some t := by
+theorem RepeatVisit {α : Type} (step : α → Visit → Option α) (s t : α) (v : Visit)
+    (first : step s v = some t) (stable : step t v = some t) (n : Nat) :
+    (List.replicate (n+1) v).foldlM step s = some t := by
   induction n with
   | zero => simpa using first
   | succ n ih =>
@@ -171,17 +173,17 @@ theorem RepeatVisit (g : Graph) (s t : Machine) (v : Visit)
 def expand (runs : List (Nat × Visit)) :=
   runs.flatMap fun (n,v) => List.replicate n v
 
-theorem ReplaySound (g : Graph) (s : Machine) (runs : List (Nat × Visit))
-    (ok : replay g s runs = true) :
-    ∃ t, (expand runs).foldlM (visit g) s = some t := by
+theorem ReplaySound {α : Type} [DecidableEq α] (step : α → Visit → Option α) (s : α) (runs : List (Nat × Visit))
+    (ok : compressed step s runs = true) :
+    ∃ t, (expand runs).foldlM step s = some t := by
   induction runs generalizing s with
   | nil => exact ⟨s, rfl⟩
   | cons head more ih =>
     rcases head with ⟨n,v⟩
-    cases h : visit g s v with
-    | none => simp [replay, h] at ok
+    cases h : step s v with
+    | none => simp [compressed, h] at ok
     | some t =>
-      simp only [replay, h, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq,
+      simp only [compressed, h, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq,
                  beq_iff_eq] at ok
       obtain ⟨⟨pos, one | stable⟩, tail⟩ := ok
       · subst n
@@ -190,8 +192,10 @@ theorem ReplaySound (g : Graph) (s : Machine) (runs : List (Nat × Visit))
         | zero => contradiction
         | succ n =>
           unfold expand
-          rw [List.flatMap_cons, List.foldlM_append, RepeatVisit g s t v h stable n]
+          rw [List.flatMap_cons, List.foldlM_append, RepeatVisit step s t v h stable n]
           exact ih t tail
+
+def replay (g : Graph) := compressed (visit g)
 
 -- Two initial pulses latch one child. Its outputs wake both a delayed
 -- destination and an immediate one. Arrival cannot run before the next pass.
@@ -200,9 +204,9 @@ private def sample : Graph :=
    [⟨1,10,11,0,0⟩,⟨2,10,11,0,0⟩,⟨3,20,12,0,0⟩,⟨4,20,13,3,1⟩],[]⟩
 private def firstPass : Visit :=
   ⟨[],[10],[⟨false,[20]⟩,⟨false,[]⟩],
-   [.fire 1,.fire 2,.run 1 false,.fire 3,.queued 4 3,.run 2 false,.arrive 4]⟩
+   [.fire 1,.fire 2,.run 1 false,.fire 3,.queued 4 3,.run 2 false,.arrive 4],false,true⟩
 
-example : replay sample {} [(1,firstPass),(1,⟨[],[],[⟨false,[]⟩],[.run 3 false]⟩)] =
+example : replay sample {} [(1,firstPass),(1,⟨[],[],[⟨false,[]⟩],[.run 3 false],false,true⟩)] =
     true := by decide
 example : replay sample {} [(2,firstPass)] = false := by decide
 example : replay sample {} [(1,{firstPass with expected := firstPass.expected.reverse})] =

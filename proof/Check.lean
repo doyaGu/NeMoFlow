@@ -1,4 +1,4 @@
-import Frames
+import Witness
 import Folded
 import Inference
 import Variants
@@ -124,6 +124,8 @@ example : Tag.fault ∈ F (.act (.calc .div) .done) := by
 #print axioms Flow.Native.Frames.MoveValid
 #print axioms Flow.Native.Frames.Prefix
 #print axioms Flow.Native.Frames.NestedUnreachable
+#print axioms Flow.Native.Frames.Snoc
+#print axioms Flow.Native.Frames.Correspondence
 
 -- S5. The declaration symbol and the ordered type arguments are nominal.
 private def percent : Ty := .bounded 11 0 100
