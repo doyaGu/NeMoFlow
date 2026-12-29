@@ -290,6 +290,38 @@ script Main { in go; out done;
             with self.subTest(new=new):
                 self.build(source.replace(old, new), reason)
 
+    def test_role_slot_contracts(self):
+        source = '''block Use(object modes: DataArray, script page, host owner: BeObject) {
+    local a: CKDataArray = modes;
+    local b: Script = page;
+    local c: CKBeObject = owner;
+}
+object world: Level {}
+object table: DataArray {}
+script S for &world { node reader: Use(modes: &table, page: &S, owner: self); }'''
+        self.build(source)
+        for declared, wrong, role in [('CKBeObject', 'CKCamera', 'host'),
+                                     ('CKDataArray', 'Script', 'object'),
+                                     ('Script', 'CKCamera', 'script')]:
+            with self.subTest(role=role):
+                self.build(source.replace(declared, wrong), 'Incompatible ' + role)
+        self.build(source.replace('CKBeObject', 'CKLevel'), 'Incompatible host')
+
+    def test_output_alias_is_a_readable_position(self):
+        source = '''script S {
+    in go; out done;
+    local result: int = 0;
+    node n: Identity(2) as value with { pout "pOut 0": int; }
+    graph child(read x: int = value, inout y: int = result) {
+        in start; out end;
+        node cp: Identity(x) writes y;
+        flow start -> cp -> end;
+    }
+    flow go -> n -> child -> done;
+}'''
+        self.build(source)
+        self.build(source.replace('read x:', 'inout x:'), 'read-only view')
+
     def test_forwarded_interface(self):
         source = '''script Main {
     in go; out done;

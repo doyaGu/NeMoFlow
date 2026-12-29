@@ -4123,6 +4123,8 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
     if (e->st.failed)
         return;
     input = compact_nodes(e, env, input, outer ? outer : e->around, false, &math);
+    if (e->frame && !prefix.size)
+        e->frame->expanded = input;
     if (e->st.failed)
         return;
     input = thens_to_handlers(e, input);

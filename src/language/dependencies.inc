@@ -19,7 +19,7 @@ typedef struct dependency_frame {
     struct dependency_frame *parent;
     const nmf_ast_root_t *script;
     nmf_ast_name_t name;
-    nmf_ast_items_t items;
+    nmf_ast_items_t items, expanded;
     size_t unit, scope;
     dependency_entry_t *entries;
     bool host;
@@ -235,6 +235,25 @@ static dependency_value_t dependency_place(elaboration_t *e, dependency_frame_t 
         dependency_entry_t *p = dependency_entry(f, name.text);
         if (p)
             return p->value;
+        /* Compact and explicit output aliases refer to their existing
+         * physical node output. Only a read is available through the alias. */
+        for (size_t i = 0; i < f->expanded.count; ++i) {
+            const nmf_ast_item_t *node = f->expanded.data[i];
+            if (node->kind != NMF_ITEM_NODE)
+                continue;
+            nmf_ast_items_t ports = node->as.node.body;
+            for (size_t j = 0; j < ports.count; ++j) {
+                const nmf_ast_item_t *a = ports.data[j];
+                if (a->kind != NMF_ITEM_PORT || !a->as.port.alias.text.size ||
+                    !nmf_text_equal(name.text, a->as.port.alias.text))
+                    continue;
+                dependency_frame_t owner = {.parent = f, .name = node->as.node.name,
+                                             .script = f->script, .scope = f->scope};
+                dependency_value_t out = dependency_slot(e, &owner, a, false, x->span);
+                out.role = NMF_DEP_READ;
+                return out;
+            }
+        }
         return dependency_member(e, f, name, false, x->span, hops);
     }
     dependency_frame_t child = {0};
@@ -458,10 +477,59 @@ static nmf_ast_expr_t *dependency_use(elaboration_t *e, nmf_ast_expr_t *x, bool 
     return out;
 }
 
+/* A host parameter must be representable for every instance of the
+ * advertised class. In particular a BeObject contract cannot furnish a
+ * camera slot just because the current owner happens to be a camera. */
+static void dependency_contract(elaboration_t *e, const nmf_ast_item_t *a)
+{
+    nmf_ast_expr_t *x = a->as.port.value;
+    if (!x || x->kind != NMF_EXPR_PATH || x->as.path.base || x->as.path.count)
+        return;
+    dependency_value_t value = dependency_identity(e, x);
+    if (!value.role || value.slot || e->st.failed)
+        return;
+    if (value.role == NMF_DEP_HOST && a->as.port.lane != NMF_PORT_LOCAL) {
+        fail(e, x->span, "A host is only valid as a local THIS initializer");
+        return;
+    }
+    nmf_ast_type_ref_t type = a->as.port.type;
+    if (!type.name.text.size)
+        return; /* The native prototype supplies the slot contract. */
+    const nmf_extern_type_t *t = NULL;
+    if (!nmf_extern_types_require(&e->st, &e->blocks.types, &e->blocks.scopes, e->frame->scope, type, &t))
+        return;
+    nmf_guid_t guid = {0};
+    nmf_type_info_t info = {0};
+    const nmf_catalog_t *catalog = e->catalog ? e->catalog->native_catalog : NULL;
+    if (t) {
+        guid = t->guid;
+        info = t->info;
+    } else if (!catalog || !catalog->type_info || !e->catalog->type_guid ||
+               !e->catalog->type_guid(e->catalog->user, type.name.text.data, &guid) ||
+               !catalog->type_info(catalog->user, guid, &info))
+        return;
+    /* Script and Behavior share a class ID. Only a mounted root can
+     * furnish a Script parameter. Class ancestry still constrains uses of
+     * that root as a more general object. */
+    nmf_guid_t script = {0};
+    bool known_script = catalog && catalog->type_info && e->catalog->type_guid &&
+                        e->catalog->type_guid(e->catalog->user, "Script", &script);
+    if (value.role == NMF_DEP_SCRIPT) {
+        nmf_type_info_t root = {0};
+        if (known_script && catalog->type_info(catalog->user, script, &root))
+            value.class_id = root.object_class;
+    }
+    if ((known_script && nmf_guid_equal(script, guid) && value.role != NMF_DEP_SCRIPT) ||
+        !info.object_class || !e->documents->derives(value.class_id, info.object_class))
+        fail(e, x->span, "Incompatible %s '%s' for slot type '%s'", nmf_dep_word(value.role),
+             x->as.path.name.text.data, type.name.text.data);
+}
+
 static nmf_ast_item_t *dependency_port(elaboration_t *e, const nmf_ast_item_t *a)
 {
     nmf_ast_item_t *v = clone(e, a);
     if (v && v->kind == NMF_ITEM_PORT) {
+        dependency_contract(e, a);
         v->as.port.value = dependency_use(e, a->as.port.value, false);
         v->as.port.destination = dependency_use(e, a->as.port.destination, true);
     }
@@ -482,8 +550,8 @@ static nmf_ast_items_t dependency_uses(elaboration_t *e, nmf_ast_items_t items)
             continue;
         }
         const nmf_ast_name_t *name = nmf_ast_item_name(a);
-        if (name && dependency_item(items, name->text) != a &&
-            dependency_item(items, name->text)->kind == NMF_ITEM_BINDING)
+        const nmf_ast_item_t *prior = name ? dependency_item(items, name->text) : NULL;
+        if (prior && prior != a && prior->kind == NMF_ITEM_BINDING)
             fail(e, name->span, "Duplicate position '%s'", name->text.data);
         if (a->kind == NMF_ITEM_NODE) {
             v = clone(e, a);
