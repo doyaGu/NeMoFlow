@@ -996,6 +996,43 @@ branches must share type `int` or `bool`. Each evaluation reads the condition
 once and pulls only the selected branch. This profile requires libnmo's lazy
 selection operations.
 
+### Write a native pulse path as actions
+
+Use `flow on` when a pulse should run an existing sequence of native
+operations. This example adds a bonus and signals when the new total
+reaches a threshold.
+
+```nmf
+script Score {
+    in Award;
+    out Reached;
+    local lives: int = 2;
+    local score: int = 0;
+
+    flow on Award as tally {
+        let bonus = lives * 100;
+        score = score + bonus;
+        if score >= 1000 {
+            emit Reached;
+        }
+    }
+}
+```
+
+The example builds two `Op` nodes and a `Test`. The name after `as` identifies
+the first node. Each subsequent action runs from the preceding node's
+completion pulse. Assignments publish through the usual `writes` checks,
+including for qualified targets such as `hud.total`. Simple copies use
+`Identity`. A `let` captures a node output within its path. When only the
+next test reads a single slot once, its input already captures that value.
+
+A terminal `if` uses a `Binary Switch` or a native comparison. Each arm
+ends independently. Consecutive terminal `emit` statements form a fork
+in `flow` order. Use plain `flow` for forwarding and explicit links for
+delays. All operations keep their native numeric and failure rules.
+Use ordinary `on` for checked behavior arithmetic, lifecycle gating, event
+coalescing, state machines or timers.
+
 ### Receive several messages
 
 A module or state can wait for multiple message types and receivers. Handlers
