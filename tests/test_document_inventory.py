@@ -11,10 +11,10 @@ from document_handlers import (Handler, entry_edge, handler_report, handler_sour
                                read_probes, trigger_edges)
 from document_project import missing_condition, project_report, unwired_inputs
 from document_replay import (APPROACH, CHAPTER_KEYS, CREATE_PROFILE, DUPLICATE_PROFILE, EDITOR, FIRST_DETACH,
-                             FORBIDDEN_LINKS, HELD_RETURN, INSTALLED, LIVE_REQUESTS, LOCKED_SCORE, LOW_MEMORY,
+                             FORBIDDEN_LINKS, HELD_RETURN, INITIAL_RELEASES, INSTALLED, LIVE_REQUESTS, LOCKED_SCORE, LOW_MEMORY,
                              NO_WRITE, ODD_VOLUME, PROJECT_CASES, PROJECT_LINKS,
                              PROJECT_WINDOWS, REPLAY_CONTROLS, SCORE_WAIT, SECOND_DETACH, SOUND_EVENTS,
-                             UNLOAD, check_controls, check_windows)
+                             UNLOAD, check_controls, check_listeners, check_windows)
 from document_route_hosts import CASES, CONTROLS, SITES, verify_returns
 from document_inventory import (COPY_PATH, GROUP_QUERIES, LEVEL_STEPS, check_fans, check_level_entry,
                                 group_controls, level_returns, rename_visibility)
@@ -658,6 +658,19 @@ class ProjectReplay(unittest.TestCase):
         self.assertIn('Q', missing_condition('Gameplay', source, 9481, {})[1])
         with self.assertRaises(KeyError):
             missing_condition('Gameplay', source, 9486, {})
+
+    def test_initial_listener_requires_same_frame_off_and_cannot_release(self):
+        self.assertEqual(len(set(INITIAL_RELEASES)), 8)
+        for release in INITIAL_RELEASES:
+            off = {2148, 2193} if release in (2147, 2192) else {release + 1}
+            press = {release - 1}
+            check_listeners(3, press | off)
+            check_listeners(4, {release - 3 if release in (2147, 2192) else release + 5})
+            for link in off:
+                with self.assertRaisesRegex(ValueError, 'without Off'):
+                    check_listeners(3, press | (off - {link}))
+            with self.assertRaisesRegex(ValueError, f'Released on {release}'):
+                check_listeners(4, {release})
 
     def test_host_requests_cannot_stand_in_for_pulses(self):
         for case in LIVE_REQUESTS:

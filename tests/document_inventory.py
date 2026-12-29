@@ -13,9 +13,9 @@ import tempfile
 from document_handlers import handler_report, handler_sources, probe_report, trigger_edges
 from document_project import project_report, unwired_inputs
 from document_replay import (ADVANCE, CLOUDS, DEAD_BACK, DEBUG, DUPLICATE_PROFILE, EARLY_STOP, END_EXIT, EXIT, EXTENDED, FANS,
-                             GAME_OVER, GAMEPLAY, HIDDEN_ASSETS, HOST_CASES, INSTALLED, LOW_MEMORY, PAUSED,
+                             GAME_OVER, GAMEPLAY, HIDDEN_ASSETS, HOST_CASES, INSTALLED, KEY_LINKS, LOW_MEMORY, PAUSED,
                              PROJECT_CASES, PROJECT_WINDOWS, QUIT, REPLAY_CONTROLS, SETTINGS, SLOW, TRIAL,
-                             check_controls, check_database, check_links, check_profile, check_windows,
+                             check_controls, check_database, check_links, check_listeners, check_profile, check_windows,
                              initial_database, level_positions, paired_saves, project_pass, reloads)
 
 
@@ -702,12 +702,14 @@ def project_audit(dispatch, root, rebuilt, coverage, ledger):
             if not 1 <= frame <= frames:
                 raise ValueError(f'{mode}: invalid frame {frame}')
             fired[path].add(edge)
-            if frame in frames_to_check and path.name == 'Gameplay.nmo':
+            if path.name == 'Gameplay.nmo' and (edge in KEY_LINKS or frame in frames_to_check):
                 controls[frame].add(edge)
             if edge in windows and path.name == watched:
                 samples[edge].append(frame)
             if track:
                 first_pulses.setdefault((path, edge), (title, frame))
+        for frame, links in controls.items():
+            check_listeners(frame, links)
         if frames_to_check:
             check_controls(replay, controls)
         if windows:

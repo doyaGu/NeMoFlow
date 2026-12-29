@@ -688,7 +688,22 @@ PROJECT_WINDOWS = {
 
 # Negative controls: a press and its immediate Off must occur together.
 # The later Released outputs belong to other listeners, even on the same key.
+INITIAL_RELEASES = (2147, 2192, 7663, 9299, 9481, 9980, 10120, 10383)
+KEY_LINKS = frozenset(edge + offset for edge in INITIAL_RELEASES for offset in (-1, 0, 1))
+
+
+def check_listeners(frame, links):
+    for release in INITIAL_RELEASES:
+        if release in links:
+            raise ValueError(f'frame {frame}: disabled listener emitted Released on {release}')
+        if release - 1 in links:
+            off = {2148, 2193} if release in (2147, 2192) else {release + 1}
+            if missing := off - links:
+                raise ValueError(f'frame {frame}: press {release-1} without Off {sorted(missing)}')
+
+
 REPLAY_CONTROLS = {
+    ROTATE: {2320: {2191, 2148, 2193}, 2400: {2144, 2145}, 2401: {2189, 2190}},
     CAMERA: {2850: {2146, 2148, 2193}, 2930: {2191, 2148, 2193}},
     POINTER_RETURN: {2142: {9480, 9482}, 2602: {7662, 7664}},
     HELD_RETURN: {2102: {9298, 9300}, 2632: {10382, 10384}, 3952: {9979, 9981},
