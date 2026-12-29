@@ -14,7 +14,8 @@ from document_handlers import handler_report, handler_sources, probe_report, tri
 from document_project import project_report, unwired_inputs
 from document_replay import (ADVANCE, CLOUDS, DEAD_BACK, DEBUG, EARLY_STOP, END_EXIT, EXIT, EXTENDED, FANS,
                              GAME_OVER, GAMEPLAY, HIDDEN_ASSETS, HOST_CASES, INSTALLED, PAUSED, PROJECT_CASES,
-                             QUIT, RELOAD, SETTINGS, SLOW, TRIAL, check_database, check_links, check_profile,
+                             PROJECT_WINDOWS, QUIT, RELOAD, SETTINGS, SLOW, TRIAL, check_database, check_links,
+                             check_profile, check_windows,
                              initial_database, level_positions, paired_saves)
 
 
@@ -682,13 +683,19 @@ def project_audit(dispatch, root, rebuilt, coverage, ledger):
             title = replay.title if not saved else f'重读存档（{saved[2]}）'
         fired = defaultdict(set)
         track = replay and replay in PROJECT_CASES.get(mode, ())
+        samples = defaultdict(list)
+        watched, windows = PROJECT_WINDOWS.get(replay, (None, {}))
         for index, edge, frame in pulses:
             path, edge = docs[int(index)], int(edge)
             if not 1 <= int(frame) <= frames:
                 raise ValueError(f'{mode}: invalid frame {frame}')
             fired[path].add(edge)
+            if edge in windows and path.name == watched:
+                samples[edge].append(int(frame))
             if track:
                 first_pulses.setdefault((path, edge), (title, int(frame)))
+        if windows:
+            check_windows(replay, samples)
         for path, edges in fired.items():
             if not edges <= scripts[path]['routes']:
                 raise ValueError(f'{path}: unbound edges {edges - scripts[path]["routes"]}')

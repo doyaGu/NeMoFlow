@@ -35,9 +35,9 @@ class Replay:
             if isinstance(action, int):
                 lines.append(f'{frame} key {action}')
             elif isinstance(action, tuple):
-                name, height = action
+                name, height, dx = (*action, 0) if len(action) == 2 else action
                 x, y, z = positions[name]
-                lines.append(f'{frame} ball {x},{y + height},{z}')
+                lines.append(f'{frame} ball {x + dx},{y + height},{z}')
             elif action.startswith(('hover ', 'down ', 'up ', 'touch ', 'hit ', 'separate ', 'fall ', 'sound ', 'drop ')):
                 lines.append(f'{frame} {action}')
             else:
@@ -536,17 +536,79 @@ OBSTACLES = Replay('障碍球跌出场景，过首个检查点后拾取加分', 
                                (2865, 2866, 2867, 2870, 2872, 2873, 2878, 2880, 2883, 2887))))
 
 
+def held_resume(frame):
+    # Keep Esc down through resume. Its release clears Was In Pause Menu.
+    return ((frame, 'down 1'), (frame + 50, 'down 28'), (frame + 65, 'up 28'), (frame + 75, 'up 1'))
+
+
+def tutorial_returns(*frames):
+    return tuple((f, 'Sound.nmo', 1184, 40968, '6050252f-3aa82d40', 'Phys_FloorStopper') for f in frames)
+
+
+# Finish the first physics prompt at 7100, before the second listener
+# opens. Otherwise the first listener consumes the shared pause flag.
+HELD_RETURN = Replay('教程按住回车恢复、分开两次物理提示', 7780, tuple(sorted((
+    *held_resume(2050), *TUTORIAL.inputs[2:-2], *held_resume(2580), *held_resume(3900),
+    (7100, ENTER), *held_resume(7220)))), CHAPTER_KEYS.menus, chapters=TUTORIAL.chapters,
+    messages=tuple(sorted((*TUTORIAL.messages, *((frame + i, msg) for frame in (2631, 3951, 7271)
+                          for i, msg in enumerate(('BallNav activate', 'Refresh')))), key=lambda item: item[0])),
+    returns=tutorial_returns(2632, 3952, 7272))
+POINTER_RETURN = Replay('教程按住 Q 点击返回、旋转提示恢复后松开回车', 2800, (
+    (2050, 'down 1'), (2110, 'down 16'), (2140, 'M_Pause_But_Back'), (2160, 'up 16'), (2170, 'up 1'),
+    (2370, ENTER), (2500, 'down 1'), (2560, 'M_Pause_But_Back'), (2600, 'down 28'),
+    (2615, 'up 28'), (2625, 'up 1')), (START, PAUSE, PAUSE), chapters=FIRST_CHAPTERS[:2],
+    messages=READY + ((2601, 'BallNav activate'), (2602, 'Refresh')), returns=tutorial_returns(2602))
+
+
+def approach():
+    for frame, action in TUTORIAL.inputs:
+        if frame >= 7300:
+            break
+        if frame in (3830, 4430, 6200, 6900):
+            # Enter the outer XZ range first, leaving the camera active.
+            yield frame, (*action, 12)
+            frame += 60
+        yield frame, action
+
+
+APPROACH = Replay('教程分段接近生命、石球、加分与检查点', 7200, tuple(approach()), (START, PAUSE),
+    messages=READY + ((3892, 'Life_Up'), (4490, 'Trafo'), (4648, 'BallNav activate'), (4648, 'Refresh'),
+                      (5500, 'Trafo'), (5658, 'BallNav activate'), (5658, 'Refresh'), (6260, 'Extrapoint_Hit'),
+                      *((f, 'Extrapoint') for f in (6260, 6368, 6370, 6375, 6377, 6378, 6386)),
+                      (6965, 'Checkpoint reached')),
+    chapters=FIRST_CHAPTERS + ((3087, 4), (3922, 5), (4527, 6), (5532, 7), (6297, 8), (6992, 9)))
+
+# Each saved entry must fire once on every frame in its inclusive window.
+PROJECT_WINDOWS = {
+    HELD_RETURN: ('Gameplay.nmo', {9301: (2102, 2102), 9304: (2115, 2115), 10385: (2632, 2632),
+                                  10388: (2645, 2645), 9982: (3952, 3952), 9985: (3965, 3965),
+                                  10122: (7272, 7272), 10125: (7285, 7285)}),
+    POINTER_RETURN: ('Gameplay.nmo', {9483: (2142, 2142), 9486: (2160, 2160),
+                                     7665: (2602, 2602), 7668: (2615, 2615)}),
+    APPROACH: ('Gameplay.nmo', {9004: (3841, 3890), 9630: (4436, 4495),
+                               9790: (6206, 6264), 9904: (6911, 6960)}),
+}
+
+
+def check_windows(case, pulses):
+    name, windows = PROJECT_WINDOWS[case]
+    for edge, (start, end) in windows.items():
+        if pulses.get(edge) != list(range(start, end + 1)):
+            raise ValueError(f'{case.title}: expected {name} link {edge} on frames {start}..{end}')
+
+
 PROJECT_CASES = {
     'installed': (INSTALLED,), 'interface': (EDITOR,), 'reject': (REJECT_FIRST,),
     'reject-second': (REJECT_SECOND,), 'reject-change': (REJECT_CHANGE,), 'readonly': (NO_WRITE,),
     'menu': (REOPEN, ODD_VOLUME, NO_MOVIE, MENU_HELD, CREDITS_ESC, CREDITS_TEXT, KEYS_HELD),
-    'zone': (ZONE_HELD,), 'finale': (NO_MEDIA,), 'tutorial': (NO_TEXT, CHAPTER_KEYS),
+    'zone': (ZONE_HELD,), 'finale': (NO_MEDIA,), 'tutorial': (NO_TEXT, CHAPTER_KEYS, HELD_RETURN, POINTER_RETURN, APPROACH),
     'physics': (PIECES, PAPER_FLAP, HINGE, FANS, OBSTACLES), 'physics-3': (DOME,), 'physics-8': (SWING,),
     'locked-score': (LOCKED_SCORE,),
     'gameplay': (ROTATE, DEAD_BACK, END_HELD, SCORE_SPACE, SCORE_WAIT, SOUND_EVENTS),
 }
 
 PROJECT_LINKS = {
+    **{case: {name: set(windows)} for case, (name, windows) in PROJECT_WINDOWS.items()},
     CHAPTER_KEYS: {'Gameplay.nmo': {7675, 9992, 10132, 10395}},
     DOME: {'Sound.nmo': {260, 258, 259, 357}},
     SWING: {'P_Modul_08.nmo': {291, 292, 289, 296, 294}},
