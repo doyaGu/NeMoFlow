@@ -4,7 +4,7 @@
 import types as T;
 
 @[guid: guid"45986587-12654556", version: 65536]
-extern block "Add Child" {
+export extern block "Add Child" {
     in In;
     out Out;
     pin Child: T."3D Entity";
@@ -12,7 +12,7 @@ extern block "Add Child" {
 }
 
 @[guid: guid"41236987-a54a87a6", version: 65536]
-extern block Scale {
+export extern block Scale {
     in In;
     out Out;
     pin "Scaling Vector": vec3 = vec3(1, 1, 1);
@@ -22,7 +22,7 @@ extern block Scale {
 }
 
 @[guid: guid"0c4977a8-6c645d14", version: 65536]
-extern block "Get Euler Orientation" {
+export extern block "Get Euler Orientation" {
     in In;
     out Out;
     pout X: T.Angle = 0deg;
@@ -32,7 +32,7 @@ extern block "Get Euler Orientation" {
 }
 
 @[guid: guid"ffffffee-eeffffff", version: 65536]
-extern block Rotate {
+export extern block Rotate {
     in In;
     out Out;
     pin "Axis Of Rotation": vec3 = vec3(0, 1, 0);
@@ -43,7 +43,7 @@ extern block Rotate {
 }
 
 @[guid: guid"fdfd999e-defeded8", version: 65536]
-extern block "Rotate Around" {
+export extern block "Rotate Around" {
     in In;
     out Out;
     pin "Axis Of Rotation": vec3 = vec3(0, 1, 0);
@@ -55,7 +55,7 @@ extern block "Rotate Around" {
 }
 
 @[guid: guid"7a7a7a7a-7a7a7a7a", version: 65537]
-extern block "Set Scale" {
+export extern block "Set Scale" {
     in In;
     out Out;
     pin "Scale Vector": vec3 = vec3(2, 2, 2);
@@ -64,7 +64,7 @@ extern block "Set Scale" {
 }
 
 @[guid: guid"0c4966d8-6c0c6d14", version: 65536, creates: ["pin"]]
-extern block "Set Euler Orientation" {
+export extern block "Set Euler Orientation" {
     in In;
     out Out;
     pin Orientation: T."Euler Angles";
@@ -75,7 +75,7 @@ extern block "Set Euler Orientation" {
 }
 
 @[guid: guid"21f5f30d-08d5a1db", version: 65536]
-extern block "Set Local Matrix" {
+export extern block "Set Local Matrix" {
     in In;
     out Out;
     pin "Local Matrix": T.Matrix;
@@ -84,7 +84,7 @@ extern block "Set Local Matrix" {
 }
 
 @[guid: guid"625874aa-aa694132", version: 65536]
-extern block "Set Orientation" {
+export extern block "Set Orientation" {
     in In;
     out Out;
     pin Dir: vec3 = vec3(0, 0, 1);
@@ -97,7 +97,7 @@ extern block "Set Orientation" {
 }
 
 @[guid: guid"9d9d9d98-7e7a7f75", version: 65536]
-extern block "Set Parent" {
+export extern block "Set Parent" {
     in In;
     out Out;
     pin Parent: T."3D Entity";
@@ -105,7 +105,7 @@ extern block "Set Parent" {
 }
 
 @[guid: guid"e456e78a-456789aa", version: 65536]
-extern block "Set Position" {
+export extern block "Set Position" {
     in In;
     out Out;
     pin Position: vec3;
@@ -115,7 +115,7 @@ extern block "Set Position" {
 }
 
 @[guid: guid"5ae25172-5c781faa", version: 65536]
-extern block "Set Quaternion Orientation" {
+export extern block "Set Quaternion Orientation" {
     in In;
     out Out;
     pin Orientation: T.Quaternion = T.Quaternion(0, 0, 0, 1);
@@ -125,7 +125,7 @@ extern block "Set Quaternion Orientation" {
 }
 
 @[guid: guid"aa4aa6f0-ddefdef4", version: 65536]
-extern block "Set World Matrix" {
+export extern block "Set World Matrix" {
     in In;
     out Out;
     pin "World Matrix": T.Matrix;
@@ -134,7 +134,7 @@ extern block "Set World Matrix" {
 }
 
 @[guid: guid"000d000d-000d000d", version: 65536]
-extern block Translate {
+export extern block Translate {
     in In;
     out Out;
     pin "Translate Vector": vec3;
@@ -144,7 +144,7 @@ extern block Translate {
 }
 
 @[guid: guid"641822b0-15aa42d7", version: 65536]
-extern block Billboard {
+export extern block Billboard {
     in In;
     out Out;
     pin "Face Index": int = -1;
@@ -158,7 +158,7 @@ extern block Billboard {
 }
 
 @[guid: guid"b7e6398a-113c66dd", version: 65536]
-extern block "Keep At Constant Distance" {
+export extern block "Keep At Constant Distance" {
     in In;
     out Out;
     pin Position: vec3;
@@ -171,7 +171,7 @@ extern block "Keep At Constant Distance" {
 }
 
 @[guid: guid"26843971-86249317", version: 65536]
-extern block "Look At" {
+export extern block "Look At" {
     in In;
     out Out;
     pin Position: vec3;
@@ -185,7 +185,7 @@ extern block "Look At" {
 }
 
 @[guid: guid"ee6e5e6e-e6e6e6e6", version: 65536]
-extern block "Look At Pos" {
+export extern block "Look At Pos" {
     in In;
     out Out;
     pin "Target Position": vec3;
@@ -195,7 +195,7 @@ extern block "Look At Pos" {
 }
 
 @[guid: guid"12db7b06-74c514c3", version: 65536]
-extern block Mimic {
+export extern block Mimic {
     in In;
     out Out;
     pin Object: T."3D Entity";
@@ -211,7 +211,7 @@ extern block Mimic {
 }
 
 @[guid: guid"010d010b-011d010b", version: 65541, creates: ["pin"]]
-extern block "Move To" {
+export extern block "Move To" {
     in In;
     in "Loop In";
     out Out;
@@ -232,7 +232,7 @@ extern block "Move To" {
 }
 
 @[guid: guid"1234eefa-ffaec112", version: 65536]
-extern block "Add Control Point" {
+export extern block "Add Control Point" {
     in In;
     out Out;
     pin Position: vec3;
@@ -246,7 +246,7 @@ extern block "Add Control Point" {
 }
 
 @[guid: guid"1251effa-aebec112", version: 65536]
-extern block "Get Control Point Properties" {
+export extern block "Get Control Point Properties" {
     in In;
     out Out;
     pout Bias: float;
@@ -257,7 +257,7 @@ extern block "Get Control Point Properties" {
 }
 
 @[guid: guid"1251adfa-aebec002", version: 65536]
-extern block "Get Curve Properties" {
+export extern block "Get Curve Properties" {
     in In;
     out Out;
     pout Open: bool;
@@ -268,7 +268,7 @@ extern block "Get Curve Properties" {
 }
 
 @[guid: guid"00ed010b-00fd010b", version: 65541, creates: ["pin"]]
-extern block "Curve Follow" {
+export extern block "Curve Follow" {
     in In;
     in "Loop In";
     out Out;
@@ -287,7 +287,7 @@ extern block "Curve Follow" {
 }
 
 @[guid: guid"1234effa-ffbec112", version: 65536]
-extern block "Remove Control Point" {
+export extern block "Remove Control Point" {
     in In;
     out Out;
     pin "CurvePoint Object": T."Curve Point";
@@ -295,7 +295,7 @@ extern block "Remove Control Point" {
 }
 
 @[guid: guid"1254effa-febec112", version: 65536]
-extern block "Set Control Point Properties" {
+export extern block "Set Control Point Properties" {
     in In;
     out Out;
     pin Bias: float;
@@ -306,7 +306,7 @@ extern block "Set Control Point Properties" {
 }
 
 @[guid: guid"1257effa-f7bec112", version: 65536]
-extern block "Set Curve Properties" {
+export extern block "Set Curve Properties" {
     in In;
     out Out;
     pin Open: bool;
@@ -316,7 +316,7 @@ extern block "Set Curve Properties" {
 }
 
 @[guid: guid"676776d0-20d457bd", version: 65536]
-extern block "Position On Curve" {
+export extern block "Position On Curve" {
     in In;
     out Out;
     pin Curve: T.Curve;
@@ -332,7 +332,7 @@ extern block "Position On Curve" {
 }
 
 @[guid: guid"64221225-769a143f", version: 65536, compatible_class: T."3D Entity"]
-extern block "Play Animation 3D Entity" {
+export extern block "Play Animation 3D Entity" {
     in On;
     in Off;
     out "One Loop Played";
@@ -345,7 +345,7 @@ extern block "Play Animation 3D Entity" {
 }
 
 @[guid: guid"1c9236e1-42f40996", version: 65536]
-extern block "Play Global Animation" {
+export extern block "Play Global Animation" {
     in On;
     in Off;
     out "One Loop Played";
@@ -358,7 +358,7 @@ extern block "Play Global Animation" {
 }
 
 @[guid: guid"14782b1d-52692e21", version: 65536, compatible_class: T."3D Entity"]
-extern block "Set Animation Step Entity" {
+export extern block "Set Animation Step Entity" {
     in In;
     out Out;
     pin Animation: T."Object Animation" = none;
@@ -366,7 +366,7 @@ extern block "Set Animation Step Entity" {
 }
 
 @[guid: guid"7ba27c0a-7bd21db6", version: 65536]
-extern block "Set Global Animation Step" {
+export extern block "Set Global Animation Step" {
     in In;
     out Out;
     pin Animation: T.Animation = none;
@@ -374,7 +374,7 @@ extern block "Set Global Animation Step" {
 }
 
 @[guid: guid"55041717-30817370", version: 65536]
-extern block "Portal Management" {
+export extern block "Portal Management" {
     in On;
     in Off;
     out "Exit On";
@@ -389,7 +389,7 @@ extern block "Portal Management" {
 }
 
 @[guid: guid"465c4732-30996468", version: 65536]
-extern block "Set Portal" {
+export extern block "Set Portal" {
     in In;
     out Out;
     pin "Place 1": T.Place;

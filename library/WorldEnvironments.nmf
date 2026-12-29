@@ -4,21 +4,21 @@
 import types as T;
 
 @[guid: guid"1254d1ce-001d0a58", version: 65536]
-extern block "Set Background Image" {
+export extern block "Set Background Image" {
     in In;
     out Out;
     pin "Background Texture": T.Texture;
 }
 
 @[guid: guid"ddccefec-d010c102", version: 65536]
-extern block "Set Background Material" {
+export extern block "Set Background Material" {
     in In;
     out Out;
     pin "Background Material": T.Material;
 }
 
 @[guid: guid"ed453298-01ae789f", version: 65536]
-extern block "Sky Around" {
+export extern block "Sky Around" {
     in On;
     in Off;
     out "Exit On";
@@ -36,7 +36,7 @@ extern block "Sky Around" {
 }
 
 @[guid: guid"77c04509-00a36a46", version: 65536]
-extern block "Clouds Around" {
+export extern block "Clouds Around" {
     in On;
     in Off;
     out "Exit On";
@@ -57,7 +57,7 @@ extern block "Clouds Around" {
 }
 
 @[guid: guid"151aaaaa-ffd5bdbc", version: 131072]
-extern block "Set Fog" {
+export extern block "Set Fog" {
     in In;
     out Out;
     pin "Fog Mode": T."Fog Mode" = "Linear";
@@ -69,21 +69,21 @@ extern block "Set Fog" {
 }
 
 @[guid: guid"f5faaaaa-fdd5bd00", version: 65536]
-extern block "Set Background Color" {
+export extern block "Set Background Color" {
     in In;
     out Out;
     pin "Background Color": T.Color = T.Color(0.5019608, 0.5019608, 0.5019608, 1.0000001);
 }
 
 @[guid: guid"136b3f22-0dc12786", version: 65536]
-extern block "Set Ambient Light Color" {
+export extern block "Set Ambient Light Color" {
     in In;
     out Out;
     pin Color: T.Color = T.Color(0.058823533, 0.058823533, 0.058823533, 1.0000001);
 }
 
 @[guid: guid"01157f66-0af04fd2", version: 65536]
-extern block "Sky Around(CubeMap)" {
+export extern block "Sky Around(CubeMap)" {
     in On;
     in Off;
     out "Exit On";

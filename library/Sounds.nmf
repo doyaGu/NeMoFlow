@@ -4,7 +4,7 @@
 import types as T;
 
 @[guid: guid"5bde0e45-2e2107d5", version: 65536]
-extern block "Wave Player" {
+export extern block "Wave Player" {
     in Play;
     in Stop;
     in "Pause/Resume";
@@ -18,7 +18,7 @@ extern block "Wave Player" {
 }
 
 @[guid: guid"00283a35-38ef6b48", version: 65536]
-extern block "Play Sound Instance" {
+export extern block "Play Sound Instance" {
     in In;
     out Out;
     pin "2D": bool = false;
@@ -31,7 +31,7 @@ extern block "Play Sound Instance" {
 }
 
 @[guid: guid"04c05c6a-6454792b", version: 65536]
-extern block "Sound Manager Setup" {
+export extern block "Sound Manager Setup" {
     in In;
     out Out;
     pin "Distance Factor": float = 1.0;
@@ -42,7 +42,7 @@ extern block "Sound Manager Setup" {
 }
 
 @[guid: guid"4ba42a5b-3ca030dd", version: 65536]
-extern block "Position Sound" {
+export extern block "Position Sound" {
     in In;
     out Out;
     pin Object: T."3D Entity";
@@ -52,7 +52,7 @@ extern block "Position Sound" {
 }
 
 @[guid: guid"159630e5-5a5a26c6", version: 65536]
-extern block "Set Priority" {
+export extern block "Set Priority" {
     in In;
     out Out;
     pin Priority: float = 0.5;
@@ -60,7 +60,7 @@ extern block "Set Priority" {
 }
 
 @[guid: guid"27f50a7c-0ee91d0e", version: 65536]
-extern block "Set Sound Range" {
+export extern block "Set Sound Range" {
     in In;
     out Out;
     pin "Min distance": float = 1.0;
@@ -69,7 +69,7 @@ extern block "Set Sound Range" {
 }
 
 @[guid: guid"abf60a8c-0ff91d0d", version: 65536]
-extern block "Set Sound Cone Values" {
+export extern block "Set Sound Cone Values" {
     in In;
     out Out;
     pin "Inside Angle": T.Angle = 14.999999deg;
@@ -79,7 +79,7 @@ extern block "Set Sound Cone Values" {
 }
 
 @[guid: guid"7734470d-23b221f8", version: 65536]
-extern block "Set Sound Type" {
+export extern block "Set Sound Type" {
     in In;
     out Out;
     pin "Sound Type": T."Sound Type" = "Point";
@@ -87,7 +87,7 @@ extern block "Set Sound Type" {
 }
 
 @[guid: guid"6a5f17af-63480864", version: 65536]
-extern block "Panning Control" {
+export extern block "Panning Control" {
     in In;
     out Out;
     pin Position: T.Percentage = 0.0;
@@ -95,7 +95,7 @@ extern block "Panning Control" {
 }
 
 @[guid: guid"33613f21-776b185b", version: 65536]
-extern block "Volume Control" {
+export extern block "Volume Control" {
     in In;
     out Out;
     pin Volume: float = 1.0;
@@ -103,7 +103,7 @@ extern block "Volume Control" {
 }
 
 @[guid: guid"7b7c731e-175b27a3", version: 65536]
-extern block "Pitch Control" {
+export extern block "Pitch Control" {
     in In;
     out Out;
     pin Frequency: float = 1.0;
@@ -111,7 +111,7 @@ extern block "Pitch Control" {
 }
 
 @[guid: guid"742215ea-08a06c46", version: 65536]
-extern block "Fade In" {
+export extern block "Fade In" {
     in In;
     out Out;
     pin "Fade Delay": int = 1000;
@@ -119,7 +119,7 @@ extern block "Fade In" {
 }
 
 @[guid: guid"1b82338f-5a656975", version: 65536]
-extern block "Fade Out" {
+export extern block "Fade Out" {
     in In;
     out Out;
     pin "Fade Delay": int = 1000;
@@ -127,14 +127,14 @@ extern block "Fade Out" {
 }
 
 @[guid: guid"28cd6341-0cad5793", version: 65536]
-extern block "Set Listener" {
+export extern block "Set Listener" {
     in In;
     out Out;
     pin Listener: T."3D Entity";
 }
 
 @[guid: guid"3dec4ae1-72ae2cd6", version: 65536]
-extern block "CD Player" {
+export extern block "CD Player" {
     in Play;
     in Stop;
     in "Pause/Resume";

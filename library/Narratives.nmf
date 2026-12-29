@@ -4,14 +4,14 @@
 import types as T;
 
 @[guid: guid"00dc125f-592b00a8", version: 65536]
-extern block "Get Current Scene" {
+export extern block "Get Current Scene" {
     in In;
     out Out;
     pout Scene: T.Scene;
 }
 
 @[guid: guid"188d6d43-169613dd", version: 65536]
-extern block "Launch Scene" {
+export extern block "Launch Scene" {
     in In;
     out Out;
     pin Scene: T.Scene;
@@ -20,7 +20,7 @@ extern block "Launch Scene" {
 }
 
 @[guid: guid"4f7d5221-4c852520", version: 65536]
-extern block "Add Object To Scene" {
+export extern block "Add Object To Scene" {
     in In;
     out Out;
     pin Scene: T.Scene;
@@ -30,7 +30,7 @@ extern block "Add Object To Scene" {
 }
 
 @[guid: guid"683925f3-6fdd3f16", version: 65536]
-extern block "Remove Object From Scene" {
+export extern block "Remove Object From Scene" {
     in In;
     out Out;
     pin Scene: T.Scene;
@@ -38,21 +38,21 @@ extern block "Remove Object From Scene" {
 }
 
 @[guid: guid"72671a24-161a2347", version: 65536]
-extern block "Set IC" {
+export extern block "Set IC" {
     in In;
     out Out;
     target Target: T."Behavioral Object";
 }
 
 @[guid: guid"766e4e44-4fac6d52", version: 65536]
-extern block "Restore IC" {
+export extern block "Restore IC" {
     in In;
     out Out;
     target Target: T."Behavioral Object";
 }
 
 @[guid: guid"200123d8-65f802b6", version: 65536]
-extern block "Save State" {
+export extern block "Save State" {
     in In;
     out Out;
     pout "Object State": T."State Chunk";
@@ -60,7 +60,7 @@ extern block "Save State" {
 }
 
 @[guid: guid"3ab6273f-578f7118", version: 65536]
-extern block "Read State" {
+export extern block "Read State" {
     in In;
     out Out;
     pin "Object State": T."State Chunk";
@@ -68,14 +68,14 @@ extern block "Read State" {
 }
 
 @[guid: guid"373a615b-769a6d53", version: 65536]
-extern block "Activate Global State" {
+export extern block "Activate Global State" {
     in In;
     out Out;
     pin State: T.State;
 }
 
 @[guid: guid"04e65bdd-473c3681", version: 65536]
-extern block "Is Global State Active" {
+export extern block "Is Global State Active" {
     in In;
     out True;
     out False;
@@ -83,14 +83,14 @@ extern block "Is Global State Active" {
 }
 
 @[guid: guid"520d14a5-797502ae", version: 65536]
-extern block "Deactivate Global State" {
+export extern block "Deactivate Global State" {
     in In;
     out Out;
     pin State: T.State;
 }
 
 @[guid: guid"271538e6-2fae49ac", version: 65536]
-extern block "Object Create" {
+export extern block "Object Create" {
     in In;
     out Out;
     pin Class: T."Registered Class" = "3D Entity";
@@ -100,7 +100,7 @@ extern block "Object Create" {
 }
 
 @[guid: guid"7bd977d7-26396c0c", version: 65536]
-extern block "Object Load" {
+export extern block "Object Load" {
     in Load;
     in Unload;
     out Loaded;
@@ -118,7 +118,7 @@ extern block "Object Load" {
 }
 
 @[guid: guid"3f6b0ac7-47d20f78", version: 131072, variable: ["pin"]]
-extern block "Object Copy" {
+export extern block "Object Copy" {
     in In;
     out Out;
     pin "Dependency Options": T."Copy Dependencies";
@@ -129,7 +129,7 @@ extern block "Object Copy" {
 }
 
 @[guid: guid"74120ded-76524673", version: 131072]
-extern block "Object Delete" {
+export extern block "Object Delete" {
     in In;
     out Out;
     pin Object: T."Basic Object";
@@ -137,7 +137,7 @@ extern block "Object Delete" {
 }
 
 @[guid: guid"4ca718cc-03520c5a", version: 65536, name: "Object Rename"]
-extern block "Object Rename 4CA718CC-03520C5A" {
+export extern block "Object Rename 4CA718CC-03520C5A" {
     in In;
     out Out;
     pin Name: str;
@@ -145,14 +145,14 @@ extern block "Object Rename 4CA718CC-03520C5A" {
 }
 
 @[guid: guid"0cba3195-53440e4c", version: 65536]
-extern block "Delete Dynamic Objects" {
+export extern block "Delete Dynamic Objects" {
     in In;
     out Out;
     pin Scene: T.Scene;
 }
 
 @[guid: guid"00e85ab1-312a731c", version: 65536, creates: ["in"]]
-extern block "Texture Load" {
+export extern block "Texture Load" {
     in On;
     out Loaded;
     out Error;
@@ -165,7 +165,7 @@ extern block "Texture Load" {
 }
 
 @[guid: guid"00e85ae1-317a771c", version: 65536, creates: ["in"]]
-extern block "sprite Load" {
+export extern block "sprite Load" {
     in On;
     out Loaded;
     out Error;
@@ -178,7 +178,7 @@ extern block "sprite Load" {
 }
 
 @[guid: guid"02bc537c-147c22e0", version: 65536, creates: ["in"]]
-extern block "Sound Load" {
+export extern block "Sound Load" {
     in In;
     out Out;
     out Failed;
@@ -191,7 +191,7 @@ extern block "Sound Load" {
 }
 
 @[guid: guid"5f003fba-5e574f60", version: 65536]
-extern block "Activate Object" {
+export extern block "Activate Object" {
     in In;
     out Out;
     pin Object: T."Behavioral Object";
@@ -201,7 +201,7 @@ extern block "Activate Object" {
 }
 
 @[guid: guid"4c7e7bc3-0b693155", version: 65536, variable: ["pin"], creates: ["pin"]]
-extern block "Activate Script" {
+export extern block "Activate Script" {
     in In;
     out Out;
     pin "Reset ?": bool = true;
@@ -210,21 +210,21 @@ extern block "Activate Script" {
 }
 
 @[guid: guid"160f4b7d-67de224e", version: 65536]
-extern block "Deactivate Object" {
+export extern block "Deactivate Object" {
     in In;
     out Out;
     pin Object: T."Behavioral Object";
 }
 
 @[guid: guid"14367c05-635b24f9", version: 65536, variable: ["pin"], creates: ["pin"]]
-extern block "Deactivate Script" {
+export extern block "Deactivate Script" {
     in In;
     out Out;
     pin Script: T.Script;
 }
 
 @[guid: guid"706c5a40-5bb31a0b", version: 65536]
-extern block "Execute Script" {
+export extern block "Execute Script" {
     in In;
     out Out;
     pin "Reset ?": bool = false;
@@ -233,7 +233,7 @@ extern block "Execute Script" {
 }
 
 @[guid: guid"1a7d5b17-70630fed", version: 65536]
-extern block "Call Script" {
+export extern block "Call Script" {
     in In;
     out Out;
     pin "Reset ?": bool = false;
@@ -242,7 +242,7 @@ extern block "Call Script" {
 }
 
 @[guid: guid"1dba5f4a-14481212", version: 65536]
-extern block "Attach Script" {
+export extern block "Attach Script" {
     in In;
     out Out;
     pin "Dynamic?": bool = true;
@@ -254,11 +254,11 @@ extern block "Attach Script" {
 }
 
 @[guid: guid"d0b7adf3-d3ff3cf6", version: 65536]
-extern block Dummy0 {
+export extern block Dummy0 {
 }
 
 @[guid: guid"4cae18cc-03520c5a", version: 65536, name: "Object Rename"]
-extern block "Object Rename 4CAE18CC-03520C5A" {
+export extern block "Object Rename 4CAE18CC-03520C5A" {
     in In;
     out Out;
     pin Name: str;

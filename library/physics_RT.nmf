@@ -4,7 +4,7 @@
 import types as T;
 
 @[guid: guid"7522370e-37ec15ec", version: 65536, creates: ["pin"]]
-extern block Physicalize {
+export extern block Physicalize {
     in Physicalize;
     in Unphysicalize;
     out Out1;
@@ -29,7 +29,7 @@ extern block Physicalize {
 }
 
 @[guid: guid"0c7e39bb-16db20d5", version: 65536, creates: ["pin"]]
-extern block "Physics Impulse" {
+export extern block "Physics Impulse" {
     in In;
     out Out;
     pin Position: vec3 = vec3(0, 0, 0);
@@ -43,7 +43,7 @@ extern block "Physics Impulse" {
 }
 
 @[guid: guid"56e20c57-0b926068", version: 65536]
-extern block SetPhysicsForce {
+export extern block SetPhysicsForce {
     in Create;
     in Shutdown;
     out Out1;
@@ -58,14 +58,14 @@ extern block SetPhysicsForce {
 }
 
 @[guid: guid"38b851b5-72ca74ac", version: 65536]
-extern block "Physics WakeUp" {
+export extern block "Physics WakeUp" {
     in In;
     out Out;
     target Target: T."3D Entity";
 }
 
 @[guid: guid"72af347c-03da71e1", version: 65536]
-extern block "Set Physics Globals" {
+export extern block "Set Physics Globals" {
     in "Set Values";
     in "Clean Physics World";
     out Out;
@@ -75,7 +75,7 @@ extern block "Set Physics Globals" {
 }
 
 @[guid: guid"41cd3653-0de60c1d", version: 65537]
-extern block "Set Physics Hinge" {
+export extern block "Set Physics Hinge" {
     in Create;
     in Shutdown;
     out Out1;
@@ -90,7 +90,7 @@ extern block "Set Physics Hinge" {
 }
 
 @[guid: guid"24a06a3a-07100fce", version: 65537]
-extern block "Set Physics Spring" {
+export extern block "Set Physics Spring" {
     in Create;
     in Shutdown;
     out Out1;
@@ -109,7 +109,7 @@ extern block "Set Physics Spring" {
 }
 
 @[guid: guid"2973360e-23d31aa7", version: 65537]
-extern block "Set Physics Slider" {
+export extern block "Set Physics Slider" {
     in Create;
     in Shutdown;
     out Out1;
@@ -125,7 +125,7 @@ extern block "Set Physics Slider" {
 }
 
 @[guid: guid"5e624f0a-35160450", version: 65537, creates: ["pin"]]
-extern block "Set Physics Ball Joint" {
+export extern block "Set Physics Ball Joint" {
     in Create;
     in Shutdown;
     out Out1;
@@ -139,7 +139,7 @@ extern block "Set Physics Ball Joint" {
 }
 
 @[guid: guid"7435488d-201d1188", version: 65537]
-extern block PhysicsCollDetection {
+export extern block PhysicsCollDetection {
     in Create;
     in Stop;
     out Collision;
@@ -157,7 +157,7 @@ extern block PhysicsCollDetection {
 }
 
 @[guid: guid"199e4cf1-545a78fe", version: 65537, creates: ["pin"]]
-extern block PhysicsContinuousContact {
+export extern block PhysicsContinuousContact {
     in Create;
     in Stop;
     out "contact on 1";
@@ -178,7 +178,7 @@ extern block PhysicsContinuousContact {
 }
 
 @[guid: guid"2c015f2b-5b147512", version: 65536, creates: ["pin"]]
-extern block PhysicsBuoyancy {
+export extern block PhysicsBuoyancy {
     in In;
     out Out;
     pin "First Surface Point": T."3D Entity";
@@ -197,13 +197,13 @@ extern block PhysicsBuoyancy {
 }
 
 @[guid: guid"5714345e-792262ae", version: 65536]
-extern block "Physics Reset" {
+export extern block "Physics Reset" {
     in In;
     out Out;
 }
 
 @[guid: guid"1c8e61d1-32723c6f", version: 65536]
-extern block "Get Profiler Values" {
+export extern block "Get Profiler Values" {
     in Start;
     in Reset;
     out Out;
@@ -217,7 +217,7 @@ extern block "Get Profiler Values" {
 }
 
 @[guid: guid"53bf75aa-770c7021", version: 65536]
-extern block DeleteCollisionSurfaces {
+export extern block DeleteCollisionSurfaces {
     in In;
     out Out;
 }

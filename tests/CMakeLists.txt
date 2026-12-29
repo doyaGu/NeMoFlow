@@ -226,7 +226,8 @@ add_test(NAME nmf_example_c
         --build-and-test "${NMF_SOURCE_ROOT}/examples/check-source"
             "${CMAKE_CURRENT_BINARY_DIR}/example-c"
         --build-generator "${CMAKE_GENERATOR}"
-        --build-options "-DNMF_SOURCE_DIR=${NMF_SOURCE_ROOT}"
+        --build-options "-DNMF_SOURCE_DIR=${NMF_SOURCE_ROOT}" "-DNMF_MODULE_SUITE=${NMF_MODULE_SUITE}"
+            "-DCMAKE_C_COMPILER_LAUNCHER=${CMAKE_C_COMPILER_LAUNCHER}"
             "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_C_FLAGS=${example_flags}"
         --test-command check-source "${NMF_SOURCE_ROOT}/examples/merge.nmf" "${NMF_LIBRARY_DIR}")
 if(CMAKE_CXX_COMPILER)
@@ -235,9 +236,10 @@ if(CMAKE_CXX_COMPILER)
             --build-and-test "${NMF_SOURCE_ROOT}/examples/host-cpp"
                 "${CMAKE_CURRENT_BINARY_DIR}/example-cpp"
             --build-generator "${CMAKE_GENERATOR}"
-            --build-options "-DNMF_SOURCE_DIR=${NMF_SOURCE_ROOT}"
+            --build-options "-DNMF_SOURCE_DIR=${NMF_SOURCE_ROOT}" "-DNMF_MODULE_SUITE=${NMF_MODULE_SUITE}"
+            "-DCMAKE_C_COMPILER_LAUNCHER=${CMAKE_C_COMPILER_LAUNCHER}"
                 "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
-                "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+                "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}" "-DCMAKE_CXX_COMPILER_LAUNCHER=${CMAKE_CXX_COMPILER_LAUNCHER}"
                 "-DCMAKE_CXX_FLAGS=${example_flags}"
             --test-command host-cpp "${NMF_LIBRARY_DIR}" "${NMF_SOURCE_ROOT}/examples/host-cpp/relay.nmf"
                 "${NMF_SOURCE_ROOT}/examples/host-cpp/counter.nmf")
@@ -590,9 +592,11 @@ if(TARGET nmf_cli)
             "-DDATA_DIR=${libnmo_DATA_DIR}"
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-targets"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_targets.cmake")
-    add_executable(make_nmf_multiple_roots multiple_roots_fixture.c)
-    target_link_libraries(make_nmf_multiple_roots PRIVATE nmo::edit)
-    target_compile_features(make_nmf_multiple_roots PRIVATE c_std_17)
+    if(NOT TARGET make_nmf_multiple_roots)
+        add_executable(make_nmf_multiple_roots multiple_roots_fixture.c)
+        target_link_libraries(make_nmf_multiple_roots PRIVATE nmo::edit)
+        target_compile_features(make_nmf_multiple_roots PRIVATE c_std_17)
+    endif()
     add_test(NAME nmf_file_multiple_roots
         COMMAND "${CMAKE_COMMAND}"
             "-DCLI=$<TARGET_FILE:nmf_cli>"

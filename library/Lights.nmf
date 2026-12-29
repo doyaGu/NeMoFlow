@@ -4,7 +4,7 @@
 import types as T;
 
 @[guid: guid"d63d004d-d54d8100", version: 65536]
-extern block "Set Light Attenuation" {
+export extern block "Set Light Attenuation" {
     in In;
     out Out;
     pin "Constant Attenuation": float = 1.0;
@@ -14,7 +14,7 @@ extern block "Set Light Attenuation" {
 }
 
 @[guid: guid"01ed010b-01fd010b", version: 65536]
-extern block "Spot Light Properties" {
+export extern block "Spot Light Properties" {
     in In;
     out Out;
     pin "Fall Off": T.Angle = 49.999997deg;
@@ -24,7 +24,7 @@ extern block "Spot Light Properties" {
 }
 
 @[guid: guid"32115590-78951230", version: 65536]
-extern block "Set Light Color" {
+export extern block "Set Light Color" {
     in In;
     out Out;
     pin Color: T.Color = T.Color(1.0000001, 1.0000001, 1.0000001, 1.0000001);
@@ -32,7 +32,7 @@ extern block "Set Light Color" {
 }
 
 @[guid: guid"22252552-00200020", version: 65536]
-extern block "Set Light Range" {
+export extern block "Set Light Range" {
     in In;
     out Out;
     pin Range: float = 50.0;
@@ -40,7 +40,7 @@ extern block "Set Light Range" {
 }
 
 @[guid: guid"02580258-02580258", version: 65536]
-extern block "Set Light Target" {
+export extern block "Set Light Target" {
     in In;
     out Out;
     pin Target: T."3D Entity";
@@ -48,7 +48,7 @@ extern block "Set Light Target" {
 }
 
 @[guid: guid"32165a2f-70000000", version: 65536]
-extern block "Set Light Type" {
+export extern block "Set Light Type" {
     in In;
     out Out;
     pin "Light Type": T."Light Type" = "Spot";
@@ -56,7 +56,7 @@ extern block "Set Light Type" {
 }
 
 @[guid: guid"45895551-59486677", version: 65536]
-extern block "Set Linear Attenuation" {
+export extern block "Set Linear Attenuation" {
     in In;
     out Out;
     pin "Linear Attenuation": float = 0.0;
@@ -64,7 +64,7 @@ extern block "Set Linear Attenuation" {
 }
 
 @[guid: guid"0a0e0f18-7a01ef09", version: 65536]
-extern block "Set Quadratic Attenuation" {
+export extern block "Set Quadratic Attenuation" {
     in In;
     out Out;
     pin "Quadratic Attenuation": float = 0.0;
@@ -72,7 +72,7 @@ extern block "Set Quadratic Attenuation" {
 }
 
 @[guid: guid"1ae11f1a-1a1e1f11", version: 65536]
-extern block "Set Specular Flag" {
+export extern block "Set Specular Flag" {
     in In;
     out Out;
     pin "Specular Highlight": bool = true;
@@ -80,7 +80,7 @@ extern block "Set Specular Flag" {
 }
 
 @[guid: guid"4def3319-075b5cc8", version: 65536, compatible_class: T.Light]
-extern block "Light Sprite" {
+export extern block "Light Sprite" {
     in On;
     in Off;
     out "Out (Loop)";
@@ -90,7 +90,7 @@ extern block "Light Sprite" {
 }
 
 @[guid: guid"20171e01-234a1b62", version: 65541]
-extern block "Light Color Progression" {
+export extern block "Light Color Progression" {
     in In;
     in "Loop In";
     out Out;

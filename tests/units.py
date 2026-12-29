@@ -298,7 +298,7 @@ export script Tick { export local visible: int = 0; local secret: int = 1; }''')
         for src in original.glob("*.nmf"):
             # Stronger than comparing declaration counts. All GUIDs, parent
             # types, overloads, slot order and even comments must be intact.
-            expected = src.read_bytes().replace(b"\nextern ", b"\nexport extern ")
+            expected = src.read_bytes()
             self.assertEqual((self.root / src.name).read_bytes(), expected, src.name)
 
         self.entry.write_text('import operations as O;')
@@ -307,7 +307,9 @@ export script Tick { export local visible: int = 0; local secret: int = 1; }''')
         self.assertIn('library operations ', result)
         self.assertIn('library types ', result)
         self.assertIn('library standard ', result)
-        self.load('--library', original, error='regenerate')
+        self.load('--library', original)
+        self.put('stale/standard.nmf', (original / 'standard.nmf').read_text().replace('export extern ', 'extern '))
+        self.load('--library', self.root / 'stale', error='regenerate')
         self.put('duplicate/operations.nmf', 'export const other = 0;')
         self.load('--library', self.root, '--library', self.root / 'duplicate', error='ambiguous library')
         self.entry.write_text('import standard as Std;')

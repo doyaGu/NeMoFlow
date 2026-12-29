@@ -4,7 +4,7 @@
 import types as T;
 
 @[guid: guid"44d43591-28f91084", version: 65536]
-extern block "TT Homing Missile" {
+export extern block "TT Homing Missile" {
     in In;
     in "Loop In";
     out "Target Reach";
@@ -17,7 +17,7 @@ extern block "TT Homing Missile" {
 }
 
 @[guid: guid"0fd4755f-7de22dc8", version: 65536]
-extern block "TT Set Dynamic Position" {
+export extern block "TT Set Dynamic Position" {
     in On;
     in Off;
     out On;
@@ -44,7 +44,7 @@ extern block "TT Set Dynamic Position" {
 }
 
 @[guid: guid"595b4723-576c6749", version: 65536]
-extern block "TT FollowCamera" {
+export extern block "TT FollowCamera" {
     in On;
     in Stop;
     out "Exit On";
@@ -66,7 +66,7 @@ extern block "TT FollowCamera" {
 }
 
 @[guid: guid"50eb3a17-015c5bf9", version: 65536, creates: ["pin"]]
-extern block "TT GetCurvePoint" {
+export extern block "TT GetCurvePoint" {
     in In;
     out Out;
     pin Number: int;
@@ -75,7 +75,7 @@ extern block "TT GetCurvePoint" {
 }
 
 @[guid: guid"32a6308d-1d3d0931", version: 65536]
-extern block "TT Bounding Sphere Intersection" {
+export extern block "TT Bounding Sphere Intersection" {
     in In;
     out True;
     out False;
@@ -87,7 +87,7 @@ extern block "TT Bounding Sphere Intersection" {
 }
 
 @[guid: guid"7e9a4415-199e4eb3", version: 65536, creates: ["in", "out", "pin", "pout"]]
-extern block "TT CheckCurveCollision" {
+export extern block "TT CheckCurveCollision" {
     in Check;
     out TRUE;
     out FALSE;
@@ -99,7 +99,7 @@ extern block "TT CheckCurveCollision" {
 }
 
 @[guid: guid"173e60ff-4db14bcc", version: 65536]
-extern block TT_BitmapFont {
+export extern block TT_BitmapFont {
     in On;
     in Off;
     out "Exit On";
@@ -116,7 +116,7 @@ extern block TT_BitmapFont {
 }
 
 @[guid: guid"241b32a5-71fe3357", version: 65536]
-extern block TT_LensFlare {
+export extern block TT_LensFlare {
     in On;
     in Off;
     pin "Flares Array": T.Array;
@@ -130,14 +130,14 @@ extern block TT_LensFlare {
 }
 
 @[guid: guid"30bd6156-14772834", version: 65536]
-extern block TT_SetFSAA {
+export extern block TT_SetFSAA {
     in On;
     out "Exit On";
     pin FSAA: bool;
 }
 
 @[guid: guid"2c7d5826-688778f4", version: 65536]
-extern block "TT SkyAround" {
+export extern block "TT SkyAround" {
     in On;
     in Off;
     out "Exit On";
@@ -159,7 +159,7 @@ extern block "TT SkyAround" {
 }
 
 @[guid: guid"4dcf4ca0-474e25ec", version: 65536]
-extern block TT_SceneStencilShadow {
+export extern block TT_SceneStencilShadow {
     in On;
     in Off;
     out "Exit On";
@@ -174,7 +174,7 @@ extern block TT_SceneStencilShadow {
 }
 
 @[guid: guid"334c7dfe-47c81a31", version: 65536]
-extern block "TT ShadowMapping" {
+export extern block "TT ShadowMapping" {
     in On;
     in Off;
     out "Exit On";
@@ -189,7 +189,7 @@ extern block "TT ShadowMapping" {
 }
 
 @[guid: guid"137c3d66-3ff1752d", version: 65536]
-extern block "TT ShadowPlane" {
+export extern block "TT ShadowPlane" {
     in On;
     in Off;
     out "Exit On";
@@ -204,7 +204,7 @@ extern block "TT ShadowPlane" {
 }
 
 @[guid: guid"1a151160-1be26257", version: 65536]
-extern block "TT Switch on Layer" {
+export extern block "TT Switch on Layer" {
     in In;
     in Off;
     out In;
@@ -221,7 +221,7 @@ extern block "TT Switch on Layer" {
 }
 
 @[guid: guid"694867ff-7db16d1f", version: 65536]
-extern block TT_ConvertBox {
+export extern block TT_ConvertBox {
     in On;
     out "Exit On";
     pin "Vector Min": vec3;
@@ -230,7 +230,7 @@ extern block TT_ConvertBox {
 }
 
 @[guid: guid"12f31e27-4cea0bf5", version: 65536]
-extern block "TT Find SubString" {
+export extern block "TT Find SubString" {
     in In0;
     out None;
     out "StringOut 1";
@@ -241,7 +241,7 @@ extern block "TT Find SubString" {
 }
 
 @[guid: guid"7a18014d-009d2e73", version: 65536]
-extern block TT_GetFullAngle {
+export extern block TT_GetFullAngle {
     in On;
     out "Exit On";
     pin "Vector A": T."Vector 2D";
@@ -251,7 +251,7 @@ extern block TT_GetFullAngle {
 }
 
 @[guid: guid"3cc07535-037e351c", version: 65536]
-extern block "TT GetGroupBoundingBox" {
+export extern block "TT GetGroupBoundingBox" {
     in In;
     out Out;
     pin Group: T.Group;
@@ -260,7 +260,7 @@ extern block "TT GetGroupBoundingBox" {
 }
 
 @[guid: guid"04db6e14-2c151f73", version: 65536]
-extern block "TT GetNearestCurvePosition" {
+export extern block "TT GetNearestCurvePosition" {
     in In;
     out Out;
     pin Curve: T.Curve;
@@ -272,7 +272,7 @@ extern block "TT GetNearestCurvePosition" {
 }
 
 @[guid: guid"09163112-1d2b4454", version: 65536, creates: ["pin"]]
-extern block TT_GetZOrder {
+export extern block TT_GetZOrder {
     in In;
     out Out;
     pout "Rendering Priority": int = 0;
@@ -280,7 +280,7 @@ extern block TT_GetZOrder {
 }
 
 @[guid: guid"3d4861f8-2861703d", version: 65536]
-extern block "TT LookAt" {
+export extern block "TT LookAt" {
     in In;
     out Out;
     pin Position: vec3;
@@ -297,7 +297,7 @@ extern block "TT LookAt" {
 }
 
 @[guid: guid"2fca6b65-73b31ebd", version: 65536]
-extern block TT_ShowVector {
+export extern block TT_ShowVector {
     in On;
     out "Exit On";
     pin StartPos: vec3;
@@ -306,7 +306,7 @@ extern block TT_ShowVector {
 }
 
 @[guid: guid"412e4cd0-6f860de3", version: 65536, creates: ["pin"]]
-extern block TT_ViewFrustumClipping {
+export extern block TT_ViewFrustumClipping {
     in In;
     out Out;
     pin Camera: T.Camera;
@@ -316,7 +316,7 @@ extern block TT_ViewFrustumClipping {
 }
 
 @[guid: guid"325d722d-3d9e16e9", version: 65536]
-extern block TT_Chrono {
+export extern block TT_Chrono {
     in On;
     in Stop;
     in Off;
@@ -327,7 +327,7 @@ extern block TT_Chrono {
 }
 
 @[guid: guid"279603a9-16f20716", version: 65536]
-extern block TT_SearchRow {
+export extern block TT_SearchRow {
     in On;
     out "Exit On";
     pin "Search Column": int = 0;
@@ -337,7 +337,7 @@ extern block TT_SearchRow {
 }
 
 @[guid: guid"78041c90-16de3cde", version: 65536]
-extern block "TT ChildrenIterator" {
+export extern block "TT ChildrenIterator" {
     in Reset;
     in Next;
     out Finished;
@@ -349,7 +349,7 @@ extern block "TT ChildrenIterator" {
 }
 
 @[guid: guid"18f96977-18e20f83", version: 65536]
-extern block "TT ConvertPixel-Homogen" {
+export extern block "TT ConvertPixel-Homogen" {
     in On;
     out "Exit On";
     pin Position: T."Vector 2D" = T."Vector 2D"(0, 0);
@@ -360,7 +360,7 @@ extern block "TT ConvertPixel-Homogen" {
 }
 
 @[guid: guid"69e34443-459f23db", version: 65536]
-extern block "TT ConvertTimeToString" {
+export extern block "TT ConvertTimeToString" {
     in On;
     out "Exit On";
     pin Time: time = 0ms;
@@ -368,7 +368,7 @@ extern block "TT ConvertTimeToString" {
 }
 
 @[guid: guid"033e30a1-42f452fc", version: 65536, creates: ["pin"]]
-extern block TT_ParameterMapper {
+export extern block TT_ParameterMapper {
     in "In 0";
     in "In 1";
     out NONE;
@@ -378,7 +378,7 @@ extern block TT_ParameterMapper {
 }
 
 @[guid: guid"750f20fc-3741186d", version: 65536, compatible_class: T."Basic Object"]
-extern block TT_Counter {
+export extern block TT_Counter {
     in Initialize;
     in "Count Up";
     in "Count Down";
@@ -393,7 +393,7 @@ extern block TT_Counter {
 }
 
 @[guid: guid"5ae74e2f-799c49b5", version: 65536, variable: ["pout"]]
-extern block TT_SplitString {
+export extern block TT_SplitString {
     in In;
     out Out;
     pin Text: str;
@@ -402,7 +402,7 @@ extern block TT_SplitString {
 }
 
 @[guid: guid"630d05f7-1dda541f", version: 65536, creates: ["pin"]]
-extern block TT_BumpMap {
+export extern block TT_BumpMap {
     in On;
     in Off;
     out "Exit On";
@@ -415,7 +415,7 @@ extern block TT_BumpMap {
 }
 
 @[guid: guid"2e36319f-6ec6031f", version: 65536, creates: ["pin"]]
-extern block TT_SetMapping {
+export extern block TT_SetMapping {
     in In;
     out Out;
     pin MatChannel: int = -1;
@@ -427,7 +427,7 @@ extern block TT_SetMapping {
 }
 
 @[guid: guid"7e212b2f-24db67c6", version: 65536, creates: ["pin"]]
-extern block TT_ReflectionMapping {
+export extern block TT_ReflectionMapping {
     in On;
     in Off;
     out "Exit On";
@@ -438,7 +438,7 @@ extern block TT_ReflectionMapping {
 }
 
 @[guid: guid"53024810-22ed280f", version: 65536, creates: ["pin"]]
-extern block TT_RefractionMapping {
+export extern block TT_RefractionMapping {
     in On;
     in Off;
     out "Exit On";
@@ -451,7 +451,7 @@ extern block TT_RefractionMapping {
 }
 
 @[guid: guid"62963fa9-7258745c", version: 65536]
-extern block "TT_Set Material Values" {
+export extern block "TT_Set Material Values" {
     in In;
     out Out;
     pin "Get Material": T.Material;
@@ -459,7 +459,7 @@ extern block "TT_Set Material Values" {
 }
 
 @[guid: guid"38c34dab-5dd03bdf", version: 65536, creates: ["pin"]]
-extern block TT_SetMipMapping {
+export extern block TT_SetMipMapping {
     in In;
     out Out;
     pin "Filter Min": T."Filter Mode" = 0;
@@ -469,7 +469,7 @@ extern block TT_SetMipMapping {
 }
 
 @[guid: guid"73b30b5e-4fed4c65", version: 65536, creates: ["pin"]]
-extern block TT_AnisoMapping {
+export extern block TT_AnisoMapping {
     in On;
     in Off;
     out "Exit On";
@@ -486,7 +486,7 @@ extern block TT_AnisoMapping {
 }
 
 @[guid: guid"5ca62d31-5d2031b8", version: 65536]
-extern block TT_SaveAlpha {
+export extern block TT_SaveAlpha {
     in In;
     out Out;
     pin Filename: str;
@@ -494,7 +494,7 @@ extern block TT_SaveAlpha {
 }
 
 @[guid: guid"7c663b40-2f4b347e", version: 65536]
-extern block TT_TextureInfo {
+export extern block TT_TextureInfo {
     in In;
     out Out;
     pout MaxVideoMemory: int;
@@ -505,20 +505,20 @@ extern block TT_TextureInfo {
 }
 
 @[guid: guid"734f73b4-01fc79ac", version: 65536]
-extern block TT_FlushTextures {
+export extern block TT_FlushTextures {
     in In;
     out Out;
 }
 
 @[guid: guid"416b4f0e-192d339a", version: 65536]
-extern block TT_PreloadTextures {
+export extern block TT_PreloadTextures {
     in In;
     out Out;
     pout NumberOfTextures: int;
 }
 
 @[guid: guid"6b6d781e-4b531860", version: 65536]
-extern block TT_ListAllCurrentUsedTextures {
+export extern block TT_ListAllCurrentUsedTextures {
     in In;
     out Out;
     pin Array: T.Array;
@@ -526,7 +526,7 @@ extern block TT_ListAllCurrentUsedTextures {
 }
 
 @[guid: guid"2d2d2a64-5a0501c7", version: 65536, creates: ["pin"]]
-extern block TT_CelShading {
+export extern block TT_CelShading {
     in On;
     in Off;
     out "Exit On";
@@ -539,7 +539,7 @@ extern block TT_CelShading {
 }
 
 @[guid: guid"5ae72f89-57eb5413", version: 65536]
-extern block TT_GeneratePlane {
+export extern block TT_GeneratePlane {
     in In;
     out Out;
     pin Position: vec3 = vec3(0, 0, 0);
@@ -549,7 +549,7 @@ extern block TT_GeneratePlane {
 }
 
 @[guid: guid"2e3c2d7e-7be7234e", version: 65536]
-extern block TT_HighMapMeshform {
+export extern block TT_HighMapMeshform {
     in In;
     out Out;
     pin MatChannel: int = -1;
@@ -559,7 +559,7 @@ extern block TT_HighMapMeshform {
 }
 
 @[guid: guid"08e53929-4c9c5205", version: 65536]
-extern block "TT MagnetMeshForm" {
+export extern block "TT MagnetMeshForm" {
     in On;
     in Off;
     out "Exit On";
@@ -575,7 +575,7 @@ extern block "TT MagnetMeshForm" {
 }
 
 @[guid: guid"4f907f12-16af15d6", version: 65536]
-extern block "TT SinusMeshdeform" {
+export extern block "TT SinusMeshdeform" {
     in On;
     in Off;
     out "Exit On";
@@ -591,7 +591,7 @@ extern block "TT SinusMeshdeform" {
 }
 
 @[guid: guid"38b87d43-149b755b", version: 65536]
-extern block "TT PMS_Meshdeform" {
+export extern block "TT PMS_Meshdeform" {
     in In;
     in Off;
     out Out;
@@ -613,7 +613,7 @@ extern block "TT PMS_Meshdeform" {
 }
 
 @[guid: guid"2f6a47b3-35f4755c", version: 65536]
-extern block TT_RippleWave {
+export extern block TT_RippleWave {
     in In;
     in Drop;
     in Off;
@@ -628,7 +628,7 @@ extern block TT_RippleWave {
 }
 
 @[guid: guid"409f03d9-7616062c", version: 65536]
-extern block TT_IsObjectActive {
+export extern block TT_IsObjectActive {
     in In;
     out Yes;
     out No;
@@ -636,7 +636,7 @@ extern block TT_IsObjectActive {
 }
 
 @[guid: guid"2a2a63ca-00826175", version: 65536, creates: ["out"]]
-extern block "TT Scaleable Proximity" {
+export extern block "TT Scaleable Proximity" {
     in In;
     in Off;
     out "In Range";
@@ -660,7 +660,7 @@ extern block "TT Scaleable Proximity" {
 }
 
 @[guid: guid"66e06b8a-57db26d0", version: 65536]
-extern block TT_IsScriptActive {
+export extern block TT_IsScriptActive {
     in In;
     out Yes;
     out No;
@@ -668,7 +668,7 @@ extern block TT_IsScriptActive {
 }
 
 @[guid: guid"39cf3dd3-11a92281", version: 65536]
-extern block TT_IsObjectVisible {
+export extern block TT_IsObjectVisible {
     in In;
     out Yes;
     out No;
@@ -676,7 +676,7 @@ extern block TT_IsObjectVisible {
 }
 
 @[guid: guid"59245fae-24a123f3", version: 65536]
-extern block "TT Activate Object" {
+export extern block "TT Activate Object" {
     in In;
     out Out;
     pin Object: T."Behavioral Object";
@@ -685,7 +685,7 @@ extern block "TT Activate Object" {
 }
 
 @[guid: guid"680269cb-50814d03", version: 65536]
-extern block "TT Restore Dynamic IC" {
+export extern block "TT Restore Dynamic IC" {
     in In;
     out Out;
     pin "Hierarchy?": bool = false;
@@ -693,7 +693,7 @@ extern block "TT Restore Dynamic IC" {
 }
 
 @[guid: guid"7e0f2f58-232d3109", version: 65536]
-extern block "TT Restore IC" {
+export extern block "TT Restore IC" {
     in In;
     out Out;
     pin "Hierarchy?": bool = false;
@@ -701,7 +701,7 @@ extern block "TT Restore IC" {
 }
 
 @[guid: guid"30362f34-1935316f", version: 65536]
-extern block "TT Save IC" {
+export extern block "TT Save IC" {
     in In;
     out Out;
     pin "Hierarchy?": bool = false;
@@ -709,7 +709,7 @@ extern block "TT Save IC" {
 }
 
 @[guid: guid"54a776b7-20fc1e7c", version: 65536]
-extern block "TT ReplaceInputparameter" {
+export extern block "TT ReplaceInputparameter" {
     in "Replace!";
     pin "Get-Script": T.Script;
     pin "Get-Parametername": str;
@@ -718,7 +718,7 @@ extern block "TT ReplaceInputparameter" {
 }
 
 @[guid: guid"78b31127-0a875030", version: 65536, creates: ["pin"]]
-extern block "TT WriteBack" {
+export extern block "TT WriteBack" {
     in On;
     out Off;
     pin Parameter: int = 0;
@@ -726,7 +726,7 @@ extern block "TT WriteBack" {
 }
 
 @[guid: guid"4c6513e9-20e11177", version: 65536]
-extern block "TT GetEnvironmentVariable" {
+export extern block "TT GetEnvironmentVariable" {
     in "Go and get it!";
     out Found;
     out "Not Found";
@@ -735,7 +735,7 @@ extern block "TT GetEnvironmentVariable" {
 }
 
 @[guid: guid"22e510f9-070f528a", version: 65536]
-extern block TT_CopyFile {
+export extern block TT_CopyFile {
     in Copy;
     out OK;
     out Fail;
@@ -745,7 +745,7 @@ extern block TT_CopyFile {
 }
 
 @[guid: guid"556e6df3-24207d37", version: 65536]
-extern block TT_GetCurrentDirectory {
+export extern block TT_GetCurrentDirectory {
     in IN;
     out OK;
     out Fail;
@@ -753,7 +753,7 @@ extern block TT_GetCurrentDirectory {
 }
 
 @[guid: guid"2d2a0d16-6b955ee1", version: 65536]
-extern block TT_SetCurrentDirectory {
+export extern block TT_SetCurrentDirectory {
     in IN;
     out OK;
     out Fail;
@@ -761,7 +761,7 @@ extern block TT_SetCurrentDirectory {
 }
 
 @[guid: guid"03442842-01df7a5f", version: 65536]
-extern block TT_CreateDirectory {
+export extern block TT_CreateDirectory {
     in IN;
     out OK;
     out Fail;
@@ -769,7 +769,7 @@ extern block TT_CreateDirectory {
 }
 
 @[guid: guid"53ba46bc-31782f60", version: 65536]
-extern block TT_ExistFile {
+export extern block TT_ExistFile {
     in IN;
     out Yes;
     out No;
@@ -777,7 +777,7 @@ extern block TT_ExistFile {
 }
 
 @[guid: guid"562f6aab-07ea0f0b", version: 65536]
-extern block TT_DeleteFile {
+export extern block TT_DeleteFile {
     in IN;
     out OK;
     out Fail;
@@ -785,7 +785,7 @@ extern block TT_DeleteFile {
 }
 
 @[guid: guid"7a2105fa-282d2a22", version: 65536]
-extern block TT_RemoveDirectory {
+export extern block TT_RemoveDirectory {
     in IN;
     out OK;
     out Fail;
@@ -793,7 +793,7 @@ extern block TT_RemoveDirectory {
 }
 
 @[guid: guid"524a6bcb-66f67774", version: 65536]
-extern block TT_ReplacePath {
+export extern block TT_ReplacePath {
     in In;
     out Ok;
     out Failed;
@@ -804,7 +804,7 @@ extern block TT_ReplacePath {
 }
 
 @[guid: guid"496f429e-7d602e9d", version: 65536]
-extern block TT_ListDir {
+export extern block TT_ListDir {
     in IN;
     out OUT;
     pin SearchPath: str;
@@ -812,7 +812,7 @@ extern block TT_ListDir {
 }
 
 @[guid: guid"68e631f7-13f914fe", version: 65536]
-extern block TT_GetFileNameFromPath {
+export extern block TT_GetFileNameFromPath {
     in IN;
     out OK;
     pin "Path+Name": str;
@@ -821,7 +821,7 @@ extern block TT_GetFileNameFromPath {
 }
 
 @[guid: guid"4df00dac-562c27da", version: 65536]
-extern block "TT PushButton" {
+export extern block "TT PushButton" {
     in On;
     in Off;
     out Released;
@@ -837,7 +837,7 @@ extern block "TT PushButton" {
 }
 
 @[guid: guid"14d325d1-6748654e", version: 65536]
-extern block "TT PushButton2" {
+export extern block "TT PushButton2" {
     in On;
     in Off;
     out Released;
@@ -849,7 +849,7 @@ extern block "TT PushButton2" {
 }
 
 @[guid: guid"04f80efd-76b47b33", version: 65536]
-extern block TT_JoystickVectorMapper {
+export extern block TT_JoystickVectorMapper {
     in Do;
     out Done;
     pin InVector: vec3;
@@ -861,7 +861,7 @@ extern block TT_JoystickVectorMapper {
 }
 
 @[guid: guid"4fbb3808-4a99083c", version: 65536, creates: ["pin"]]
-extern block TT_KeySwitch {
+export extern block TT_KeySwitch {
     in On;
     in Off;
     out "Out 0";
@@ -871,7 +871,7 @@ extern block TT_KeySwitch {
 }
 
 @[guid: guid"52fd6294-612f51a5", version: 65536]
-extern block "TT InputString" {
+export extern block "TT InputString" {
     in On;
     in Off;
     out On;
@@ -892,7 +892,7 @@ extern block "TT InputString" {
 }
 
 @[guid: guid"229865eb-577619e4", version: 65536]
-extern block TT_TestForJoystick {
+export extern block TT_TestForJoystick {
     in Do;
     out Yes;
     out No;
@@ -900,7 +900,7 @@ extern block TT_TestForJoystick {
 }
 
 @[guid: guid"2ffb3ef0-21807ae3", version: 65536, creates: ["pin", "pout"]]
-extern block "TT_Key Waiter" {
+export extern block "TT_Key Waiter" {
     in In;
     in Off;
     out Out;
@@ -909,7 +909,7 @@ extern block "TT_Key Waiter" {
 }
 
 @[guid: guid"594a136e-58135ef9", version: 131072, creates: ["out"]]
-extern block "TT Joystick Waiter" {
+export extern block "TT Joystick Waiter" {
     in On;
     in Off;
     out "Joystick Idle";
@@ -928,7 +928,7 @@ extern block "TT Joystick Waiter" {
 }
 
 @[guid: guid"6ac67901-7d2a6059", version: 65536]
-extern block TT_Timer {
+export extern block TT_Timer {
     in "On/Reset";
     in Pause;
     in Play;
@@ -941,14 +941,14 @@ extern block TT_Timer {
 }
 
 @[guid: guid"3e715746-45ce3b5a", version: 65536]
-extern block TT_GetTime {
+export extern block TT_GetTime {
     in In;
     out Out;
     pout GameTime: time = 0ms;
 }
 
 @[guid: guid"1a1a67aa-664108ed", version: 65536]
-extern block TT_MotorSound {
+export extern block TT_MotorSound {
     in Start;
     in Stop;
     out "Start Playing";
@@ -969,7 +969,7 @@ extern block TT_MotorSound {
 }
 
 @[guid: guid"0f822838-74116583", version: 65536]
-extern block TT_LoadMotorSettings {
+export extern block TT_LoadMotorSettings {
     in Start;
     out "Loading finished";
     out Error;
@@ -978,7 +978,7 @@ extern block TT_LoadMotorSettings {
 }
 
 @[guid: guid"09b335b3-12d17cdc", version: 65536]
-extern block TT_LinearVolume {
+export extern block TT_LinearVolume {
     in In;
     out Out;
     pin "Vol. in Decibel": float = 0.0;
@@ -986,19 +986,19 @@ extern block TT_LinearVolume {
 }
 
 @[guid: guid"3d00718f-2c8b33a2", version: 65536]
-extern block TT_DebugON {
+export extern block TT_DebugON {
     in IN;
     out Exit;
 }
 
 @[guid: guid"70f65b3e-2dc41372", version: 65536]
-extern block TT_DebugOFF {
+export extern block TT_DebugOFF {
     in IN;
     out Exit;
 }
 
 @[guid: guid"4a446c43-66fa2375", version: 65536]
-extern block TT_Debug {
+export extern block TT_Debug {
     in IN;
     out Exit;
     pin DebugText: str;
@@ -1008,7 +1008,7 @@ extern block TT_Debug {
 }
 
 @[guid: guid"56680b62-23083054", version: 65536]
-extern block "TT Set_2DSprite_old" {
+export extern block "TT Set_2DSprite_old" {
     in On;
     out "Exit On";
     pin Position: T."Vector 2D" = T."Vector 2D"(0, 0);
@@ -1020,7 +1020,7 @@ extern block "TT Set_2DSprite_old" {
 }
 
 @[guid: guid"3c392558-419d2680", version: 65536]
-extern block "TT Set_2DSprite" {
+export extern block "TT Set_2DSprite" {
     in On;
     out "Exit On";
     pin Position: T."Vector 2D" = T."Vector 2D"(0, 0);
@@ -1031,7 +1031,7 @@ extern block "TT Set_2DSprite" {
 }
 
 @[guid: guid"408e30b5-22a07ada", version: 65536]
-extern block "TT Set_3DSprite" {
+export extern block "TT Set_3DSprite" {
     in On;
     out "Exit On";
     pin Position: vec3 = vec3(0, 0, 0);
@@ -1044,7 +1044,7 @@ extern block "TT Set_3DSprite" {
 }
 
 @[guid: guid"4f16689a-472b1c63", version: 65536]
-extern block "TT GetUV2DSprite" {
+export extern block "TT GetUV2DSprite" {
     in On;
     out "Exit On";
     pout "UV-Rect": T.Rectangle;
@@ -1052,7 +1052,7 @@ extern block "TT GetUV2DSprite" {
 }
 
 @[guid: guid"73e256e5-6552118e", version: 65536]
-extern block TT_FontCoordinatesToDataArray {
+export extern block TT_FontCoordinatesToDataArray {
     in In;
     out Out;
     pin ArrayName: str = "MyFontData";
@@ -1061,7 +1061,7 @@ extern block TT_FontCoordinatesToDataArray {
 }
 
 @[guid: guid"260e4eb0-0e256b90", version: 65536, creates: ["pin"]]
-extern block TT_CreateFontEx {
+export extern block TT_CreateFontEx {
     in In;
     out Out;
     pin "Font Name": str = "MyFont";
@@ -1075,7 +1075,7 @@ extern block TT_CreateFontEx {
 }
 
 @[guid: guid"3b826e04-6e764285", version: 65536]
-extern block "TT GetMemoryStatus" {
+export extern block "TT GetMemoryStatus" {
     in In;
     out Out;
     pout MemoryLoad: int;
@@ -1086,7 +1086,7 @@ extern block "TT GetMemoryStatus" {
 }
 
 @[guid: guid"4c94621d-24fe2cf3", version: 65536]
-extern block "TT OperationSystem" {
+export extern block "TT OperationSystem" {
     in In;
     out Out;
     pout PlattformId: int;

@@ -4,7 +4,7 @@
 import types as T;
 
 @[guid: guid"1c7e5dc6-3f6423c2", version: 65536, creates: ["out", "pin"]]
-extern block "Add Row" {
+export extern block "Add Row" {
     in In;
     out Out;
     out "Already Present";
@@ -13,7 +13,7 @@ extern block "Add Row" {
 }
 
 @[guid: guid"07253edb-4d1237ed", version: 65536, creates: ["pin"]]
-extern block "Change Value If" {
+export extern block "Change Value If" {
     in In;
     out Found;
     out "Not Found";
@@ -24,14 +24,14 @@ extern block "Change Value If" {
 }
 
 @[guid: guid"35c9352f-7b1a193b", version: 65536]
-extern block "Clear Array" {
+export extern block "Clear Array" {
     in In;
     out Out;
     target Target: T.Array;
 }
 
 @[guid: guid"39f64a9a-682b721c", version: 65536, creates: ["pout"]]
-extern block "Column Product" {
+export extern block "Column Product" {
     in In;
     out Out;
     pin Column: int = 0;
@@ -39,7 +39,7 @@ extern block "Column Product" {
 }
 
 @[guid: guid"49124252-1be909a4", version: 65536, creates: ["pout"]]
-extern block "Column Sum" {
+export extern block "Column Sum" {
     in In;
     out Out;
     pin Column: int = 0;
@@ -47,7 +47,7 @@ extern block "Column Sum" {
 }
 
 @[guid: guid"4f8f0dfe-7c517321", version: 65536, creates: ["pin"]]
-extern block "Column Transform" {
+export extern block "Column Transform" {
     in In;
     out Out;
     pin Column: int = 0;
@@ -56,7 +56,7 @@ extern block "Column Transform" {
 }
 
 @[guid: guid"32351c65-4f6916be", version: 65536, creates: ["pin"]]
-extern block "Column Operation" {
+export extern block "Column Operation" {
     in In;
     out Out;
     pin "Column 1": int = 0;
@@ -67,7 +67,7 @@ extern block "Column Operation" {
 }
 
 @[guid: guid"22c71529-6bb265d2", version: 65536, creates: ["pin"]]
-extern block "Create Group From Array" {
+export extern block "Create Group From Array" {
     in In;
     out Created;
     out "No Elements Found";
@@ -79,7 +79,7 @@ extern block "Create Group From Array" {
 }
 
 @[guid: guid"49064205-10e72f7a", version: 65536, creates: ["pin", "pout"]]
-extern block "Get Key Row" {
+export extern block "Get Key Row" {
     in In;
     out Found;
     out "Not Found";
@@ -87,7 +87,7 @@ extern block "Get Key Row" {
 }
 
 @[guid: guid"30ed1c6d-4a3b7067", version: 65536, variable: ["pin"]]
-extern block "Set Cell" {
+export extern block "Set Cell" {
     in In;
     out Found;
     out "Not Found";
@@ -98,7 +98,7 @@ extern block "Set Cell" {
 }
 
 @[guid: guid"33b99f51-07d95c45", version: 65536, variable: ["pout"]]
-extern block "Get Cell" {
+export extern block "Get Cell" {
     in In;
     out Found;
     out "Not Found";
@@ -109,7 +109,7 @@ extern block "Get Cell" {
 }
 
 @[guid: guid"46f71e13-13d26f61", version: 65536, creates: ["pout"]]
-extern block "Get Highest" {
+export extern block "Get Highest" {
     in In;
     out Found;
     out "Not Found";
@@ -119,7 +119,7 @@ extern block "Get Highest" {
 }
 
 @[guid: guid"71b25ed7-3c365a30", version: 65536, creates: ["pout"]]
-extern block "Get Lowest" {
+export extern block "Get Lowest" {
     in In;
     out Found;
     out "Not Found";
@@ -129,7 +129,7 @@ extern block "Get Lowest" {
 }
 
 @[guid: guid"0fac60ad-1bd31ac9", version: 65536, creates: ["pin", "pout"]]
-extern block "Get Nearest" {
+export extern block "Get Nearest" {
     in In;
     out Found;
     out "Not Found";
@@ -139,7 +139,7 @@ extern block "Get Nearest" {
 }
 
 @[guid: guid"33b77f41-07b95c45", version: 65536, creates: ["pout"]]
-extern block "Get Row" {
+export extern block "Get Row" {
     in In;
     out Found;
     out "Not Found";
@@ -148,7 +148,7 @@ extern block "Get Row" {
 }
 
 @[guid: guid"33b7ff41-07b95c44", version: 65536]
-extern block "Get Column Name" {
+export extern block "Get Column Name" {
     in In;
     out Out;
     pin "Column Index": int = 0;
@@ -157,7 +157,7 @@ extern block "Get Column Name" {
 }
 
 @[guid: guid"198f0af9-0268249f", version: 65536, creates: ["pout"]]
-extern block Iterator {
+export extern block Iterator {
     in In;
     in "Loop In";
     out Out;
@@ -170,7 +170,7 @@ extern block Iterator {
 }
 
 @[guid: guid"6bec4be6-12d64c7c", version: 65536, creates: ["pin", "pout"]]
-extern block "Iterator If" {
+export extern block "Iterator If" {
     in In;
     in "Loop In";
     out Out;
@@ -182,7 +182,7 @@ extern block "Iterator If" {
 }
 
 @[guid: guid"13bd2c64-62db38e1", version: 65536]
-extern block "Array Load" {
+export extern block "Array Load" {
     in In;
     out Out;
     out "File Error";
@@ -193,7 +193,7 @@ extern block "Array Load" {
 }
 
 @[guid: guid"0f8334ea-279a40cd", version: 65536, creates: ["pin"]]
-extern block "Remove Key Row" {
+export extern block "Remove Key Row" {
     in In;
     out Found;
     out "Not Found";
@@ -201,7 +201,7 @@ extern block "Remove Key Row" {
 }
 
 @[guid: guid"1fa57136-14310857", version: 65536]
-extern block "Remove Row" {
+export extern block "Remove Row" {
     in In;
     out Removed;
     out "Not Present";
@@ -210,7 +210,7 @@ extern block "Remove Row" {
 }
 
 @[guid: guid"57865622-662d2fee", version: 65536, creates: ["pin"]]
-extern block "Remove Row If" {
+export extern block "Remove Row If" {
     in In;
     out Found;
     out "Not Found";
@@ -221,14 +221,14 @@ extern block "Remove Row If" {
 }
 
 @[guid: guid"3b7d3db7-519f015b", version: 65536]
-extern block "Reverse Order" {
+export extern block "Reverse Order" {
     in In;
     out Out;
     target Target: T.Array;
 }
 
 @[guid: guid"78863443-45af59b6", version: 65536, creates: ["pin"]]
-extern block "Row Search" {
+export extern block "Row Search" {
     in In;
     out Found;
     out "Not Found";
@@ -240,7 +240,7 @@ extern block "Row Search" {
 }
 
 @[guid: guid"4e6c6da8-636904fc", version: 65536, creates: ["pin"]]
-extern block "Test Cell" {
+export extern block "Test Cell" {
     in In;
     out True;
     out False;
@@ -251,7 +251,7 @@ extern block "Test Cell" {
 }
 
 @[guid: guid"2fff4c63-4fcb1b94", version: 65536, creates: ["pin"]]
-extern block "Set Key Row" {
+export extern block "Set Key Row" {
     in In;
     out Found;
     out "Not Found";
@@ -259,7 +259,7 @@ extern block "Set Key Row" {
 }
 
 @[guid: guid"62e87901-2df007dd", version: 65536, creates: ["out", "pin"]]
-extern block "Set Row" {
+export extern block "Set Row" {
     in In;
     out Out;
     out "Already Present";
@@ -269,14 +269,14 @@ extern block "Set Row" {
 }
 
 @[guid: guid"270f177a-4ca20023", version: 65536]
-extern block "Shuffle Order" {
+export extern block "Shuffle Order" {
     in In;
     out Out;
     target Target: T.Array;
 }
 
 @[guid: guid"6f623e68-62bb5a98", version: 65536]
-extern block "Sort Rows" {
+export extern block "Sort Rows" {
     in In;
     out Out;
     pin "Sorting Column": int = 0;
@@ -285,7 +285,7 @@ extern block "Sort Rows" {
 }
 
 @[guid: guid"2ed72740-406b5027", version: 65536]
-extern block "Swap Rows" {
+export extern block "Swap Rows" {
     in In;
     out Out;
     pin "Row 1": int = 0;
@@ -294,7 +294,7 @@ extern block "Swap Rows" {
 }
 
 @[guid: guid"2b175818-2c270b20", version: 65536]
-extern block "Make Rows Unique" {
+export extern block "Make Rows Unique" {
     in In;
     out Out;
     pin Column: int = 0;
@@ -302,7 +302,7 @@ extern block "Make Rows Unique" {
 }
 
 @[guid: guid"534377de-75fd478a", version: 65536, creates: ["pin"]]
-extern block "Value Count" {
+export extern block "Value Count" {
     in In;
     out Out;
     pin Column: int = 1;
@@ -312,7 +312,7 @@ extern block "Value Count" {
 }
 
 @[guid: guid"15185846-41014a45", version: 65536]
-extern block "Array Save" {
+export extern block "Array Save" {
     in In;
     out Out;
     out "Write Error";
@@ -324,7 +324,7 @@ extern block "Array Save" {
 }
 
 @[guid: guid"3f377888-128a7767", version: 65536]
-extern block "Remove Column" {
+export extern block "Remove Column" {
     in In;
     out Out;
     pin Index: int = -1;
@@ -332,7 +332,7 @@ extern block "Remove Column" {
 }
 
 @[guid: guid"05cb7802-04a64a58", version: 65536]
-extern block "Insert Column" {
+export extern block "Insert Column" {
     in In;
     out Out;
     pin Index: int = -1;
@@ -343,7 +343,7 @@ extern block "Insert Column" {
 }
 
 @[guid: guid"101a62f4-6e2d25f6", version: 65536]
-extern block "Move Row" {
+export extern block "Move Row" {
     in In;
     out Out;
     pin "Src Row": int = 0;
@@ -352,7 +352,7 @@ extern block "Move Row" {
 }
 
 @[guid: guid"1ace1319-66b112b1", version: 65536]
-extern block "Move Column" {
+export extern block "Move Column" {
     in In;
     out Out;
     pin "Src Column": int = 0;
@@ -361,7 +361,7 @@ extern block "Move Column" {
 }
 
 @[guid: guid"25b54079-6ff90545", version: 65536, creates: ["pout"]]
-extern block "Has Attribute" {
+export extern block "Has Attribute" {
     in In;
     out True;
     out False;
@@ -371,7 +371,7 @@ extern block "Has Attribute" {
 }
 
 @[guid: guid"6bc1494c-0c816ad3", version: 65536, creates: ["pout"]]
-extern block "Objects With Attribute Iterator" {
+export extern block "Objects With Attribute Iterator" {
     in In;
     in "Loop In";
     out Out;
@@ -383,7 +383,7 @@ extern block "Objects With Attribute Iterator" {
 }
 
 @[guid: guid"6b6340c4-61e94a41", version: 65536]
-extern block "Remove Attribute" {
+export extern block "Remove Attribute" {
     in In;
     out Out;
     pin Attribute: T.Attribute;
@@ -391,7 +391,7 @@ extern block "Remove Attribute" {
 }
 
 @[guid: guid"373040f2-05e01b34", version: 65536, creates: ["pin"]]
-extern block "Set Attribute" {
+export extern block "Set Attribute" {
     in In;
     out Out;
     pin Attribute: T.Attribute;
@@ -399,7 +399,7 @@ extern block "Set Attribute" {
 }
 
 @[guid: guid"321e41c4-006e41d5", version: 65536, creates: ["pout"]]
-extern block "Has Attribute Obsolete" {
+export extern block "Has Attribute Obsolete" {
     in In;
     out True;
     out False;
@@ -409,7 +409,7 @@ extern block "Has Attribute Obsolete" {
 }
 
 @[guid: guid"321d56c4-006d56d5", version: 65536]
-extern block "Remove Attribute Obsolete" {
+export extern block "Remove Attribute Obsolete" {
     in In;
     out Out;
     pin Object: T."Behavioral Object";
@@ -417,7 +417,7 @@ extern block "Remove Attribute Obsolete" {
 }
 
 @[guid: guid"321f32c4-006f32d5", version: 65536, creates: ["pin"]]
-extern block "Set Attribute Obsolete" {
+export extern block "Set Attribute Obsolete" {
     in In;
     out Out;
     pin Object: T."Behavioral Object";
@@ -425,7 +425,7 @@ extern block "Set Attribute Obsolete" {
 }
 
 @[guid: guid"4bcd2f9d-382652e2", version: 131072, variable: ["pin"], creates: ["local"]]
-extern block "Create String" {
+export extern block "Create String" {
     in Create;
     in "Add Line";
     in Clear;
@@ -437,7 +437,7 @@ extern block "Create String" {
 }
 
 @[guid: guid"4afa2f11-034872e2", version: 65536, variable: ["pout"]]
-extern block "Scan String" {
+export extern block "Scan String" {
     in In;
     out Out;
     pin Text: str;
@@ -446,7 +446,7 @@ extern block "Scan String" {
 }
 
 @[guid: guid"10b16051-26173b39", version: 65536]
-extern block "Get SubString" {
+export extern block "Get SubString" {
     in In;
     out Out;
     pin String: str;
@@ -456,7 +456,7 @@ extern block "Get SubString" {
 }
 
 @[guid: guid"391555d6-42f2500e", version: 65536]
-extern block "Load String" {
+export extern block "Load String" {
     in In;
     out Out;
     out "File Error";
@@ -465,14 +465,14 @@ extern block "Load String" {
 }
 
 @[guid: guid"72b17c2e-644e2563", version: 65536]
-extern block "Reverse String" {
+export extern block "Reverse String" {
     in In;
     out Out;
     pin String: str;
 }
 
 @[guid: guid"e5b234f3-35fbacf7", version: 65536, variable: ["pin"], creates: ["pin"]]
-extern block "Modify Component" {
+export extern block "Modify Component" {
     in In;
     out Out;
     pin Vin: vec3;
@@ -481,7 +481,7 @@ extern block "Modify Component" {
 }
 
 @[guid: guid"4bc209b8-5b3679b0", version: 131072, variable: ["pin", "pout"], creates: ["pin", "pout"]]
-extern block Calculator {
+export extern block Calculator {
     in In;
     out Out;
     pin expression: str;
@@ -492,7 +492,7 @@ extern block Calculator {
 }
 
 @[guid: guid"2689057b-1a1a446a", version: 65541, variable: ["pin"], creates: ["pout"]]
-extern block "Get Component" {
+export extern block "Get Component" {
     in In;
     out Out;
     pin Variable: vec3;
@@ -503,14 +503,14 @@ extern block "Get Component" {
 }
 
 @[guid: guid"47dc3232-64bf203a", version: 131072]
-extern block "Get Delta Time" {
+export extern block "Get Delta Time" {
     in In;
     out Out;
     pout "Delta Time": time;
 }
 
 @[guid: guid"15151652-aeefffd5", version: 65536, variable: ["pin"], creates: ["pout"]]
-extern block Identity {
+export extern block Identity {
     in In;
     out Out;
     pin "pIn 0": float;
@@ -518,7 +518,7 @@ extern block Identity {
 }
 
 @[guid: guid"55bc3115-1dfe1e40", version: 65536]
-extern block "Mini Calculator" {
+export extern block "Mini Calculator" {
     in In;
     out Out;
     pin Operator: T."Binary Operator" = "+";
@@ -528,7 +528,7 @@ extern block "Mini Calculator" {
 }
 
 @[guid: guid"2d5d6d01-6a353eb0", version: 131072, creates: ["pin", "pout"], editor: ["settings"]]
-extern block Op {
+export extern block Op {
     in In;
     out Out;
     pin p1: float = 0.0;
@@ -540,7 +540,7 @@ extern block Op {
 }
 
 @[guid: guid"448e54ce-75a655c5", version: 65536, variable: ["pout"], creates: ["pin", "pout"]]
-extern block "Per Second" {
+export extern block "Per Second" {
     in In;
     out Out;
     pin "pIn 0": float;
@@ -548,7 +548,7 @@ extern block "Per Second" {
 }
 
 @[guid: guid"0c622386-1c3054f7", version: 65536, variable: ["pout"], creates: ["pin", "pout"]]
-extern block Random {
+export extern block Random {
     in In;
     out Out;
     pin Min: float;
@@ -557,7 +557,7 @@ extern block Random {
 }
 
 @[guid: guid"6e800755-57b64acb", version: 131072, variable: ["pout"], creates: ["pin"]]
-extern block "Set Component" {
+export extern block "Set Component" {
     in In;
     out Out;
     pin "Component 1": float;
@@ -568,7 +568,7 @@ extern block "Set Component" {
 }
 
 @[guid: guid"655e6af4-08c0596f", version: 65536]
-extern block Threshold {
+export extern block Threshold {
     in In;
     out "X < MIN";
     out "X > MAX";
@@ -580,7 +580,7 @@ extern block Threshold {
 }
 
 @[guid: guid"3e7335d9-29687f36", version: 65536, variable: ["pin"], creates: ["pout"]]
-extern block Variation {
+export extern block Variation {
     in In;
     in Reset;
     out Change;
@@ -593,7 +593,7 @@ extern block Variation {
 }
 
 @[guid: guid"6d433e1b-191954b4", version: 65536, creates: ["pin"]]
-extern block "Bezier Transform" {
+export extern block "Bezier Transform" {
     in In;
     out Out;
     pin X: float = 0.0;
@@ -604,7 +604,7 @@ extern block "Bezier Transform" {
 }
 
 @[guid: guid"69aa320b-023829c7", version: 65536]
-extern block "Add Object To Group" {
+export extern block "Add Object To Group" {
     in In;
     out Out;
     pin Group: T.Group;
@@ -612,7 +612,7 @@ extern block "Add Object To Group" {
 }
 
 @[guid: guid"00024125-785420ab", version: 65536]
-extern block "Add To Group" {
+export extern block "Add To Group" {
     in In;
     out Out;
     pin Group: T.Group;
@@ -620,7 +620,7 @@ extern block "Add To Group" {
 }
 
 @[guid: guid"4445257b-70016c57", version: 65536]
-extern block "Fill Group By Class" {
+export extern block "Fill Group By Class" {
     in In;
     out Out;
     pin Class: T."Registered Class" = "Behavioral Object";
@@ -630,7 +630,7 @@ extern block "Fill Group By Class" {
 }
 
 @[guid: guid"7b377625-16da3bda", version: 65536, variable: ["pin"], creates: ["pin"]]
-extern block "Group Operator" {
+export extern block "Group Operator" {
     in In;
     out Out;
     pin Operator: T."Sets Operator" = "Union";
@@ -639,14 +639,14 @@ extern block "Group Operator" {
 }
 
 @[guid: guid"1d12662e-42687a3c", version: 65536]
-extern block "Group Clear" {
+export extern block "Group Clear" {
     in In;
     out Out;
     target Target: T.Group;
 }
 
 @[guid: guid"085207eb-584950d8", version: 65536]
-extern block "Get Nearest In Group" {
+export extern block "Get Nearest In Group" {
     in In;
     out Out;
     pin Group: T.Group;
@@ -657,7 +657,7 @@ extern block "Get Nearest In Group" {
 }
 
 @[guid: guid"6050252f-3aa82d40", version: 65536]
-extern block "Group Iterator" {
+export extern block "Group Iterator" {
     in In;
     in "Loop In";
     out Out;
@@ -668,7 +668,7 @@ extern block "Group Iterator" {
 }
 
 @[guid: guid"58a1210b-14e5715c", version: 65536]
-extern block "Is In Group" {
+export extern block "Is In Group" {
     in In;
     out True;
     out False;
@@ -677,7 +677,7 @@ extern block "Is In Group" {
 }
 
 @[guid: guid"d0147412-0258520d", version: 65536]
-extern block "Remove From Group" {
+export extern block "Remove From Group" {
     in In;
     out Out;
     pin Group: T.Group;
@@ -685,7 +685,7 @@ extern block "Remove From Group" {
 }
 
 @[guid: guid"3c94747a-50882825", version: 65536]
-extern block "Remove Object From Group" {
+export extern block "Remove Object From Group" {
     in In;
     out Out;
     pin Group: T.Group;
@@ -693,7 +693,7 @@ extern block "Remove Object From Group" {
 }
 
 @[guid: guid"71570e39-5b37428a", version: 65536]
-extern block "Bezier Interpolator" {
+export extern block "Bezier Interpolator" {
     in In;
     in "Loop In";
     out Out;
@@ -708,7 +708,7 @@ extern block "Bezier Interpolator" {
 }
 
 @[guid: guid"778400bb-1a480d35", version: 65536]
-extern block "Interpolator HSV Color" {
+export extern block "Interpolator HSV Color" {
     in In;
     out Out;
     pin "Start Color": T.Color;
@@ -718,7 +718,7 @@ extern block "Interpolator HSV Color" {
 }
 
 @[guid: guid"17171703-17171703", version: 65536]
-extern block "Interpolator Color" {
+export extern block "Interpolator Color" {
     in In;
     out Out;
     pin A: T.Color = T.Color(0, 0, 0, 0.003921569);
@@ -728,7 +728,7 @@ extern block "Interpolator Color" {
 }
 
 @[guid: guid"17171700-17171700", version: 65536]
-extern block "Interpolator Float" {
+export extern block "Interpolator Float" {
     in In;
     out Out;
     pin A: float;
@@ -738,7 +738,7 @@ extern block "Interpolator Float" {
 }
 
 @[guid: guid"17171701-17171701", version: 65536]
-extern block "Interpolator Int" {
+export extern block "Interpolator Int" {
     in In;
     out Out;
     pin A: int = 0;
@@ -748,7 +748,7 @@ extern block "Interpolator Int" {
 }
 
 @[guid: guid"03184d55-7d7a0509", version: 65536]
-extern block "Interpolator Matrix" {
+export extern block "Interpolator Matrix" {
     in In;
     out Out;
     pin A: T.Matrix;
@@ -758,7 +758,7 @@ extern block "Interpolator Matrix" {
 }
 
 @[guid: guid"17171704-17171704", version: 65536]
-extern block "Interpolator Object Orientation" {
+export extern block "Interpolator Object Orientation" {
     in In;
     out Out;
     pin A: T."3D Entity";
@@ -770,7 +770,7 @@ extern block "Interpolator Object Orientation" {
 }
 
 @[guid: guid"17171702-17171702", version: 65536]
-extern block "Interpolator Vector" {
+export extern block "Interpolator Vector" {
     in In;
     out Out;
     pin A: vec3;
@@ -780,7 +780,7 @@ extern block "Interpolator Vector" {
 }
 
 @[guid: guid"35503950-2dde7a65", version: 65536, variable: ["pout"], creates: ["pin"]]
-extern block Interpolator {
+export extern block Interpolator {
     in In;
     out Out;
     pin A: float;
@@ -791,7 +791,7 @@ extern block Interpolator {
 }
 
 @[guid: guid"034b2e0e-0cbf75e9", version: 65536]
-extern block "Time Bezier Interpolator" {
+export extern block "Time Bezier Interpolator" {
     in In;
     in "Loop In";
     out Out;
@@ -806,7 +806,7 @@ extern block "Time Bezier Interpolator" {
 }
 
 @[guid: guid"6bb8699a-29fb6a4b", version: 65541]
-extern block "Bezier Progression" {
+export extern block "Bezier Progression" {
     in In;
     in "Loop In";
     out Out;
@@ -823,7 +823,7 @@ extern block "Bezier Progression" {
 }
 
 @[guid: guid"998f000f-f000f899", version: 131072]
-extern block Counter {
+export extern block Counter {
     in In;
     in "Loop In";
     out Out;
@@ -835,7 +835,7 @@ extern block Counter {
 }
 
 @[guid: guid"f5f22514-123fffee", version: 65536]
-extern block IBCQ {
+export extern block IBCQ {
     in In;
     in "Loop In";
     out Out;
@@ -849,7 +849,7 @@ extern block IBCQ {
 }
 
 @[guid: guid"fff45680-aa512a39", version: 65541]
-extern block "Linear Progression" {
+export extern block "Linear Progression" {
     in In;
     in "Loop In";
     out Out;
@@ -865,7 +865,7 @@ extern block "Linear Progression" {
 }
 
 @[guid: guid"9424ff80-9751bc39", version: 65541]
-extern block "Noise Progression" {
+export extern block "Noise Progression" {
     in In;
     in "Loop In";
     out Out;
@@ -884,7 +884,7 @@ extern block "Noise Progression" {
 }
 
 @[guid: guid"a2a5a63a-e4e7e8e5", version: 65541]
-extern block Timer {
+export extern block Timer {
     in In;
     in "Loop In";
     out Out;
@@ -895,7 +895,7 @@ extern block Timer {
 }
 
 @[guid: guid"15d472a5-3bea409f", version: 131072]
-extern block Delayer {
+export extern block Delayer {
     in In;
     out Out;
     pin "Time to Wait": time = 3000ms;
@@ -903,7 +903,7 @@ extern block Delayer {
 }
 
 @[guid: guid"010015a6-ef597665", version: 65536]
-extern block While {
+export extern block While {
     in In;
     in "Loop In";
     out Out;
@@ -912,7 +912,7 @@ extern block While {
 }
 
 @[guid: guid"5f4a214b-6817452c", version: 65536]
-extern block "Hierarchy Parser" {
+export extern block "Hierarchy Parser" {
     in In;
     in "Loop In";
     out Out;
@@ -924,7 +924,7 @@ extern block "Hierarchy Parser" {
 }
 
 @[guid: guid"5e2f1788-4f965a44", version: 65536]
-extern block Chrono {
+export extern block Chrono {
     in On;
     in Off;
     out "Exit On";
@@ -933,7 +933,7 @@ extern block Chrono {
 }
 
 @[guid: guid"419602ec-7822779e", version: 65536]
-extern block "Collection Iterator" {
+export extern block "Collection Iterator" {
     in In;
     in "Loop In";
     out Out;
@@ -944,7 +944,7 @@ extern block "Collection Iterator" {
 }
 
 @[guid: guid"3d6c4ae1-72ae2cd6", version: 131072, variable: ["pin"], messages: ["send"]]
-extern block "Broadcast Message" {
+export extern block "Broadcast Message" {
     in In;
     out Out;
     pin Message: T.Message = "OnClick";
@@ -953,7 +953,7 @@ extern block "Broadcast Message" {
 }
 
 @[guid: guid"61226639-6d390cb7", version: 65536, messages: ["receive"]]
-extern block "Check For Message" {
+export extern block "Check For Message" {
     in In;
     out "No Message";
     out "Message Arrived";
@@ -962,7 +962,7 @@ extern block "Check For Message" {
 }
 
 @[guid: guid"45875fee-45875fdd", version: 65536, variable: ["pout"], creates: ["in", "out"], messages: ["receive"]]
-extern block "Get Message Data" {
+export extern block "Get Message Data" {
     in In;
     out Out;
     pin Message: T.Message = "OnClick";
@@ -973,7 +973,7 @@ extern block "Get Message Data" {
 }
 
 @[guid: guid"a20e8d5b-df002150", version: 65536, variable: ["pin"], messages: ["send"]]
-extern block "Send Message" {
+export extern block "Send Message" {
     in In;
     out Out;
     pin Message: T.Message = "OnClick";
@@ -982,7 +982,7 @@ extern block "Send Message" {
 }
 
 @[guid: guid"5f906952-6df11649", version: 131072, variable: ["pin"], messages: ["send"]]
-extern block "Send Message To Group" {
+export extern block "Send Message To Group" {
     in In;
     out Out;
     pin Message: T.Message = "OnClick";
@@ -991,7 +991,7 @@ extern block "Send Message To Group" {
 }
 
 @[guid: guid"1bb23f1d-17ff14b9", version: 65536, variable: ["out"], creates: ["pin"], messages: ["receive"]]
-extern block "Switch On Message" {
+export extern block "Switch On Message" {
     in On;
     in Off;
     out "Received 0";
@@ -1001,7 +1001,7 @@ extern block "Switch On Message" {
 }
 
 @[guid: guid"4587ffee-4587ffdd", version: 65536, messages: ["receive"]]
-extern block "Wait Message" {
+export extern block "Wait Message" {
     in In;
     in Stop;
     out Out;
@@ -1010,7 +1010,7 @@ extern block "Wait Message" {
 }
 
 @[guid: guid"7ebc16ce-75ba1301", version: 65536, variable: ["in"], creates: ["out"]]
-extern block "All But One" {
+export extern block "All But One" {
     in "In 0";
     in "In 1";
     out "Out 0";
@@ -1018,7 +1018,7 @@ extern block "All But One" {
 }
 
 @[guid: guid"d02d67dd-10211fdd", version: 65536]
-extern block "Binary Memory" {
+export extern block "Binary Memory" {
     in "In 0";
     in "In 1";
     out "Out 0";
@@ -1027,7 +1027,7 @@ extern block "Binary Memory" {
 }
 
 @[guid: guid"eb506901-984afccc", version: 65536]
-extern block "Binary Switch" {
+export extern block "Binary Switch" {
     in In;
     out True;
     out False;
@@ -1035,7 +1035,7 @@ extern block "Binary Switch" {
 }
 
 @[guid: guid"fefefefe-fefefefe", version: 65536]
-extern block "Bool Event" {
+export extern block "Bool Event" {
     in In;
     in Reset;
     out "Change Detected";
@@ -1045,7 +1045,7 @@ extern block "Bool Event" {
 }
 
 @[guid: guid"7242794c-98c2b340", version: 65536, variable: ["in"], creates: ["out"]]
-extern block FIFO {
+export extern block FIFO {
     in Unstack;
     in "In 1";
     in "In 2";
@@ -1058,7 +1058,7 @@ extern block FIFO {
 }
 
 @[guid: guid"7d037385-12d62259", version: 65536, variable: ["in"], creates: ["out"]]
-extern block LIFO {
+export extern block LIFO {
     in Unstack;
     in "In 1";
     in "In 2";
@@ -1071,7 +1071,7 @@ extern block LIFO {
 }
 
 @[guid: guid"271b61af-41b44d43", version: 65536, variable: ["in"], creates: ["out"]]
-extern block "One At A Time" {
+export extern block "One At A Time" {
     in Reset;
     in "In 1";
     in "In 2";
@@ -1082,7 +1082,7 @@ extern block "One At A Time" {
 }
 
 @[guid: guid"63eb2b0c-27e2767e", version: 65536, variable: ["in", "pout"], creates: ["pin"]]
-extern block "Parameter Selector" {
+export extern block "Parameter Selector" {
     in "In 0";
     in "In 1";
     out Out;
@@ -1092,7 +1092,7 @@ extern block "Parameter Selector" {
 }
 
 @[guid: guid"ffb40d68-45455444", version: 65536, variable: ["in"], creates: ["out"]]
-extern block Priority {
+export extern block Priority {
     in Reset;
     in "In 1";
     in "In 2";
@@ -1103,7 +1103,7 @@ extern block Priority {
 }
 
 @[guid: guid"79d72fde-2e9d0912", version: 65536, variable: ["out"], creates: ["pin"]]
-extern block "Random Switch" {
+export extern block "Random Switch" {
     in In;
     out "Out 1";
     out "Out 2";
@@ -1114,7 +1114,7 @@ extern block "Random Switch" {
 }
 
 @[guid: guid"42530844-257b6053", version: 131072, variable: ["out"]]
-extern block Sequencer {
+export extern block Sequencer {
     in Reset;
     in In;
     out "Exit Reset";
@@ -1123,7 +1123,7 @@ extern block Sequencer {
 }
 
 @[guid: guid"e5f22514-12dfffee", version: 65536]
-extern block "Specific Bool Event" {
+export extern block "Specific Bool Event" {
     in In;
     in Reset;
     out "True -> False";
@@ -1135,13 +1135,13 @@ extern block "Specific Bool Event" {
 }
 
 @[guid: guid"78a667f0-5a3c0323", version: 65536]
-extern block "Stop & Go" {
+export extern block "Stop & Go" {
     in In;
     out Out;
 }
 
 @[guid: guid"1f0b52bf-4c3342dd", version: 131072, variable: ["in"], creates: ["out"]]
-extern block "Streaming Event" {
+export extern block "Streaming Event" {
     in "In 0";
     in "In 1";
     out "Out 0";
@@ -1151,7 +1151,7 @@ extern block "Streaming Event" {
 }
 
 @[guid: guid"4c42aace-1da45635", version: 65536, variable: ["out", "pin"], creates: ["pin"]]
-extern block "Switch On Parameter" {
+export extern block "Switch On Parameter" {
     in In;
     out None;
     out "Out 1";
@@ -1161,7 +1161,7 @@ extern block "Switch On Parameter" {
 }
 
 @[guid: guid"7160133a-1f2532fe", version: 65536, variable: ["in"], creates: ["out"]]
-extern block "Keep Active" {
+export extern block "Keep Active" {
     in Reset;
     in "In 1";
     out "Out Reset";
@@ -1171,13 +1171,13 @@ extern block "Keep Active" {
 }
 
 @[guid: guid"302561c4-0d282980", version: 65536, variable: ["in", "out"]]
-extern block Nop {
+export extern block Nop {
     in "In 0";
     out "Out 0";
 }
 
 @[guid: guid"3c3f7044-0e917d1a", version: 5]
-extern block "Trigger Event" {
+export extern block "Trigger Event" {
     in In;
     out Activate;
     out Deactivate;
@@ -1185,7 +1185,7 @@ extern block "Trigger Event" {
 }
 
 @[guid: guid"3c442002-5988257c", version: 65536]
-extern block "Enter Critical Section" {
+export extern block "Enter Critical Section" {
     in In;
     out Out;
     pin CriticalSection: T."Critical Section";
@@ -1193,7 +1193,7 @@ extern block "Enter Critical Section" {
 }
 
 @[guid: guid"45db3138-4db80f47", version: 65536]
-extern block "Leave Critical Section" {
+export extern block "Leave Critical Section" {
     in In;
     out Out;
     pin "Critical Section": T."Critical Section";
@@ -1201,7 +1201,7 @@ extern block "Leave Critical Section" {
 }
 
 @[guid: guid"3a1a16c7-20095c45", version: 65536]
-extern block Rendezvous {
+export extern block Rendezvous {
     in In;
     out Out;
     pin Rendezvous: T."Synchronization Object";
@@ -1210,14 +1210,14 @@ extern block Rendezvous {
 }
 
 @[guid: guid"c044a999-fdfefaf7", version: 65536, variable: ["in"]]
-extern block "Wait For All" {
+export extern block "Wait For All" {
     in "In 0";
     in "In 1";
     out Out;
 }
 
 @[guid: guid"45542a7f-4c2f01a6", version: 196608]
-extern block "Is In View Frustum" {
+export extern block "Is In View Frustum" {
     in In;
     out Inside;
     out Outside;
@@ -1228,7 +1228,7 @@ extern block "Is In View Frustum" {
 }
 
 @[guid: guid"45484b53-08eb1fab", version: 65536]
-extern block "Object Between" {
+export extern block "Object Between" {
     in In;
     out Yes;
     out No;
@@ -1240,7 +1240,7 @@ extern block "Object Between" {
 }
 
 @[guid: guid"5321cacb-dcdc5213", version: 65536, creates: ["out"]]
-extern block Proximity {
+export extern block Proximity {
     in In;
     out "In Range";
     out "Out Range";
@@ -1256,7 +1256,7 @@ extern block Proximity {
 }
 
 @[guid: guid"671e4a87-383b2912", version: 65536]
-extern block "Ray Intersection" {
+export extern block "Ray Intersection" {
     in In;
     out True;
     out False;
@@ -1279,7 +1279,7 @@ extern block "Ray Intersection" {
 }
 
 @[guid: guid"671e5a87-383b2372", version: 65536]
-extern block "Ray Box Intersection" {
+export extern block "Ray Box Intersection" {
     in In;
     out True;
     out False;
@@ -1297,7 +1297,7 @@ extern block "Ray Box Intersection" {
 }
 
 @[guid: guid"17d66d26-726b7dec", version: 65536, variable: ["pin"], creates: ["pin"]]
-extern block Test {
+export extern block Test {
     in In;
     out True;
     out False;

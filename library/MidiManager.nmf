@@ -4,7 +4,7 @@
 import types as T;
 
 @[guid: guid"408c50ed-68ba5988", version: 65536, creates: ["out", "pout"]]
-extern block "Read Midi" {
+export extern block "Read Midi" {
     in On;
     in Off;
     out Activated;
@@ -16,14 +16,14 @@ extern block "Read Midi" {
 }
 
 @[guid: guid"42d96c11-64242546", version: 65536]
-extern block "Set Midi Input Port" {
+export extern block "Set Midi Input Port" {
     in In;
     out Out;
     pin "Midi Input Port": int = 0;
 }
 
 @[guid: guid"624b1bec-509400a8", version: 65536, variable: ["out"], creates: ["pin", "pout"]]
-extern block "Switch On Midi" {
+export extern block "Switch On Midi" {
     in On;
     in Off;
     out "Out 1";
@@ -34,7 +34,7 @@ extern block "Switch On Midi" {
 }
 
 @[guid: guid"7c652f90-64404377", version: 65536, variable: ["pin"]]
-extern block "Midi Event" {
+export extern block "Midi Event" {
     in On;
     in Off;
     out Activated;
@@ -45,7 +45,7 @@ extern block "Midi Event" {
 }
 
 @[guid: guid"843cb43a-a12dac48", version: 65536]
-extern block "Midi Player" {
+export extern block "Midi Player" {
     in Play;
     in Stop;
     in "Pause/Resume";

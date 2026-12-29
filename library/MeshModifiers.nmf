@@ -4,7 +4,7 @@
 import types as T;
 
 @[guid: guid"43890176-58b2244e", version: 65536]
-extern block "Select Mesh" {
+export extern block "Select Mesh" {
     in In;
     out Out;
     pin Mesh: T.Mesh;
@@ -15,7 +15,7 @@ extern block "Select Mesh" {
 // Not declared: LOD Manager Options (2B557187-02027BAF): the export has no type 3C5302CC-2A611067, the type of its slot 'Modify Parameters'.
 
 @[guid: guid"45123704-72f25769", version: 131072]
-extern block "Sine Deform" {
+export extern block "Sine Deform" {
     in In;
     out Out;
     pin "Deform Axis": vec3 = vec3(1, 1, 1);
@@ -28,7 +28,7 @@ extern block "Sine Deform" {
 }
 
 @[guid: guid"ff0d010a-001d010a", version: 65536, compatible_class: T."3D Object"]
-extern block "Mesh Morpher" {
+export extern block "Mesh Morpher" {
     in In;
     out Out;
     pin "Start Mesh": T.Mesh;
@@ -41,7 +41,7 @@ extern block "Mesh Morpher" {
 }
 
 @[guid: guid"15a14196-69530840", version: 65536]
-extern block "Set Face Count" {
+export extern block "Set Face Count" {
     in In;
     out Out;
     pin "Face Count": int = 100;
@@ -49,7 +49,7 @@ extern block "Set Face Count" {
 }
 
 @[guid: guid"1d8e2716-64f47239", version: 65536]
-extern block "Set Face Properties" {
+export extern block "Set Face Properties" {
     in In;
     out Out;
     pin "Face Index": int;
@@ -59,7 +59,7 @@ extern block "Set Face Properties" {
 }
 
 @[guid: guid"32145678-32145678", version: 196608]
-extern block "Texture Displace" {
+export extern block "Texture Displace" {
     in In;
     out Out;
     pin Texture: T.Texture;
@@ -76,7 +76,7 @@ extern block "Texture Displace" {
 }
 
 @[guid: guid"3918083f-77d70f5c", version: 131072]
-extern block Noise {
+export extern block Noise {
     in In;
     out Out;
     pin Seed: float = 0.1;
@@ -88,7 +88,7 @@ extern block Noise {
 }
 
 @[guid: guid"50c12830-18033a52", version: 65536]
-extern block "Set PatchMesh Steps" {
+export extern block "Set PatchMesh Steps" {
     in In;
     out Out;
     pin Steps: int = 1;
@@ -96,7 +96,7 @@ extern block "Set PatchMesh Steps" {
 }
 
 @[guid: guid"696353b2-40667087", version: 65536]
-extern block "Set Vertex Properties" {
+export extern block "Set Vertex Properties" {
     in In;
     out Out;
     pin "Vertex Index": int;
@@ -110,7 +110,7 @@ extern block "Set Vertex Properties" {
 }
 
 @[guid: guid"0002145e-6e1b2592", version: 65536]
-extern block "Remove Mesh" {
+export extern block "Remove Mesh" {
     in In;
     out Out;
     pin Mesh: T.Mesh;
@@ -118,7 +118,7 @@ extern block "Remove Mesh" {
 }
 
 @[guid: guid"002d010a-003d010a", version: 65536, compatible_class: T."3D Object"]
-extern block Explode {
+export extern block Explode {
     in In;
     in "Loop In";
     out Out;
@@ -139,7 +139,7 @@ extern block Explode {
 }
 
 @[guid: guid"053a5be9-78cc3e15", version: 65536]
-extern block "Precompute Lighting" {
+export extern block "Precompute Lighting" {
     in In;
     out Out;
     pin Specular: bool = false;
@@ -147,7 +147,7 @@ extern block "Precompute Lighting" {
 }
 
 @[guid: guid"08032ebc-791960c9", version: 131072]
-extern block "Vertex Translate" {
+export extern block "Vertex Translate" {
     in In;
     in Reset;
     out Out;
@@ -162,7 +162,7 @@ extern block "Vertex Translate" {
 // Not declared: Set LOD Attribute (0D360136-63D0633B): the export has no type 7E4417E1-5D0D45B3, the type of its slot 'Modify Parameters'.
 
 @[guid: guid"0e971a6b-210f703a", version: 131072]
-extern block Taper {
+export extern block Taper {
     in In;
     out Out;
     pin Amount: float = 0.1;
@@ -179,7 +179,7 @@ extern block Taper {
 }
 
 @[guid: guid"10357830-18099a52", version: 65536]
-extern block "Set Progressive Mesh Options" {
+export extern block "Set Progressive Mesh Options" {
     in In;
     out Out;
     pin Active: bool = true;
@@ -189,7 +189,7 @@ extern block "Set Progressive Mesh Options" {
 }
 
 @[guid: guid"22d774f6-4ac542c3", version: 131072]
-extern block Stretch {
+export extern block Stretch {
     in In;
     out Out;
     pin Stretch: float = 0.1;
@@ -202,14 +202,14 @@ extern block Stretch {
 }
 
 @[guid: guid"31ce61cd-69a44beb", version: 65536]
-extern block "Invert Winding" {
+export extern block "Invert Winding" {
     in In;
     out Out;
     target Target: T.Mesh;
 }
 
 @[guid: guid"38677c72-4f4715cb", version: 65536, variable: ["pin"], compatible_class: T."3D Object"]
-extern block "Skin Join" {
+export extern block "Skin Join" {
     in On;
     in Off;
     pin Threshold: float = 0.2;
@@ -222,7 +222,7 @@ extern block "Skin Join" {
 }
 
 @[guid: guid"4bf4352e-6c786db2", version: 65536]
-extern block "Set Vertex Count" {
+export extern block "Set Vertex Count" {
     in In;
     out Out;
     pin "Vertex Count": int = 100;
@@ -230,7 +230,7 @@ extern block "Set Vertex Count" {
 }
 
 @[guid: guid"53da65c4-6f0f194a", version: 65536, creates: ["pin"]]
-extern block "Multi Mesh Morpher" {
+export extern block "Multi Mesh Morpher" {
     in In;
     out Out;
     pin "Mesh 1": T.Mesh;
@@ -244,7 +244,7 @@ extern block "Multi Mesh Morpher" {
 }
 
 @[guid: guid"5f6428f2-04e55c7a", version: 65536]
-extern block "Change Referential" {
+export extern block "Change Referential" {
     in In;
     out Out;
     pin "Referential to match": T."3D Entity";
@@ -252,7 +252,7 @@ extern block "Change Referential" {
 }
 
 @[guid: guid"62bf39fa-53e264c6", version: 65536]
-extern block "Get LOD Attribute" {
+export extern block "Get LOD Attribute" {
     in In;
     out "LOD Attribute Found";
     out "LOD Attribute Not Found";
@@ -270,7 +270,7 @@ extern block "Get LOD Attribute" {
 }
 
 @[guid: guid"75b066af-70371b90", version: 131072]
-extern block Twist {
+export extern block Twist {
     in In;
     out Out;
     pin Angle: T.Angle = 89.999996deg;
@@ -284,7 +284,7 @@ extern block Twist {
 }
 
 @[guid: guid"7a1d593e-12c5648d", version: 65536]
-extern block "Add Mesh" {
+export extern block "Add Mesh" {
     in In;
     out Out;
     pin Mesh: T.Mesh;
@@ -292,7 +292,7 @@ extern block "Add Mesh" {
 }
 
 @[guid: guid"7c9a7008-6b0f1d1f", version: 131072]
-extern block Bend {
+export extern block Bend {
     in In;
     out Exit;
     pin Angle: T.Angle = 89.999996deg;

@@ -4,7 +4,7 @@
 import types as T;
 
 @[guid: guid"506b40f7-30852e46", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
-extern block "Point Particle System" {
+export extern block "Point Particle System" {
     in On;
     in Off;
     in Freeze;
@@ -64,7 +64,7 @@ extern block "Point Particle System" {
 }
 
 @[guid: guid"1f1e7188-0ec26d1f", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
-extern block LinearParticleSystem {
+export extern block LinearParticleSystem {
     in On;
     in Off;
     in Freeze;
@@ -124,7 +124,7 @@ extern block LinearParticleSystem {
 }
 
 @[guid: guid"49957bfe-0ff27ffc", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
-extern block PlanarParticleSystem {
+export extern block PlanarParticleSystem {
     in On;
     in Off;
     in Freeze;
@@ -184,7 +184,7 @@ extern block PlanarParticleSystem {
 }
 
 @[guid: guid"3d7453f9-1dba691f", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
-extern block CubicParticleSystem {
+export extern block CubicParticleSystem {
     in On;
     in Off;
     in Freeze;
@@ -244,7 +244,7 @@ extern block CubicParticleSystem {
 }
 
 @[guid: guid"3fb65480-6ca450e2", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
-extern block DiscParticleSystem {
+export extern block DiscParticleSystem {
     in On;
     in Off;
     in Freeze;
@@ -304,7 +304,7 @@ extern block DiscParticleSystem {
 }
 
 @[guid: guid"13172f30-3a7876ed", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Object"]
-extern block ObjectParticleSystem {
+export extern block ObjectParticleSystem {
     in On;
     in Off;
     in Freeze;
@@ -364,7 +364,7 @@ extern block ObjectParticleSystem {
 }
 
 @[guid: guid"4a6524c4-13b55824", version: 65536, creates: ["in", "out", "pout"], compatible_class: T.Curve]
-extern block CurveParticleSystem {
+export extern block CurveParticleSystem {
     in On;
     in Off;
     in Freeze;
@@ -424,7 +424,7 @@ extern block CurveParticleSystem {
 }
 
 @[guid: guid"67c90f47-1480721e", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
-extern block CylindricalParticleSystem {
+export extern block CylindricalParticleSystem {
     in On;
     in Off;
     in Freeze;
@@ -484,7 +484,7 @@ extern block CylindricalParticleSystem {
 }
 
 @[guid: guid"67c88f47-8880721e", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
-extern block SphericalParticleSystem {
+export extern block SphericalParticleSystem {
     in On;
     in Off;
     in Freeze;
@@ -544,7 +544,7 @@ extern block SphericalParticleSystem {
 }
 
 @[guid: guid"569d2cc2-3bcb01b9", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
-extern block TT_TimedependentPointParticlesystem {
+export extern block TT_TimedependentPointParticlesystem {
     in On;
     in Off;
     in Freeze;
@@ -604,7 +604,7 @@ extern block TT_TimedependentPointParticlesystem {
 }
 
 @[guid: guid"02da5a18-52227285", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
-extern block "TT WaveParticleSystem" {
+export extern block "TT WaveParticleSystem" {
     in On;
     in Off;
     in Freeze;

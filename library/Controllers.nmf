@@ -4,7 +4,7 @@
 import types as T;
 
 @[guid: guid"0085ebc1-21935422", version: 65536, messages: ["send"]]
-extern block "Joystick Controller" {
+export extern block "Joystick Controller" {
     in On;
     in Off;
     pin "Joystick Number": int = 0;
@@ -15,7 +15,7 @@ extern block "Joystick Controller" {
 }
 
 @[guid: guid"03ed1bea-25692ecc", version: 65536, messages: ["send"], editor: ["parameters"]]
-extern block "Joystick Mapper" {
+export extern block "Joystick Mapper" {
     in On;
     in Off;
     pin "Joystick Number": int = 0;
@@ -27,7 +27,7 @@ extern block "Joystick Mapper" {
 }
 
 @[guid: guid"012d010b-013d010b", version: 131072, creates: ["out"]]
-extern block "Joystick Waiter" {
+export extern block "Joystick Waiter" {
     in On;
     in Off;
     out "Joystick Idle";
@@ -45,7 +45,7 @@ extern block "Joystick Waiter" {
 }
 
 @[guid: guid"1af2274b-6b8c1524", version: 65536, variable: ["pin"]]
-extern block "Key Event" {
+export extern block "Key Event" {
     in On;
     in Off;
     out Pressed;
@@ -55,7 +55,7 @@ extern block "Key Event" {
 }
 
 @[guid: guid"016d010b-017d010b", version: 65536, creates: ["pin", "pout"]]
-extern block "Key Waiter" {
+export extern block "Key Waiter" {
     in In;
     out Out;
     pin Key: T."Keyboard Key";
@@ -63,7 +63,7 @@ extern block "Key Waiter" {
 }
 
 @[guid: guid"43f1d000-1a2b3c4d", version: 65536, messages: ["send"]]
-extern block "Keyboard Controller" {
+export extern block "Keyboard Controller" {
     in On;
     in Off;
     local Messages: T.Buffer;
@@ -71,7 +71,7 @@ extern block "Keyboard Controller" {
 }
 
 @[guid: guid"053b2bde-2f8f1d74", version: 65536, messages: ["send"], editor: ["parameters"]]
-extern block "Keyboard Mapper" {
+export extern block "Keyboard Mapper" {
     in On;
     in Off;
     local "": T.Buffer;
@@ -80,7 +80,7 @@ extern block "Keyboard Mapper" {
 }
 
 @[guid: guid"1f49612e-6cd63de0", version: 65536, variable: ["out"], creates: ["pin"]]
-extern block "Switch On Key" {
+export extern block "Switch On Key" {
     in On;
     in Off;
     out "Out 0";
@@ -90,7 +90,7 @@ extern block "Switch On Key" {
 }
 
 @[guid: guid"693e7e4b-100104c4", version: 65536]
-extern block "Input String" {
+export extern block "Input String" {
     in On;
     in Off;
     out On;
@@ -111,7 +111,7 @@ extern block "Input String" {
 }
 
 @[guid: guid"5b1f1381-5c640372", version: 65536]
-extern block "Get Mouse Position" {
+export extern block "Get Mouse Position" {
     in In;
     out Out;
     pout X: int = 0;
@@ -121,7 +121,7 @@ extern block "Get Mouse Position" {
 }
 
 @[guid: guid"32d26c84-3c741f89", version: 65536]
-extern block "Get Mouse Displacement" {
+export extern block "Get Mouse Displacement" {
     in In;
     out Out;
     pout X: int = 0;
@@ -130,7 +130,7 @@ extern block "Get Mouse Displacement" {
 }
 
 @[guid: guid"014d010b-015d010b", version: 65536, creates: ["in", "out", "pout"]]
-extern block "Mouse Waiter" {
+export extern block "Mouse Waiter" {
     in On;
     in Off;
     out Move;

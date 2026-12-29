@@ -4,7 +4,7 @@
 import types as T;
 
 @[guid: guid"00532d07-1db631cc", version: 65536, creates: ["pin"]]
-extern block "Animation Recorder" {
+export extern block "Animation Recorder" {
     in On;
     in Off;
     out "Out On";
@@ -18,7 +18,7 @@ extern block "Animation Recorder" {
 }
 
 @[guid: guid"0ef6070d-67166889", version: 65536]
-extern block "Copy Buffer to Texture" {
+export extern block "Copy Buffer to Texture" {
     in In;
     out Out;
     pin Source: T.Rectangle = T.Rectangle(0, 0, 64, 64);
@@ -27,7 +27,7 @@ extern block "Copy Buffer to Texture" {
 }
 
 @[guid: guid"62ea3812-1ed661a6", version: 65536, variable: ["pin"], creates: ["pin"]]
-extern block "Synchro Recorder" {
+export extern block "Synchro Recorder" {
     in On;
     pin "Synchro Array Name": str = "Synchro Array";
     pin Min: float = 0.0;
@@ -39,7 +39,7 @@ extern block "Synchro Recorder" {
 
 // The default of 'Synchro Array' is not written: Array has no literal for "Synchro Array".
 @[guid: guid"62da29d8-1bbc6234", version: 65536]
-extern block "Synchro Player" {
+export extern block "Synchro Player" {
     in On;
     in Off;
     out End;
@@ -52,7 +52,7 @@ extern block "Synchro Player" {
 }
 
 @[guid: guid"76926718-7ee807d5", version: 131072]
-extern block "Lens Flare" {
+export extern block "Lens Flare" {
     in On;
     in Off;
     out "Exit On";
@@ -66,7 +66,7 @@ extern block "Lens Flare" {
 }
 
 @[guid: guid"208f0030-652f088e", version: 65536]
-extern block "Replace Rendering" {
+export extern block "Replace Rendering" {
     in On;
     in Off;
     out "Exit On";
@@ -78,7 +78,7 @@ extern block "Replace Rendering" {
 }
 
 @[guid: guid"84be2329-aed66ce1", version: 65536]
-extern block "Combine Texture" {
+export extern block "Combine Texture" {
     in In;
     out Out;
     pin "Color Texture": T.Texture;
@@ -88,7 +88,7 @@ extern block "Combine Texture" {
 }
 
 @[guid: guid"52df323c-39dc1211", version: 65536]
-extern block "Filter Texture" {
+export extern block "Filter Texture" {
     in In;
     out Out;
     pin "Matrix Row 1": vec3 = vec3(1, 2, 1);
@@ -99,7 +99,7 @@ extern block "Filter Texture" {
 }
 
 @[guid: guid"3df93ddc-9c89c141", version: 65536, compatible_class: T.Texture]
-extern block "Water Texture" {
+export extern block "Water Texture" {
     in In;
     out Out;
     pin Damping: int = 8;
@@ -107,7 +107,7 @@ extern block "Water Texture" {
 }
 
 @[guid: guid"53ee4292-7d932bb1", version: 65536]
-extern block "Blend Textures" {
+export extern block "Blend Textures" {
     in In;
     out Out;
     pin "Texture 1": T.Texture;
@@ -117,7 +117,7 @@ extern block "Blend Textures" {
 }
 
 @[guid: guid"1b241485-1f572aac", version: 65536, active: true]
-extern block "Hardware Level" {
+export extern block "Hardware Level" {
     in In;
     out TL;
     out Hardware;
@@ -126,7 +126,7 @@ extern block "Hardware Level" {
 }
 
 @[guid: guid"b0f1ca98-e9dabe5f", version: 65536]
-extern block "Volumetric Fog" {
+export extern block "Volumetric Fog" {
     in On;
     in Off;
     out "Exit On";
@@ -138,7 +138,7 @@ extern block "Volumetric Fog" {
 }
 
 @[guid: guid"60a873c5-51245a67", version: 65536]
-extern block ShadowStencil {
+export extern block ShadowStencil {
     in On;
     in Off;
     out "Exit On";
@@ -152,7 +152,7 @@ extern block ShadowStencil {
 }
 
 @[guid: guid"4a797d21-214d37f9", version: 65536]
-extern block Lightmap {
+export extern block Lightmap {
     in On;
     in Off;
     in Generate;
@@ -175,7 +175,7 @@ extern block Lightmap {
 }
 
 @[guid: guid"4a797d21-214d37fa", version: 65536]
-extern block "Static Lightmap" {
+export extern block "Static Lightmap" {
     in In;
     out Out;
     pin "Receiving Objects": T.Group;
@@ -190,7 +190,7 @@ extern block "Static Lightmap" {
 }
 
 @[guid: guid"6a777fc4-1dc17b23", version: 131072]
-extern block Gauge {
+export extern block Gauge {
     in On;
     in Off;
     in "Pause/Resume";
@@ -205,7 +205,7 @@ extern block Gauge {
 }
 
 @[guid: guid"060a0f8c-09203b5f", version: 65536]
-extern block "Time Settings" {
+export extern block "Time Settings" {
     in In;
     out "out";
     pin "Frame Rate": T."Frame Rate" = "Synchronize to Screen";
@@ -218,7 +218,7 @@ extern block "Time Settings" {
 }
 
 @[guid: guid"250c4d8d-288960d9", version: 65536]
-extern block "Get Texture Info" {
+export extern block "Get Texture Info" {
     in In;
     out Exist;
     out Empty;
@@ -228,7 +228,7 @@ extern block "Get Texture Info" {
 }
 
 @[guid: guid"798e26a9-34e4169e", version: 65536]
-extern block "Movie Load" {
+export extern block "Movie Load" {
     in On;
     out Loaded;
     out Error;
@@ -237,7 +237,7 @@ extern block "Movie Load" {
 }
 
 @[guid: guid"473167b6-48f75a1d", version: 65536]
-extern block "Pixel Value" {
+export extern block "Pixel Value" {
     in In;
     out "In Range";
     out "Out Range";
@@ -251,7 +251,7 @@ extern block "Pixel Value" {
 }
 
 @[guid: guid"18655b3f-68291dc3", version: 65536]
-extern block "Output To Console" {
+export extern block "Output To Console" {
     in In;
     out Out;
     pin String: str;
@@ -261,7 +261,7 @@ extern block "Output To Console" {
 }
 
 @[guid: guid"bcfde546-feefd18b", version: 65536]
-extern block "Set Listener Properties" {
+export extern block "Set Listener Properties" {
     in In;
     out Out;
     pin "Global Gain": float = 1.0;
@@ -271,7 +271,7 @@ extern block "Set Listener Properties" {
 }
 
 @[guid: guid"27b71ada-22191538", version: 65536]
-extern block "Create Decal" {
+export extern block "Create Decal" {
     in In;
     out Out;
     pin Frustum: T.Camera;
@@ -287,7 +287,7 @@ extern block "Create Decal" {
 }
 
 @[guid: guid"3bd73009-7aa01dac", version: 65536, creates: ["pin"]]
-extern block "Set Material Effect" {
+export extern block "Set Material Effect" {
     in In;
     out Out;
     pin Effect: T."Material Effect" = "None";
@@ -298,7 +298,7 @@ extern block "Set Material Effect" {
 }
 
 @[guid: guid"4a888d94-21ccccfa", version: 65536, variable: ["pout"]]
-extern block "Read Config" {
+export extern block "Read Config" {
     in In;
     out Out;
     out "Entry Not Present";
@@ -308,7 +308,7 @@ extern block "Read Config" {
 }
 
 @[guid: guid"4a797d94-21ab5cfa", version: 65536, variable: ["pin"]]
-extern block "Write Config" {
+export extern block "Write Config" {
     in In;
     out Out;
     pin Section: str = "MyGame\\HighScores";

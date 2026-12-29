@@ -4,14 +4,14 @@
 import types as T;
 
 @[guid: guid"321a42c4-006133d5", version: 65536]
-extern block "Add Obstacle" {
+export extern block "Add Obstacle" {
     in In;
     out Out;
     target Target: T."3D Entity";
 }
 
 @[guid: guid"21dc34e8-d512cd89", version: 65536]
-extern block "Declare Obstacles" {
+export extern block "Declare Obstacles" {
     in In;
     out In;
     pin "Key Substring": str = "Obstacle";
@@ -20,7 +20,7 @@ extern block "Declare Obstacles" {
 }
 
 @[guid: guid"319971f0-7919193f", version: 65536]
-extern block "Character Prevent From Collision" {
+export extern block "Character Prevent From Collision" {
     in On;
     in Off;
     out "Collision Occured";
@@ -35,7 +35,7 @@ extern block "Character Prevent From Collision" {
 }
 
 @[guid: guid"56204f19-682801e8", version: 65536]
-extern block "Collision Detection" {
+export extern block "Collision Detection" {
     in In;
     out True;
     out False;
@@ -57,7 +57,7 @@ extern block "Collision Detection" {
 }
 
 @[guid: guid"56204f09-611101e8", version: 131072]
-extern block "Multi Collision Detection" {
+export extern block "Multi Collision Detection" {
     in On;
     in Off;
     in "Loop In";
@@ -81,7 +81,7 @@ extern block "Multi Collision Detection" {
 }
 
 @[guid: guid"13603db0-16bc321a", version: 65536]
-extern block "Object Slider" {
+export extern block "Object Slider" {
     in On;
     in Off;
     out Contact;
@@ -97,7 +97,7 @@ extern block "Object Slider" {
 }
 
 @[guid: guid"301971f0-7919343f", version: 65536]
-extern block "Prevent Collision" {
+export extern block "Prevent Collision" {
     in On;
     in Off;
     out "Collision Occured";
@@ -109,7 +109,7 @@ extern block "Prevent Collision" {
 }
 
 @[guid: guid"01ad010b-01bd010b", version: 65536, compatible_class: T."3D Entity"]
-extern block "Test Bounding Box Y Overlapping" {
+export extern block "Test Bounding Box Y Overlapping" {
     in In;
     out "A above B";
     out "B above A";
@@ -121,7 +121,7 @@ extern block "Test Bounding Box Y Overlapping" {
 }
 
 @[guid: guid"39460907-30f329af", version: 131072]
-extern block "Avoid Obstacles" {
+export extern block "Avoid Obstacles" {
     in In;
     in "Loop In";
     out "Loop Out";
@@ -135,7 +135,7 @@ extern block "Avoid Obstacles" {
 }
 
 @[guid: guid"71234f96-34321e45", version: 65536]
-extern block "Home on Entity" {
+export extern block "Home on Entity" {
     in In;
     in "Loop In";
     out "Target Reach";
@@ -150,7 +150,7 @@ extern block "Home on Entity" {
 }
 
 @[guid: guid"198531f9-60f66c57", version: 65536]
-extern block "Sphere Sphere Intersection" {
+export extern block "Sphere Sphere Intersection" {
     in In;
     out True;
     out False;
@@ -161,7 +161,7 @@ extern block "Sphere Sphere Intersection" {
 }
 
 @[guid: guid"64154401-76cf37af", version: 65536]
-extern block "Box Box Intersection" {
+export extern block "Box Box Intersection" {
     in In;
     out True;
     out False;
@@ -172,7 +172,7 @@ extern block "Box Box Intersection" {
 }
 
 @[guid: guid"0f1c5480-04a811cb", version: 65536]
-extern block "Box Face Intersection" {
+export extern block "Box Face Intersection" {
     in In;
     out True;
     out False;
@@ -182,7 +182,7 @@ extern block "Box Face Intersection" {
 }
 
 @[guid: guid"11426a61-1a815584", version: 65536]
-extern block "Face Face Intersection" {
+export extern block "Face Face Intersection" {
     in In;
     out True;
     out False;
@@ -191,7 +191,7 @@ extern block "Face Face Intersection" {
 }
 
 @[guid: guid"4d6075e1-2dda272e", version: 65536]
-extern block "Frustum Object Intersection" {
+export extern block "Frustum Object Intersection" {
     in In;
     out True;
     out False;
@@ -202,13 +202,13 @@ extern block "Frustum Object Intersection" {
 }
 
 @[guid: guid"dbac2124-6adcbfa4", version: 65536, compatible_class: T.Character]
-extern block "Character Keep On Floor" {
+export extern block "Character Keep On Floor" {
     in In;
     out Out;
 }
 
 @[guid: guid"dbde2424-6addef12", version: 65536, compatible_class: T.Character]
-extern block "Enhanced Character Keep On Floor" {
+export extern block "Enhanced Character Keep On Floor" {
     in On;
     in Off;
     out "Exit On";
@@ -233,21 +233,21 @@ extern block "Enhanced Character Keep On Floor" {
 }
 
 @[guid: guid"788061fb-249f29a1", version: 65536, compatible_class: T.Character]
-extern block "Character Keep On Floor Limits" {
+export extern block "Character Keep On Floor Limits" {
     in In;
     out Out;
     local "": vec3;
 }
 
 @[guid: guid"43617677-7de15e12", version: 65536]
-extern block "Object Keep On Floor" {
+export extern block "Object Keep On Floor" {
     in In;
     out Out;
     target Target: T."3D Entity";
 }
 
 @[guid: guid"3de853bd-133d0d2e", version: 65536]
-extern block "Object Keep On Floor V2" {
+export extern block "Object Keep On Floor V2" {
     in On;
     in Off;
     out "Exit On";
@@ -268,7 +268,7 @@ extern block "Object Keep On Floor V2" {
 }
 
 @[guid: guid"8e43cd12-98dc215d", version: 131072]
-extern block "Declare Floors" {
+export extern block "Declare Floors" {
     in In;
     out Out;
     pin "Key Substring": str = "Floor";
@@ -276,7 +276,7 @@ extern block "Declare Floors" {
 }
 
 @[guid: guid"3a271561-1d8c4b45", version: 65536]
-extern block "Floor Manager Setup" {
+export extern block "Floor Manager Setup" {
     in In;
     out Out;
     pin "Angle Limit": T.Angle = 80deg;
@@ -285,7 +285,7 @@ extern block "Floor Manager Setup" {
 }
 
 @[guid: guid"6dad424e-54b6003d", version: 65536]
-extern block "Get Nearest Floors" {
+export extern block "Get Nearest Floors" {
     in In;
     out None;
     out Lower;
@@ -306,7 +306,7 @@ extern block "Get Nearest Floors" {
 }
 
 @[guid: guid"136044b0-1c59b21a", version: 65536]
-extern block "Floor Slider" {
+export extern block "Floor Slider" {
     in On;
     in Off;
     out Contact;
@@ -317,7 +317,7 @@ extern block "Floor Slider" {
 }
 
 @[guid: guid"51df79d8-294163a3", version: 65536]
-extern block "Activate Link" {
+export extern block "Activate Link" {
     in In;
     out Out;
     pin "Nodal Path": T.Group;
@@ -328,7 +328,7 @@ extern block "Activate Link" {
 }
 
 @[guid: guid"092a4e59-4009769c", version: 65536]
-extern block "Activate Node" {
+export extern block "Activate Node" {
     in In;
     out Out;
     pin "Nodal Path": T.Group;
@@ -337,7 +337,7 @@ extern block "Activate Node" {
 }
 
 @[guid: guid"435b3d9c-3a8e41f6", version: 65536, editor: ["parameters"], compatible_class: T.Group]
-extern block "Create Nodal Path" {
+export extern block "Create Nodal Path" {
     local "": T.Buffer;
     local "": T.None;
     local "": T."State Chunk";
@@ -345,7 +345,7 @@ extern block "Create Nodal Path" {
 }
 
 @[guid: guid"170a5187-42f10a3a", version: 65536]
-extern block "Entity Find Nodal Path" {
+export extern block "Entity Find Nodal Path" {
     in In;
     out "Path Found";
     out "No Path Found";
@@ -356,7 +356,7 @@ extern block "Entity Find Nodal Path" {
 }
 
 @[guid: guid"72542b8a-6fe901c7", version: 65536]
-extern block "Find Curved Nodal Path" {
+export extern block "Find Curved Nodal Path" {
     in In;
     out "Path Found";
     out "No Path Found";
@@ -369,7 +369,7 @@ extern block "Find Curved Nodal Path" {
 }
 
 @[guid: guid"078c60de-6c744614", version: 65536]
-extern block "Find Path" {
+export extern block "Find Path" {
     in In;
     out "Path Found";
     out "No Path Found";
@@ -380,7 +380,7 @@ extern block "Find Path" {
 }
 
 @[guid: guid"4c710f65-32ed4ea6", version: 65536]
-extern block "Character Go To Node" {
+export extern block "Character Go To Node" {
     in In;
     in "Loop In";
     in Stop;
@@ -402,7 +402,7 @@ extern block "Character Go To Node" {
 }
 
 @[guid: guid"21647449-51126c00", version: 65536]
-extern block "Update Nodal Path" {
+export extern block "Update Nodal Path" {
     in In;
     out Out;
     pin "Nodal Path": T.Group;

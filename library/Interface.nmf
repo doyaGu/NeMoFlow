@@ -4,7 +4,7 @@
 import types as T;
 
 @[guid: guid"03385bc3-1034102f", version: 65536]
-extern block "Align 2D" {
+export extern block "Align 2D" {
     in In;
     out Out;
     pin Model: T."2D Entity";
@@ -15,7 +15,7 @@ extern block "Align 2D" {
 }
 
 @[guid: guid"0f384bc3-1b34102f", version: 65536]
-extern block "Align 3D" {
+export extern block "Align 3D" {
     in In;
     out Out;
     pin Model: T."3D Entity";
@@ -28,7 +28,7 @@ extern block "Align 3D" {
 }
 
 @[guid: guid"2956342c-95246746", version: 65536]
-extern block "2D Curve Layout" {
+export extern block "2D Curve Layout" {
     in In;
     out Out;
     pin Components: T.Array;
@@ -37,7 +37,7 @@ extern block "2D Curve Layout" {
 }
 
 @[guid: guid"2557342c-15246746", version: 65536]
-extern block "3D Curve Layout" {
+export extern block "3D Curve Layout" {
     in In;
     out Out;
     pin Curve: T.Curve;
@@ -51,7 +51,7 @@ extern block "3D Curve Layout" {
 }
 
 @[guid: guid"295f342c-95e467e6", version: 65536]
-extern block "2D Flow Layout" {
+export extern block "2D Flow Layout" {
     in In;
     out Out;
     pin Components: T.Group;
@@ -65,7 +65,7 @@ extern block "2D Flow Layout" {
 }
 
 @[guid: guid"245fb72c-a5e437e6", version: 65536]
-extern block "3D Flow Layout" {
+export extern block "3D Flow Layout" {
     in In;
     out Out;
     pin Model: T."3D Entity";
@@ -81,7 +81,7 @@ extern block "3D Flow Layout" {
 }
 
 @[guid: guid"265f342c-95e466e6", version: 65536]
-extern block "2D Grid Layout" {
+export extern block "2D Grid Layout" {
     in In;
     out Out;
     pin "Components Array": T.Array;
@@ -94,7 +94,7 @@ extern block "2D Grid Layout" {
 }
 
 @[guid: guid"665f342c-9e1366e6", version: 65536]
-extern block "3D Grid Layout" {
+export extern block "3D Grid Layout" {
     in In;
     out Out;
     pin Model: T."3D Entity";
@@ -109,7 +109,7 @@ extern block "3D Grid Layout" {
 }
 
 @[guid: guid"39c45869-3dcf3fc1", version: 65536, compatible_class: T."2D Entity"]
-extern block "Drag and Drop" {
+export extern block "Drag and Drop" {
     in On;
     in Off;
     out Dragged;
@@ -120,7 +120,7 @@ extern block "Drag and Drop" {
 }
 
 @[guid: guid"761b7e64-2b4c6911", version: 196608, creates: ["out"], compatible_class: T."2D Entity"]
-extern block PushButton {
+export extern block PushButton {
     in On;
     in Off;
     in Disable;
@@ -143,7 +143,7 @@ extern block PushButton {
 }
 
 @[guid: guid"055b29fe-662d5ca0", version: 131072, creates: ["in", "out", "pin", "pout"]]
-extern block "2D Text" {
+export extern block "2D Text" {
     in On;
     in Off;
     out "Exit On";
@@ -164,7 +164,7 @@ extern block "2D Text" {
 }
 
 @[guid: guid"1f5b2fe7-6d355175", version: 131072, creates: ["in", "out", "pin", "pout"]]
-extern block "3D Text" {
+export extern block "3D Text" {
     in On;
     in Off;
     out "Exit On";
@@ -185,7 +185,7 @@ extern block "3D Text" {
 }
 
 @[guid: guid"0f760d6e-7ce7589a", version: 65536]
-extern block "Set Caret Position" {
+export extern block "Set Caret Position" {
     in In;
     out Out;
     pin Text: str;
@@ -194,7 +194,7 @@ extern block "Set Caret Position" {
 }
 
 @[guid: guid"049d487b-57565345", version: 65536, variable: ["pin"]]
-extern block "BitmapText Display" {
+export extern block "BitmapText Display" {
     in "On/Reset";
     in Off;
     in "Carriage Return";
@@ -213,7 +213,7 @@ extern block "BitmapText Display" {
 }
 
 @[guid: guid"f22d010a-f2cd010a", version: 131072, variable: ["pin"], editor: ["settings"]]
-extern block "Text Display" {
+export extern block "Text Display" {
     in On;
     in Off;
     out "Exit On";
@@ -231,7 +231,7 @@ extern block "Text Display" {
 }
 
 @[guid: guid"1616120f-5b2f48ce", version: 131072, creates: ["pin"]]
-extern block "2D Picking" {
+export extern block "2D Picking" {
     in In;
     out True;
     out False;
@@ -249,7 +249,7 @@ extern block "2D Picking" {
 }
 
 @[guid: guid"00cd159b-164d010b", version: 65536]
-extern block "Additional View" {
+export extern block "Additional View" {
     in On;
     in Off;
     out "Exit On";
@@ -261,7 +261,7 @@ extern block "Additional View" {
 }
 
 @[guid: guid"140c3eac-6e502a81", version: 65536]
-extern block "Mouse Cursor" {
+export extern block "Mouse Cursor" {
     in On;
     in Off;
     pin "Cursor Texture": T.Texture;
@@ -274,7 +274,7 @@ extern block "Mouse Cursor" {
 }
 
 @[guid: guid"040e1fe8-79ed7c9b", version: 65536]
-extern block "Resize View" {
+export extern block "Resize View" {
     in On;
     in Off;
     out "Exit On";
@@ -283,7 +283,7 @@ extern block "Resize View" {
 }
 
 @[guid: guid"f1499052-ebe9bbf1", version: 65536]
-extern block "Set Pickable" {
+export extern block "Set Pickable" {
     in In;
     out Out;
     pin Pickable: bool = false;
@@ -291,7 +291,7 @@ extern block "Set Pickable" {
 }
 
 @[guid: guid"671e53a2-5ba16d62", version: 65536]
-extern block "Get Proportional Screen Pos" {
+export extern block "Get Proportional Screen Pos" {
     in In;
     out Out;
     pin "Pos X": int;
@@ -301,7 +301,7 @@ extern block "Get Proportional Screen Pos" {
 }
 
 @[guid: guid"7bdf0404-0f765834", version: 131072]
-extern block "Get Screen Proportional Pos" {
+export extern block "Get Screen Proportional Pos" {
     in In;
     out Out;
     pin "%Pos X": T.Percentage;
@@ -312,7 +312,7 @@ extern block "Get Screen Proportional Pos" {
 }
 
 @[guid: guid"7d644088-40dd0349", version: 65536, variable: ["pin"], creates: ["pin"]]
-extern block "Create Font" {
+export extern block "Create Font" {
     in In;
     out Out;
     pin "Font Name": str = "MyFont";
@@ -326,14 +326,14 @@ extern block "Create Font" {
 }
 
 @[guid: guid"0153342c-e543674f", version: 65536]
-extern block "Delete Font" {
+export extern block "Delete Font" {
     in In;
     out Out;
     pin Font: T."Font Type";
 }
 
 @[guid: guid"dacfbd61-7a6e65e7", version: 65536]
-extern block "Set Font Properties" {
+export extern block "Set Font Properties" {
     in In;
     out Out;
     pin Font: T."Font Type";
@@ -352,7 +352,7 @@ extern block "Set Font Properties" {
 
 // The default of 'System Font Name' is not written: Font Name has no literal for "Arial".
 @[guid: guid"936334fc-f243684f", version: 65536]
-extern block "Create System Font" {
+export extern block "Create System Font" {
     in In;
     out Success;
     out Error;
@@ -372,14 +372,14 @@ extern block "Create System Font" {
 }
 
 @[guid: guid"2483576d-57c66324", version: 65536]
-extern block "Mouse Cursor System" {
+export extern block "Mouse Cursor System" {
     in In;
     out Out;
     pin "Mouse Pointer": T."Mouse Pointers" = "Normal Select";
 }
 
 @[guid: guid"4095766f-291161c1", version: 65536]
-extern block "Draw Rectangle" {
+export extern block "Draw Rectangle" {
     in In;
     out Out;
     pin Interior: bool = true;

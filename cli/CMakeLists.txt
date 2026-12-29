@@ -20,7 +20,7 @@ string(REPLACE ";" "," nmf_bundled_libraries "${nmf_bundled_libraries}")
 target_compile_definitions(nmf_cli PRIVATE NMF_DEFAULT_DATA_DIR="${libnmo_DATA_DIR}"
     NMF_DEFAULT_LIBRARY_DIR="${NMF_DEFAULT_LIBRARY_DIR}" NMF_SOURCE_LIBRARY_DIR="${NMF_LIBRARY_DIR}"
     NMF_BUNDLED_LIBRARIES="${nmf_bundled_libraries}")
-if(NMF_BUILD_UNITS)
+if(NMF_BUILD_UNITS AND NOT NMF_MODULE_SUITE)
     set_target_properties(nmf_cli PROPERTIES OUTPUT_NAME nemoflow-unit-native)
     return()
 endif()

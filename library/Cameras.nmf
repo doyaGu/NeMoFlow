@@ -4,7 +4,7 @@
 import types as T;
 
 @[guid: guid"b98b83bb-87787878", version: 65536]
-extern block Dolly {
+export extern block Dolly {
     in In;
     out Out;
     pin "Translation Value": float = 1.0;
@@ -13,7 +13,7 @@ extern block Dolly {
 }
 
 @[guid: guid"0a125555-0eee5488", version: 131072]
-extern block "Orthographic Zoom" {
+export extern block "Orthographic Zoom" {
     in In;
     out Out;
     pin Zoom: float = 1.0;
@@ -21,7 +21,7 @@ extern block "Orthographic Zoom" {
 }
 
 @[guid: guid"74123741-4563ffff", version: 131072]
-extern block "Set Camera Target" {
+export extern block "Set Camera Target" {
     in In;
     out Out;
     pin Target: T."3D Entity";
@@ -29,7 +29,7 @@ extern block "Set Camera Target" {
 }
 
 @[guid: guid"652316a2-01aa09a9", version: 65536]
-extern block "Set Clipping Planes" {
+export extern block "Set Clipping Planes" {
     in In;
     out Out;
     pin "Near Clip": float = 0.1;
@@ -38,7 +38,7 @@ extern block "Set Clipping Planes" {
 }
 
 @[guid: guid"aaaacccc-aaaacccc", version: 65536]
-extern block "Set FOV" {
+export extern block "Set FOV" {
     in In;
     out Out;
     pin Angle: T.Angle = 49.999997deg;
@@ -46,7 +46,7 @@ extern block "Set FOV" {
 }
 
 @[guid: guid"e444e666-4eee6eee", version: 65536]
-extern block "Set Projection" {
+export extern block "Set Projection" {
     in In;
     out Out;
     pin "Projection Type": T."Projection Mode" = "Orthographic";
@@ -54,7 +54,7 @@ extern block "Set Projection" {
 }
 
 @[guid: guid"40540a0d-000aaaaa", version: 65536]
-extern block "Set Zoom" {
+export extern block "Set Zoom" {
     in In;
     out Out;
     pin "Focal Length (mm)": float = 50.0;
@@ -62,7 +62,7 @@ extern block "Set Zoom" {
 }
 
 @[guid: guid"00cd010b-00dd010b", version: 65536]
-extern block "Camera Color Filter" {
+export extern block "Camera Color Filter" {
     in On;
     in Off;
     out "Exit On";
@@ -74,7 +74,7 @@ extern block "Camera Color Filter" {
 }
 
 @[guid: guid"b00d010a-c00d010a", version: 65536]
-extern block Vertigo {
+export extern block Vertigo {
     in In;
     in "Loop In";
     out Out;
@@ -93,14 +93,14 @@ extern block Vertigo {
 }
 
 @[guid: guid"368f22b1-222957e4", version: 65536]
-extern block "Get Current Camera" {
+export extern block "Get Current Camera" {
     in In;
     out Out;
     pout "Current Camera": T.Camera;
 }
 
 @[guid: guid"368f0ab1-2d8957e4", version: 65536]
-extern block "Set As Active Camera" {
+export extern block "Set As Active Camera" {
     in In;
     out Out;
     target Target: T.Camera;
@@ -114,7 +114,7 @@ extern block "Set As Active Camera" {
 // The default of 'Key Rotate Right' is not written: "Right Arrow" is what one system calls a Keyboard Key.
 // The default of 'Key Speed x2' is not written: "Right Shift" is what one system calls a Keyboard Key.
 @[guid: guid"777d999e-def777d8", version: 65536]
-extern block "Camera Orbit" {
+export extern block "Camera Orbit" {
     in In;
     out Out;
     pin Target: T."3D Entity";
@@ -136,7 +136,7 @@ extern block "Camera Orbit" {
 // The default of 'Key Zoom In' is not written: "PREVIOUS" is what one system calls a Keyboard Key.
 // The default of 'Key Zoom Out' is not written: "NEXT" is what one system calls a Keyboard Key.
 @[guid: guid"07610f4d-69747b9d", version: 65536]
-extern block "Keyboard Camera Orbit" {
+export extern block "Keyboard Camera Orbit" {
     in On;
     in Off;
     out "Exit On";
@@ -167,7 +167,7 @@ extern block "Keyboard Camera Orbit" {
 }
 
 @[guid: guid"2356342f-9542674f", version: 65536]
-extern block "Mouse Camera Orbit" {
+export extern block "Mouse Camera Orbit" {
     in On;
     in Off;
     in Resume;
@@ -194,7 +194,7 @@ extern block "Mouse Camera Orbit" {
 }
 
 @[guid: guid"400f0e6f-72822162", version: 65536]
-extern block "Joystick Camera Orbit" {
+export extern block "Joystick Camera Orbit" {
     in On;
     in Off;
     out "Exit On";
@@ -224,7 +224,7 @@ extern block "Joystick Camera Orbit" {
 }
 
 @[guid: guid"104d0913-766563dd", version: 65536]
-extern block "Generic Camera Orbit" {
+export extern block "Generic Camera Orbit" {
     in On;
     in Off;
     in "Move Left";

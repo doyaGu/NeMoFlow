@@ -4,7 +4,7 @@
 import types as T;
 
 @[guid: guid"2c1835eb-68083d54", version: 65536, messages: ["send"], editor: ["parameters"], compatible_class: T.Character]
-extern block "Animation Synchronizer" {
+export extern block "Animation Synchronizer" {
     in On;
     in Off;
     local "": T.Collection;
@@ -12,14 +12,14 @@ extern block "Animation Synchronizer" {
 }
 
 @[guid: guid"248a56ed-2c232967", version: 65536, compatible_class: T.Character]
-extern block "Create Blended Animation" {
+export extern block "Create Blended Animation" {
     pin "Animation 0": T.Animation;
     pin "Animation 1": T.Animation;
     pout "Blended Animation": T.Animation;
 }
 
 @[guid: guid"56864d6d-159b5d1e", version: 65536]
-extern block "Create Blended Animation 2" {
+export extern block "Create Blended Animation 2" {
     in Create;
     out "Exit Created";
     pin "Animation 0": T.Animation;
@@ -31,7 +31,7 @@ extern block "Create Blended Animation 2" {
 }
 
 @[guid: guid"4d3f515b-450c20c6", version: 65536]
-extern block "Exclude From Animation" {
+export extern block "Exclude From Animation" {
     in In;
     out Out;
     pin Exclude: bool = true;
@@ -40,7 +40,7 @@ extern block "Exclude From Animation" {
 }
 
 @[guid: guid"0e579636-a3b6e7f0", version: 65536]
-extern block "Set Animation Frame" {
+export extern block "Set Animation Frame" {
     in In;
     out Out;
     pin Frame: float;
@@ -49,7 +49,7 @@ extern block "Set Animation Frame" {
 }
 
 @[guid: guid"120127aa-960added", version: 65536]
-extern block "Set Animation Step" {
+export extern block "Set Animation Step" {
     in In;
     out Out;
     pin Step: T.Percentage = 0.0;
@@ -58,7 +58,7 @@ extern block "Set Animation Step" {
 }
 
 @[guid: guid"55f045c7-6cb3417b", version: 65536]
-extern block "Set Bodypart Animation Frame" {
+export extern block "Set Bodypart Animation Frame" {
     in In;
     out Out;
     pin Frame: float;
@@ -67,7 +67,7 @@ extern block "Set Bodypart Animation Frame" {
 }
 
 @[guid: guid"7afc20a3-6d367a99", version: 65536]
-extern block "Set Blended Animation Factor" {
+export extern block "Set Blended Animation Factor" {
     in In;
     out Out;
     pin Animation: T.Animation;
@@ -75,14 +75,14 @@ extern block "Set Blended Animation Factor" {
 }
 
 @[guid: guid"1c0d5e24-de47b706", version: 65536]
-extern block "Share Character Animation Keys" {
+export extern block "Share Character Animation Keys" {
     pin "Characters Group": T.Group;
     pout "Number Of Shared Animations": int;
     target Target: T.Character;
 }
 
 @[guid: guid"6a794228-77197f5e", version: 65536]
-extern block "Add Animation" {
+export extern block "Add Animation" {
     in In;
     out Out;
     pin Animation: T.Animation;
@@ -90,7 +90,7 @@ extern block "Add Animation" {
 }
 
 @[guid: guid"200d6501-4cf61e52", version: 65536]
-extern block "LOD Character Animation" {
+export extern block "LOD Character Animation" {
     in In;
     out Out;
     pin "Distance Min": float = 100.0;
@@ -100,7 +100,7 @@ extern block "LOD Character Animation" {
 }
 
 @[guid: guid"4321abcd-0eeaabdd", version: 65536]
-extern block "Get Nearest Object" {
+export extern block "Get Nearest Object" {
     in In;
     out Out;
     pin "Group of Objects": T.Group;
@@ -109,7 +109,7 @@ extern block "Get Nearest Object" {
 }
 
 @[guid: guid"0ad75ccb-0cd1369a", version: 65536]
-extern block "Set Floor Reference Object" {
+export extern block "Set Floor Reference Object" {
     in In;
     out Out;
     pin "Floor Reference": T."3D Entity";
@@ -117,7 +117,7 @@ extern block "Set Floor Reference Object" {
 }
 
 @[guid: guid"befc4a32-893ecad4", version: 65536, compatible_class: T.Character]
-extern block "IK Position" {
+export extern block "IK Position" {
     in In;
     out Out;
     pin "Starting Body Part": T."Body Part";
@@ -128,7 +128,7 @@ extern block "IK Position" {
 }
 
 @[guid: guid"12874356-12874356", version: 65536, messages: ["receive"], compatible_class: T.Character, active: true]
-extern block "Character Controller" {
+export extern block "Character Controller" {
     in On;
     in Off;
     pin "Stand Animation": T.Animation;
@@ -139,7 +139,7 @@ extern block "Character Controller" {
 }
 
 @[guid: guid"11223344-aabbccdd", version: 65536, messages: ["send"]]
-extern block "Character Go To" {
+export extern block "Character Go To" {
     in In;
     in "Loop In";
     out Arrived;
@@ -155,7 +155,7 @@ extern block "Character Go To" {
 }
 
 @[guid: guid"4212cabd-eafbcda6", version: 65536, messages: ["send"]]
-extern block "Character Curve Follow" {
+export extern block "Character Curve Follow" {
     in In;
     in "Loop In";
     out Out;
@@ -171,7 +171,7 @@ extern block "Character Curve Follow" {
 }
 
 @[guid: guid"785e7760-46ea50b5", version: 65536]
-extern block "Enhanced Character Curve Follow" {
+export extern block "Enhanced Character Curve Follow" {
     in In;
     in "Loop In";
     out Out;
@@ -192,7 +192,7 @@ extern block "Enhanced Character Curve Follow" {
 }
 
 @[guid: guid"44433224-12874356", version: 65536, messages: ["receive"], compatible_class: T.Character, active: true]
-extern block "Enhanced Character Controller" {
+export extern block "Enhanced Character Controller" {
     in On;
     in Off;
     pin "Stand Animation": T.Animation;
@@ -206,7 +206,7 @@ extern block "Enhanced Character Controller" {
 }
 
 @[guid: guid"59537e89-79d02f25", version: 131072, creates: ["pin"], messages: ["receive"], editor: ["parameters"], compatible_class: T.Character]
-extern block "Unlimited Controller" {
+export extern block "Unlimited Controller" {
     in On;
     in Off;
     out "Exit On";
