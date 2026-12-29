@@ -1,6 +1,6 @@
 object host: Group { id: 1; name: "Host"; scripts: []; members: []; }
 
-script Compute for host {
+script Compute for &host {
     in Run;
     node n: prototype<guid"6bb8699a-29fb6a4b">;
     on Run as hit { emit n.in["trigger"]; }

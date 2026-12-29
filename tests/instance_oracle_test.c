@@ -64,7 +64,7 @@ int main(int argc, char **argv)
     const nmf_libraries_t *libraries = nmf_library_path_libraries(path);
     static const char library[] =
         "@[guid: guid\"4E4D4601-00000005\", version: 1]\n"
-        "block Sample { local Value: int = 2; }\n";
+        "export block Sample { local Value: int = 2; }\n";
     static const char source[] =
         "import fixtures as F;\n"
         "script S {\n"

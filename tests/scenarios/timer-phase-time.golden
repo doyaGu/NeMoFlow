@@ -17,4 +17,4 @@ behavior TimerClock graph sha256=2fad69bdfd47f26cfd3b9a649aeb7e8819e5ce9fd1c2dab
 [build]
 behavior TimerClock roles=1426 wires=430 objects=1426 calls sha256=def58ed96aff555e3eda3760e514685ec76fc4bc32efc2f5e39e473fc02cbfab size=83523
 [damage]
-cases=488 diagnostics sha256=f472c0c04f01452cae6febe8ad7215569218dd027f254d1627c44af23d9bb440 size=46728
+cases=488 diagnostics sha256=4039d5ef4c27e368713a699e059cf5ba9b367d6cd4404ef39a2df2eb72947154 size=46573

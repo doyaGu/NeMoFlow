@@ -140,7 +140,7 @@ static void finds_features(void)
     uses(BRIDGE("", RELAY, ""), false, false);
     uses("overlay Empty for script(\"Script\") {\n}\n", false, false);
     /* Top-level declarations other than overlays and scripts. */
-    uses(BRIDGE("import \"lib.nmf\" as lib;\n", RELAY, ""), true, false);
+    uses(BRIDGE("import \"./lib.nmf\" as lib;\n", RELAY, ""), true, false);
     uses(BRIDGE("const N = 2;\n", RELAY, ""), false, false);
     uses(BRIDGE("block M {\n}\n", RELAY, ""), false, false);
     /* Parameters, native nodes and nodes without their exact structure. */
@@ -716,7 +716,7 @@ static void formats_prototype_guids(void)
 static void formats_saved_items(void)
 {
     const char identified[] =
-        "@[id:20] script Pass for world { @[id:23] in Start; @[id:26] out Finish; "
+        "@[id:20] script Pass for &world { @[id:23] in Start; @[id:26] out Finish; "
         "@[id:28] node relay:Nop { @[id:29] in trigger; } "
         "@[id:39] link delayed=Start -> Finish { current_delay:2, initial_delay:7 }; }";
     char *formatted = NULL, *second_pass = NULL;
@@ -729,7 +729,7 @@ static void formats_saved_items(void)
     nmf_free(second_pass);
 
     const char persisted[] =
-        "@[persist:{id:22,edges:[40,39]}] script S for host { "
+        "@[persist:{id:22,edges:[40,39]}] script S for &host { "
         "@[persist:{id:13,slots:{target:&camera},inputs:[\"In\"]}] node child:Hide; } "
         "document { id_ranges:[[12,13],[22,22],[39,40]]; editor:[{id:13,position:[0,0],size:[40,20]}]; }";
     REQUIRE(nmf_ast_format(persisted, sizeof(persisted) - 1, &formatted, NULL, NULL) == NMF_OK);

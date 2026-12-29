@@ -943,7 +943,7 @@ static void test_script(void)
     fake_host_release(&host);
 
     /* Imports are found among the sources. */
-    static const char entry[] = "import \"parts/relay.nmf\" as parts;\n"
+    static const char entry[] = "import \"./parts/relay.nmf\" as parts;\n"
                                 "script Main = parts.Relay;\n";
     static const char relay[] = "block Relay {\n"
                                 " in In; out Out;\n"
@@ -1168,7 +1168,7 @@ static void test_script(void)
 
     /* Only one script on no owner. */
     static const char two[] = "script A { }\nscript B { }\n";
-    static const char owned[] = "script A for host { }\n";
+    static const char owned[] = "script A for &host { }\n";
     static const char none[] = "block M { in In; }\n";
     const nmf_source_t twice[] = {{"main.nmf", two, sizeof(two) - 1}};
     const nmf_source_t bound[] = {{"main.nmf", owned, sizeof(owned) - 1}};
@@ -1391,7 +1391,7 @@ static void test_catalog(void)
     /* Definitions are not the host's; extern blocks of one guid are one entry,
      * and a class named by its type is that type's. */
     static const char main_source[] =
-        "import \"other.nmf\" as other;\n"
+        "import \"./other.nmf\" as other;\n"
         "@[guid: guid\"4E4D4601-00000001\", version: 1] block D { in In; }\n"
         "@[guid: guid\"4E4D4601-00000002\", version: 1, compatible_class: \"Wave Sound\"]\n"
         "extern block E { in In; pin Level: Percentage = 0.25; }\n";

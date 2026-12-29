@@ -1,20 +1,20 @@
 [parse]
 status=0
-tree sha256=d210165af3dad73d511f8ff5d6b9de21817b1779108d4ee4fe1af9d1e294bbba size=807
+tree sha256=cc97cb3d9dd41c8250391f02bbd4cb5d76da801e6d7a966d3f669af24c586b33 size=826
 [format]
 status=0
-text sha256=2b1e7c82f6f39e3de4da650e7735ade913d4eba6eedf1ccb5bc9079b5fd63169 size=517
+text sha256=65b2bf7052d0b77c3f80b2acf1d76de0514ad128a56f4bec96a227af9f12aad9 size=539
 stable=1
 faithful=1
 [analyze]
 status=0
-behavior Pick inputs=3 outputs=3 registers=1 handlers=1 statements=7
-expanded sha256=2b1e7c82f6f39e3de4da650e7735ade913d4eba6eedf1ccb5bc9079b5fd63169 size=517
+behavior PickScript inputs=3 outputs=3 registers=1 handlers=1 statements=7
+expanded sha256=65b2bf7052d0b77c3f80b2acf1d76de0514ad128a56f4bec96a227af9f12aad9 size=539
 [run]
-behavior Pick visits=11 faults=0 pulses=5 trace sha256=98616cf55ad551f97fddcd73b641b84880fc61a1789c8de6b4c5006045cc159c size=342
+behavior PickScript visits=11 faults=0 pulses=5 trace sha256=98616cf55ad551f97fddcd73b641b84880fc61a1789c8de6b4c5006045cc159c size=342
 [lower]
-behavior Pick graph sha256=67bbbafda786fdab471b29558f683aea1fdba4fc97d0d743a6a3e69b388a5264 size=26569
+behavior PickScript graph sha256=67bbbafda786fdab471b29558f683aea1fdba4fc97d0d743a6a3e69b388a5264 size=26569
 [build]
-behavior Pick roles=297 wires=70 objects=297 calls sha256=b049b8e09c411f7a74e1a7a68c83310458ed45d16a04aad892e1fb5584518a9c size=14068
+behavior PickScript roles=297 wires=70 objects=297 calls sha256=dce16acb0e611efc0aaca5611176a08f19dc9a3c1e6833d8ca2bcd5d7ec00f29 size=14074
 [damage]
-cases=292 diagnostics sha256=1c9e7d68011183cd7fdb865fff5c5b2283592a7e668812be7ee67ea85d0baf8b size=27651
+cases=314 diagnostics sha256=5061ffacac5f7f2cfbdd108a704ab74a30269076949f19839cbc7dbc57f8d3ba size=29680

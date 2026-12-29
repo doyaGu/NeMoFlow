@@ -4,7 +4,7 @@ script Arrival {
     lifecycle(start: Start, stop: Stop);
     on message("Ping") as heard { emit Heard; }
     on message("Knock") as knock { emit Knocked; }
-    on message("Ping", target: self) as echo { emit Echo; }
+    on message("Ping") as echo { emit Echo; }
     fsm Mode(initial: Idle) {
         state Idle {
             on message("Ping") as first { emit Left; goto Next; }

@@ -131,7 +131,7 @@ static int grammar_cases(const char *suite)
         EDIT "graph G {wire value:int=(%s) + 2;}}", SCRIPT "raw self={field:(%s)};}",
     };
     static const struct { const char *scope, *source; } valid[] = {
-        {"standalone", "import \"lib.nmf\" as L; import Catalog as C;\n"
+        {"standalone", "import \"./lib.nmf\" as L; import Catalog as C;\n"
          "@[guid: " GUID "] extern type T = struct {a: int, b: L.\"A B\"};\n"
          "extern type Bits = flags {\"\":0, One:1, Two:1+1}; extern type Kind = enum {A:1};\n"
          "extern operation Add { ()->int; (int)->int; (int,int)->int; }\n"
@@ -174,7 +174,7 @@ static int grammar_cases(const char *suite)
          " on frame as q {let _ = any(1,); after wait(1s,);}}"},
         {"standalone", "extern class A: Entity3D {local_position:vec3;}\n"
          "object x:A {local_position:vec3(-2,0,3);name:\"中文\";} document {objects:[&x];}\n"
-         "script Main for x {} overlay Change for object(\"中文\"){set rows[0][2]=object(\"x\");}"},
+         "script Main for &x {} overlay Change for object(\"中文\"){set rows[0][2]=object(\"x\");}"},
         {"managed", "@[base_sha256:" SHA "] " EDIT
          "ref a:node<prototype<" GUID ">>=path(\"a\"); ref b:graph=path(file_id:2);\n"
          "ref p:parameter<int>=saved_value(file_id:3); ref o:object<Entity3D>=object(file_id:4);\n"
@@ -243,7 +243,7 @@ static int grammar_cases(const char *suite)
         {"overlay O \von script(\"S\") {}", "for"},
         {"\vbehavior B {}", "Expected"},
         {"extern \vbehavior B {}", "Expected"},
-        {"script S for \vnone {}", "reserved"},
+        {"script S for &\vnone {}", "reserved"},
         {SAVED "script S for object(file_id:\v0) {}", "nonzero"},
         {SAVED "script S for object(file_id:\v4294967296) {}", "32-bit"},
         {BODY "local x:float=\v18446744073709551616;}", "uint64"},

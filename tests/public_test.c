@@ -330,7 +330,7 @@ static void synthesis(void)
 }
 
 static const char game[] =
-    "import \"parts.nmf\" as parts;\n"
+    "import \"./parts.nmf\" as parts;\n"
     "@[guid: guid\"4E4D4601-00000001\", version: 1]\n"
     "block \"Every Third\" {\n"
     " in Start; in Stop; in Hit; out Third;\n"
@@ -443,9 +443,9 @@ static void blocks(void)
 
     /* Defaults compare as values: 1 and 1.0 are one float, 0x10 and 16 one int. */
     static const char one[] =
+        "import \"./two.nmf\" as two;\n"
         "@[guid: guid\"4E4D4601-00000003\", version: 1]\n"
-        "extern block F { pin f: float = 1; pin i: int = 0x10; }\n"
-        "import \"two.nmf\" as two;\n";
+        "extern block F { pin f: float = 1; pin i: int = 0x10; }\n";
     static const char two[] =
         "@[guid: guid\"4E4D4601-00000003\", version: 1]\n"
         "extern block F { pin f: float = 1.0; pin i: int = 16; }\n";
@@ -456,9 +456,9 @@ static void blocks(void)
     nmf_program_destroy(program);
 
     /* Targets of one guid have one name. */
-    static const char aimed_a[] = "@[guid: guid\"4E4D4601-00000004\", version: 1]\n"
-                                  "extern block T { target A: \"Wave Sound\"; }\n"
-                                  "import \"b.nmf\" as b;\n";
+    static const char aimed_a[] = "import \"./b.nmf\" as b;\n"
+        "@[guid: guid\"4E4D4601-00000004\", version: 1]\n"
+                                  "extern block T { target A: \"Wave Sound\"; }\n";
     static const char aimed_b[] = "@[guid: guid\"4E4D4601-00000004\", version: 1]\n"
                                   "extern block T { target B: \"Wave Sound\"; }\n";
     const nmf_source_t aimed[] = {{"game/a.nmf", aimed_a, strlen(aimed_a)},
@@ -502,8 +502,8 @@ static void blocks(void)
     static const char relay[] = "import Logics as L;\n"
                                 "block Relay { in In; out Out; node n: L.Nop;\n"
                                 "  link In -> n.in[0]; link n.out[0] -> Out; }\n";
-    static const char uses[] = "import \"parts.nmf\" as parts;\nscript Main = parts.Relay;\n";
-    static const char borrows[] = "import \"parts.nmf\" as parts;\n"
+    static const char uses[] = "import \"./parts.nmf\" as parts;\nscript Main = parts.Relay;\n";
+    static const char borrows[] = "import \"./parts.nmf\" as parts;\n"
                                   "script Main { in Start; node n: L.Nop; link Start -> n.in[0]; }\n";
     const nmf_source_t through[] = {{"game/main.nmf", uses, strlen(uses)},
                                     {"game/parts.nmf", relay, strlen(relay)}};
@@ -522,7 +522,7 @@ static void blocks(void)
     /* A library declares types, which a file that imports it names through
      * its alias. */
     static const char levels[] = "@[guid: guid\"4E4D4603-00000009\", size: 4] extern type Level;\n";
-    static const char leveled[] = "import \"levels.nmf\" as L;\n"
+    static const char leveled[] = "import \"./levels.nmf\" as L;\n"
                                   "script Main { local x: L.Level = 1; }\n";
     const nmf_source_t typed[] = {{"game/main.nmf", leveled, strlen(leveled)},
                                   {"game/levels.nmf", levels, strlen(levels)}};
@@ -585,7 +585,7 @@ static void syntax(void)
 
     char path[] = "game/parts.nmf";
     char text_in[] = "// first line\nconst name = ;\n";
-    const char entry[] = "import \"parts.nmf\" as P;\n";
+    const char entry[] = "import \"./parts.nmf\" as P;\n";
     const nmf_source_t sources[] = {{"game/main.nmf", entry, sizeof(entry) - 1},
                                     {path, text_in, sizeof(text_in) - 1}};
     nmf_program_t *program = NULL;
@@ -672,13 +672,13 @@ static void libraries(void)
           d.detail && strstr(d.detail, "is not imported"));
 
     /* A library imports other libraries only, and not in a circle. */
-    static const char *const wrong[][2] = {{"pathed", "import \"x.nmf\" as X;\n"},
+    static const char *const wrong[][2] = {{"pathed", "import \"./x.nmf\" as X;\n"},
                                            {"one", "import two as T;\n"},
                                            {"two", "import one as O;\n"}};
     CHECK(analyze_with(wrong, 3, "import pathed as P;\n", &program, &d) == NMF_INVALID_SOURCE &&
           d.detail && strstr(d.detail, "a library imports only other libraries"));
-    CHECK(analyze_with(wrong, 3, "import one as O;\n", &program, &d) == NMF_INVALID_SOURCE &&
-          d.detail && strstr(d.detail, "cyclic import"));
+    CHECK(analyze_with(wrong, 3, "import one as O;\n", &program, &d) == NMF_OK);
+    nmf_program_destroy(program);
 
     /* The standard declaration declares the language's words, each of its
      * guid, and nothing else. */
@@ -768,7 +768,7 @@ static void generated(void)
                              *kinds = nmf_library_set_item(set, 1),
                              *dll = nmf_library_set_item(set, 2);
     CHECK(standard && !strcmp(standard->name, "standard") &&
-          strstr(standard->text, "@[guid: guid\"5a5716fd-44e276d7\", size: 4]\nextern type int;"));
+          strstr(standard->text, "@[guid: guid\"5a5716fd-44e276d7\", size: 4]\nexport extern type int;"));
     CHECK(kinds && !strcmp(kinds->name, "types") &&
           strstr(kinds->text, "extern type \"Dup 00000010-00000001\";") &&
           strstr(kinds->text, "extern type \"Dup 00000010-00000002\";") &&

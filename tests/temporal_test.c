@@ -263,12 +263,12 @@ int main(void)
     "fsm Mode(initial:A){state A{on frame as stateTick{emit Nested;after early(0);}" \
     "timer early:frames{emit Early;}}} on frame as tick{emit Outer;after late(0);}" \
     "timer late:frames{emit Late;}"
-    const char *root = "import \"defs.nmf\" as D;script S{generate bank for i in 0..2{node child:D.B(k:i);}}";
+    const char *root = "import \"./defs.nmf\" as D;script S{generate bank for i in 0..2{node child:D.B(k:i);}}";
     run(root, BODY "}", dispatch);
     /* Keep declarations and graph shape identical while changing offsets
-     * and moving the import after the script that uses it. */
-    run("/* entry prefix */\n\nscript S{generate bank for i in 0..2{node child:D.B(k:i);}}\n"
-        "import \"defs.nmf\" as D;", BODY "}", dispatch);
+     * within the entry and the imported definition. */
+    run("/* entry prefix */\n\nimport \"./defs.nmf\" as D;\n"
+        "script S{generate bank for i in 0..2{node child:D.B(k:i);}}", BODY "}", dispatch);
     run(root, "/* definition prefix */\n\n" BODY "/* no order declarations */\n}", dispatch);
     run(root, "/* shift declaration offsets */\n" BODY "order Mode.A.stateTick < tick;}", dispatch);
     run("script S{" PORTS "reg n:int=1;out Changed;fsm M(initial:A){state A{"

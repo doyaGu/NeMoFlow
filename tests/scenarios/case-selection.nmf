@@ -1,4 +1,5 @@
-script Pick {
+@[name: "Pick"]
+script PickScript {
  in Start; in Stop; in Pick; out Low; out Three; out Other;
  reg sel: int = 0;
  lifecycle(start: Start, stop: Stop);

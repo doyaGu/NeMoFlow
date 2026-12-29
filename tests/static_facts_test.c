@@ -68,7 +68,7 @@ int main(void)
     REQUIRE(a->current_delay == -2 && a->initial_delay == 5 && b->current_delay == 6);
     nmf_program_destroy(program);
 
-    program = analyze("import \"defs.nmf\" as C; script S {generate bank for i in 0..2 {node child:C.B(k:i);}}",
+    program = analyze("import \"./defs.nmf\" as C; script S {generate bank for i in 0..2 {node child:C.B(k:i);}}",
                       "block B(k:int) {local v:int=k;}");
     p = nmf_program_facts(program);
     a = find(p, NMF_FACT_GRAPH, "bank[0].child");

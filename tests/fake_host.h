@@ -45,8 +45,8 @@ static const char fake_world[] =
     "import Logics as L;\n"
     "import MP3Reader as M;\n"
     "import operations as Ops;\n"
-    "import \"twin-a.nmf\" as A;\n"
-    "import \"twin-b.nmf\" as B;\n";
+    "import \"./twin-a.nmf\" as A;\n"
+    "import \"./twin-b.nmf\" as B;\n";
 static const char fake_twin_a[] =
     "@[guid: guid\"0B0B0101-0B0B0101\", version: 0x00010000] extern block Twin { }\n";
 static const char fake_twin_b[] =
