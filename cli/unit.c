@@ -1,4 +1,4 @@
-/* Candidate frontend: one original file per tree, no document construction. */
+/* Inspect, link or compile a module graph with explicit project and library roots. */
 #include "nmf/unit.h"
 #include "nmf/export.h"
 

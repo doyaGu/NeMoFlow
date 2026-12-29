@@ -1,5 +1,5 @@
 #define _XOPEN_SOURCE 700
-#include "../../src/files/unit_path.h"
+#include "../../src/model/unit_path.h"
 
 #include <dirent.h>
 #include <stdlib.h>
