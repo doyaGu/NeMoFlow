@@ -5,7 +5,7 @@ import csv
 import re
 
 from document_handlers import entry_edges, port_ids
-from document_replay import EARLY_STOP, PROJECT_CASES, PROJECT_LINKS, PROJECT_WINDOWS, SOUND_EVENTS
+from document_replay import EARLY_STOP, LIVE_REQUESTS, PROJECT_CASES, PROJECT_LINKS, SOUND_EVENTS, project_pass
 
 
 def unwired_inputs(typed, lifted):
@@ -58,13 +58,13 @@ def missing_condition(doc, h, edge, unwired):
 def project_report(root, scripts, before, first, ledger):
     cases = {case.title: case for batch in PROJECT_CASES.values() for case in batch}
     # project_audit runs the baseline first, preserving declaration order
-    # within each pass. A fan-in may have entries in both passes.
-    titles = sorted(cases, key=lambda title: cases[title] in PROJECT_WINDOWS)
+    # within each pass. A fan-in may have entries in multiple passes.
+    titles = sorted(cases, key=lambda title: project_pass(cases[title]))
     order = {title: n for n, title in enumerate(titles)}
     rows = [('文档', '图路径', '提升源码行', '处理器', '触发条件', '上游类型', '保存连线ID',
              '验证方式', '触发条件或缺少的宿主状态', '实测入口ID', '首次帧')]
     counts = Counter()
-    follow_up = 0
+    requested = 0
     for path, info in sorted(scripts.items()):
         for h, group in zip(info['sources'], info['handlers'], strict=True):
             if group & before[path]:
@@ -83,9 +83,13 @@ def project_report(root, scripts, before, first, ledger):
                 case = cases[detail]
                 if target not in PROJECT_LINKS[case].get(path.name, set()):
                     raise ValueError(f'{path}/{h.name}: unchecked pulse {target}')
-                if case in PROJECT_WINDOWS:
-                    follow_up += 1
-                kind = '启动中止' if case in EARLY_STOP else '声音宿主' if case == SOUND_EVENTS else '工程回放'
+                if case in LIVE_REQUESTS:
+                    kind = LIVE_REQUESTS[case]
+                    # Recheck the original unwired port even after observing its downstream links.
+                    missing_condition(path.stem, h, edge, info['unwired'])
+                    requested += 1
+                else:
+                    kind = '启动中止' if case in EARLY_STOP else '声音宿主' if case == SOUND_EVENTS else '工程回放'
             else:
                 kind, detail = missing_condition(path.stem, h, edge, info['unwired'])
                 target = frame = ''
@@ -93,18 +97,18 @@ def project_report(root, scripts, before, first, ledger):
             rows.append((path.relative_to(root).as_posix(), h.path, h.line, h.name, h.trigger, h.producers,
                          ','.join(map(str, sorted(group))), kind, detail, target, frame))
     total = len(rows) - 1
-    promoted = sum(counts[k] for k in ('工程回放', '启动中止', '声音宿主'))
+    promoted = requested + sum(counts[k] for k in ('工程回放', '启动中止', '声音宿主'))
     output = ledger.with_name(ledger.stem + '-project.tsv')
     with output.open('w', encoding='utf-8', newline='') as stream:
         csv.writer(stream, delimiter='\t', lineterminator='\n').writerows(rows)
     return ['', '### 从独立图回到工程入口', '',
             f'[逐项触发条件与首帧（TSV）]({output.name}) 对照上一阶段的 {total} 项。'
             f'新增 {len(cases)} 条回放，从 base.cmo 启动新增命中 {promoted} 项，仍仅由独立图覆盖 {total-promoted} 项。'
-            f'其中本轮复核 {total-promoted+follow_up} 项，新增工程命中 {follow_up} 项。'
+            f'本轮复核 {total-promoted+requested} 项，新增的 {requested} 项依赖显式宿主请求。'
             '表中记录按场景顺序首次命中的保存入口及该场景内的帧号，嵌套连线和运行时副本不计。', '',
             '工程回放包含受控的缺失媒体、只读存档、显示模式失败和离散碰撞输入。'
             '声音宿主把 All_Musicfiles 的原始成员加入临时 Music 组，向 All_Sound 发送恢复及坠落消息。'
-            '启动中止只运行到缺少 Gravity 或屏幕模式被拒的错误分支，未进入菜单。'
+            '空档注册后用生成的十二关存档重新启动、升级并再次重读。启动中止只运行到缺少 Gravity 或屏幕模式被拒的错误分支，未进入菜单。'
             '本轮输入包括教程暂停与分段移动、宿主重启教程及卸载脚本、变身期间移除对象属性，'
             '另用受控的 TT 查询提供 64 MB 内存和两种非 4:3 分辨率。'
             '独立图结果保留用于验证其他分支，未从工程入口触发不代表源码编译失败。', '',

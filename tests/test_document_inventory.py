@@ -10,7 +10,7 @@ from unittest.mock import patch
 from document_handlers import (Handler, entry_edge, handler_report, handler_sources, probe_report,
                                read_probes, trigger_edges)
 from document_project import missing_condition, project_report, unwired_inputs
-from document_replay import (APPROACH, CHAPTER_KEYS, EDITOR, FIRST_DETACH, HELD_RETURN, INSTALLED,
+from document_replay import (APPROACH, CHAPTER_KEYS, CREATE_PROFILE, DUPLICATE_PROFILE, EDITOR, FIRST_DETACH, HELD_RETURN, INSTALLED,
                              LOCKED_SCORE, LOW_MEMORY, NO_WRITE, ODD_VOLUME, PROJECT_CASES, PROJECT_LINKS,
                              PROJECT_WINDOWS, REPLAY_CONTROLS, SCORE_WAIT, SECOND_DETACH, SOUND_EVENTS,
                              UNLOAD, check_controls, check_windows)
@@ -515,6 +515,18 @@ class HostProfiles(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'volume'):
             initial_database(ODD_VOLUME, self.table('DB_Options', changed))
 
+    def test_create_profile_requires_an_empty_file_and_registration_order(self):
+        tables = [self.table(f'DB_Highscore_Lv{i:02}') for i in range(1, 13)]
+        tables.extend((self.table('DB_Levelfreischaltung'), self.table('DB_Options')))
+        saved = b''.join(tables)
+        self.assertEqual(initial_database(CREATE_PROFILE, saved), b'')
+        check_profile(CREATE_PROFILE, '', b'', saved)
+        for initial, data in ((saved, saved), (b'', b''.join(reversed(tables))), (b'', b''.join(tables[:-1]))):
+            with self.assertRaisesRegex(ValueError, 'fourteen tables'):
+                check_profile(CREATE_PROFILE, '', initial, data)
+        with self.assertRaisesRegex(ValueError, 'duplicate registration'):
+            check_links(DUPLICATE_PROFILE, PROJECT_LINKS[CREATE_PROFILE])
+
     def test_upgrade_and_partial_database(self):
         original = self.table('Settings') + b''.join(self.table(f'DB_Highscore_Lv{i:02}') for i in range(1, 21))
         legacy = initial_database(LEGACY, original)
@@ -627,7 +639,7 @@ class ProjectEvidence(unittest.TestCase):
                 with self.subTest(case=case.title, file=name), self.assertRaisesRegex(ValueError, 'missing'):
                     check_links(case, {**required, name: links - {min(links)}})
         entries = {(doc, e) for mapping in PROJECT_LINKS.values() for doc, ids in mapping.items() for e in ids}
-        self.assertEqual(len(entries), 137)
+        self.assertEqual(len(entries), 159)
         positions = {a[0]: (0, 0, 0) for _, a in SOUND_EVENTS.inputs if isinstance(a, tuple)}
         self.assertIn('3150 sound Ball_Off\n', SOUND_EVENTS.schedule(positions))
         self.assertEqual(len(CHAPTER_KEYS.returns), 3)
@@ -647,7 +659,7 @@ class ProjectReplay(unittest.TestCase):
             missing_condition('Gameplay', source, 9486, {})
 
     def test_replay_windows_reject_skips_duplicates_and_early_release(self):
-        for case in (APPROACH, HELD_RETURN, UNLOAD):
+        for case in (APPROACH, HELD_RETURN, UNLOAD, CREATE_PROFILE):
             windows = PROJECT_WINDOWS[case][1]
             pulses = {e: list(frames) for e, frames in windows.items()}
             check_windows(case, pulses)

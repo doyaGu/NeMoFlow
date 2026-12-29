@@ -152,7 +152,7 @@ def project_stream(text, docs, paths, side):
 def replay_pair(dispatch, root, rebuilt, paths, points, job):
     from itertools import zip_longest
     from document_inventory import paired_samples, run_project
-    from document_replay import FANS, LOW_MEMORY, RELOAD, TRIAL
+    from document_replay import FANS, LOW_MEMORY, TRIAL, reloads
     mode, replay, docs = job
     label = f'{mode} ({replay.title if replay else docs[0].name})'
     level = {'physics-3': 'Level_03', 'physics-8': 'Level_08', 'finale': 'Level_12'}.get(mode)
@@ -160,8 +160,8 @@ def replay_pair(dispatch, root, rebuilt, paths, points, job):
     frames = replay.frames if replay else (16 if mode == 'hosted' else 1600 if mode == 'boot' else 2300)
     count = 0
     saved = None
-    for action in (replay, RELOAD) if replay and replay.saves else (replay,):
-        if action == RELOAD:
+    for action in (replay, *reloads(replay)):
+        if saved is not None:
             mode = 'menu'
             frames += action.frames
         unresolved = 5 if action in (TRIAL, LOW_MEMORY) else 0

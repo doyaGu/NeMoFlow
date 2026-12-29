@@ -12,11 +12,11 @@ import tempfile
 
 from document_handlers import handler_report, handler_sources, probe_report, trigger_edges
 from document_project import project_report, unwired_inputs
-from document_replay import (ADVANCE, CLOUDS, DEAD_BACK, DEBUG, EARLY_STOP, END_EXIT, EXIT, EXTENDED, FANS,
+from document_replay import (ADVANCE, CLOUDS, DEAD_BACK, DEBUG, DUPLICATE_PROFILE, EARLY_STOP, END_EXIT, EXIT, EXTENDED, FANS,
                              GAME_OVER, GAMEPLAY, HIDDEN_ASSETS, HOST_CASES, INSTALLED, LOW_MEMORY, PAUSED,
-                             PROJECT_CASES, PROJECT_WINDOWS, QUIT, RELOAD, REPLAY_CONTROLS, SETTINGS, SLOW, TRIAL,
+                             PROJECT_CASES, PROJECT_WINDOWS, QUIT, REPLAY_CONTROLS, SETTINGS, SLOW, TRIAL,
                              check_controls, check_database, check_links, check_profile, check_windows,
-                             initial_database, level_positions, paired_saves)
+                             initial_database, level_positions, paired_saves, project_pass, reloads)
 
 
 CLASSES = {
@@ -527,7 +527,7 @@ def level_returns(number, trace, docs, groups, placeholders, successes, replay=N
     if replay:
         lookups = re.findall(r'^sky_lookup (.+)$', trace, re.M)
         # The debug profile creates a system font before entering the menu.
-        frame = 718 if replay == DEBUG else 686 if replay == INSTALLED else 717
+        frame = 718 if replay == DEBUG else 686 if replay in (INSTALLED, DUPLICATE_PROFILE) else 717
         if lookups != ([] if replay in EARLY_STOP else [f'{side} {frame} 0' for side in (0, 1)]):
             raise ValueError(f'{replay.title}: expected both startup SkyLayer lookups before level load: {lookups}')
 
@@ -755,8 +755,8 @@ def project_audit(dispatch, root, rebuilt, coverage, ledger):
         if case in (ADVANCE, SLOW):
             expected.extend(level_assets(3)[1])
         saved = run(mode, docs, expected, number, groups, case, pending=pending)
-        if case.saves:
-            run('menu', docs, startup, replay=RELOAD, saved=saved)
+        for action in reloads(case):
+            saved = run('menu', docs, startup, replay=action, saved=saved)
 
     def play_suite(suite, levels):
         # Each replay owns both engines and its database. Bound the live
@@ -797,10 +797,9 @@ def project_audit(dispatch, root, rebuilt, coverage, ledger):
     before = {p: info['isolated'] | info['project'] for p, info in scripts.items()}
     levels = {'tutorial': 1, 'gameplay': 2, 'physics': 2, 'locked-score': 2, 'finale': 12,
               'physics-3': 3, 'physics-8': 8}
-    # Attribute the original 49 first. A new replay can also visit those
-    # links, but it cannot retrospectively claim them as new coverage.
-    for follow_up in (False, True):
-        play_suite({mode: tuple(case for case in cases if (case in PROJECT_WINDOWS) == follow_up)
+    # Preserve the earlier 49 and 25 first hits before explicit host requests.
+    for stage in range(3):
+        play_suite({mode: tuple(case for case in cases if project_pass(case) == stage)
                     for mode, cases in PROJECT_CASES.items()}, levels)
     breakdown += project_report(root, scripts, before, first_pulses, ledger)
 

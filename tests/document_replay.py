@@ -310,6 +310,8 @@ REQUIRED_LINKS = {
 
 
 def check_links(case, fired):
+    if case == DUPLICATE_PROFILE and fired.get('base.cmo', set()) & {1026, 1013, 1031}:
+        raise ValueError('duplicate registration unexpectedly advanced the sequencer')
     for name, required in REQUIRED_LINKS.get(case, HOST_LINKS.get(case, PROJECT_LINKS.get(case, {}))).items():
         absent = required - fired.get(name, set())
         if absent:
@@ -426,7 +428,21 @@ EDITOR = Replay('编辑器启动，缺少 Gravity', 1600, ((1300, ENTER),), (),
 INSTALLED = Replay('编辑器启动，Gravity 指向工程根目录', 1800, EVALUATION.inputs, (START,))
 REJECT_FIRST = Replay('启动时拒绝首次屏幕切换', 1600, EDITOR.inputs, ())
 REJECT_SECOND = Replay('启动时拒绝第二次屏幕切换', 1600, EDITOR.inputs, ())
-EARLY_STOP = (EDITOR, REJECT_FIRST, REJECT_SECOND)
+# On an empty database Load stops at the first missing table. In parallel
+# the editor's registration graph creates the original twelve-level profile.
+CREATE_PROFILE = Replay('编辑器空档启动，外部请求注册十二关成绩、解锁表和选项', 1300,
+                        ((1, 'host database'),), (), (16,))
+DUPLICATE_PROFILE = Replay('编辑器已有存档，自动加载后首表重复注册被拒', 1800,
+                           ((1, 'host database'), *INSTALLED.inputs), (START,))
+EARLY_STOP = (EDITOR, REJECT_FIRST, REJECT_SECOND, CREATE_PROFILE)
+
+
+def reloads(case):
+    if case == CREATE_PROFILE:
+        return LEGACY, RELOAD
+    return (RELOAD,) if case and case.saves else ()
+
+
 REJECT_CHANGE = Replay('拒绝图像设置中的分辨率切换', 1800,
                        SETTINGS.inputs[:3] + ((1570, 'M_Opt_Gra_Back'),), (OPTIONS, GRAPHICS))
 NO_WRITE = Replay('开启同步后拒绝保存设置', 1900, SETTINGS.inputs[:7], (OPTIONS, GRAPHICS))
@@ -605,8 +621,23 @@ UNLOAD = Replay('主菜单宿主请求卸载已加载的全部文档', 1250, ((1
                 messages=((1241, 'Deleted_All'),),
                 returns=((1240, 'MenuLevel.nmo', 404, 40968, '36691920-3b261630', 'inactive-owner'),))
 
+# Distinguish explicit host requests from player/physics paths. In particular
+# an unconnected primitive is stronger intervention than a graph entry.
+LIVE_REQUESTS = {CREATE_PROFILE: '宿主请求子图', DUPLICATE_PROFILE: '宿主请求子图'}
+
+
+def project_pass(case):
+    return 2 if case in LIVE_REQUESTS else int(case in PROJECT_WINDOWS)
+
+
 # Require the complete frame sequence for each entry, including multiplicity.
 PROJECT_WINDOWS = {
+    DUPLICATE_PROFILE: ('base.cmo', dict.fromkeys((1028, 1030, 1029, 1025, 1027, 1012, 1024), (1,))),
+    CREATE_PROFILE: ('base.cmo', {
+        **dict.fromkeys((1028, 1030, 1029, 1025, 1027), (1,)),
+        **{edge: (frame,) for frame, edge in enumerate((*range(1012, 1024), 1032, 1033), 1)},
+        1024: range(1, 15), 1026: range(1, 15), 1031: (15,),
+    }),
     REVISIT: ('Gameplay.nmo', {9804: (6242,), 7420: (10233,)}),
     LOW_MEMORY: ('base.cmo', {2075: (1,), 2044: (1,), 2084: (1,), 700: (1,), 701: (1,)}),
     FIRST_DETACH: ('AnimTrafo.nmo', {405: (3825,)}),
@@ -652,7 +683,7 @@ def check_windows(case, pulses):
 
 PROJECT_CASES = {
     'low-memory': (LOW_MEMORY,),
-    'installed': (INSTALLED,), 'interface': (EDITOR,), 'reject': (REJECT_FIRST,),
+    'installed': (INSTALLED, CREATE_PROFILE, DUPLICATE_PROFILE), 'interface': (EDITOR,), 'reject': (REJECT_FIRST,),
     'reject-second': (REJECT_SECOND,), 'reject-change': (REJECT_CHANGE,), 'readonly': (NO_WRITE,),
     'menu': (REOPEN, ODD_VOLUME, NO_MOVIE, MENU_HELD, CREDITS_ESC, CREDITS_TEXT, KEYS_HELD, UNLOAD),
     'zone': (ZONE_HELD,), 'finale': (NO_MEDIA,),
@@ -710,6 +741,8 @@ def database_tables(data):
 
 
 def initial_database(case, data):
+    if case == CREATE_PROFILE:
+        return b''
     if case in (ODD_VOLUME, LOCKED_SCORE):
         # Edit only the player profile copy, before either engine starts.
         def encode(blob):
@@ -750,6 +783,10 @@ def check_profile(case, trace, initial, saved):
            for face in ('Back', 'Right', 'Front', 'Left', 'Down')]
     if absent != (sky if case in (TRIAL, LOW_MEMORY) else []):
         raise ValueError(f'{case.title}: unexpected missing assets {absent}')
+    if case == CREATE_PROFILE:
+        names = [f'DB_Highscore_Lv{n:02}' for n in range(1, 13)] + ['DB_Levelfreischaltung', 'DB_Options']
+        if initial or list(database_tables(saved)) != names:
+            raise ValueError('expected all fourteen tables in registration order from an empty profile')
     if case == LEGACY:
         old, new = database_tables(initial), database_tables(saved)
         extra = {f'DB_Highscore_Lv{n:02}' for n in range(13, 21)}
@@ -788,8 +825,8 @@ def check_database(replay, trace, restored=None):
     elif replay in (FINISH, EXIT, ADVANCE, SLOW, END_EXIT, END_RESTART, FAST_RESTART, HOLD_SCORE,
                     END_HELD, SCORE_SPACE, SCORE_WAIT):
         scores = tuple(sorted((*scores, 2057), reverse=True)[:10])
-    if ((options, scores) != after or (replay.saves and replay != LEGACY and before == after)
-            or (replay == RELOAD and before != restored)):
+    if ((options, scores) != after or (replay.saves and replay not in (LEGACY, CREATE_PROFILE) and before == after)
+            or ((replay == RELOAD or restored is not None) and before != restored)):
         raise ValueError(f'{replay.title}: unexpected database state {before} -> {after}, restored={restored}')
     return after
 
