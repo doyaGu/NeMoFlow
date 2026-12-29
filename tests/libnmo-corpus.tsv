@@ -109,7 +109,7 @@ cli-templates-003	open	no-model	not-driven	structure	Instantiate the declared re
 cli-templates-004	open	E_FLOW_STATIC	not-driven	reject	'delay' is not declared in this graph
 cli-templates-005	open	no-model	not-driven	structure	Instantiate the declared relay with its own defaults
 cli-templates-006	open	no-model	not-driven	structure	Supply Chain from cli-templates-000
-cli-templates-007	open	E_FLOW_STATIC	not-driven	reject	Parameter 'x' is declared twice
+cli-templates-007	open	E_FLOW_NAME	not-driven	reject	duplicate block parameter 'x'
 cli-templates-008	open	E_FLOW_STATIC	not-driven	reject	Block 'Loop' instantiates itself
 cli-templates-009	open	E_FLOW_STATIC	not-driven	reject	Block 'A' instantiates itself through 'B'
 cli-templates-010	open	E_FLOW_STATIC	not-driven	reject	A block parameter is int, bool, str or time, or Entity3D for a block with registers or handlers
@@ -197,7 +197,7 @@ reject-behavior-graph-target	open	E_FLOW_RTL	not-driven	reject	A behavior's grap
 reject-behavior-local-unordered	lower	E_FLOW_RTL_CONFLICT	not-lowered	reject	go and up access local n without ordering
 reject-behavior-parameter-default	open	E_FLOW_RTL	not-driven	reject	The default of 'Count' is a literal of its type
 reject-behavior-parameter-write	open	E_FLOW_RTL	not-driven	reject	'Open' is an input or setting of the graph, which a behavior reads and does not write
-reject-behavior-register-nested-read	open	E_FLOW_STATIC	not-driven	reject	'n' is a register of the graph around; a pin of this graph can bring its value in
+reject-behavior-register-nested-read	open	E_FLOW_STATIC	not-driven	reject	'n' is not a constant
 reject-behavior-register-node-written	open	E_FLOW_STATIC	not-driven	reject	Only the handlers write register 'n'; a local is written by nodes and handlers
 reject-behavior-slot-type-read	open	E_FLOW_RTL	not-driven	reject	'Label' is a slot of a type a behavior does not read; it reads int, bool and time slots
 reject-block-active-definition	open	E_FLOW_STATIC	not-driven	reject	A block definition starts when its body is started; 'active' is written only on an extern block
@@ -263,8 +263,8 @@ reject-block-recursion	open	E_FLOW_STATIC	not-driven	reject	Block 'A' instantiat
 reject-block-slot-twice	open	E_FLOW_STATIC	not-driven	reject	'Go' is declared twice in this block
 reject-block-target-default	open	E_FLOW_STATIC	not-driven	reject	A block's target has no default; what it targets is set where a node is made
 reject-block-target-value-type	open	E_FLOW_STATIC	not-driven	reject	A target refers to an object; 'int' is a value type
-reject-block-twice-block	open	E_FLOW_STATIC	not-driven	reject	'A' is declared twice in this file
-reject-block-twice	open	E_FLOW_STATIC	not-driven	reject	'A' is declared twice in this file
+reject-block-twice-block	open	E_FLOW_NAME	not-driven	reject	duplicate declaration 'A'
+reject-block-twice	open	E_FLOW_NAME	not-driven	reject	duplicate declaration 'A'
 reject-block-two-targets	open	E_FLOW_STATIC	not-driven	reject	Block 'A' has more than one target
 reject-block-version-kind	open	E_FLOW_STATIC	not-driven	reject	The attribute 'version' is an unsigned 32-bit integer
 reject-block-version-range	open	E_FLOW_STATIC	not-driven	reject	The attribute 'version' is an unsigned 32-bit integer
@@ -310,19 +310,19 @@ reject-hide-parameter-parameter	open	E_FLOW_STATIC	not-driven	reject	'n' hides t
 reject-if-let-pattern	open	E_FLOW_SYNTAX	not-driven	reject	Expected Ok or Err but found 'Some'
 reject-if-via	open	E_FLOW_STATIC	not-driven	reject	Compact native inputs require a supported prototype, version and slot shape
 reject-import-alias	open	E_FLOW_SYNTAX	not-driven	reject	Expected 'as' but found 'y'
-reject-import-library-alias	open	E_FLOW_STATIC	not-driven	reject	There is no type 'Percentage' in 'Q'
+reject-import-library-alias	open	E_FLOW_NAME	not-driven	reject	unknown module alias 'Q'
 reject-import-library-block-guid	open	E_FLOW_STATIC	not-driven	reject	Blocks 'Relay' and 'Nop' have the same guid but differ in their names
-reject-import-library-block	open	E_FLOW_STATIC	not-driven	reject	There is no block 'Missing' in 'L'
-reject-import-library-derives	open	E_FLOW_STATIC	not-driven	reject	There is no type 'Missing' in 'T'
+reject-import-library-block	open	E_FLOW_NAME	not-driven	reject	no declaration of the required kind in this module for 'Missing'
+reject-import-library-derives	open	E_FLOW_NAME	not-driven	reject	no declaration of the required kind in this module for 'Missing'
 reject-import-library-instance-body	open	E_FLOW_STATIC	not-driven	reject	The body of 'h' lists the slots of block 'Hold' in their order, kinds, names and types
 reject-import-library-instance-host	open	E_FLOW_STATIC	not-driven	reject	The body of 'h' lists the slots of block 'Hold' in their order, kinds, names and types
 reject-import-library-quotes	open	E_FLOW_SYNTAX	not-driven	reject	Expected 'as' after the name of a library; a file is imported by its path in quotes, 'import "path" as Alias;'
 reject-import-library-renamed	open	E_FLOW_STATIC	not-driven	reject	Types 'Share' and 'Percentage' have the same guid but differ in their names
-reject-import-library-slot	open	E_FLOW_STATIC	not-driven	reject	There is no type 'Missing' in 'T'
-reject-import-library-standard	open	E_FLOW_STATIC	not-driven	reject	There is no type 'int' in 'T'
+reject-import-library-slot	open	E_FLOW_NAME	not-driven	reject	no declaration of the required kind in this module for 'Missing'
+reject-import-library-standard	open	E_FLOW_NAME	not-driven	reject	no declaration of the required kind in this module for 'int'
 reject-import-library-twin-declared	open	E_FLOW_STATIC	not-driven	reject	Blocks 'Gauge' and 'Gauge' have the same guid but differ in their pin slots
 reject-import-library-twin-slot	open	E_FLOW_STATIC	not-driven	reject	Blocks 'Gauge' and 'Gauge' have the same guid but differ in their pin slots
-reject-import-library-type	open	E_FLOW_STATIC	not-driven	reject	There is no type 'Missing' in 'T'
+reject-import-library-type	open	E_FLOW_NAME	not-driven	reject	no declaration of the required kind in this module for 'Missing'
 reject-import-library-unknown	open	E_FLOW_IMPORT	not-driven	reject	no library has this name: things
 reject-import-standard	open	E_FLOW_IMPORT	not-driven	reject	the standard declaration is around every source and is not imported: standard
 reject-import-word	open	E_FLOW_IMPORT	not-driven	reject	no library has this name: x
@@ -353,19 +353,19 @@ reject-old-lifecycle	open	E_FLOW_SYNTAX	not-driven	reject	Expected '(' but found
 reject-old-module	open	E_FLOW_SYNTAX	not-driven	reject	Expected a declaration but found 'module'
 reject-old-out-parameter	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' but found ':'
 reject-old-pulse-type	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' but found ':'
-reject-old-templates	open	E_FLOW_STATIC	not-driven	reject	There is no block 'M' in 'templates'
+reject-old-templates	open	E_FLOW_NAME	not-driven	reject	unknown module alias 'templates'
 reject-operation-attribute	open	E_FLOW_SYNTAX	not-driven	reject	An operation cannot have the attribute 'version'
 reject-operation-function-twice	open	E_FLOW_STATIC	not-driven	reject	Operation 'Addition' lists this function twice
 reject-operation-guid-differ	open	E_FLOW_STATIC	not-driven	reject	Operations 'Addition' and 'Sum' have the same guid but differ in their names
 reject-operation-item-in-node	open	E_FLOW_SYNTAX	not-driven	reject	A node's body lists only slots: in, out, pin, pout, local, setting and target
 reject-operation-item-no-function	open	E_FLOW_STATIC	not-driven	reject	Operation 'Addition' has no function for (str, float) -> float: none is registered for these types, for the types they derive from, or for its inputs swapped
 reject-operation-item-none-input	open	E_FLOW_STATIC	not-driven	reject	An input of type None is the one a function does not take; leave it out
-reject-operation-item-qualified-unknown	open	E_FLOW_STATIC	not-driven	reject	There is no operation 'Nothing' in 'O'
+reject-operation-item-qualified-unknown	open	E_FLOW_NAME	not-driven	reject	no declaration of the required kind in this module for 'Nothing'
 reject-operation-item-three-inputs	open	E_FLOW_SYNTAX	not-driven	reject	A function has at most two inputs
 reject-operation-item-twice	open	E_FLOW_STATIC	not-driven	reject	'x' is declared twice in this graph
 reject-operation-item-undeclared-type	open	E_FLOW_STATIC	not-driven	reject	Operation 'Square Root' names 'Mystery', which is not a declared type; an operation's functions name their types by their declarations
 reject-operation-item-unknown	open	E_FLOW_STATIC	not-driven	reject	'Nothing' is not a declared operation
-reject-operation-name-twice	open	E_FLOW_STATIC	not-driven	reject	'Addition' is declared twice in this file
+reject-operation-name-twice	open	E_FLOW_NAME	not-driven	reject	duplicate declaration 'Addition'
 reject-operation-no-guid	open	E_FLOW_STATIC	not-driven	reject	Operation 'Addition' has no 'guid'; an operation's identity is written '@[guid: guid"XXXXXXXX-XXXXXXXX"]'
 reject-operation-none-input	open	E_FLOW_STATIC	not-driven	reject	An input of type None is the one a function does not take; leave it out
 reject-operation-three-inputs	open	E_FLOW_SYNTAX	not-driven	reject	A function has at most two inputs
@@ -492,7 +492,7 @@ scratch-007	run	agreed	agreed	existing	Direct behavior
 scratch-008	run	agreed	agreed	existing	Direct behavior
 scratch-009	run	agreed	agreed	existing	Direct behavior
 scratch-010	run	agreed	agreed	existing	Direct behavior
-scratch-011	open	E_FLOW_STATIC	not-driven	reject	There is no block 'Nop' in 'bb'
+scratch-011	open	E_FLOW_NAME	not-driven	reject	unknown module alias 'bb'
 scratch-012	run	agreed	agreed	existing	Direct behavior
 scratch-013	run	agreed	agreed	existing	Direct behavior
 scratch-015	open	no-model	not-driven	structure	Drive the structural script and observe its output

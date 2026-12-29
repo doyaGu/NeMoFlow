@@ -7,6 +7,6 @@ text sha256=c014c2d6d82553a361ac6458604e431ca8ce72abdc391d6752a61c259807c0b8 siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=1 column=23 detail=E_FLOW_STATIC 1:23: There is no type 'Percentage' in 'Q'
+status=3 line=1 column=21 detail=E_FLOW_NAME: unknown module alias 'Q'
 [damage]
 cases=84 diagnostics sha256=bdd86836b000eba1ead81c3b2315230062b7552f53d780925a03e727100343bb size=7885

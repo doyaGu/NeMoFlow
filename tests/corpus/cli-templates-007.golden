@@ -7,6 +7,6 @@ text sha256=bd8814d62c7e4fcb5cb500163ea634368bd5ef17ec7d1470c6a20192cc1d7aea siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=1 column=19 detail=E_FLOW_STATIC 1:19: Parameter 'x' is declared twice
+status=3 line=1 column=19 detail=E_FLOW_NAME: duplicate block parameter 'x'
 [damage]
 cases=58 diagnostics sha256=d21077e6ba8118af65c7f6895f6bf850a7a1864b40d3888cf258e397e50b8914 size=5409

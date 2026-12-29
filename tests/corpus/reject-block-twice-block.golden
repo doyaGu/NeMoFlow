@@ -7,6 +7,6 @@ text sha256=ce90fc15849ed81b1886d13d5eb21b32d05ab4c3570c65e6a3736d04834144e3 siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=59 detail=E_FLOW_STATIC 2:59: 'A' is declared twice in this file
+status=3 line=2 column=59 detail=E_FLOW_NAME: duplicate declaration 'A'
 [damage]
 cases=284 diagnostics sha256=bdb72abb508fb41f8edcea8319b49899dc3493f6bbc2395ae48f8c9857e908d4 size=27200

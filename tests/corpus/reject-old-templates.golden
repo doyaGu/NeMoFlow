@@ -7,6 +7,6 @@ text sha256=9b8b637a6d384f468c6f3c5a38dcb501f501eeaac4d4cafe1b9617e7212ef0d6 siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=30 detail=E_FLOW_STATIC 2:30: There is no block 'M' in 'templates'
+status=3 line=2 column=20 detail=E_FLOW_NAME: unknown module alias 'templates'
 [damage]
 cases=104 diagnostics sha256=9fa4d0a36b61a62b388219f7948410d49006244d0d853fe81ff402de6b3ab965 size=9892

@@ -69,7 +69,7 @@ int main(void)
     nmf_program_destroy(program);
 
     program = analyze("import \"./defs.nmf\" as C; script S {generate bank for i in 0..2 {node child:C.B(k:i);}}",
-                      "block B(k:int) {local v:int=k;}");
+                      "export block B(k:int) {local v:int=k;}");
     p = nmf_program_facts(program);
     a = find(p, NMF_FACT_GRAPH, "bank[0].child");
     b = find(p, NMF_FACT_GRAPH, "bank[1].child");

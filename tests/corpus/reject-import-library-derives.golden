@@ -7,6 +7,6 @@ text sha256=6399b86f51b413968634534d57fd0c5a523da40c956bd1d91823c5bb7cdf1311 siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=54 detail=E_FLOW_STATIC 2:54: There is no type 'Missing' in 'T'
+status=3 line=2 column=54 detail=E_FLOW_NAME: no declaration of the required kind in this module for 'Missing'
 [damage]
 cases=226 diagnostics sha256=1a92e586b2e53aa4f800388ea39aae6ab7b00a8ad1ed75b25f3ee3450b36f095 size=21983

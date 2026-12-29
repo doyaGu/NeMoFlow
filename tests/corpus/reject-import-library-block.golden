@@ -7,6 +7,6 @@ text sha256=b2394560b4e2b5eb6122d0892c03cabc746424163435790e871689cd8f671d3e siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=22 detail=E_FLOW_STATIC 2:22: There is no block 'Missing' in 'L'
+status=3 line=2 column=22 detail=E_FLOW_NAME: no declaration of the required kind in this module for 'Missing'
 [damage]
 cases=104 diagnostics sha256=2509613332ba5814df013435b2171bd1631f7cf72665c1b9a71d4086eceb2d2a size=10672

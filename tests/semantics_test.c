@@ -369,7 +369,7 @@ static bool same_behaviors(const nmf_program_t *a, const nmf_program_t *b)
 static int extensions(const char *list)
 {
     static const char suffix[][64] = {
-        "\noperation AuditUnused<T>{(v:T)->T=v;}\n", "\nvariant AuditOnlyBox {Value(int);}\n"};
+        "\noperation AuditUnused<AuditT>{(v:AuditT)->AuditT=v;}\n", "\nvariant AuditOnlyBox {Value(int);}\n"};
     char *paths;
     size_t length, total = 0, accepted = 0, failed = 0;
     if (!read_file(list, &paths, &length))

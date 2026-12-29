@@ -945,7 +945,7 @@ static void test_script(void)
     /* Imports are found among the sources. */
     static const char entry[] = "import \"./parts/relay.nmf\" as parts;\n"
                                 "script Main = parts.Relay;\n";
-    static const char relay[] = "block Relay {\n"
+    static const char relay[] = "export block Relay {\n"
                                 " in In; out Out;\n"
                                 " node relay: Nop;\n"
                                 " link In -> relay.in[0];\n"
@@ -986,7 +986,7 @@ static void test_script(void)
     fake_host_release(&host);
 
     static const char handled[] =
-        "block Relay {\n"
+        "export block Relay {\n"
         " in Start; in Stop;\n"
         " lifecycle(start: Start, stop: Stop);\n"
         " on Start as go {}\n"
@@ -999,7 +999,7 @@ static void test_script(void)
     CHECK(script(&host, reserved, 2, NULL, NULL, &out, NULL) == NMF_INVALID_SOURCE && !host.log.size);
 
     /* A synthesized pulse still points at its declaration, not the call site. */
-    static const char triggered[] = "block Relay {\n in Go; out Done;\n"
+    static const char triggered[] = "export block Relay {\n in Go; out Done;\n"
                                     " on Go as go { emit Done; }\n}\n";
     const nmf_source_t lowered[] = {imported[0], {imported[1].path, triggered, sizeof(triggered) - 1}};
     host.fail_with = 42;
@@ -1177,8 +1177,8 @@ static void test_script(void)
           strstr(detail(&d), "exactly one script"));
     CHECK(script(&host, empty_set, 1, NULL, NULL, &out, &d) == NMF_UNSUPPORTED &&
           strstr(detail(&d), "exactly one script"));
-    CHECK(script(&host, bound, 1, NULL, NULL, &out, &d) == NMF_UNSUPPORTED &&
-          strstr(detail(&d), "without a host"));
+    CHECK(script(&host, bound, 1, NULL, NULL, &out, &d) == NMF_INVALID_SOURCE &&
+          strstr(detail(&d), "E_FLOW_NAME") && strstr(detail(&d), "'host'"));
     /* An anchored script is written with its saved records, a kind of its own. */
     static const char anchored[] =
         "@[file_id: 7, base_sha256: "

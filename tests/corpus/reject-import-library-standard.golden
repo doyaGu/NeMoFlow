@@ -7,6 +7,6 @@ text sha256=5ce859dee91e10b9bb637e763754884c6e0ed1d69bbdbc2275c1619e15c4b4f1 siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=3 column=23 detail=E_FLOW_STATIC 3:23: There is no type 'int' in 'T'
+status=3 line=3 column=23 detail=E_FLOW_NAME: no declaration of the required kind in this module for 'int'
 [damage]
 cases=306 diagnostics sha256=4509f16b5a2533991e1622c9ce21f3e18cea3005c7fcd5b98a5919dfa126e86d size=25694

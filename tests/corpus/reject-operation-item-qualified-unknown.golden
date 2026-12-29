@@ -7,6 +7,6 @@ text sha256=7f5ecb7bad256649c1150a534141a9d1b691db1b356229f5efa067e48c818d64 siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=3 column=20 detail=E_FLOW_STATIC 3:20: There is no operation 'Nothing' in 'O'
+status=3 line=3 column=20 detail=E_FLOW_NAME: no declaration of the required kind in this module for 'Nothing'
 [damage]
 cases=162 diagnostics sha256=8be51bec063d3ba3e0930ddf593f18dad6f1384db9a10d1e598d95016299fef4 size=16202

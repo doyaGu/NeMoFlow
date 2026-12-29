@@ -7,6 +7,6 @@ text sha256=aff390bf02834fa6db91c5a05a9392cd629a27c130c68e0b3c9a09174ecc9863 siz
 stable=1
 faithful=1
 [analyze]
-status=3 line=3 column=51 detail=E_FLOW_STATIC 3:51: 'Addition' is declared twice in this file
+status=3 line=3 column=51 detail=E_FLOW_NAME: duplicate declaration 'Addition'
 [damage]
 cases=426 diagnostics sha256=358f137403decc240cbdd5b2856b6fd0b37171b19dbbae26d8ee781a8742ff7b size=38868

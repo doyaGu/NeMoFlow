@@ -259,7 +259,7 @@ int main(void)
     reject("for i in 0..1 step 0 {}", "provably positive");
     reject("for i in 0..n {}", "64 iterations");
     reject("for i in 0..0 {let bad:bool=42;}", "bool");
-#define BODY "block B(k:int) {" PORTS "out Nested;out Outer;out Early;out Late;" \
+#define BODY "export block B(k:int) {" PORTS "out Nested;out Outer;out Early;out Late;" \
     "fsm Mode(initial:A){state A{on frame as stateTick{emit Nested;after early(0);}" \
     "timer early:frames{emit Early;}}} on frame as tick{emit Outer;after late(0);}" \
     "timer late:frames{emit Late;}"

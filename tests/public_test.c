@@ -357,7 +357,7 @@ static const char parts[] =
     "const Count: int = 10;\n"
     "@[guid: guid\"4E4D4601-00000002\", version: 0x00020000, compatible_class: \"3D Entity\",\n"
     "  variable: [\"pin\", \"out\"], creates: [\"local\"], editor: [\"parameters\"]]\n"
-    "extern block Picker {\n"
+    "export extern block Picker {\n"
     " in In; out \"Out 1\";\n"
     " pin Count: int = Count; pin Rate: float = 0.5; pout Hit: bool = false;\n"
     " setting Mode: Integer = 2; local Tick: int; setting Fallback: Message = message(\"Hit\");\n"
@@ -432,6 +432,7 @@ static void blocks(void)
 
     /* Declarations of one guid are one prototype: they have to say the same. */
     static const char other[] =
+        "export block Picker {}\n"
         "@[guid: guid\"4587FFEE-4587FFDD\", version: 0x00010000, messages: [\"receive\"]]\n"
         "extern block \"Wait Message\" {\n"
         " in In; in Stop; out Out; pin Message: Message = message(\"Go\");\n"
@@ -490,17 +491,22 @@ static void blocks(void)
     nmf_program_destroy(program);
     free(many);
 
-    /* A library holds no scripts. */
+    /* Imports make declarations visible without assembling their scripts. */
+    static const char root[] = "import \"./parts.nmf\" as parts;\nscript Main {}\n";
     static const char script[] = "script S { in In; }\n";
-    const nmf_source_t scripted[] = {sources[0], {"game/parts.nmf", script, strlen(script)}};
-    CHECK(nmf_program_analyze(scripted, 2, test_libraries(), &program, &d) == NMF_INVALID_SOURCE &&
-          d.detail && strstr(d.detail, "only imports, constants, blocks, classes, types and operations"));
+    const nmf_source_t scripted[] = {{"game/main.nmf", root, strlen(root)}, {"game/parts.nmf", script, strlen(script)}};
+    CHECK(nmf_program_analyze(scripted, 2, test_libraries(), &program, &d) == NMF_OK);
+    text = NULL;
+    CHECK(nmf_ast_print(nmf_program_ast(program), &text, NULL) == NMF_OK && strstr(text, "script Main") &&
+          !strstr(text, "script S"));
+    nmf_free(text);
+    nmf_program_destroy(program);
 
     /* A library found by its name is reached through the alias of the file
      * that imports it: a file may import it, and a file that imports that
      * file does not see it. Blocks come in the order their units were read. */
     static const char relay[] = "import Logics as L;\n"
-                                "block Relay { in In; out Out; node n: L.Nop;\n"
+                                "export block Relay { in In; out Out; node n: L.Nop;\n"
                                 "  link In -> n.in[0]; link n.out[0] -> Out; }\n";
     static const char uses[] = "import \"./parts.nmf\" as parts;\nscript Main = parts.Relay;\n";
     static const char borrows[] = "import \"./parts.nmf\" as parts;\n"
@@ -521,7 +527,7 @@ static void blocks(void)
 
     /* A library declares types, which a file that imports it names through
      * its alias. */
-    static const char levels[] = "@[guid: guid\"4E4D4603-00000009\", size: 4] extern type Level;\n";
+    static const char levels[] = "@[guid: guid\"4E4D4603-00000009\", size: 4] export extern type Level;\n";
     static const char leveled[] = "import \"./levels.nmf\" as L;\n"
                                   "script Main { local x: L.Level = 1; }\n";
     const nmf_source_t typed[] = {{"game/main.nmf", leveled, strlen(leveled)},
@@ -683,15 +689,15 @@ static void libraries(void)
     /* The standard declaration declares the language's words, each of its
      * guid, and nothing else. */
     static const char words[] =
-        "@[guid: guid\"5A5716FD-44E276D7\", size: 4] extern type int;\n"
-        "@[guid: guid\"1AD52A8E-5E741920\", size: 4, derives: int] extern type bool;\n"
-        "@[guid: guid\"47884C3F-432C2C20\", size: 4] extern type float;\n"
+        "@[guid: guid\"5A5716FD-44E276D7\", size: 4] export extern type int;\n"
+        "@[guid: guid\"1AD52A8E-5E741920\", size: 4, derives: int] export extern type bool;\n"
+        "@[guid: guid\"47884C3F-432C2C20\", size: 4] export extern type float;\n"
         "@[guid: guid\"6BD010E2-115617EA\", size: 64, variable_size: true,\n"
-        "  no_endian_conversion: true] extern type str;\n"
-        "@[guid: guid\"54B4422B-730F0F4F\", size: 4, derives: float] extern type time;\n";
-    static const char vec3[] = "@[guid: guid\"48824EAE-2FE47960\", size: 12] extern type vec3;\n";
-    static const char wrong_vec3[] = "@[guid: guid\"48824EAE-2FE47961\", size: 12] extern type vec3;\n";
-    static const char extra[] = "@[guid: guid\"4E4D4604-00000002\", size: 4] extern type Level;\n";
+        "  no_endian_conversion: true] export extern type str;\n"
+        "@[guid: guid\"54B4422B-730F0F4F\", size: 4, derives: float] export extern type time;\n";
+    static const char vec3[] = "@[guid: guid\"48824EAE-2FE47960\", size: 12] export extern type vec3;\n";
+    static const char wrong_vec3[] = "@[guid: guid\"48824EAE-2FE47961\", size: 12] export extern type vec3;\n";
+    static const char extra[] = "@[guid: guid\"4E4D4604-00000002\", size: 4] export extern type Level;\n";
     static const char block[] = "@[guid: guid\"4E4D4604-00000003\", version: 1] extern block B { }\n";
     char whole[1024], missing[1024], misplaced[1024], more[1024], blocked[1024];
     snprintf(whole, sizeof whole, "%s%s", words, vec3);
@@ -712,14 +718,18 @@ static void libraries(void)
         nmf_program_destroy(program);
     }
 
-    /* Libraries in directories: the first that has the file. A name that is
-     * not an identifier names no file. */
-    const char *directories[] = {"no such directory", NMF_TEST_LIBRARY_DIR};
+    /* Reversing two roots must never select a different declaration. */
+    const char *directories[] = {NMF_TEST_LIBRARY_DIR, NMF_TEST_LIBRARY_DIR};
     nmf_library_path_t *path = NULL;
     CHECK(nmf_library_path_create(directories, 2, &path, &d) == NMF_OK);
     const nmf_libraries_t *found = nmf_library_path_libraries(path);
     const char *text = NULL;
     size_t size = 0;
+    CHECK(found->read(found->user, "standard", &text, &size) == NMF_INVALID_SOURCE);
+    nmf_library_path_destroy(path);
+    CHECK(nmf_library_path_create(directories, 1, &path, &d) == NMF_OK);
+    found = nmf_library_path_libraries(path);
+    CHECK(found->read(found->user, "Standard", &text, &size) == NMF_SOURCE_UNAVAILABLE);
     CHECK(found->read(found->user, "standard", &text, &size) == NMF_OK && size &&
           strstr(text, "extern type int;"));
     CHECK(found->read(found->user, "../library/standard", &text, &size) ==

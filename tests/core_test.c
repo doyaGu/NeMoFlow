@@ -188,12 +188,12 @@ static void expands_imported_templates(void)
     char wrapper[] =
         "import \"../worker parts.nmf\" as parts;\n"
         "const Count: int = 2;\n" /* Seen where Wrap is declared, not where it is used. */
-        "block Wrap {\n"
+        "export block Wrap {\n"
         "    generate bank for i in 0..Count { node worker: parts.Worker; }\n"
         "    node external: virtools.\"Wait Message\";\n"
         "}\n";
     char worker[] =
-        "block Worker {\n"
+        "export block Worker {\n"
         "    in Start; in Stop; in Run; out Done;\n"
         "    reg score: int = 0; lifecycle(start: Start, stop: Stop);\n"
         "    on Run as run { score += 1; emit Done; }\n"
@@ -390,17 +390,17 @@ static void checks_operation_declarations(void)
     rejects("operation F { () -> Unknown = 1; }", NMF_INVALID_SOURCE,
             "'Unknown', which is not a declared type");
     rejects("operation F { (x: Missing.Type) -> int = 0; }", NMF_INVALID_SOURCE,
-            "There is no type 'Type' in 'Missing'");
+            "unknown module alias 'Missing'");
     rejects("operation F { () -> int = 1; } @[guid: guid\"00000001-00000002\"] "
-            "extern operation F { () -> int; }", NMF_INVALID_SOURCE, "'F' is declared twice");
+            "extern operation F { () -> int; }", NMF_INVALID_SOURCE, "duplicate declaration 'F'");
 
     const char entry[] = "import \"./defs.nmf\" as lib;\n"
                          "operation Local { (a: int, b: bool) -> int = a;"
                          " (a: bool, b: int) -> int = b; }\n"
                          "@[guid: guid\"00000001-00000002\"] extern operation Native { (int) -> int; }\n"
                          "script Sample { operation n: file.Native(int) -> int; }\n";
-    const char definitions[] = "@[guid: guid\"00000003-00000004\", size: 4] extern type Code;\n"
-                               "operation Pick { (a: file.Code) -> file.Code = a;"
+    const char definitions[] = "@[guid: guid\"00000003-00000004\", size: 4] export extern type Code;\n"
+                               "export operation Pick { (a: file.Code) -> file.Code = a;"
                                " (a: Code) -> bool = true; }\n";
     const nmf_source_t sources[] = {SOURCE("main.nmf", entry), SOURCE("defs.nmf", definitions)};
     nmf_program_t *program = NULL;
@@ -433,7 +433,16 @@ static void checks_operation_declarations(void)
     const nmf_source_t aliases[] = {SOURCE("main.nmf", duplicate), SOURCE("defs.nmf", definitions)};
     REQUIRE(nmf_program_analyze(aliases, 2, test_libraries(), &program, &diagnostic)
             == NMF_INVALID_SOURCE);
-    REQUIRE(!program && diagnostic.line == 5 && diagnostic.column == 5 && diagnostic.detail &&
+    REQUIRE(!program && diagnostic.detail && strstr(diagnostic.detail, "module already bound"));
+
+    const char overload[] = "import \"./defs.nmf\" as D;\n"
+                            "operation Duplicate {\n"
+                            "    (x: D.Code) -> D.Code = x;\n"
+                            "    (other: D.Code) -> D.Code = other;\n"
+                            "}\n";
+    const nmf_source_t same[] = {SOURCE("main.nmf", overload), SOURCE("defs.nmf", definitions)};
+    REQUIRE(nmf_program_analyze(same, 2, test_libraries(), &program, &diagnostic) == NMF_INVALID_SOURCE);
+    REQUIRE(!program && diagnostic.line == 4 && diagnostic.column == 5 && diagnostic.detail &&
             strstr(diagnostic.detail, "Operation 'Duplicate' declares this overload twice"));
 
     const char bad_library[] = "operation Bad {\n () -> int = 1;\n () -> int = 2;\n}\n";
@@ -692,12 +701,12 @@ static void checks_operation_bodies(void)
                          "const Bias = false; const CallerOnly = 2;\n"
                          "operation Top { () -> int = lib.Apply(1); }\n";
     const char good[] = "const Bias = 4;\n"
-                        "operation Apply { (x: int) -> int = x + Bias; }\n";
+                        "export operation Apply { (x: int) -> int = x + Bias; }\n";
     const nmf_source_t sources[] = {SOURCE("main.nmf", entry), SOURCE("defs.nmf", good)};
     nmf_program_t *program = NULL;
     REQUIRE(nmf_program_analyze(sources, 2, test_libraries(), &program, NULL) == NMF_OK);
     nmf_program_destroy(program);
-    const char bad[] = "operation Apply {\n    (x: int) -> int = x + CallerOnly;\n}\n";
+    const char bad[] = "export operation Apply {\n    (x: int) -> int = x + CallerOnly;\n}\n";
     const nmf_source_t unbound[] = {SOURCE("main.nmf", entry), SOURCE("defs.nmf", bad)};
     nmf_diagnostic_t diagnostic = {0};
     REQUIRE(nmf_program_analyze(unbound, 2, test_libraries(), &program, &diagnostic)
@@ -1175,7 +1184,7 @@ static void expands_contextual_names(void)
 {
     const char text[] =
         "const step: int = 2;\n"
-        "block module { in this; out step; }\n"
+        "block module { in input; out step; }\n"
         "script this {\n"
         "    generate bank for i in step - 2..=step step step { node n: module; }\n"
         "}\n";
@@ -1259,7 +1268,7 @@ static void checks_review_regressions(void)
 {
     accepts("object \"a.b\": Entity3D {} object c: Entity3D {parent: &\"a.b\";}");
     rejects("object \"a.b\": Entity3D {} object c: Entity3D {parent: &a.b;}",
-            NMF_INVALID_SOURCE, "parent");
+            NMF_INVALID_SOURCE, "no declaration of the required kind in this module for 'a'");
 #define LIFTED "@[file_id:1, base_sha256:\"" \
                "0000000000000000000000000000000000000000000000000000000000000000\"]" \
                " script Saved { @[file_id:2,region_lift:\"events.v15\"] graph R { in Go; out Done;"

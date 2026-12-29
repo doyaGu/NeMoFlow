@@ -8,9 +8,7 @@ import tempfile
 import unittest
 
 TOOL, VERIFY = (Path(sys.argv.pop(1)).resolve() for _ in range(2))
-NATIVE = TOOL.parent / "cli" / ("nemoflow-unit-native" + TOOL.suffix)
-if not NATIVE.is_file():
-    NATIVE = TOOL.parent / "cli" / ("nemoflow" + TOOL.suffix)
+NATIVE = TOOL.parent / "cli" / ("nemoflow" + TOOL.suffix)
 GAME = Path(os.environ.get("BALLANCE_DIR", Path.home() / "Work" / "Ballance"))
 DATA = os.environ.get("NMO_DATA_DIR")
 ENGINE = "--engine" in sys.argv
@@ -92,6 +90,8 @@ export script defaultLevel for &World.level {
         boot, data = 'mount "./scripts.nmf" as Boot;', 'mount "./world.nmf" as World;'
         entry = boot + data + 'document {}'
         first = self.build(x + y + entry)
+        self.native('compile', '--new', 'main.nmf', '-o', 'direct.nmo')
+        self.assertEqual(first, (self.root / 'direct.nmo').read_bytes())
         subprocess.run([VERIFY, self.out, 'scripts'], check=True)
         self.put('scripts.nmf', script.replace('World', 'Assets'))
         self.assertEqual(first, self.build(y + x + entry.replace('Boot', 'Scripts')))
@@ -1157,6 +1157,22 @@ script Main {in go; out done;
         if error:
             self.assertIn(error, p.stderr)
         return p.stdout
+
+    def test_explicit_roots_and_graph_boundaries(self):
+        self.put('parts.nmf', 'block Private {}')
+        for text, reason in [
+            ('import "./parts.nmf" as A; script Main = A.Private;', 'private module member'),
+            ('import "./parts.nmf" as A; import "././parts.nmf" as B; script S {}', 'module already bound'),
+            ('script S { local value: int = 1; graph G { pin x: int = value; } }', 'value'),
+            ('script S { graph P { local x: int; } graph G { pin x: int = P.x; } }', 'P'),
+            ('include "parts.nmf";', 'E_FLOW_SYNTAX'),
+            ('template T() {}', 'E_FLOW_SYNTAX'),
+            ('use "parts.nmf"();', 'E_FLOW_SYNTAX'),
+        ]:
+            with self.subTest(source=text):
+                self.build(text, reason)
+                self.native('compile', '--new', 'main.nmf', '-o', 'direct.nmo', error=reason)
+                self.assertFalse((self.root / 'direct.nmo').exists())
 
     def test_detached_host(self):
         original = self.build('''object level: Level { name: "World"; }
