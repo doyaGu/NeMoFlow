@@ -630,11 +630,48 @@ In this form, give every hosted script, graph, node, pulse port and
 explicit link a unique nonzero 32-bit unsigned ID. Ordinary objects share
 that ID space. Declaration order determines file order. IDs can have gaps.
 
-If the independent rebuild needs extra information, the exporter retains
-`script_bindings` for identities, port and route order, layout and parameter
-state. In that form, renaming a script, graph or node requires updating its
-`instance` reference too. Declaration IDs cannot be combined with
-`script_bindings`, `object_order` or document `layout`.
+### Keeping editor drawings and file order
+
+For hosted graphs where declarations and saved objects have different
+orders, the exporter can attach a `persist` attribute to each script, graph
+and node. The attribute travels with the declaration when you rename it.
+For example, this node owns five objects saved immediately before it.
+
+```nmf
+@[persist: {
+    id: 84,
+    pack: 5,
+    slots: {pins: [&timeToWaitInput], pouts: [&elapsedTimeOutput]},
+    inputs: ["In"],
+    outputs: ["Out"]
+}]
+node delayer: Delayer with { pin "Time to Wait": Time = 1000ms; }
+```
+
+- `slots` identifies shared parameters and their lane order. Packed pulse
+  slots can give just a name. Other pulses give their ID and saved name.
+- `edges` lists link IDs in activation order. A consecutive sequence can
+  use `edges: {first: 3177, count: 28}`. Each step in a chain and each
+  connected choice arm consumes one ID. Endpoints and delays come from
+  the executable statements. Moving a statement changes the order in
+  which it runs.
+- `document.id_ranges` gives inclusive runs in **file order**. For example,
+  `[[10, 12], [5, 6]]` saves objects 10, 11, 12, 5, 6. Runs cannot overlap.
+  This lets you rearrange object declarations without changing their
+  saved positions. The compiler verifies the entire reconstructed ID sequence.
+- `document.editor` places boxes by ID, for example
+  `{id: 115, position: [2040, 680], size: [40, 20]}`. Detailed `drawings`
+  preserve bend points, styles, shared objects and comments. A `{ref: 39}`
+  points to the saved object with that ID. A lone ID saves an empty
+  drawing section. `empty_drawings: true` saves one for every unlisted node.
+
+The exporter accepts a projection only after an independent byte comparison.
+For explicit route replacements, use `decompile --objects --lift --bindings`
+to request the edit groups and their member IDs. That view also serves
+as the fallback for layouts the shorter forms cannot reproduce. Keep its
+`instance` references in sync when renaming declarations. The two declaration
+forms cannot be mixed with `script_bindings`, `object_order` or document
+`layout`.
 
 For a standalone source file with fresh script identities, use the
 default, readable output of the lift as input to the converter.
@@ -647,8 +684,8 @@ python3 tools/nmf_unbind.py lifted.nmf -o Menu.nmf
 
 Only `Menu.nmf`, the library and the host catalog are needed for the last
 step. The converter reads the canonical export before any hand edits.
-It removes `script_bindings`, `object_order`, editor layout and unused
-binding parameters. It spells out immediate forks with `enqueue` and
+It removes saved interfaces, file order, editor layout and unused
+parameters. It spells out immediate forks with `enqueue` and
 `dispatch` in physical link order, keeps delayed links, and declares
 shared storage in the owning graph. Public names such as
 `@[name: "Gameplay_Init"] script gameplayInit for allGameplay` survive
