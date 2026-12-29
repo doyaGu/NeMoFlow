@@ -386,6 +386,17 @@ static term_t call(env_t *e, expr_t *x, def_t *d, args_t args, type_t *want)
     else
         unify(e, r, f->result, want, types, x->span);
     type_t **fixed = copy(c, types, n * sizeof(*types));
+    /* Propagate hard equations before branching on any nested overloads.
+     * Only explicit arguments and result context permit adaptation (fixed).
+     * A later bare argument constrains earlier choices without turning
+     * Choose(c, refined, plain) into a widening conversion. */
+    for (size_t i = 0; n && i < args.count; i++) {
+        ref_t param = f->parameters[i].type;
+        size_t k = variable(r, param);
+        binding_t *b = bare(e, args.items[i].value);
+        if (b && (k == SIZE_MAX || !fixed[k]))
+            unify(e, r, param, b->value.type, types, args.items[i].value->span);
+    }
     term_t *values = NEW(c, term_t, args.count);
     env_t scope = applied(d, types), next = child(e);
     for (size_t i = 0; i < args.count; i++) {

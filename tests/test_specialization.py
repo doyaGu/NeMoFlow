@@ -174,6 +174,13 @@ operation Triangle<A,B,C> { (a:Edge<A,B>,b:Edge<B,C>,c:Edge<C,A>)->int=1; }
 """
     check(odd + script("output=Triangle(Diff(),Diff(),Diff());"), "Conflicting")
     params = [f"T{i}" for i in range(16)]
+    # Even the last argument must prune the first overloaded call.
+    for order in ("ab", "ba"):
+        pairs = [(f"{name}{i}:{ty}", "L()" if name == "a" else "x")
+                 for name in order for i, ty in enumerate(params)]
+        formals, actual = (",".join(items) for items in zip(*pairs))
+        many = concrete + f"operation Many<{','.join(params)}> {{ ({formals})->int=1; }}"
+        check(many + script(f"output=Many({actual});"))
     formals = ",".join(f"x{i}:{t}" for i,t in enumerate(params))
     budget = concrete + f"operation Many<{','.join(params)}> {{ ({formals},y:bool)->bool=y; }}"
     check(budget + script("let n=Many(" + "L(),"*16 + "0);"), "65537 > 65536")
