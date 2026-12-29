@@ -79,11 +79,53 @@ def unnamed_inputs(text, bindings):
     return missing
 
 
+NODE = re.compile(r'    (?:@\[.*?\] )?node (\w+): ')
+
+
+def explicit_inputs(body):
+    """Give folded node arguments a slot where a local can be referenced.
+    These temporary expansions are discarded unless the lane can be rebuilt."""
+    lines = []
+    for line in body.splitlines():
+        head = NODE.match(line)
+        if head:
+            switch = re.fullmatch(r'"Switch On Parameter"\(([\w.]+), \[([0-9, -]+)\]\);', line[head.end():])
+            test = re.fullmatch(r'Test\(([\w.]+) == (true|false)\);', line[head.end():])
+            if switch:
+                lines += [head[0] + '"Switch On Parameter" with {', f'        pin Test: int = {switch[1]};']
+                for index, value in enumerate(switch[2].split(', '), 1):
+                    add = 'add ' if index > 1 else ''
+                    lines.append(f'        {add}pin "Pin {index}": int = {value};')
+                    if add:
+                        lines.append(f'        add out "Out {index}";')
+                lines.append('    }')
+                continue
+            if test:
+                lines += [head[0] + 'Test with {', '        pin Test: "Comparison Operator" = "Equal";',
+                          f'        pin A: bool = {test[1]};', f'        pin B: bool = {test[2]};', '    }']
+                continue
+            inline = re.fullmatch(r'(.+? with \{) (.+;) \}', line)
+            if inline:
+                # A short body may also contain a specialized output or
+                # "without target". Never split at a quoted semicolon.
+                items = re.findall(r'(?:[^";]|"(?:[^"\\]|\\.)*")+;', inline[2])
+                if ''.join(items) == inline[2]:
+                    lines.append(inline[1])
+                    lines.extend('        ' + item.strip() for item in items)
+                    lines.append('    }')
+                    continue
+        lines.append(line)
+    return lines
+
+
 def shared_storage(source, original, bindings):
-    """Recover named storage on a script that supplies another graph.
+    """Recover shared storage and the release order of graph locals.
     Inlining a local creates a different cell at the consumer. In a copied
     or released graph even the lifetime of an unmodified cell matters.
-    Only expand a complete lane of simple initializers with unique names."""
+    A released graph returns its local registrations in lane order. When
+    inline constants are interleaved with named storage, restore that
+    sequence with ordinary declarations, including structured defaults.
+    Only expand a complete lane with unique names."""
     settings = dict(re.findall(
         r'^            instance: &([\w.]+),\n(?:            layout: none,\n)?'
         r'            settings: \{([^{}]*)\}', bindings, re.M))
@@ -96,10 +138,11 @@ def shared_storage(source, original, bindings):
         if not lane:
             return body
         order = [name.strip('"') for name in re.findall(r'&("[^"]+"|\w+)', lane[1])]
-        if not any(key.startswith(script + '.') and '.'.join(key.split('.')[-2:]) in source
-                   for key in order):
+        named = [key for key in order if key.startswith(script + '.')]
+        if named and order[:len(named)] == named and not any(
+                '.'.join(key.split('.')[-2:]) in source for key in named):
             return body
-        lines = body.splitlines()
+        lines = explicit_inputs(body)
         declarations, locations = {}, []
         occupied = set(re.findall(r'\b\w+\b', body)) | symbols
 
@@ -108,25 +151,47 @@ def shared_storage(source, original, bindings):
             if key not in order or key in declarations:
                 return value
             name = label
-            if name in occupied:
-                return value
+            serial = 1
+            while name in occupied:
+                serial += 1
+                name = label + str(serial)
             occupied.add(name)
             declarations[key] = f'    local {name}: {kind} = {value};'
             return name
 
         node = None
+        insert = None
         implicit = []
         for i, line in enumerate(lines):
-            local = re.fullmatch(r'    local (\w+): \w+ = .+;', line)
+            local = re.match(r'    local (\w+): ', line)
             if local:
-                declarations[script + '.' + local[1]] = line
-                locations.append(i)
-            head = re.match(r'    node (\w+): ', line)
+                end = i
+                if line.endswith(' = {'):
+                    while end < len(lines) and lines[end] != '    };':
+                        end += 1
+                if end == len(lines) or not lines[end].endswith(';'):
+                    return body
+                declarations[script + '.' + local[1]] = '\n'.join(lines[i:end + 1])
+                locations.extend(range(i, end + 1))
+            head = NODE.match(line)
+            if insert is None and (head or line.startswith('    graph ')):
+                insert = i
+                while insert and lines[insert - 1].startswith('    @['):
+                    insert -= 1
             if head:
                 node = head[1]
                 info = settings.get(script + '.' + node, '')
                 inputs = re.search(r'pins: \[([^\]]+)\]', info)
                 pins = re.findall(r'&(\w+)', inputs[1]) if inputs else []
+                indexed = set()
+                if line.endswith(' with {'):
+                    for j in range(i + 1, len(lines)):
+                        if lines[j] == '    }':
+                            break
+                        index = re.match(r'        (?:@\[.*?\] )?pin\[(\d+)\]', lines[j])
+                        if index:
+                            indexed.add(int(index[1]))
+                pending = (p for j, p in enumerate(pins) if j not in indexed)
                 target = re.search(r'target: &(\w+)', info)
                 if ': Test(' in line:
                     # A compact test constructs its predicate and literal operands.
@@ -135,7 +200,7 @@ def shared_storage(source, original, bindings):
                         if key in order:
                             implicit.append(key)
                 # String operands of compact unary calls and binary addition.
-                operand = re.search(r': Op\((?:O\."[^"]+"\(|\w+ \+ )?("(?:[^"\\]|\\.)*")', line)
+                operand = re.search(r': Op\((?:O\.(?:"[^"]+"|\w+)\(|\w+ \+ )?("(?:[^"\\]|\\.)*")', line)
                 if operand and pins:
                     index = int(' + ' in line[:operand.start(1)])
                     if index < len(pins):
@@ -143,21 +208,40 @@ def shared_storage(source, original, bindings):
                         lines[i] = line[:operand.start(1)] + value + line[operand.end(1):]
             if line == '    }':
                 node = None
-            slot = re.fullmatch(r'        (?:add )?(pin|target) [^:]+: (\w+) = (.+);', line)
+            slot = re.fullmatch(r'        (?:@\[.*?\] )?(?:add )?(pin|target)(?: [^:]+|\[\d+\]): (\w+|"[^"]+") = (.+);', line)
             if node and slot:
-                pin = (target[1] if target else None) if slot[1] == 'target' else (pins.pop(0) if pins else None)
-                if pin and (slot[3] in symbols or re.fullmatch(r'true|false|-?\d+|"(?:[^"\\]|\\.)*"', slot[3])):
-                    words = re.findall(r'[A-Za-z0-9]+', line.split(':', 1)[0].split(slot[1], 1)[1])
+                index = re.match(r'\[(\d+)\]', line[slot.end(1):])
+                if slot[1] == 'target':
+                    pin = target[1] if target else None
+                elif index:
+                    pin = pins[int(index[1])] if int(index[1]) < len(pins) else None
+                else:
+                    pin = next(pending, None)
+                if slot[2].startswith('"') and re.fullmatch(r'-?\d+', slot[3]):
+                    # Dynamic enum indices have no standalone named member.
+                    continue
+                if pin and (slot[3] in symbols or slot[2] == 'Script' or re.fullmatch(
+                        r'true|false|none|-?\d+(?:\.\d+)?(?:ms|s|deg)?|"(?:[^"\\]|\\.)*"|(?:vector[23]|color|message)\(.+\)',
+                        slot[3])):
+                    words = re.findall(r'[A-Za-z0-9]+', line[slot.end(1):slot.start(2)])
                     suffix = ''.join(word[0].upper() + word[1:] for word in words)
                     label = node + ('Target' if slot[1] == 'target' else suffix)
                     value = capture(pin, slot[2], slot[3], label)
                     lines[i] = line[:slot.start(3)] + value + ';'
         if implicit and order[-len(implicit):] == implicit:
             order = order[:-len(implicit)]
-        if (not locations or set(order) != declarations.keys() or len(order) != len(declarations)
-                or locations != list(range(locations[0], locations[-1] + 1))):
+        if set(order) != declarations.keys() or len(order) != len(declarations):
             return body
-        lines[locations[0]:locations[-1] + 1] = [declarations[key] for key in order]
+        if locations:
+            insert = locations[0]
+            if locations != list(range(insert, insert + len(locations))):
+                return body
+        elif insert is None or list(declarations) == order:
+            return body
+        restored = [declarations[key] for key in order]
+        if not locations:
+            restored.append('')
+        lines[insert:insert + len(locations)] = restored
         return '\n'.join(lines)
 
     # Visit nested graphs first. Keep each successful replacement in the
@@ -179,32 +263,25 @@ def shared_storage(source, original, bindings):
     return '\n'.join(line for i, line in enumerate(lines) if i not in skip)
 
 
-def controllers_first(text):
-    """Put group controllers before entity scripts, and parent entities
-    before their children. Preserve each host's own script sequence."""
+def order_scripts(text, bindings):
+    """Express cross-owner registration order through script declarations.
+    Scripts attached to the same owner must retain their own list order.
+    Object parenting does not imply any order between their scripts."""
     scripts = list(re.finditer(
-        r'^(?:@\[[^\n]*\]\n)*script \w+ for (\w+) \{\n.*?^\}', text, re.M | re.S))
+        r'^(?:@\[[^\n]*\]\n)*script (\w+) for (\w+) \{\n.*?^\}', text, re.M | re.S))
     if len(scripts) < 2:
         return text
-    groups = set(re.findall(r'^object (\w+): Group \{', text, re.M))
-    parents = {}
-    for name, body in re.findall(r'^object (\w+): \w+ \{\n(.*?)^\}', text, re.M | re.S):
-        parent = re.search(r'^        parent: &(\w+)', body, re.M)
-        if parent:
-            parents[name] = parent[1]
+    ranks = {name: int(index) for index, name in re.findall(
+        r'^            index: (\d+),\n(?:            (?:id|name): .*,\n)*            instance: &(\w+),',
+        bindings, re.M)}
+    if any(s[1] not in ranks for s in scripts):
+        return text
     by_owner = defaultdict(list)
-    for script in scripts:
-        by_owner[script[1]].append(script)
-    ordered = []
-    for owner in sorted(by_owner, key=lambda name: name not in groups):
-        chain = []
-        while owner and owner not in chain:
-            chain.append(owner)
-            owner = parents.get(owner)
-        for name in reversed(chain):
-            ordered.extend(by_owner.pop(name, ()))
+    for script in reversed(scripts):
+        by_owner[script[2]].append(script)
     out, start = [], 0
-    for before, after in zip(scripts, ordered):
+    for before, position in zip(scripts, sorted(scripts, key=lambda s: ranks[s[1]])):
+        after = by_owner[position[2]].pop()
         out += [text[start:before.start()], after[0]]
         start = before.end()
     return ''.join(out) + text[start:]
@@ -304,7 +381,7 @@ def standalone(text):
                 raise ValueError(f'cannot recover {path}.pin[{index}] from {source}')
             name = source.rpartition('.')[2]
             lines[start] += '\n' + ' ' * (4 * len(path.split('.'))) + f'pin[{index}]: {kind} = {name};'
-    return controllers_first(shared_storage('\n'.join(lines), text, bindings))
+    return order_scripts(shared_storage('\n'.join(lines), text, bindings), bindings)
 
 
 if __name__ == '__main__':

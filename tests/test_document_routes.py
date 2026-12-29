@@ -10,7 +10,7 @@ import behavior_graphs
 from document_standalone import execution, unbound
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from nmf_unbind import standalone  # noqa: E402
+from nmf_unbind import explicit_inputs, order_scripts, shared_storage, standalone  # noqa: E402
 
 
 def fixture():
@@ -54,6 +54,35 @@ def check(cli, dispatch, data, work):
     def export(path, *args):
         run('decompile', '--objects', *args, path, '-o', 'view.nmf')
         return (work / 'view.nmf').read_text()
+
+    # A child's controller may register before the parent. Do not invert
+    # the parent's own script list to make the global order fit.
+    scripts = ('@[name: "First"]\nscript first for parent {\n}\n'
+               'script second for parent {\n}\nscript leaf for child {\n}\n')
+    bindings = ''.join(f'            index: {index},\n            instance: &{key},\n'
+                       for index, key in enumerate(('leaf', 'second', 'first')))
+    ordered = order_scripts(scripts, bindings)
+    assert ordered.startswith('script leaf for child {\n}\n@[name: "First"]\nscript first')
+    assert ordered.endswith('script second for parent {\n}\n')
+    assert order_scripts(scripts, '') == scripts
+    assert explicit_inputs('    node copy: Identity with { pin A: string = "x;y"; pout B: string; }') == [
+        '    node copy: Identity with {', '        pin A: string = "x;y";', '        pout B: string;', '    }']
+
+    # A structured named local can sit between two folded defaults.
+    # No partial rewrite if even one saved source is unaccounted for.
+    curve = '    local curve: "2D Curve" = {\n        points: []\n    };'
+    mixed = ('script fade for host {\n' + curve + '\n'
+             '    node ramp: "Bezier Progression" with {\n'
+             '        @[raw_name: "Duration"] pin Time: Time = 200ms;\n'
+             '        pin A: float = 0;\n    }\n}')
+    storage = ('            instance: &fade,\n'
+               '            settings: {locals: [&"a#value", &"fade.curve", &"duration#value"]},\n'
+               '            instance: &fade.ramp,\n'
+               '            settings: {pins: [&duration, &a]}')
+    restored = shared_storage(mixed, '', storage)
+    assert 'local rampA: float = 0;\n' + curve + '\n    local rampTime: Time = 200ms;' in restored
+    assert '@[raw_name: "Duration"] pin Time: Time = rampTime;' in restored
+    assert shared_storage(mixed, '', storage.replace('a#value', 'other#value')) == mixed
 
     # With dense IDs the group registers after its dependencies. New
     # behaviors get fresh file IDs, independent of the table position.
@@ -118,6 +147,18 @@ script controller for host {
     assert 'pout "pOut 0": int;' in lifted  # An unconsumed, specialized zero still has a type.
     assert 'pout Progression: percentage;' not in lifted  # Supplied by the prototype.
     assert compile_new(lifted, 'nested-bound').read_bytes() == original.read_bytes()
+
+    # A release walks the owner's local list, not the input pins.
+    # The lifted defaults are inlined in Duration/A/B order. Rebuilding
+    # must still release B/A/Duration, even without any named local.
+    recovered = standalone(lifted)
+    assert 'script_bindings:' not in recovered
+    free = compile_new(recovered, 'nested-free')
+    restored = behavior_graphs.Graphs(export(free))
+    pins = restored.body('linear')['pins']
+    sources = [restored.fields(pin.name)['direct']['source'].name for pin in pins]
+    assert [ref.name for ref in restored.body('nested')['locals']] == sources[::-1]
+    assert behavior_graphs.compare(export(original), export(free)) == ([], [])
 
     # Lift cannot depend on the old script's IDs to authorize the fork.
     source = """document { format: 8; engine: 318906370; mode: 0; max_id: 120; product: 0; build: 0;
