@@ -3399,7 +3399,7 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
             return false;
     }
     const char *name = s->label.data;
-    if (p->readable && !owner && !proto)
+    if (p->readable && !s->script && !proto)
         nmf_printf(p->out, "\n");
     val *settings = copy_except(p->arena, b, topology, 2);
     /* A readable native node leaves out what its prototype says: its
@@ -3418,7 +3418,7 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
             drop(settings, "compatible_class");
     }
     /* What it was saved with goes before its header. */
-    val *state = p->readable && settings ? saved_state(p, settings, get(f, "activity"), !proto && !owner) : NULL;
+    val *state = p->readable && settings ? saved_state(p, settings, get(f, "activity"), !proto && !s->script) : NULL;
     if (state) {
         nmf_printf(p->out, "%*s@[behavior_state: {", owner ? 0 : depth, "");
         for (size_t i = 0; i < state->as.record.count; i++) {
@@ -3435,7 +3435,9 @@ static bool project(projection *p, symbol *s, const char *owner, int depth)
     /* The attribute stays on its own line. Measure just the node when
      * deciding whether its overrides fit on one line. */
     size_t start = p->out->size;
-    if (owner)
+    if (s->script && !owner)
+        nmf_printf(p->out, "script %s {\n", name);
+    else if (owner)
         nmf_printf(p->out, "script %s for %s {\n", name, owner);
     else if (proto) {
         const char *selector = prototype_name(p, proto);
@@ -4008,6 +4010,23 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
             (*roots)++;
             nmf_printf(out, "\n");
         }
+    }
+    /* A standalone file has script roots but no owning BeObject.
+     * Only promote actual script roots with their own editor interface. */
+    for (size_t i = 0; i < p.count; ++i) {
+        symbol *s = p.symbols + i;
+        if (s->script || !type(s->object, "Behavior"))
+            continue;
+        const val *flags = get(behavior(s), "flags");
+        const val *layout = get(s->object->as.object.fields, "layout");
+        if (!is(flags, UNSIGNED) || !(flags->as.unsigned_integer & 2) ||
+            !length(layout) || !get(at(layout, 0), "sectioned"))
+            continue;
+        s->script = true;
+        if (!project(&p, s, NULL, 0))
+            return false;
+        (*roots)++;
+        nmf_printf(out, "\n");
     }
     /* An object of the scene that names a script's own behavior names the
      * script; the records of the scripts' graphs stay as they are. */
@@ -7100,7 +7119,17 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_ast_t
     for (size_t i = 0; i < a->root_count; i++) {
         root *r = a->roots[i];
         if (r->kind == NMF_ROOT_SCRIPT) {
-            if (find(l, r->name.text))
+            binding *bound = find(l, r->name.text);
+            if (bound && !r->as.script.owner_symbol.text.size) {
+                const val *layout = get(bound->data, "layout");
+                const nmf_ast_attribute_t *state = nmf_ast_attribute(r, "behavior_state");
+                if (!length(layout) || !get(at(layout, 0), "sectioned") ||
+                    r->attribute_count > (state != NULL))
+                    return reject(l, r->span, "missing standalone script layout or invalid attributes");
+                if (!restore(l, r->name.text, r->as.script.items, NULL, true,
+                             state ? state->value : NULL, r->span))
+                    return false;
+            } else if (bound)
                 scripts++;
             continue;
         }
