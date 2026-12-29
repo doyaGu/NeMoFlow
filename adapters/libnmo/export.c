@@ -2271,7 +2271,8 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                 /* Prefer the editable creation view for ordinary v9 files.
                  * Preserved file IDs and legacy section layouts may require
                  * the indexed view. Both paths must prove byte identity. */
-                if ((status == NMO_ERR_INVALID_FORMAT || status == NMO_ERR_NOT_SUPPORTED) &&
+                if ((status == NMO_ERR_INVALID_FORMAT || status == NMO_ERR_NOT_SUPPORTED ||
+                     status == NMO_ERR_VALIDATION_FAILED) &&
                     nmo_document_get_file_state(document) &&
                     nmo_document_get_file_state(document)->info.file_version == 9) {
                     nmf_report_t trial = {0};

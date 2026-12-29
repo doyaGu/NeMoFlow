@@ -890,6 +890,8 @@ static void layout_body(codec *c, relocations *r, bool script, bool block)
         }
     }
 }
+#include "sectioned_layout.inc"
+
 static void layout(codec *c, const char *key)
 {
     size_t length = reserve(c);
@@ -899,6 +901,12 @@ static void layout(codec *c, const char *key)
         if (c->text)
             nmf_printf(c->text, "none");
         c->child_pos = 0;
+        return;
+    }
+    const value *parts = c->text ? NULL : field(c->stack[0].v, key);
+    if (c->text ? c->pos < c->end && !c->src[c->pos]
+                : kind(parts, NMF_VALUE_ARRAY) && parts->as.array.count && field(item(parts, 0), "sectioned")) {
+        sectioned_layout(c, key, length);
         return;
     }
     fixed(c, UINT32_MAX);
