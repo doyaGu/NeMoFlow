@@ -18,4 +18,4 @@ block Relay {
     link Start -> relay.in[0];
     link relay.out[0] -> Done;
 }
-script PlatformMotion for platform = Relay;
+script PlatformMotion for &platform = Relay;

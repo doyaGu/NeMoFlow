@@ -1,6 +1,6 @@
 /* Document values have their own reference namespace. Do not interpret
  * '&' as an operator in behavior expressions or anchored raw records. */
-typedef enum { OBJECT_BODY, OBJECT_SCHEMA, OBJECT_EDIT } object_context_t;
+typedef enum { OBJECT_BODY, OBJECT_SCHEMA, OBJECT_EDIT, OBJECT_LITERAL } object_context_t;
 static nmf_ast_value_t *object_fields(parser_t *, unsigned, object_context_t);
 
 static bool object_number(const nmf_ast_value_t *v)
@@ -62,7 +62,7 @@ static nmf_ast_value_t *object_value(parser_t *p, unsigned depth, object_context
         }
         return v;
     }
-    if (context == OBJECT_EDIT && object_constructor(p, "object")) {
+    if ((context == OBJECT_EDIT || context == OBJECT_LITERAL) && object_constructor(p, "object")) {
         nmf_ast_name_t name = word_name(p);
         nmf_ast_expr_t *ref = path(p, 0, name, NULL, false);
         if (p->failed || !ref)

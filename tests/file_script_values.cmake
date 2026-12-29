@@ -21,11 +21,13 @@ document { format: 9; engine: 318906370; mode: 0; max_id: 2; product: 0; build: 
            plugins: []; files: []; }
 object host: Group { id: 1; name: "Host"; members: []; }
 object other: Group { id: 2; name: "Other"; members: []; }
-script S for host {
+script S for &host {
     in Start;
     in Stop;
     out Done;
     lifecycle(start: Start, stop: Stop);
+    local held: Collection = {objects: [&host]};
+    local several: Collection = {objects: [&host, object(file_id: 2), &host]};
     graph g {
         in input;
         out output;
@@ -36,8 +38,6 @@ script S for host {
         };
         local collection: Collection;
         local loaded: Collection = {objects: []};
-        local held: Collection = {objects: [host]};
-        local several: Collection = {objects: [host, object(file_id: 2), host]};
         local odd: bool = bytes"02000000";
         local turn: angle = 90deg;
         local back: angle = -22.5deg;
@@ -65,7 +65,14 @@ script S for host {
             pin Collection: Collection = collection;
             pout Element: CKBeObject as element;
         }
-        graph inner {
+        graph inner(
+            read element: CKBeObject = element,
+            read floor: Floor = floor,
+            read copied: "Copy Dependencies" = copied,
+            read curve: "2D Curve" = curve,
+            read made: CKObject = made,
+            read deleted: "Delete Dependencies" = deleted,
+        ) {
             in input;
             out output;
             node setAttribute: "Set Attribute" with {
@@ -75,7 +82,7 @@ script S for host {
             }
             node copy: "Object Copy" with {
                 pin "Dependency Options": "Copy Dependencies" = copied;
-                pin Original: CKBeObject = each.Element;
+                pin Original: CKBeObject = element;
             }
             node progress: "Bezier Progression" with {
                 pin "Progression Curve": "2D Curve" = curve;
@@ -114,8 +121,8 @@ foreach(fragment IN ITEMS
         "local deleted: \"Delete Dependencies\" = dependencies(\"none\");"
         "classes: [{class: 1, flags: 0x00000003}, {class: 19, flags: 0x00000007}]"
         "pout Element: CKBeObject as elementOutput;"
-        "pin Original: CKBeObject = elementOutput;"
-        "pin Object: CKObject = objectOutput;"
+        "pin Original: CKBeObject = &elementOutput;"
+        "pin Object: CKObject = &objectOutput;"
         "setting \"Loop-Framedelay?\": int = 3;"
         "local odd: bool = bytes\"02000000\";"
         "local turn: angle = 90deg;"
@@ -124,10 +131,10 @@ foreach(fragment IN ITEMS
         "local facing: euler_angles = euler_angles(90deg, 0deg, -45deg);"
         "local side: Alignment = \"Right\";"
         "point: [1, 1]"
-        "pin \"Progression Curve\": \"2D Curve\" = curve;"
+        "pin \"Progression Curve\": \"2D Curve\" = &curve;"
         "local loaded: Collection = {objects: []};"
-        "local held: Collection = {objects: [host]};"
-        "local several: Collection = {objects: [host, other, host]};")
+        "local held: Collection = {objects: [&host]};"
+        "local several: Collection = {objects: [&host, &other, &host]};")
     string(FIND "${lifted}" "${fragment}" at)
     if(at LESS 0)
         message(FATAL_ERROR "Missing '${fragment}' in ${stem}.lift.nmf")
@@ -140,7 +147,7 @@ if(differs)
     message(FATAL_ERROR "The lifted values did not rebuild the same file")
 endif()
 # A script the document binds names a Collection's objects by number as well.
-string(REPLACE "[host, other, host]" "[object(file_id: 1), other, object(file_id: 1)]" numbered "${lifted}")
+string(REPLACE "[&host, &other, &host]" "[object(file_id: 1), &other, object(file_id: 1)]" numbered "${lifted}")
 file(WRITE "${stem}.numbered.nmf" "${numbered}")
 run_cli(0 "" compile --new "${stem}.numbered.nmf" -o "${stem}.numbered.nmo")
 execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${stem}.nmo" "${stem}.numbered.nmo"
@@ -158,17 +165,17 @@ function(refused name from to message)
 endfunction()
 refused(unrelated "pout Element: CKBeObject as element;" "pout Element: int as element;"
         "override type differs from slot 'Element'")
-refused(missing "= each.Element;" "= make.Missing;" "names no slot of that graph or node")
+refused(missing "read element: CKBeObject = element" "read element: CKBeObject = missing" "No declared position")
 # A Collection holds objects the document saves, by name or by the number
 # it saves one under.
-refused(stranger "{objects: [host]}" "{objects: [nobody]}"
+refused(stranger "{objects: [&host]}" "{objects: [nobody]}"
         "a Collection holds objects the document saves")
-refused(unsaved "{objects: [host]}" "{objects: [object(file_id: 9)]}"
+refused(unsaved "{objects: [&host]}" "{objects: [object(file_id: 9)]}"
         "objects\\(\\) names an object the document does not save")
 # An attribute goes by its type's index in the document, which must declare it.
 refused(undeclared "attribute(\"Floor\")" "attribute(\"Wall\")" "declares no attribute type 'Wall'")
 # Extra fields on a non-empty Collection record must be rejected.
-refused(extra_collection "{objects: [host]}" "{objects: [host], extra: 1}" "unexpected Collection field")
+refused(extra_collection "{objects: [&host]}" "{objects: [&host], extra: 1}" "unexpected Collection field")
 # A time and an angle carry their unit, and only their own; a name is a
 # member of the value's type.
 set(bare_time "A time is written with its unit, such as 350ms or 1.5s")
@@ -273,10 +280,10 @@ foreach(storage IN ITEMS local folded)
 endforeach()
 
 # A numeric attribute is checked against the saved descriptor table too.
-string(FIND "${source}" "script S for host" script_at)
+string(FIND "${source}" "script S for &host" script_at)
 string(SUBSTRING "${source}" 0 ${script_at} document)
 string(REPLACE "format: 9" "format: 8" document "${document}")
-file(WRITE "${SCRATCH}/manager-attribute.nmf" "${document}\nscript S for host {in Go;out Done;local a:Attribute=attribute(\"Floor\");node check: \"Has Attribute\"; link a->check.pin[0];link Go->check.in[0];link check.out[0]->Done;}")
+file(WRITE "${SCRATCH}/manager-attribute.nmf" "${document}\nscript S for &host {in Go;out Done;local a:Attribute=attribute(\"Floor\");node check: \"Has Attribute\"; link a->check.pin[0];link Go->check.in[0];link check.out[0]->Done;}")
 run_cli(0 "" --data-dir "${DATA_DIR}" compile --new "${SCRATCH}/manager-attribute.nmf" -o "${SCRATCH}/manager-attribute.nms")
 run_cli(0 "" --data-dir "${DATA_DIR}" decompile "${SCRATCH}/manager-attribute.nms" --inline-raw -o "${SCRATCH}/manager-attribute.back.nmf")
 file(READ "${SCRATCH}/manager-attribute.back.nmf" bound)

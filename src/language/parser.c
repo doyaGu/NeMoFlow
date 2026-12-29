@@ -3704,10 +3704,10 @@ static nmf_ast_value_t *saved_interface(parser_t *p)
 }
 
 /* `{key: value, ...}`: a record of values, as an object's fields are
- * written but without references. */
+ * written with explicit document references or file selectors. */
 static nmf_ast_expr_t *record_literal(parser_t *p)
 {
-    return value_expr(p, object_value(p, 1, OBJECT_EDIT));
+    return value_expr(p, object_value(p, 1, OBJECT_LITERAL));
 }
 
 static bool object_declaration(parser_t *p, nmf_ast_root_t *root)
@@ -3819,6 +3819,10 @@ static bool script(parser_t *p, nmf_ast_root_t *root)
         root->as.script.host_identity = identity_ref(p);
         if (!root->as.script.host_identity)
             return false;
+        /* Preserve the authored host for syntax and in-memory inspection.
+         * Document linking replaces it with the resolved instance key. */
+        const nmf_ast_value_t *host = root->as.script.host_identity;
+        root->as.script.owner_symbol = (nmf_ast_name_t){.text = host->as.text, .span = host->span};
     } else if (hosted && !anchored) {
         if (!identifier(p, &root->as.script.owner_symbol))
             return false;

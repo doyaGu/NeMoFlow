@@ -14,7 +14,9 @@ const char *nmf_doc_edit_error(const nmf_ast_t *, nmf_span_t *site);
 /* IDs in the Virtools class registry. Never parameter or prototype GUIDs. */
 typedef enum {
     NMF_DOC_OBJECT = 1, NMF_DOC_SCRIPT = 8, NMF_DOC_SCENE = 10, NMF_DOC_SCENE_OBJECT = 11,
-    NMF_DOC_BE = 19, NMF_DOC_LEVEL = 21, NMF_DOC_GROUP = 23, NMF_DOC_ENTITY2D = 27, NMF_DOC_MATERIAL = 30,
+    NMF_DOC_ANIMATION = 16, NMF_DOC_KEYED_ANIMATION = 18, NMF_DOC_BE = 19,
+    NMF_DOC_LEVEL = 21, NMF_DOC_GROUP = 23, NMF_DOC_SOUND = 24, NMF_DOC_WAVE_SOUND = 25,
+    NMF_DOC_ENTITY2D = 27, NMF_DOC_MATERIAL = 30,
     NMF_DOC_TEXTURE = 31, NMF_DOC_MESH = 32, NMF_DOC_ENTITY = 33, NMF_DOC_CAMERA = 34,
     NMF_DOC_TARGET_CAMERA = 35, NMF_DOC_LIGHT = 38, NMF_DOC_TARGET_LIGHT = 39, NMF_DOC_3DOBJECT = 41, NMF_DOC_PARAMETER = 46, NMF_DOC_ARRAY = 52
 } nmf_doc_class_t;
@@ -42,7 +44,7 @@ bool nmf_doc_authored(const nmf_ast_t *);
 void nmf_doc_check(nmf_static_t *, const nmf_sources_t *sources, nmf_ast_t *expanded);
 
 /* `entry` is the entry source as written, with its imports. */
-bool nmf_indexed_lower(nmf_static_t *, nmf_ast_t *, const nmf_ast_t *entry);
+bool nmf_indexed_lower(nmf_static_t *, nmf_ast_t *, const nmf_sources_t *sources);
 /* The sub-chunk bytes a parameter stores for a state record; false with
  * the reason in `why` for a record no state encoder takes. */
 bool nmf_indexed_state_chunk(const nmf_ast_value_t *state, nmf_buffer_t *out, const char **why);
@@ -61,7 +63,7 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *, bool, const struct nmf_catalog *, con
                               const nmf_loop_ports_t *loops, nmf_buffer_t *, size_t *);
 bool nmf_document_names(nmf_ast_t *, const struct nmf_catalog *, nmf_readable_kept_t *);
 bool nmf_persistent_source(nmf_ast_t *, const struct nmf_catalog *, const uint32_t *, size_t, nmf_buffer_t *);
-bool nmf_indexed_restore_scripts(nmf_static_t *, nmf_ast_t *, const nmf_ast_t *entry, nmf_ast_root_t *,
+bool nmf_indexed_restore_scripts(nmf_static_t *, nmf_ast_t *, const nmf_sources_t *sources, nmf_ast_root_t *,
                                  nmf_ast_root_t ***, size_t *);
 
 /* What elaboration calls of this layer. */

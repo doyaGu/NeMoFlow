@@ -11,6 +11,9 @@ typedef nmf_ast_root_t root_t;
 static const struct { unsigned id, base; const char *name; } classes[] = {
     {NMF_DOC_OBJECT, 0, "Object"}, {NMF_DOC_SCENE_OBJECT, NMF_DOC_OBJECT, "SceneObject"},
     {NMF_DOC_BE, NMF_DOC_SCENE_OBJECT, "BeObject"}, {NMF_DOC_SCRIPT, NMF_DOC_SCENE_OBJECT, "Behavior"},
+    {NMF_DOC_ANIMATION, NMF_DOC_SCENE_OBJECT, "Animation"},
+    {NMF_DOC_KEYED_ANIMATION, NMF_DOC_ANIMATION, "KeyedAnimation"},
+    {NMF_DOC_SOUND, NMF_DOC_BE, "Sound"}, {NMF_DOC_WAVE_SOUND, NMF_DOC_SOUND, "WaveSound"},
     {NMF_DOC_ENTITY2D, NMF_DOC_BE, "Entity2D"},
     {NMF_DOC_ENTITY, NMF_DOC_BE, "Entity3D"}, {NMF_DOC_3DOBJECT, NMF_DOC_ENTITY, "Object3D"},
     {NMF_DOC_CAMERA, NMF_DOC_ENTITY, "Camera"}, {NMF_DOC_LIGHT, NMF_DOC_ENTITY, "Light"},
@@ -659,7 +662,7 @@ void nmf_doc_check(nmf_static_t *s, const nmf_sources_t *sources, nmf_ast_t *a)
         if (schema && nmf_ast_attribute(schema, "section") && !lower_private(s,a,r,schema,format))
             return;
     }
-    if (nmf_indexed_lower(s, a, source)) return;
+    if (nmf_indexed_lower(s, a, sources)) return;
     bool document = false;
     for (size_t i = 0; i < a->root_count; ++i) {
         root_t *r = a->roots[i];
@@ -678,7 +681,9 @@ void nmf_doc_check(nmf_static_t *s, const nmf_sources_t *sources, nmf_ast_t *a)
         }
         if (r->kind == NMF_ROOT_OBJECT) {
             unsigned id = r->as.object.class_id;
-            if (!id || id == NMF_DOC_OBJECT || id == NMF_DOC_SCRIPT || id == NMF_DOC_SCENE_OBJECT) {
+            if (!id || id == NMF_DOC_OBJECT || id == NMF_DOC_SCRIPT || id == NMF_DOC_SCENE_OBJECT ||
+                id == NMF_DOC_ANIMATION || id == NMF_DOC_KEYED_ANIMATION ||
+                id == NMF_DOC_SOUND || id == NMF_DOC_WAVE_SOUND) {
                 nmf_static_fail(s, r->span, "Unknown or non-constructible class '%s'", r->as.object.type.name.text.data);
                 return;
             }

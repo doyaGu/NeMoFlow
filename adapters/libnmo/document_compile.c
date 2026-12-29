@@ -83,7 +83,7 @@ static nmo_status_t replace_stubs(nmo_script_edit_tx_t *tx, const nmo_object_rep
                 nmf_literal_write_ref(&name, stub->path, NULL, false);
             nmo_status_t error = nmf_error(report, NMO_ERR_NOT_FOUND,
                              "E_FLOW_OBJECT: script '%s' has no %s%.*s%s%.*s%s that a document object refers to",
-                             script->name.text.data, stub->path.size ? "behavior at " : "behavior",
+                             (script->site ? script->site->spelling : script->name.text).data, stub->path.size ? "behavior at " : "behavior",
                              (int)name.size, name.data ? name.data : "",
                              stub->port ? (stub->port->output ? " output \"" : " input \"") : "",
                              stub->port ? (int)stub->port->name.size : 0, stub->port ? stub->port->name.data : "",

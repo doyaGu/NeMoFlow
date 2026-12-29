@@ -367,6 +367,9 @@ static nmo_status_t apply(batch_t *b, const nmf_ast_t *edits, nmf_buffer_t *sour
     for (size_t i = 0; i < b->count; ++i) {
         const change_t *change = b->changes + i;
         if (change->script) {
+            /* The parsed spelling still points at the previous owner.
+             * Serialize the validated replacement (including detachment). */
+            change->script->as.script.host_identity = NULL;
             change->script->as.script.owner_symbol.text =
                 change->value.kind == NMF_VALUE_NONE ? (nmf_text_t){0} : change->value.as.text;
         } else {
