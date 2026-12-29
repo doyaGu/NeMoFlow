@@ -10,8 +10,9 @@ from unittest.mock import patch
 from document_handlers import (Handler, entry_edge, handler_report, handler_sources, probe_report,
                                read_probes, trigger_edges)
 from document_project import missing_condition, project_report, unwired_inputs
-from document_replay import (APPROACH, CHAPTER_KEYS, CREATE_PROFILE, DUPLICATE_PROFILE, EDITOR, FIRST_DETACH, HELD_RETURN, INSTALLED,
-                             LOCKED_SCORE, LOW_MEMORY, NO_WRITE, ODD_VOLUME, PROJECT_CASES, PROJECT_LINKS,
+from document_replay import (APPROACH, CHAPTER_KEYS, CREATE_PROFILE, DUPLICATE_PROFILE, EDITOR, FIRST_DETACH,
+                             FORBIDDEN_LINKS, HELD_RETURN, INSTALLED, LIVE_REQUESTS, LOCKED_SCORE, LOW_MEMORY,
+                             NO_WRITE, ODD_VOLUME, PROJECT_CASES, PROJECT_LINKS,
                              PROJECT_WINDOWS, REPLAY_CONTROLS, SCORE_WAIT, SECOND_DETACH, SOUND_EVENTS,
                              UNLOAD, check_controls, check_windows)
 from document_route_hosts import CASES, CONTROLS, SITES, verify_returns
@@ -639,7 +640,7 @@ class ProjectEvidence(unittest.TestCase):
                 with self.subTest(case=case.title, file=name), self.assertRaisesRegex(ValueError, 'missing'):
                     check_links(case, {**required, name: links - {min(links)}})
         entries = {(doc, e) for mapping in PROJECT_LINKS.values() for doc, ids in mapping.items() for e in ids}
-        self.assertEqual(len(entries), 159)
+        self.assertEqual(len(entries), 193)
         positions = {a[0]: (0, 0, 0) for _, a in SOUND_EVENTS.inputs if isinstance(a, tuple)}
         self.assertIn('3150 sound Ball_Off\n', SOUND_EVENTS.schedule(positions))
         self.assertEqual(len(CHAPTER_KEYS.returns), 3)
@@ -658,8 +659,20 @@ class ProjectReplay(unittest.TestCase):
         with self.assertRaises(KeyError):
             missing_condition('Gameplay', source, 9486, {})
 
+    def test_host_requests_cannot_stand_in_for_pulses(self):
+        for case in LIVE_REQUESTS:
+            self.assertIn(' host ', case.schedule({}))
+            with self.assertRaisesRegex(ValueError, 'missing'):
+                check_links(case, {})
+        for case, controls in FORBIDDEN_LINKS.items():
+            for name, forbidden, reason in controls:
+                for edge in forbidden:
+                    fired = {**PROJECT_LINKS[case], name: PROJECT_LINKS[case][name] | {edge}}
+                    with self.subTest(case=case.title, edge=edge), self.assertRaisesRegex(ValueError, reason):
+                        check_links(case, fired)
+
     def test_replay_windows_reject_skips_duplicates_and_early_release(self):
-        for case in (APPROACH, HELD_RETURN, UNLOAD, CREATE_PROFILE):
+        for case in (APPROACH, HELD_RETURN, UNLOAD, *LIVE_REQUESTS):
             windows = PROJECT_WINDOWS[case][1]
             pulses = {e: list(frames) for e, frames in windows.items()}
             check_windows(case, pulses)

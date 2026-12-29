@@ -310,8 +310,9 @@ REQUIRED_LINKS = {
 
 
 def check_links(case, fired):
-    if case == DUPLICATE_PROFILE and fired.get('base.cmo', set()) & {1026, 1013, 1031}:
-        raise ValueError('duplicate registration unexpectedly advanced the sequencer')
+    for name, links, reason in FORBIDDEN_LINKS.get(case, ()):
+        if unexpected := links & fired.get(name, set()):
+            raise ValueError(f'{case.title}: {reason}: {sorted(unexpected)}')
     for name, required in REQUIRED_LINKS.get(case, HOST_LINKS.get(case, PROJECT_LINKS.get(case, {}))).items():
         absent = required - fired.get(name, set())
         if absent:
@@ -623,7 +624,24 @@ UNLOAD = Replay('主菜单宿主请求卸载已加载的全部文档', 1250, ((1
 
 # Distinguish explicit host requests from player/physics paths. In particular
 # an unconnected primitive is stronger intervention than a graph entry.
-LIVE_REQUESTS = {CREATE_PROFILE: '宿主请求子图', DUPLICATE_PROFILE: '宿主请求子图'}
+MIPMAP = Replay('第二关纹理映射前请求生成 MipMap，遍历材质和纹理', 2350,
+                ((1460, 'host mipmap'), *RESUME), (START, PAUSE))
+ATMO_OFF = Replay('恢复游戏后请求关闭 Music_Atmo', 2350, RESUME + ((2240, 'host atmo'),), (START, PAUSE))
+SINGLE_FADE = Replay('教程第二章单对象模式请求移动提示，坠落后淡出', 3000,
+                     INTRO[:-1] + ((2630, 'host move'), (2810, 'fall Ball_Off')), (START, PAUSE),
+                     messages=READY + ((2810, 'Ball Off'),), chapters=FIRST_CHAPTERS[:3] + ((2880, 3),))
+# Neither a failed lookup nor Timer_subpoints.input feeds the first Op.
+# Stage its input before the enclosing graph runs. Leave the operands,
+# iterator and delayed feedback entirely under project control.
+LOOKUP_DIAGNOSTIC = Replay('占位物复制前请求未连接的查找诊断运算', 2350,
+                           ((1461, 'host lookup-diagnostic'), *RESUME), (START, PAUSE))
+TIMER = Replay('先仅启动扣分图，再启动时钟运算和扣分图', 2350, RESUME + (
+    (2238, 'host timer'), (2240, 'host seed-clock'), (2241, 'host timer')), (START, PAUSE))
+DEBITS = (2241, 2246, 2277, 2309, 2340)
+LIVE_REQUESTS = {
+    **dict.fromkeys((CREATE_PROFILE, DUPLICATE_PROFILE, MIPMAP, ATMO_OFF, SINGLE_FADE), '宿主请求子图'),
+    **dict.fromkeys((LOOKUP_DIAGNOSTIC, TIMER), '宿主启动内部运算'),
+}
 
 
 def project_pass(case):
@@ -632,6 +650,21 @@ def project_pass(case):
 
 # Require the complete frame sequence for each entry, including multiplicity.
 PROJECT_WINDOWS = {
+    MIPMAP: ('Levelinit.nmo', {
+        **dict.fromkeys((1156, 1145, 1153, 1152, 1146, 1150, 1151, 1147, 1157), (1493,)),
+        1154: (1493,) * 84, 1155: (1493,) * 84, 1148: (1493,) * 118, 1149: (1493,) * 118,
+    }),
+    ATMO_OFF: ('Sound.nmo', {1495: (2240,), 1501: (2240,)}),
+    SINGLE_FADE: ('Gameplay.nmo', {
+        8754: (2811,), 8769: (2811,), 8750: range(2811, 2848), 8751: range(2811, 2849),
+        8752: (2848,), 8770: (2848,), 8771: (2848,),
+    }),
+    LOOKUP_DIAGNOSTIC: ('Levelinit.nmo', {1297: (1473,), 1298: (1473,)}),
+    TIMER: ('Gameplay.nmo', {
+        **dict.fromkeys((4992, 4999, 5000), range(2241, 2351)),
+        **dict.fromkeys((4995, 4996, 4997, 4998, 5001, 5002), DEBITS),
+        4993: tuple(f for f in range(2241, 2351) if f not in DEBITS),
+    }),
     DUPLICATE_PROFILE: ('base.cmo', dict.fromkeys((1028, 1030, 1029, 1025, 1027, 1012, 1024), (1,))),
     CREATE_PROFILE: ('base.cmo', {
         **dict.fromkeys((1028, 1030, 1029, 1025, 1027), (1,)),
@@ -687,11 +720,19 @@ PROJECT_CASES = {
     'reject-second': (REJECT_SECOND,), 'reject-change': (REJECT_CHANGE,), 'readonly': (NO_WRITE,),
     'menu': (REOPEN, ODD_VOLUME, NO_MOVIE, MENU_HELD, CREDITS_ESC, CREDITS_TEXT, KEYS_HELD, UNLOAD),
     'zone': (ZONE_HELD,), 'finale': (NO_MEDIA,),
-    'tutorial': (NO_TEXT, CHAPTER_KEYS, HELD_RETURN, POINTER_RETURN, APPROACH, SECOND_DETACH, REVISIT),
+    'tutorial': (NO_TEXT, CHAPTER_KEYS, HELD_RETURN, POINTER_RETURN, APPROACH, SECOND_DETACH, REVISIT, SINGLE_FADE),
     'physics': (PIECES, PAPER_FLAP, HINGE, FANS, OBSTACLES), 'physics-3': (DOME,), 'physics-8': (SWING,),
     'locked-score': (LOCKED_SCORE,),
-    'gameplay': (ROTATE, DEAD_BACK, END_HELD, SCORE_SPACE, SCORE_WAIT, SOUND_EVENTS, FIRST_DETACH),
+    'gameplay': (ROTATE, DEAD_BACK, END_HELD, SCORE_SPACE, SCORE_WAIT, SOUND_EVENTS, FIRST_DETACH,
+                 MIPMAP, ATMO_OFF, LOOKUP_DIAGNOSTIC, TIMER),
 }
+
+FORBIDDEN_LINKS = {
+    DUPLICATE_PROFILE: [('base.cmo', {1026, 1013, 1031}, 'duplicate registration advanced the sequencer')],
+    SINGLE_FADE: [('Gameplay.nmo', {8767, 8772}, 'unexpected group fade')],
+    TIMER: [('Gameplay.nmo', {4994}, 'unexpected zero energy')],
+}
+
 
 PROJECT_LINKS = {
     **{case: {name: set(windows)} for case, (name, windows) in PROJECT_WINDOWS.items()},

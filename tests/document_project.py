@@ -43,7 +43,7 @@ def missing_condition(doc, h, edge, unwired):
         return '缺少原始连线', f'{node} 的入口 IO {pin} 没有入边，需由外部调用'
     if doc == 'Gameplay' and h.path == 'gameplayTutorial/kapitelAktion/moveKeys/fadeOut':
         return '教程状态', ('单对象淡出要求 iterateGroup 为假。移动提示入口先将其置真，'
-                        '正常完成和 Ball Off 均走组淡出，下一章才切回单对象')
+                        '正常完成和 Ball Off 均走组淡出，需在单对象章节另行请求移动提示')
     if doc == 'Gameplay' and edge in (7663, 9299, 9481, 9980, 10120, 10383):
         key = 'Q' if edge == 9481 else '回车'
         return '教程输入', (f'{key}按下时连线 {edge-1} 和 {edge+1} 同帧触发，关闭首个监听器。'
@@ -86,7 +86,8 @@ def project_report(root, scripts, before, first, ledger):
                 if case in LIVE_REQUESTS:
                     kind = LIVE_REQUESTS[case]
                     # Recheck the original unwired port even after observing its downstream links.
-                    missing_condition(path.stem, h, edge, info['unwired'])
+                    _, condition = missing_condition(path.stem, h, edge, info['unwired'])
+                    detail += f'（{condition}）'
                     requested += 1
                 else:
                     kind = '启动中止' if case in EARLY_STOP else '声音宿主' if case == SOUND_EVENTS else '工程回放'
@@ -109,7 +110,8 @@ def project_report(root, scripts, before, first, ledger):
             '工程回放包含受控的缺失媒体、只读存档、显示模式失败和离散碰撞输入。'
             '声音宿主把 All_Musicfiles 的原始成员加入临时 Music 组，向 All_Sound 发送恢复及坠落消息。'
             '空档注册后用生成的十二关存档重新启动、升级并再次重读。启动中止只运行到缺少 Gravity 或屏幕模式被拒的错误分支，未进入菜单。'
-            '本轮输入包括教程暂停与分段移动、宿主重启教程及卸载脚本、变身期间移除对象属性，'
+            '子图请求经过正常工程调度。计时器和占位物诊断还需直接激活内部运算输入，不能据此认定玩家操作可达。'
+            '其他输入包括教程暂停与分段移动、宿主重启教程及卸载脚本、变身期间移除对象属性，'
             '另用受控的 TT 查询提供 64 MB 内存和两种非 4:3 分辨率。'
             '独立图结果保留用于验证其他分支，未从工程入口触发不代表源码编译失败。', '',
             '| 触发路径或剩余条件 | 处理器 |', '|---|---:|',
