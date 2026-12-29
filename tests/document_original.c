@@ -1635,7 +1635,58 @@ static bool music_group(nmo_engine_t *engine)
     return true;
 }
 
-static bool replay_input(nmo_engine_t **engines, replay_event *event, unsigned frame, unsigned limit)
+/* Resolve a saved child slot within this particular module load. Private
+ * names and file IDs can change when the project is rebuilt without bindings. */
+static nmo_object_id_t project_child(nmo_engine_t *engine, const live_map *map, nmo_object_id_t id, unsigned index)
+{
+    const live_object *parent = live(map, id);
+    if (!parent || parent->object->class_id != NMO_CID_BEHAVIOR || !parent->object->state)
+        return 0;
+    const nmo_behavior_state_t *graph = parent->object->state;
+    if (index >= graph->sub_behaviors.count)
+        return 0;
+    nmo_object_id_t child = nmo_behavior_ref_array_get_id(&graph->sub_behaviors, index);
+    for (size_t i = 0; i < map->count; ++i) {
+        const live_object *item = &map->items[i];
+        if (item->file == parent->file && item->object->id == child && item->object->class_id == NMO_CID_BEHAVIOR &&
+            nmo_engine_behavior_parent(engine, item->id) == id)
+            return item->id;
+    }
+    return 0;
+}
+
+/* External requests only stage an input. The enclosing script must be
+ * running and the ordinary project step must schedule the child. Neither
+ * the saved links nor the listener state are changed by the harness. */
+static bool project_request(nmo_engine_t *engine, const live_map *map, const char *action)
+{
+    static const struct {
+        const char *action, *script;
+        unsigned depth, path[3], port;
+    } requests[] = {
+        {"database", "Default Level", 1, {6}, 0},
+        {"mipmap", "Levelinit_build", 2, {4, 3}, 0},
+        {"lookup-diagnostic", "Levelinit_build", 3, {5, 0, 3}, 0},
+        {"atmo", "Music_Manager", 1, {1}, 1},
+        {"move", "Gameplay_Tutorial", 2, {5, 14}, 0},
+        {"timer", "Gameplay_Energy", 1, {24}, 0},
+        {"seed-clock", "Gameplay_Energy", 2, {24, 7}, 0},
+    };
+    for (size_t i = 0; i < sizeof(requests) / sizeof(*requests); ++i) {
+        if (strcmp(action, requests[i].action))
+            continue;
+        nmo_object_id_t id = nmo_engine_object_named(engine, requests[i].script, NMO_CID_BEHAVIOR);
+        if (!id || !nmo_engine_behavior_is_active(engine, id))
+            return false;
+        for (unsigned j = 0; j < requests[i].depth && id; ++j)
+            id = project_child(engine, map, id, requests[i].path[j]);
+        return id && nmo_engine_behavior_activate_input(engine, id, requests[i].port);
+    }
+    return false;
+}
+
+static bool replay_input(nmo_engine_t **engines, const live_map *map, replay_event *event,
+                         unsigned frame, unsigned limit)
 {
     for (int i = 0; i < 2; i++) {
         nmo_engine_t *engine = engines[i];
@@ -1680,6 +1731,10 @@ static bool replay_input(nmo_engine_t **engines, replay_event *event, unsigned f
                !strcmp(event->action, "separate")) {
         for (int i = 0; i < 2; i++)
             if (!surface_event(engines[i], event))
+                return false;
+    } else if (!strcmp(event->action, "host")) {
+        for (int i = 0; i < 2; ++i)
+            if (!project_request(engines[i], map, event->value))
                 return false;
     } else if (!strcmp(event->action, "restart") && !strcmp(event->value, "tutorial")) {
         for (int i = 0; i < 2; ++i) {
@@ -1797,7 +1852,7 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
     if (replay) {
         char header[32], extra;
         if (!fgets(header, sizeof(header), stdin) || sscanf(header, "%u %c", &limit, &extra) != 1 ||
-            limit > 24000 || !next_input(&input, menu ? 1200 : 1429, limit) || !input.frame)
+            limit > 24000 || !next_input(&input, installed ? 0 : menu ? 1200 : 1429, limit) || !input.frame)
             return false;
     }
     nmo_document_t *docs[2] = {0};
@@ -1926,7 +1981,15 @@ bool compare_project(nmo_context_t *ctx, const char *mode, int count, char **pat
                 nmo_engine_set_mouse_button(engines[i], 0, frame == 1300 || frame == 1420);
             }
         }
-        if (replay && frame >= (menu ? 1201u : 1430u) && !replay_input(engines, &input, frame, limit))
+        /* Only database creation may precede editor startup. Don't replace
+         * the startup keyboard/mouse sequence with replay input. */
+        if (installed && frame == 1 && input.frame <= 1200) {
+            if (input.frame != 1 || strcmp(input.action, "host") || strcmp(input.value, "database") ||
+                !project_request(engines[0], &map, input.value) || !project_request(engines[1], &map, input.value) ||
+                !next_input(&input, 1200, limit))
+                goto done;
+        }
+        if (replay && frame >= (menu ? 1201u : 1430u) && !replay_input(engines, &map, &input, frame, limit))
             goto done;
         for (int i = 0; i < 2; i++) {
             if (nmo_engine_step(engines[i], 16) != NMO_OK)

@@ -39,7 +39,7 @@ class Replay:
                 x, y, z = positions[name]
                 lines.append(f'{frame} ball {x + dx},{y + height},{z}')
             elif action.startswith(('hover ', 'down ', 'up ', 'touch ', 'hit ', 'separate ', 'fall ', 'sound ', 'drop ',
-                                    'unload ', 'detach ', 'restart ')):
+                                    'unload ', 'detach ', 'restart ', 'host ')):
                 lines.append(f'{frame} {action}')
             else:
                 # Simulate a pointer arriving before the button goes down.
