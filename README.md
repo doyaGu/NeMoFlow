@@ -632,38 +632,45 @@ that ID space. Declaration order determines file order. IDs can have gaps.
 
 ### Keeping editor drawings and file order
 
-For hosted graphs where declarations and saved objects have different
-orders, the exporter can attach a `persist` attribute to each script, graph
-and node. The attribute travels with the declaration when you rename it.
-For example, this node owns five objects saved immediately before it.
+A hosted graph can save objects in a different order from its declarations.
+The compiler uses the resolved prototype for standard pulse labels and
+private parameter lanes. An ordinary node needs no `persist` attribute
+when its private records and the node itself take the consecutive IDs
+after the previous sibling, with one record per prototype slot.
+
+For other instances, `persist` records the differences. This timer owns
+five preceding objects. The graph also refers to its input's constant,
+so the input keeps its name.
 
 ```nmf
-@[persist: {
-    id: 84,
-    pack: 5,
-    slots: {pins: [&timeToWaitInput], pouts: [&elapsedTimeOutput]},
-    inputs: ["In"],
-    outputs: ["Out"]
-}]
+@[persist: {id: 84, pack: 5, slots: {pins: [&timeToWaitInput]}}]
 node delayer: Delayer with { pin "Time to Wait": Time = 1000ms; }
 ```
 
-- `slots` identifies shared parameters and their lane order. Packed pulse
-  slots can give just a name. Other pulses give their ID and saved name.
-- `edges` lists link IDs in activation order. A consecutive sequence can
-  use `edges: {first: 3177, count: 28}`. Each step in a chain and each
-  connected choice arm consumes one ID. Endpoints and delays come from
-  the executable statements. Moving a statement changes the order in
-  which it runs.
-- `document.id_ranges` gives inclusive runs in **file order**. For example,
-  `[[10, 12], [5, 6]]` saves objects 10, 11, 12, 5, 6. Runs cannot overlap.
-  This lets you rearrange object declarations without changing their
-  saved positions. The compiler verifies the entire reconstructed ID sequence.
+- `slots` identifies parameters that are declared separately, shared,
+  named by expressions or saved in a different lane order. An empty
+  list overrides a prototype lane. A pulse may give just its name when
+  packed, or just its ID when the prototype supplies its label.
+- A graph normally allocates links, inputs, outputs and finally the graph
+  in consecutive ID order. In that case the port names and executable
+  statements suffice. For exceptions, `edges` lists link IDs in activation
+  order. A consecutive sequence can use `edges: {first: 3177, count: 28}`.
+  Each connected pair consumes one ID, including each step of a chain
+  and each destination of a fan-out. Statements determine endpoints,
+  delays and activation order.
+- `document.id_ranges` defaults to IDs 1 through `max_id` in order. For
+  a dense file, list just the run starts in **file order**. Each run ends
+  before the next numerically higher start or at `max_id`. For example,
+  `[4, 2, 1, 5]` with `max_id: 8` saves 4, 2, 3, 1, 5, 6, 7, 8. Sparse
+  files give inclusive ranges such as `[[10, 12], [5, 6]]`. The compiler
+  checks every reconstructed ID and rejects overlaps or unclaimed objects.
 - `document.editor` places boxes by ID, for example
   `{id: 115, position: [2040, 680], size: [40, 20]}`. Detailed `drawings`
-  preserve bend points, styles, shared objects and comments. A `{ref: 39}`
-  points to the saved object with that ID. A lone ID saves an empty
-  drawing section. `empty_drawings: true` saves one for every unlisted node.
+  preserve bend points, styles, shared objects and comments. For example,
+  `{link: {ref: 39}, points: [[67, 18]]}` draws link 39 with a bend.
+  Reconnecting the link updates both endpoints unless a drawing overrides
+  them explicitly. A lone ID saves an empty drawing section.
+  `empty_drawings: true` saves one for every unlisted node.
 
 The exporter accepts a projection only after an independent byte comparison.
 For explicit route replacements, use `decompile --objects --lift --bindings`
