@@ -112,7 +112,8 @@ structure Call where
   ports : List Nat
   deriving Repr
 
-def executeChild (g : Graph) (down : List Nat) (s : Machine) (input : Call) : Option Machine := do
+def executeChild (g : Graph) (down : List Nat) (s : Machine) (input : Call)
+    (graphCall := false) : Option Machine := do
   let n :: rest := s.stack | none
   let pins := s.pins.filter fun io => g.inputs.lookup io != some n
   let (again, ports, held, remaining, samples) :=
@@ -132,7 +133,7 @@ def executeChild (g : Graph) (down : List Nat) (s : Machine) (input : Call) : Op
   let t : Machine :=
     {s with stack := rest, held, pins := remaining,
             active := if again then s.active else s.active.erase n,
-            events := s.events ++ [.run n again] ++ samples}
+            events := s.events ++ [.run n (again && !graphCall)] ++ samples}
   -- Child output order precedes per-port link order (eng_find_next).
   return ports.foldl (fun acc io => fanout g [io] acc) t
 
@@ -146,21 +147,21 @@ structure Visit where
   deriving Repr
 
 def visit (g : Graph) (s : Machine) (v : Visit) : Option Machine := do
-  let t ← v.calls.foldlM (executeChild g v.down) (enter g s v.inputs)
+  let t ← v.calls.foldlM (fun s a => executeChild g v.down s a) (enter g s v.inputs)
   guard t.stack.isEmpty
   let endState := finish g t
   guard (decide (endState.events = v.expected))
   return {endState with events := []}
 
 -- Fold identical consecutive observations only after proving a fixed point.
-def compressed {α : Type} [DecidableEq α] (step : α → Visit → Option α) (s : α) : List (Nat × Visit) → Bool
+def compressed {α β : Type} [DecidableEq α] (step : α → β → Option α) (s : α) : List (Nat × β) → Bool
   | [] => true
   | (count,v) :: more =>
     match step s v with
     | none => false
     | some t => count > 0 && (count == 1 || decide (step t v = some t)) && compressed step t more
 
-theorem RepeatVisit {α : Type} (step : α → Visit → Option α) (s t : α) (v : Visit)
+theorem RepeatVisit {α β : Type} (step : α → β → Option α) (s t : α) (v : β)
     (first : step s v = some t) (stable : step t v = some t) (n : Nat) :
     (List.replicate (n+1) v).foldlM step s = some t := by
   induction n with
@@ -170,10 +171,10 @@ theorem RepeatVisit {α : Type} (step : α → Visit → Option α) (s t : α) (
     simpa using stable
 
 
-def expand (runs : List (Nat × Visit)) :=
+def expand {β : Type} (runs : List (Nat × β)) :=
   runs.flatMap fun (n,v) => List.replicate n v
 
-theorem ReplaySound {α : Type} [DecidableEq α] (step : α → Visit → Option α) (s : α) (runs : List (Nat × Visit))
+theorem ReplaySound {α β : Type} [DecidableEq α] (step : α → β → Option α) (s : α) (runs : List (Nat × β))
     (ok : compressed step s runs = true) :
     ∃ t, (expand runs).foldlM step s = some t := by
   induction runs generalizing s with

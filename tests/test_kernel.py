@@ -266,7 +266,7 @@ def main():
                                            cwd=directory, env=dict(os.environ, LEAN_PATH=tmp), text=True)
 
         for module in ("Source", "Effects", "Kernel", "Generic", "Inference", "Values", "Lowering",
-                       "Variants", "ValueEffects", "Range", "Folded", "Schedule", "Listener", "KeyEvent", "Replay", "Frames", "Witness", "Check"):
+                       "Variants", "ValueEffects", "Range", "Folded", "Schedule", "Listener", "KeyEvent", "Replay", "Frames", "Witness", "NestedReplay", "Check"):
             path = PROOF / f"{module}.lean"
             (directory / path.name).write_bytes(path.read_bytes())
             output = check(module)

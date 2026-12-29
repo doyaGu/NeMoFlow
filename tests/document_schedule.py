@@ -39,8 +39,9 @@ def samples(case, code):
 
 
 class Scope:
-    def __init__(self, graph, route, code):
-        self.route = route
+    def __init__(self, graph, route, code, outer=False):
+        self.route = None if outer else route
+        self.nested = {}
         names = {number(fields['id']): name for name, (_, fields) in graph.objects.items()}
 
         def oid(name):
@@ -56,6 +57,8 @@ class Scope:
 
         key = names[route.node]
         scope, = (n for n in graph.path if route.node in ports(n, 'nodes'))
+        if outer:
+            scope, = (n for n in graph.path if oid(scope) in ports(n, 'nodes'))
         self.graph = oid(scope)
         children = sorted((r.name for r in graph.body(scope)['nodes']),
                           key=lambda n: int(graph.path[n].rsplit('/', 1)[1]))
@@ -71,6 +74,8 @@ class Scope:
         entries = ports(scope, 'inputs')
         self.incoming = {i: dst for i, n in names.items() if 'connection' in graph.fields(n)
                          and (dst := edge(i)[2]) in entries}
+        self.entries = entries
+        self.exits = ports(scope, "outputs")
         self.objects = set(self.outputs) | set(self.sources) | self.incoming.keys() | {self.graph}
 
         on, off = ports(key, 'inputs')
@@ -105,11 +110,15 @@ class Scope:
                 fields = graph.fields(source)
                 source = (fields.get('shared') or fields['direct'])['source'].name
             value = number(graph.fields(source)['parameter']['value'])
-            binding = {'camLeft': 203, 'camRight': 205}.get(source, value)
+            binding = {'camLeft': 203, 'camRight': 205, 'camRotation': 42, 'camUp': 57}.get(source, value)
             self.codes[oid(n)] = binding
             a, b = ports(n, 'inputs')
             x, y = ports(n, 'outputs')
             keys.append(f'({oid(n)},⟨{binding},{a},{b},{x},{y}⟩)')
+        if outer:
+            self.term = (f'{{g{route.release} with children := {priorities}, inputs := {inputs}, '
+                         f'edges := {links(edges)}, keys := {array(keys)}}}')
+            return
         require(self.codes[route.node] == code, f'wrong key for {route.node}')
         self.term = (f'⟨⟨{route.node},{route.release},{pressed},{off},{links(map(edge, path))}⟩,'
                      f'{on},{released},{priorities},{inputs},{links(edges)},{array(keys)}⟩')
@@ -117,7 +126,7 @@ class Scope:
     def visits(self, steps, down, readings):
         def render(call):
             obj, rc, fired = call
-            if obj in self.codes:
+            if obj in self.codes or obj in self.nested:
                 return '⟨false,[]⟩'  # no key gets an oracle
             # Supply only opaque sibling effects in declared output order.
             ports = [io for io in self.outputs[obj] if io in fired]
@@ -145,7 +154,7 @@ class Scope:
                 # Parent fanout is emitted immediately after the graph returns.
                 # Do not infer it from a later poll or a subsequent Off.
                 returned = False
-                if len(self.route.shutdown) == 2:
+                if self.route and len(self.route.shutdown) == 2:
                     for j in range(pos + 1, len(steps)):
                         at, event, edge, _ = steps[j]
                         if at != frame or event not in (4, 5):
@@ -153,8 +162,12 @@ class Scope:
                         if event == 4 and edge == self.route.shutdown[0]:
                             returned = True
                 end = next(following) != frame
-                yield (f'⟨{down[frame-1]},{pins},{array(map(render, calls))},{array(expected)},'
-                       f'{bit(returned)},{bit(end)}⟩')
+                term = (f'⟨{down[frame-1]},{pins},{array(map(render, calls))},{array(expected)},'
+                        f'{bit(returned)},{bit(end)}⟩')
+                if not self.route:
+                    inner = array(self.nested[n].popleft() for n, _, _ in calls if n in self.nested)
+                    term = f'⟨{term},{inner}⟩'
+                yield term
                 pins, calls, expected = [], [], []
                 started = None
             elif kind == 3:
@@ -174,18 +187,23 @@ class Scope:
                 expected.append(('.fire ' if kind == 4 else '.arrive ') + str(obj))
         require(not (pins or calls or expected), f'unfinished visit for {self.graph}')
 
-    def theorem(self, steps, case, readings):
-        release = self.route.release
+    def collect(self, steps, case, readings, codes):
+        release = self.graph
         down = [[] for _ in range(case.frames)]
-        for code in sorted(set(self.codes.values())):
+        for code in sorted(set(codes)):
             for frame, pressed in enumerate(samples(case, code)):
                 if pressed:
                     down[frame].append(code)
         visits = list(self.visits(steps, down, readings))
         require(not any(readings[n] for n in self.codes), f'extra key sample {release}')
         require(visits, f'no visits for {release}')
-        runs = array(f'({len(list(group))},{v})' for v, group in groupby(visits))
-        print(f'{release}: {len(visits)} visits')
+        self.observed = deque(visits)
+        return array(f'({len(list(group))},{v})' for v, group in groupby(visits))
+
+    def theorem(self, steps, case, readings):
+        release = self.route.release
+        runs = self.collect(steps, case, readings, self.codes.values())
+        print(f'{release}: {len(self.observed)} visits')
         return f"""
 def g{release} : Graph := {self.term}
 def b{release} : Frames.Boundary := {self.boundary}
@@ -205,6 +223,24 @@ theorem nested{release} (p : Priority) (held : Bool) (xs : List Signal) (t : Fra
 def paired{release} := Frames.Correspondence g{release} b{release}
   (by decide +kernel) v{release} (by decide +kernel)
 #print axioms paired{release}
+"""
+
+
+def camera(graph, routes, scopes, steps, case, readings):
+    parent = Scope(graph, routes[0], None, outer=True)
+    parent.nested = {s.graph: s.observed for s in scopes}
+    codes = {code for s in [parent, *scopes] for code in s.codes.values()}
+    runs = parent.collect(steps, case, readings, codes)
+    require(not any(parent.nested.values()), 'orphaned camera visits')
+    subs = array(f'⟨{s.graph},g{s.route.release},{s.entries},{s.exits}⟩' for s in scopes)
+    print(f'camera: {len(parent.observed)} parent visits')
+    return f"""
+def camera : Graph := {parent.term}
+def children : List Subgraph := {subs}
+def batches : List (Nat × Batch) := {runs}
+theorem cameraRun : ∃ t, (expand batches).foldlM (batch camera children) {{}} = some t :=
+  ReplaySound (batch camera children) {{}} batches (by decide +kernel)
+#print axioms cameraRun
 """
 
 
@@ -230,7 +266,7 @@ CASES = (('gameplay', CAMERA_AFTER, {2147: 203, 2192: 205}),
          ('tutorial', POINTER_RETURN, {7663: 28, 9481: 16}),
          ('tutorial', HELD_RETURN, {9299: 28, 9980: 28, 10120: 28, 10383: 28}))
 
-HEADER = """import Witness
+HEADER = """import NestedReplay
 open Flow.Native
 set_option maxRecDepth 16000
 set_option maxHeartbeats 10000000
@@ -240,6 +276,10 @@ set_option maxHeartbeats 10000000
 # Change only the mathematical input to the checker. No event is injected
 # into the live player. Each mutation must contradict the recorded run.
 NEGATIVES = """
+example : compressed (batch {camera with edges := camera.edges.filter (fun e => e.id != 2236)}
+    children) {} batches = false := by decide +kernel
+example : compressed (batch camera children) {}
+    (batches.map fun (n,v) => (n, {v with nested := v.nested.take 2})) = false := by decide +kernel
 open Flow.Native.Frames
 example : compressed (joint g2147) ({}, start (connect g2147 b2147) g2147.priority)
     (v2147.map fun (n,v) => (n, {v with frameEnd := true})) = false := by decide +kernel
@@ -261,7 +301,7 @@ example : replay {g2147 with edges := g2147.edges.filter (fun e => e.id != 2148)
 
 
 def prove(lean, work, source):
-    for module in ('Schedule', 'Listener', 'KeyEvent', 'Replay', 'Frames', 'Witness', 'Observed'):
+    for module in ('Schedule', 'Listener', 'KeyEvent', 'Replay', 'Frames', 'Witness', 'NestedReplay', 'Observed'):
         path = work / f'{module}.lean'
         if module == 'Observed':
             path.write_text(source)
@@ -272,8 +312,8 @@ def prove(lean, work, source):
                                 stdout=subprocess.PIPE, text=True)
         if result.returncode:
             raise ValueError(f'{module}: {result.stdout[:2000]}')
-    audit(result.stdout, r"'((?:checked|unreachable|nested|paired)\d+)'",
-          {f'{name}{i}' for i in INITIAL_RELEASES for name in ('checked', 'unreachable', 'nested', 'paired')})
+    audit(result.stdout, r"'((?:checked|unreachable|nested|paired)\d+|cameraRun)'",
+          {f'{name}{i}' for i in INITIAL_RELEASES for name in ('checked', 'unreachable', 'nested', 'paired')} | {'cameraRun'})
 
 
 def main():
@@ -313,12 +353,15 @@ def main():
             routes = listener_routes(graph, codes)
             steps = observations(trace, docs.index(gameplay), routes)
             readings = key_samples(trace, docs.index(gameplay))
-            for route in routes:
-                terms += Scope(graph, route, codes[route.release]).theorem(steps, case, readings)
+            scopes = [Scope(graph, route, codes[route.release]) for route in routes]
+            for scope in scopes:
+                terms += scope.theorem(steps, case, readings)
+            if case == CAMERA_AFTER:
+                terms += camera(graph, routes, scopes, steps, case, readings)
         extracted = array(f'g{i}.route' for i in INITIAL_RELEASES)
         terms += f'example : {extracted} = retail := by decide +kernel\n'
         prove(args.lean, work, terms + NEGATIVES)
-        print('Eight saved routes, unreachable releases and full listener graph visits checked')
+        print('Eight saved routes, nested camera execution and listener states checked')
 
 
 if __name__ == '__main__':
