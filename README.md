@@ -1192,6 +1192,73 @@ An embedding application enables this lowering with
 `nmf_libnmo_register_array_cells` and installs the native handlers with
 `nmf_libnmo_engine_register_array_cells` before starting the libnmo engine.
 
+### Bind a table view and call host operations
+
+Use `--target nmo-ext --profile libnmo-sync-v3` for checked table operations.
+A schema gives each field a physical ordinal and a representation. Two
+separately declared schemas remain distinct even if every field matches.
+
+```nmf
+import Rows as R;
+
+export schema Current for DataArray {
+    number: int at 0;
+    points: int at 5;
+}
+
+export action score(read current: Current) -> int rejects {
+    let count = call R.count(table: current);
+    if count == 0 { reject; }
+    let points = read(current[0].points) else { reject; };
+    return points;
+}
+
+script Demo {
+    in go;
+    local slot: CKDataArray = none;
+    view read current: Current = slot;
+    pout total: int = 0;
+
+    on go {
+        let points = call score(current: current) else { return; };
+        total = points;
+    }
+}
+```
+
+The host must populate `slot` before the first request. A `read` argument
+passes the position. Each operation checks the table it currently holds.
+For a fixed table use `view object current: Current = &levels;` and an
+`object current: Current` formal. Neither binding reads a cell. The host
+authorizes content changes separately from permission to change a reference.
+
+Checked reads and writes support direct `int`, `float`, `str` and existing
+`Parameter<int>` and `Parameter<bool>` cells. Other registered parameter
+types can constrain the layout by GUID. Access requires a supported codec.
+A missing row takes the rejection path. A stale object, denied operation or
+wrong representation faults the handler. Earlier writes remain visible.
+
+Import the intrinsic modules explicitly. The compiler supplies their
+contracts independently of the native declarations from `nemoflow-unit generate`.
+
+| Module | Operations |
+|---|---|
+| `Rows` | `count`, `textAt`, `appendFlag`, `drop`, `removeEqual`, `removeBelow`, `removeAbove`, `removeUnequal` |
+| `Video` | `listDrivers`, `listModes` rebuild the table and publish the installed value only on success |
+| `Float32` | `fromInt`, `divide` and binary32 comparisons |
+| `Input`, `Log`, `Text` | `isHeld`, `error`, `draw` |
+
+Call `nmf_libnmo_register_array_cells` before loading and
+[`nmf_libnmo_engine_register_views`](include/nmf/libnmo_engine.h) before
+starting the engine. Keep one policy per engine. Check block, table, column,
+permission and parameter identity in `allow`. Authorize structural changes
+in `structure`. Advance the table generation on external layout changes,
+reentry, unload, replacement or checkpoint restore. Reset the string arena
+only at a quiescent boundary. The [host example](tests/resource_views.inc)
+and [source examples](tests/test_resources.py) exercise this contract.
+The structural verifier checks saved selectors and slots. The host still
+checks live identities and permissions at each use.
+
 ### Call a private building block
 
 The same `libnmo-sync-v3` profile enables synchronous `call` for private
