@@ -702,6 +702,8 @@ static nmf_status_t beside(nmf_ast_items_t items, nmf_arena_t *arena, nmf_ast_it
     return mixed ? nmf_build_mixed_stack(*out, generated, b, arena, report) : NMF_OK;
 }
 
+#include "event_admission.inc"
+
 nmf_status_t nmf_native_rtl_lower(nmf_prototypes_t *prototypes, const nmf_objects_t *objects,
                                    nmf_ast_items_t items,
                                    const nmf_source_t *source, nmf_arena_t *arena,
@@ -715,6 +717,11 @@ nmf_status_t nmf_native_rtl_lower(nmf_prototypes_t *prototypes, const nmf_object
     if (!b || !nmf_behavior_check_conflicts(b, source, &diagnostics))
         status = nmf_diagnostics_report(&diagnostics, source, report);
     nmf_diagnostics_release(&diagnostics);
+    if (status != NMF_OK) {
+        nmf_behavior_destroy(b);
+        return status;
+    }
+    status = admit_events(b, report);
     if (status != NMF_OK) {
         nmf_behavior_destroy(b);
         return status;

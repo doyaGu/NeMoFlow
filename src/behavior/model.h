@@ -157,6 +157,8 @@ typedef struct nmf_pulse {
     nmf_text_t node; /* The sibling or relay; empty for a port of the graph. */
     unsigned slot;   /* Which of the sibling's ports. */
     bool internal;
+    const nmf_payload_t *event;
+    size_t bank;
 } nmf_pulse_t;
 
 typedef struct nmf_register {
@@ -164,6 +166,7 @@ typedef struct nmf_register {
     nmf_span_t span;
     nmf_type_t type;
     int32_t initial[3];
+    const nmf_payload_t *scratch;
     bool feeds_peer; /* A structural link reads this register at a sibling pin. */
 } nmf_register_t;
 
@@ -298,6 +301,9 @@ struct nmf_behavior {
      * its handlers wait on or emit to, in expanded child and slot order. */
     nmf_pulse_t *inputs, *outputs;
     size_t input_count, output_count;
+    uint32_t valued;
+    bool events;
+    nmf_ast_items_t topology;
     uint32_t subscribed; /* Union of resolved pulse, any and all triggers. */
     bool mixed; /* The native dispatcher shares its stack with structural paths. */
     int start, stop; /* The lifecycle inputs, or -1. */

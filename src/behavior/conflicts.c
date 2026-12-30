@@ -40,6 +40,10 @@ typedef struct analysis {
 
 static void touch(analysis_t *a, size_t resource, bool write, nmf_span_t at)
 {
+    /* The captured record is private to a dispatch. A send cannot
+     * mutate another dispatch's payload, even on the same relay. */
+    if (resource < a->columns && a->b->registers[resource].scratch)
+        return;
     use_t *use = &a->uses[resource];
     if (!use->read && !use->write)
         a->touched[a->touched_count++] = resource;

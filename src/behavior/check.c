@@ -51,6 +51,7 @@ typedef struct checker {
     VECTOR(nmf_parameter_t) parameters;
     VECTOR(nmf_publication_t) publications;
     VECTOR(nmf_register_t) registers;
+    size_t scratch;
     VECTOR(nmf_text_t) slots; /* The graph's data slots the behavior does not read. */
     VECTOR(nmf_column_t) columns;
     VECTOR(nmf_instance_t) instances;
@@ -1623,8 +1624,10 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
             if (output < 0)
                 fail(c, s->as.emit->span,
                      "emit takes an output pulse of this behavior or n.in[k] of a node beside it");
-            else
+            else {
                 a->as.output = (unsigned)output;
+                c->outputs.items[output].event = s->event;
+            }
             break;
         }
         case NMF_STMT_RETURN:
@@ -1720,6 +1723,8 @@ static int boundary_pulse(checker_t *c, nmf_span_t span, nmf_text_t node, unsign
             return -1;
         }
     nmf_pulse_t pulse = {.name = name, .span = span, .node = node, .slot = slot, .internal = internal};
+    if (internal)
+        pulse.event = sibling_named(c, node)->event;
     if (input)
         PUSH(c, c->inputs, pulse);
     else
@@ -1900,6 +1905,10 @@ static void composite(checker_t *c, nmf_reaction_t *out, const nmf_ast_expr_t *e
                 (out->inputs & (UINT32_C(1) << slot))) {
                 fail(c, args.items[i].value->span,
                      "%s takes distinct input pulses other than the lifecycle's", any ? "any" : "all");
+                return;
+            }
+            if (c->inputs.items[slot].event) {
+                fail(c, arg->span, "any/all cannot receive a typed event");
                 return;
             }
             out->inputs |= UINT32_C(1) << slot;
@@ -2163,6 +2172,8 @@ static void check_state(checker_t *c, unsigned owner)
             return;
         } else
             pulses |= reaction.inputs;
+        if (!c->failed && v->event && reaction.inputs)
+            c->inputs.items[__builtin_ctz(reaction.inputs)].event = v->event;
         reaction.body = block(c, v->as.handler.body, false);
         PUSH(c, c->reactions, reaction);
     }
@@ -2263,7 +2274,7 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t 
             fail(c, v->span, "A behavior has at most %d input pulses", NMF_BEHAVIOR_INPUT_LIMIT);
             return;
         }
-        nmf_pulse_t port = {.name = name.text, .span = name.span};
+        nmf_pulse_t port = {.name = name.text, .span = name.span, .event = v->event};
         if (input)
             PUSH(c, c->inputs, port);
         else
@@ -2281,7 +2292,8 @@ static void declare(checker_t *c, const nmf_ast_item_t *v, const nmf_ast_item_t 
                              "a literal of that type as its initial value");
             return;
         }
-        nmf_register_t entry = {name.text, name.span, type, {words[0], words[1], words[2]}, false};
+        nmf_register_t entry = {name.text, name.span, type, {words[0], words[1], words[2]}, v->event, false};
+        c->scratch += v->event != NULL;
         PUSH(c, c->registers, entry);
         return;
     }
@@ -2485,6 +2497,8 @@ static void module_handler(checker_t *c, const nmf_ast_item_t *v)
     }
     if (composed)
         composite(c, &reaction, event);
+    if (!c->failed && v->event && reaction.inputs)
+        c->inputs.items[__builtin_ctz(reaction.inputs)].event = v->event;
     c->b->uses.frame_handler |= reaction.trigger == NMF_TRIGGER_FRAME;
     c->stopping = reaction.trigger == NMF_TRIGGER_STOP;
     reaction.body = block(c, v->as.handler.body, false);
@@ -2565,13 +2579,15 @@ nmf_behavior_t *nmf_behavior_check_bindings(nmf_ast_items_t items, const nmf_sou
         b->stop = find_pulse(c.inputs.items, c.inputs.count, lifecycle->as.lifecycle.stop.text);
         if (b->start < 0 || b->stop < 0 || b->start == b->stop)
             fail(&c, lifecycle->span, "A lifecycle names two different input pulses as start and stop");
+        else if (c.inputs.items[b->start].event || c.inputs.items[b->stop].event)
+            fail(&c, lifecycle->span, "Lifecycle inputs must be untyped pulses");
     } else if (!c.failed && uses.time_pin) {
         const nmf_ast_item_t *pin = uses.time_pin;
         if (pin->origin)
             c.source = pin->origin;
         fail(&c, pin->as.port.type.name.span,
              "A 'time' pin needs 'lifecycle(start: ..., stop: ...);'");
-    } else if (!c.failed && (c.registers.count || uses.timed))
+    } else if (!c.failed && (c.registers.count > c.scratch || uses.timed))
         fail(&c, whole, "A behavior with %s needs 'lifecycle(start: ..., stop: ...);'",
              uses.fsm             ? "a state machine"
              : uses.edges         ? "rise, fall or change handlers"
@@ -2635,6 +2651,17 @@ nmf_behavior_t *nmf_behavior_check_bindings(nmf_ast_items_t items, const nmf_sou
     }
     for (size_t i = 0; i < b->reaction_count; ++i)
         b->subscribed |= b->reactions[i].inputs;
+    for (size_t i = 0; i < b->input_count + b->output_count; ++i) {
+        nmf_pulse_t *port = i < b->input_count ? &b->inputs[i] : &b->outputs[i-b->input_count];
+        if (!port->event)
+            continue;
+        b->events = true;
+        if (i < b->input_count)
+            b->valued |= UINT32_C(1) << i;
+        while (port->bank < b->register_count && b->registers[port->bank].scratch != port->event)
+            port->bank++;
+    }
+    b->topology = items;
     b->uses.effects = uses.effects;
     b->uses.timers = uses.timed || c.operation_time;
     b->uses.time = uses.time || c.operation_time;

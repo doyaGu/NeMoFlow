@@ -6,7 +6,7 @@
 
 /* The default plan preserves the dispatch order of a graph without order
  * clauses. In a stage with explicit edges, declaration order breaks ties. */
-enum { JOIN = 2 * NMF_BEHAVIOR_INPUT_LIMIT, MESSAGE, FRAME, EDGE, BUCKETS };
+enum { VALUE = 2 * NMF_BEHAVIOR_INPUT_LIMIT, STATE_VALUE, JOIN, MESSAGE, FRAME, EDGE, BUCKETS };
 enum { LIFECYCLE, EVENTS, TIMERS, HOOK };
 enum { AFTER, BEFORE };
 
@@ -30,10 +30,12 @@ typedef struct scheduler {
     nmf_event_dispatch_t *events;
 } scheduler_t;
 
-static unsigned bucket(const nmf_reaction_t *r)
+static unsigned bucket(const nmf_behavior_t *b, const nmf_reaction_t *r)
 {
     switch (r->trigger) {
     case NMF_TRIGGER_PULSE:
+        if (r->inputs & b->valued)
+            return r->owner ? STATE_VALUE : VALUE;
         for (unsigned input = 0; input < NMF_BEHAVIOR_INPUT_LIMIT; input++)
             if (r->inputs >> input & 1u)
                 return input + (r->owner ? NMF_BEHAVIOR_INPUT_LIMIT : 0);
@@ -54,10 +56,10 @@ static unsigned bucket(const nmf_reaction_t *r)
     }
 }
 
-static nmf_event_dispatch_t event(size_t reaction, unsigned lane)
+static nmf_event_dispatch_t event(const nmf_behavior_t *b, size_t reaction, unsigned lane)
 {
     return (nmf_event_dispatch_t){.reaction = reaction,
-                                  .input = lane < JOIN ? lane % NMF_BEHAVIOR_INPUT_LIMIT : 0};
+                                  .input = lane < JOIN ? (unsigned)__builtin_ctz(b->reactions[reaction].inputs) : 0};
 }
 
 static unsigned stage(const nmf_behavior_t *b, size_t id)
@@ -168,9 +170,9 @@ static bool collect(scheduler_t *s, nmf_ast_items_t items, unsigned owner, unsig
         }
         if (s && (v->kind == NMF_ITEM_HANDLER || v->kind == NMF_ITEM_ENTER || v->kind == NMF_ITEM_EXIT)) {
             size_t id = s->reactions[owner != 0]++;
-            unsigned lane = bucket(&s->b->reactions[id]);
+            unsigned lane = bucket(s->b, &s->b->reactions[id]);
             if (lane < BUCKETS)
-                s->events[s->offsets[lane]++] = event(id, lane);
+                s->events[s->offsets[lane]++] = event(s->b, id, lane);
             if (s->nodes)
                 s->nodes[id].ordinal = s->ordinal++;
         }
@@ -244,7 +246,7 @@ static const nmf_ast_item_t *sort(const scheduler_t *s, size_t *degree, size_t *
     while (ready.count) {
         size_t id = pop(&ready);
         if (id < b->reaction_count)
-            events[emitted++] = event(id, bucket(&b->reactions[id]));
+            events[emitted++] = event(b, id, bucket(b, &b->reactions[id]));
         else
             timers[callbacks++] = id - b->reaction_count;
         for (size_t i = s->nodes[id].head[AFTER]; i; i = s->edges[i].next[AFTER]) {
@@ -309,7 +311,7 @@ bool nmf_dispatch_plan_build(nmf_behavior_t *b, nmf_arena_t *arena, nmf_ast_item
 {
     size_t counts[BUCKETS] = {0}, offsets[BUCKETS], count = 0;
     for (size_t i = 0; i < b->reaction_count; i++) {
-        unsigned lane = bucket(&b->reactions[i]);
+        unsigned lane = bucket(b, &b->reactions[i]);
         if (lane < BUCKETS)
             counts[lane]++;
     }
