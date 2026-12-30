@@ -290,9 +290,10 @@ struct nmf_behavior {
     const char *name; /* Set by whoever knows the graph it was declared as. */
     const nmf_source_t *source; /* Borrowed along with the declaration names. */
     /* The graph's own pulse ports in source order, then the siblings' ports
-     * its handlers wait on or emit to, in the order they are first written. */
+     * its handlers wait on or emit to, in expanded child and slot order. */
     nmf_pulse_t *inputs, *outputs;
     size_t input_count, output_count;
+    bool mixed; /* The native dispatcher shares its stack with structural paths. */
     int start, stop; /* The lifecycle inputs, or -1. */
     nmf_parameter_t *parameters;
     nmf_publication_t *publications;

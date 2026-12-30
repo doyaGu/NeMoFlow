@@ -395,6 +395,12 @@ static void ck_sort(nmf_control_child_order_t *items, size_t lo, size_t hi)
     }
 }
 
+void nmf_control_sort_children(nmf_control_child_order_t *items, size_t count)
+{
+    if (count > 1)
+        ck_sort(items, 0, count - 1);
+}
+
 static nmf_status_t acyclic(nmf_control_model_t *model)
 {
     size_t *degree = calloc(model->node_count, sizeof(*degree));
@@ -487,8 +493,7 @@ static nmf_status_t build(control_builder_t *builder, uint32_t root_id, const nm
             const int child = node->children[i];
             node->ordered[i] = (nmf_control_child_order_t){child, model->nodes[child].priority, i};
         }
-        if (node->count > 1)
-            ck_sort(node->ordered, 0, node->count - 1);
+        nmf_control_sort_children(node->ordered, node->count);
     }
     /* Counter exits and delayed arrivals depend on state. Run the budget
      * model to decide whether feedback terminates within the allowance. */

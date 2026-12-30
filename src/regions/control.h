@@ -44,6 +44,9 @@ typedef struct nmf_control_child_order {
     size_t ordinal;
 } nmf_control_child_order_t;
 
+/* The file loader permutes ties, even among already ordered children. */
+void nmf_control_sort_children(nmf_control_child_order_t *, size_t count);
+
 typedef struct nmf_control_counter {
     int32_t count, start, step;
     bool known, legacy;

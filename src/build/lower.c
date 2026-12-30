@@ -2,6 +2,8 @@
  * a behavior needs, as the synthesis libraries declare them, and the
  * declarations of the graph. */
 #include "lower.h"
+#include "structure.h"
+#include "../regions/control.h"
 
 #include "contract_operation.h"
 #include "contract.h"
@@ -547,8 +549,73 @@ static bool kept(nmf_ast_items_t items, const nmf_ast_item_t *v)
     return nmf_ast_behavior_beside(items, v) || (v->kind == NMF_ITEM_PORT && !v->as.port.pulse);
 }
 
+static int child_priority(const nmf_ast_item_t *v)
+{
+    nmf_saved_state_t state;
+    if (v->annotations &&
+        nmf_role_saved_state(&(nmf_role_t){.saved_state = v->annotations->behavior_state}, &state) &&
+        (state.present & NMF_SAVED_PRIORITY))
+        return state.priority;
+    return v->kind == NMF_ITEM_NODE ? v->as.node.priority.value : 0;
+}
+
+/* Keep the initial stack of the structural graph, inserting one dispatcher
+ * after its priority-zero children. CK sorts ties unstably on load. Compute
+ * both permutations and change only the occupants of equal-priority slots.
+ * The link list, including interleaved fanouts, stays in its own order. */
+static nmf_status_t mixed_stack(nmf_ast_items_t graph, size_t generated, nmf_arena_t *arena,
+                                nmf_diagnostic_t *report)
+{
+    nmf_control_child_order_t *all = nmf_arena_alloc(arena, graph.count * sizeof(*all));
+    nmf_control_child_order_t *actual = nmf_arena_alloc(arena, graph.count * sizeof(*actual));
+    nmf_ast_item_t **children = nmf_arena_alloc(arena, graph.count * sizeof(*children));
+    if (!all || !actual || !children)
+        return NMF_OUT_OF_MEMORY;
+    size_t n = 0, m = 0;
+    int top = 0;
+    nmf_ast_item_t *gate = NULL;
+    for (size_t i = 0; i < graph.count; ++i) {
+        nmf_ast_item_t *v = graph.data[i];
+        if (v->kind != NMF_ITEM_NODE && v->kind != NMF_ITEM_GRAPH &&
+            !(v->kind == NMF_ITEM_PULSE && nmf_build_linked_pulse(graph, v->as.pulse.text.data)))
+            continue;
+        int priority = child_priority(v);
+        children[n] = v;
+        all[n] = (nmf_control_child_order_t){(int)n, priority, i};
+        if (i >= generated) {
+            actual[m++] = all[n];
+            if (priority > top)
+                top = priority;
+        } else if (!priority)
+            gate = v;
+        ++n;
+    }
+    if (!gate)
+        return nmf_core_error(report, NMF_UNSUPPORTED, "Missing mixed graph dispatcher");
+    for (size_t i = 0; i < n && all[i].ordinal < generated; ++i) {
+        if (children[i] == gate)
+            continue;
+        if (all[i].priority > INT32_MAX - top)
+            return nmf_core_error(report, NMF_UNSUPPORTED,
+                                  "Child priority leaves no room for synchronous handler work");
+        all[i].priority += top;
+        children[i]->as.node.priority.value = all[i].priority;
+    }
+    nmf_control_sort_children(actual, m);
+    nmf_control_sort_children(all, n);
+    size_t next = 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (all[i].priority > top)
+            continue;
+        bool dispatch = all[i].priority == 0 && (next == m || actual[next].priority < 0);
+        graph.data[all[i].ordinal] = dispatch ? gate : children[actual[next++].index];
+    }
+    return NMF_OK;
+}
+
 /* The lowered behavior with what it keeps: one graph. */
-static nmf_status_t beside(nmf_ast_items_t items, nmf_arena_t *arena, nmf_ast_items_t *out)
+static nmf_status_t beside(nmf_ast_items_t items, nmf_arena_t *arena, nmf_ast_items_t *out,
+                            bool mixed, nmf_diagnostic_t *report)
 {
     size_t count = out->count;
     for (size_t i = 0; i < items.count; i++)
@@ -558,12 +625,21 @@ static nmf_status_t beside(nmf_ast_items_t items, nmf_arena_t *arena, nmf_ast_it
     nmf_ast_item_t **all = nmf_arena_alloc(arena, count * sizeof(*all));
     if (!all)
         return NMF_OUT_OF_MEMORY;
-    memcpy(all, out->data, out->count * sizeof(*all));
-    for (size_t i = 0, at = out->count; i < items.count; i++)
+    size_t at = 0;
+    for (size_t i = 0; i < out->count; ++i)
+        if (!mixed || out->data[i]->kind != NMF_ITEM_CONNECT)
+            all[at++] = out->data[i];
+    size_t generated = at;
+    for (size_t i = 0; i < items.count; i++)
         if (kept(items, items.data[i]))
             all[at++] = items.data[i];
+    /* Structural edges of each physical source precede subscriptions. */
+    if (mixed)
+        for (size_t i = 0; i < out->count; ++i)
+            if (out->data[i]->kind == NMF_ITEM_CONNECT)
+                all[at++] = out->data[i];
     *out = (nmf_ast_items_t){all, count};
-    return NMF_OK;
+    return mixed ? mixed_stack(*out, generated, arena, report) : NMF_OK;
 }
 
 nmf_status_t nmf_native_rtl_lower(nmf_prototypes_t *prototypes, const nmf_objects_t *objects,
@@ -583,12 +659,21 @@ nmf_status_t nmf_native_rtl_lower(nmf_prototypes_t *prototypes, const nmf_object
         nmf_behavior_destroy(b);
         return status;
     }
+    for (size_t i = 0; i < items.count; ++i) {
+        const nmf_ast_item_t *v = items.data[i];
+        if (v->kind == NMF_ITEM_GRAPH || v->kind == NMF_ITEM_PULSE ||
+            (v->kind == NMF_ITEM_NODE && kept(items, v)) ||
+            (v->kind == NMF_ITEM_CONNECT && v->as.connect.pulse)) {
+            b->mixed = true;
+            break;
+        }
+    }
     uint32_t *targets = calloc(b->dispatch.subscription_count + 1, sizeof(*targets));
     nmf_status_t lowered = targets ? lower(prototypes, objects, b, targets, arena, out,
                                            transition_limit, report)
                                    : NMF_OUT_OF_MEMORY;
     if (lowered == NMF_OK)
-        lowered = beside(items, arena, out);
+        lowered = beside(items, arena, out, b->mixed, report);
     free(targets);
     if (lowered == NMF_OK)
         *model = b;

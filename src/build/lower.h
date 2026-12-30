@@ -5,6 +5,9 @@
 
 #include "../behavior/model.h"
 
+/* Only relays with a real connection become child instances. */
+bool nmf_build_linked_pulse(nmf_ast_items_t, const char *);
+
 /* Lower the behavior written as the declarations of a graph to the
  * declarations of an ordinary graph, allocated in the arena. The catalog
  * must have every block the graph is made of, exactly as NeMoFlow expects

@@ -1393,7 +1393,7 @@ static nmf_status_t check_wire_dependencies(nmf_structure_t *s, nmf_diagnostic_t
 
 /* ---- Pulses ------------------------------------------------------------- */
 
-static bool linked_pulse(nmf_ast_items_t items, const char *name)
+bool nmf_build_linked_pulse(nmf_ast_items_t items, const char *name)
 {
     for (size_t i = 0; i < items.count; i++) {
         const nmf_ast_item_t *v = items.data[i];
@@ -1412,7 +1412,7 @@ static nmf_status_t pulse(declaring_t *c, int owner, const char *name, nmf_ast_i
     nmf_structure_t *s = c->s;
     if (s->roles[owner].kind != NMF_ROLE_GRAPH)
         return fail(c, "internal pulses require a structural graph");
-    if (!linked_pulse(items, name))
+    if (!nmf_build_linked_pulse(items, name))
         return NMF_OK;
 
     const nmf_prototype_t *p = nmf_prototypes_can_lookup(&s->prototypes)

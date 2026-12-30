@@ -190,6 +190,63 @@ def pulses(folder, cli, engine, data):
 
     build("thenOutput", root + "on go { emit done then out[0] {} }", "starts a child node")
 
+    # A waiting dispatcher participates once at priority zero. A later
+    # output may push another sibling above it before the first dequeue.
+    outer = "in go; out chosen; out home; "
+    split = outer + """graph picker {in select; out play; out back; select -> [play,back];}
+        node leave:Nop; go -> picker; picker.back -> leave; leave -> home;
+        on picker.play {emit chosen;}"""
+    common = outer + """node picker:Nop; node leave:Nop;
+        go -> picker; picker -> leave; leave -> home; on picker {emit chosen;}"""
+    for name, body, expected in (
+        ("differentSlots", split, ["home", "chosen"]),
+        ("swapped", split.replace("out play; out back;", "out back; out play;"), ["chosen", "home"]),
+        ("common", common, ["chosen", "home"]),
+        ("urgent", common.replace("node leave", "@[priority:100] node leave"), ["home", "chosen"]),
+    ):
+        frame, = visits(build(name, body), "", require_vm=True)
+        assert sent(frame, "home", "chosen") == expected
+        assert sum(e[0] == "run" and e[1].startswith("$flow.batch.") for e in frame) == 1
+
+    # The engine's unstable child sort changes algorithms above eight nodes.
+    # Adding handlers must preserve the entire original structural subsequence.
+    for count in (2, 8, 9, 16):
+        nodes = [f"n{i}" for i in range(count)]
+        direct = root + "".join(f"node {n}:Nop; " for n in nodes) + "go -> [" + ",".join(nodes) + "];"
+        alone, = visits(build(f"stack{count}", direct), "")
+        together = direct + "on go {emit done;} on n0 {emit done;} on n1 {emit done;}"
+        mixed, = visits(build(f"together{count}", together), "")
+        assert runs(alone) == runs(mixed) and sorted(runs(mixed)) == sorted(nodes)
+        assert mixed.index(("run", runs(mixed)[-1], "0")) < next(
+            i for i, e in enumerate(mixed) if e[0] == "run" and e[1].startswith("$flow.batch."))
+        assert len(sent(mixed, "done")) == 3
+        assert sum(e[0] == "run" and e[1].startswith("$flow.batch.") for e in mixed) == 1
+    build("overflow", common.replace("node leave", "@[priority:2147483647] node leave"), "no room")
+
+    requests = root + "node a:Nop; node b:Nop; on go {emit a; emit b; emit a;} a -> done; b -> done;"
+    frame, = visits(build("requests", requests), "")
+    assert sum(e[0] == "run" and e[1].startswith("$flow.emit.") for e in frame) == 3
+    assert runs(frame) == ["b", "a"] and len(sent(frame, "done")) == 2
+    again = root + "node s:Nop; node a:Nop; node b:Nop; go -> s; s -> [a,b]; b -> a; on a {emit done;}"
+    frame, = visits(build("again", again), "")
+    assert runs(frame) == ["s", "a", "b", "a"] and len(sent(frame, "done")) == 2
+    early, = visits(build("stacked", again.replace("node b", "@[priority:1] node b")), "")
+    assert runs(early) == ["s", "b", "a"] and len(sent(early, "done")) == 1
+
+    lifecycle = """in start; in stop; in tick; in also; out direct; out before; out later; out another;
+        pin divisor:int=0; lifecycle(start:start, stop:stop);
+        tick -> direct;
+        on tick {emit before; let x=42 / divisor; if x==1 {emit later;} }
+        on also {emit another;}"""
+    active = build("failed", lifecycle)
+    steps = visits(active, "", "23", "123", "23", "0", "23")
+    assert [sent(s, "direct", "before", "later", "another") for s in steps] == [
+        [], ["direct", "before", "another"], ["direct"], ["direct"], [], ["direct", "before", "another"]]
+    assert [int(e[1]) for step in steps for e in step if e[0] == "fault"] == [0, 1, 0, 0, 0, 1]
+    ok = build("success", lifecycle.replace("divisor:int=0", "divisor:int=42"))
+    assert sent(visits(ok, "", "23")[1], "before", "later", "another") == ["before", "later", "another"]
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as temp:
         pulses(Path(temp), *sys.argv[1:])

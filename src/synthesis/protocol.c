@@ -909,6 +909,17 @@ static void dispatch(nmf_native_t *n, const nmf_native_needs_t *needs)
 
     /* The beginning of the batch, and the latches that lead to it. */
     nmf_pin_t batch = set(n, n->fault, false, "batch", 0, work);
+    /* A mixed graph has one priority-zero entry. Its work and the
+     * private input copies run above the structural children. */
+    if (b->mixed && !g->failed) {
+        for (size_t i = 0; i < g->items.count; ++i) {
+            nmf_ast_item_t *v = g->items.data[i];
+            if (v->kind == NMF_ITEM_NODE && nmf_text_is(v->as.node.name.text, batch.name)) {
+                v->as.node.priority.value = 0;
+                break;
+            }
+        }
+    }
     if (b->dispatch.needs_inbox)
         nmf_graph_link(g, nmf_pin(NMF_INBOX_NODE, "out", 0), batch);
     else
@@ -927,10 +938,22 @@ static void dispatch(nmf_native_t *n, const nmf_native_needs_t *needs)
                         nmf_block_branch(g, nmf_graph_name(g, "visit_entry", 0), pump.arming,
                                           acknowledge, observed, true));
     }
-    for (size_t i = 0; i < b->input_count; i++)
-        nmf_graph_link(g, nmf_native_pulse(&b->inputs[i], true),
+    uint32_t subscribed = 0;
+    for (size_t i = 0; i < b->reaction_count; ++i)
+        subscribed |= b->reactions[i].inputs;
+    for (size_t i = 0; i < b->input_count; ++i) {
+        if (b->mixed && (int)i != b->start && (int)i != b->stop &&
+            !(subscribed & (UINT32_C(1) << i)))
+            continue;
+        nmf_pin_t source = nmf_native_pulse(&b->inputs[i], true);
+        /* Insert the dispatcher during the actual source scan. Going
+         * through the copy would move it above later sibling outputs. */
+        nmf_graph_link(g, source,
                         nmf_block_copy(g, NMF_TYPE_BOOL, nmf_named(g->yes), nmf_named(pending[i]),
-                                        "latch", (unsigned)i, batch, true));
+                                        "latch", (unsigned)i, b->mixed ? (nmf_pin_t){0} : batch, true));
+        if (b->mixed)
+            nmf_graph_link(g, source, batch);
+    }
     if (n->fsm.fail.name)
         connect_transitions(n, done);
 }
