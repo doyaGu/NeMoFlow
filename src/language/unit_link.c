@@ -860,6 +860,9 @@ static bool item(const nmf_ast_item_t *v, void *user)
         local(n, l);
     bool public = l->owner->exported && v->exported;
     switch (v->kind) {
+    case NMF_ITEM_PULSE:
+        type(l, v->payload_type, TYPE, false);
+        break;
     case NMF_ITEM_PORT:
         publication(l, v->as.port.destination);
         shadow(l, v->as.port.alias, true);

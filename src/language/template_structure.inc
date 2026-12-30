@@ -72,6 +72,34 @@ static void template_value(env_t *e, expr_t *x, type_t *type, bool wire)
     solve(e, x, !wire && type->rigid ? NULL : type);
 }
 
+static void template_delivery(env_t *e, const expr_t *src, const expr_t *dst)
+{
+    if (!src || !dst)
+        return;
+    if (src->kind == NMF_EXPR_LIST || dst->kind == NMF_EXPR_LIST) {
+        bool left = src->kind == NMF_EXPR_LIST;
+        const expr_t *list = left ? src : dst;
+        for (size_t i = 0; i < list->as.list.count; ++i) {
+            charge(e, list->span);
+            template_delivery(e, left ? list->as.list.items[i] : src,
+                               left ? dst : list->as.list.items[i]);
+        }
+        return;
+    }
+    nmf_text_t left, right;
+    if (!nmf_ast_endpoint_name(src, &left) || !nmf_ast_endpoint_name(dst, &right))
+        return;
+    const item_t *a = graph_item(e, (name_t){.text=left});
+    const item_t *b = graph_item(e, (name_t){.text=right});
+    if (!a || !b || (a->kind != NMF_ITEM_PORT && a->kind != NMF_ITEM_PULSE) ||
+        (b->kind != NMF_ITEM_PORT && b->kind != NMF_ITEM_PULSE))
+        return;
+    ref_t x = a->kind == NMF_ITEM_PULSE ? a->payload_type : a->as.port.type;
+    ref_t y = b->kind == NMF_ITEM_PULSE ? b->payload_type : b->as.port.type;
+    if (resolve(e, x) != resolve(e, y))
+        error(e, dst->span, "Event endpoints require identical nominal payload types", right.data);
+}
+
 static void template_link(env_t *e, const item_t *a)
 {
     const expr_t *src = a->as.connect.from, *dst = a->as.connect.to;
@@ -107,8 +135,11 @@ static void template_structure(env_t *e, bool overrides)
             template_endpoint(e, a->as.flow.source, true, true);
             const nmf_ast_route_t *path;
             for (size_t k = 0; (path = nmf_ast_flow_route(a, k)); k++)
-                for (size_t j = 0; j < path->count; j++)
+                for (size_t j = 0; j < path->count; j++) {
                     template_endpoint(e, path->steps[j], false, true);
+                    if (a->kind == NMF_ITEM_FLOW)
+                        template_delivery(e, j ? path->steps[j-1] : a->as.flow.source, path->steps[j]);
+                }
             break;
         }
         case NMF_ITEM_CONNECT:

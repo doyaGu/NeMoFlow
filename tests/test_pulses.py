@@ -65,6 +65,26 @@ def pulses(folder, cli, engine, data, runtime):
     def sent(frame, *ports):
         return [e[2] for e in frame if e[0] == "send" and e[2] in ports]
 
+    # The snapshot must survive the sender's subsequent write. Check a
+    # reloaded native graph on both engine paths, including a failed capture.
+    lesson = """in go;out good;out bad; pulse p:Reading;
+        pout chapter:int=0;
+        on go {chapter=3;emit p(make Reading(chapter:chapter,show:true));chapter=7;}
+        on p(let {chapter:frozen,show}) {
+            if show && frozen==3 && chapter==7 {emit good;} else {emit bad;}
+        }"""
+    decl = "record Reading { chapter:int; show:bool; } "
+    # The two accesses to the published position still require an order.
+    build("unorderedLesson", lesson, "without ordering", decl)
+    lesson = lesson.replace("on go {", "on go as choose {").replace("show}) {", "show}) as display {")
+    lesson += " order choose < display;"
+    for name, text, ok in [("lesson", lesson, True),
+                           ("captureFault", lesson.replace("chapter:chapter", "chapter:chapter/0"), False)]:
+        frames = visits(build(name, text, prelude=decl), "", "0", require_vm=True)
+        for frame in frames:
+            assert runs(frame).count("p") == int(ok), frame
+            assert sent(frame, "good", "bad") == (["good"] if ok else []), frame
+
     root = "in go; out done; "
     pair = root + "pulse q; go -> q delay visits(2) as fast; go -> q delay visits(4) as slow; q -> done;"
     graph = build("parallel", pair)

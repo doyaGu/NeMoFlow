@@ -1745,17 +1745,19 @@ static nmf_status_t graph(declaring_t *c, int owner, nmf_ast_items_t items, unsi
 {
     if (depth > 32)
         return fail(c, "graph nesting limit exceeded");
+    if (nmf_ast_behavior_items(items))
+        return behavior(c, owner, items, depth, reached);
     for (size_t i = 0; i < items.count; ++i) {
         const nmf_ast_item_t *v = items.data[i];
         if (v->event && (v->kind == NMF_ITEM_PORT ||
-                         (v->kind == NMF_ITEM_PULSE && !c->s->roles[owner].native_rtl &&
-                          !nmf_ast_behavior_items(items))))
-            return nmf_core_error(c->d, NMF_UNSUPPORTED,
+                         (v->kind == NMF_ITEM_PULSE && !c->s->roles[owner].native_rtl))) {
+            nmf_status_t status = nmf_core_error(c->d, NMF_UNSUPPORTED,
                 "E_FLOW_CAPABILITY: native event '%s' needs persistent queued transport across graph/save boundaries",
                 nmf_ast_item_name(v)->text.data);
+            nmf_diagnostic_locate(c->d, v->origin ? v->origin : c->at.source, v->span);
+            return status;
+        }
     }
-    if (nmf_ast_behavior_items(items))
-        return behavior(c, owner, items, depth, reached);
     linked_pins_t inner;
     if (!linked_pins(items, reached, &inner))
         return NMF_OUT_OF_MEMORY;

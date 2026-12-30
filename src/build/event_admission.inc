@@ -38,6 +38,10 @@ static nmf_status_t admit_events(const nmf_behavior_t *b, nmf_diagnostic_t *repo
         return NMF_OK;
     for (size_t j = 0; j < b->topology.count; j++) {
         const nmf_ast_item_t *v = b->topology.data[j];
+        if (v->kind == NMF_ITEM_PORT && v->event)
+            return nmf_core_error(report, NMF_UNSUPPORTED,
+                "E_FLOW_CAPABILITY: event '%s' needs persistent queued transport across graph/save boundaries",
+                v->as.port.name.text.data);
         if (v->kind == NMF_ITEM_CONNECT || v->kind == NMF_ITEM_GRAPH || v->kind == NMF_ITEM_NODE)
             return nmf_core_error(report, NMF_UNSUPPORTED,
                                   "E_FLOW_CAPABILITY: event routes require a queue preserving order, delay "

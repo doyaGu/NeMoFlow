@@ -707,7 +707,7 @@ static bool same_declared(const comparison_t *c, nmf_ast_name_t a, nmf_ast_name_
 
 static bool same_type_ref(nmf_ast_type_ref_t a, nmf_ast_type_ref_t b)
 {
-    return same_name(a.qualifier, b.qualifier) && same_name(a.name, b.name);
+    return same_name(a.qualifier, b.qualifier) && same_name(a.name, b.name) && same_types(a.args, b.args);
 }
 
 static bool same_records(comparison_t *c, const nmf_ast_record_t *expected, size_t expected_count,
@@ -759,7 +759,7 @@ static bool same_item(comparison_t *c, const nmf_ast_item_t *a, const nmf_ast_it
     /* Compare complete routines, including nested loops, timer captures
      * and state hooks, with the same canonical writer as verified regions. */
     if (a->kind == NMF_ITEM_PULSE)
-        return same_name(a->as.pulse, b->as.pulse);
+        return same_name(a->as.pulse, b->as.pulse) && same_type_ref(a->payload_type, b->payload_type);
     if (a->kind == NMF_ITEM_NODE)
         return same_declared(c, a->as.node.name, b->as.node.name) &&
                nmf_ast_type_name_equal(a->as.node.type, b->as.node.type) &&
