@@ -85,7 +85,7 @@ script Compute for &host {
     sequential = sequential.replace('flags: 2, links:', 'flags: 16402, compatible_class: 23, links:')
     graph = compile_new(sequential, 'sequential')
     simple = export(graph, '--lift')
-    assert 'in start;\n    out finish;' in simple and 'link delayFinish = start -> finish' in simple and 'edges:' not in simple
+    assert 'in start;\n    out finish;' in simple and 'start -> finish delay visits(7) as delayFinish' in simple and 'edges:' in simple
     assert compile_new(simple).read_bytes() == graph.read_bytes()
     # File order follows the runs, independently of the script owner and
     # the declaration order. The final allocation ends at max_id.
@@ -102,23 +102,32 @@ script Compute for &host {
     split_view = export(split, '--lift')
     assert 'id_ranges: [4, 2, 1, 5]' in split_view
     assert compile_new(split_view).read_bytes() == split.read_bytes()
-    assert standalone(split_view).rstrip() == standalone(packed_view).rstrip()
+    for view in (split_view, packed_view):
+        try:
+            standalone(view)
+        except ValueError as error:
+            assert "saved countdown" in str(error)
+        else:
+            raise AssertionError("an active countdown lost its exact binding")
     for invalid in ('[4, 2, 2, 5]', '[0]', '[9]', '[4, [1, 3]]'):
         compile_new(split_view.replace('[4, 2, 1, 5]', invalid), error='distinct allocation starts')
-    direct = """@[id: 20]
+    direct = """@[persist: {id: 20, name: "Pass", inputs: [{id: 23, name: "Start"}], outputs: [{id: 26, name: "Finish"}],
+    edges: [{id: 39, path: "queued", current_delay: 2, initial_delay: 7}]}]
+@[behavior_state: {flags: 0x00000002}]
 script Pass for &world {
-    @[id: 23] in Start;
-    @[id: 26] out Finish;
-    @[id: 39] link queued = Start -> Finish { current_delay: 2, initial_delay: 7 };
+    in Start;
+    out Finish;
+    Start -> Finish delay visits(7) as queued;
 }
 object score:""" + original.split('object score:')[1].replace('scripts: [&relay]', 'scripts: []')
+    direct = direct.replace("document {", "document { id_ranges: [[20,20],[23,23],[26,26],[39,39],[45,45],[48,48],[58,58],[60,60]];")
     for current, initial in ((2, 7), (0, 0), (1, 23)):
         def changed(source):
             return source.replace('current_delay: 2', f'current_delay: {current}').replace(
-                'initial_delay: 7', f'initial_delay: {initial}')
+                'initial_delay: 7', f'initial_delay: {initial}').replace(' delay visits(7)', f' delay visits({initial})' if initial else '')
         assert compile_new(changed(direct)).read_bytes() == compile_new(changed(original), 'saved').read_bytes()
-    compile_new(direct.replace('id: 39', 'id: 45'), error='duplicate id')
-    compile_new(direct.replace('Start -> Finish', 'Finish -> Start'), error='valid source and destination')
+    compile_new(direct.replace('id: 39', 'id: 45'), error='duplicate persistent object ID')
+    compile_new(direct.replace('Start -> Finish', 'Finish -> Start'), error='unknown pulse, wrong direction')
     compile_new(direct.replace('initial_delay: 7', 'initial_delay: 32768'), error='signed 16-bit')
 
     # A child's controller may register before the parent. Do not invert
@@ -183,7 +192,7 @@ object host: Group { id: 80; name: "Host"; members: []; }
     in start;
     out done;
     node forward: Nop;
-    flow start -> forward -> done;
+    start -> forward -> done;
 }
 """, 'dense')
     dense_view = export(dense)
@@ -214,9 +223,9 @@ script controller for &host {
             pin A: float = lo;
             pin B: float = hi;
         }
-        flow start -> copy -> linear.in[0];
+        start -> copy -> linear.in[0];
     }
-    flow go -> nested.in[0];
+    go -> nested.in[0];
 }
 """
     for owner, variant in [(120, 'dense'), (1, 'sparse')]:
@@ -260,15 +269,16 @@ object host: Group { id: 120; name: "Host"; members: []; }
     local y: int = 0;
     node copy: Identity(2) writes x;
     node read: Identity(x) writes y;
-    enqueue go -> copy.in[0];
-    dispatch go -> read.in[0];
+    go -> copy.in[0];
+    go -> read.in[0];
+    activation go: copy < read;
 }
 """
     serial = compile_new(source, 'serial')
     lifted = export(serial, '--lift')
     compile_new(unbound(lifted), 'conflict', error='Pulse conflict')
     portable = standalone(lifted)
-    assert 'enqueue ' in portable and 'dispatch ' in portable and 'Controller_Init' in portable
+    assert 'activation ' in portable and 'enqueue ' not in portable and 'dispatch ' not in portable and 'Controller_Init' in portable
     replay = compile_new(portable, 'serial-replay')
     assert behavior_graphs.compare(export(serial), export(replay)) == ([], [])
     assert execution([dispatch, data], serial, export(serial)) == execution([dispatch, data], replay, export(replay))
@@ -278,7 +288,7 @@ object host: Group { id: 120; name: "Host"; members: []; }
     # File order, activation order, and the editor's drawing order are
     # independent. The two parallel links even share the same endpoints.
     view = export(original, '--lift')
-    assert 'edges: [40, 39, 31]' in view and 'id_ranges:' in view and 'editor:' in view
+    assert 'edges: [40, {id: 39, path: "delayFinish", current_delay: 2, initial_delay: 7}, 31]' in view and 'id_ranges:' in view and 'editor:' in view
     assert not re.search(r'script_bindings:|object_order:|&Behavior(?:Link|IO)?_', view)
     assert view.count('current_delay: 2, initial_delay: 7') == 1
     assert compile_new(view, 'isolated').read_bytes() == original.read_bytes()
@@ -297,8 +307,8 @@ object host: Group { id: 120; name: "Host"; members: []; }
     moved = standard.replace('from:&startPort, to:&otherPort', 'from:&startPort, to:&finishPort')
     moved = moved.replace('in_index:1,', 'in_index:0,')
     expected = compile_new(moved, 'redrawn')
-    reconnect = 'link reroute = start -> finish { current_delay: 0, initial_delay: 0 };'
-    assert compile_new(minimal.replace('link start -> other;', reconnect)).read_bytes() == expected.read_bytes()
+    reconnect = 'start -> finish as reroute;'
+    assert compile_new(minimal.replace('start -> other;', reconnect)).read_bytes() == expected.read_bytes()
 
     for old_value, new_value in [('current_delay: 2', 'current_delay: 8'),
                                  ('initial_delay: 7', 'initial_delay: 3'),
@@ -306,19 +316,26 @@ object host: Group { id: 120; name: "Host"; members: []; }
         expected = compile_new(fixture().replace(old_value.replace(' ', ''), new_value.replace(' ', ''))
                                if old_value.startswith('[') else fixture().replace(old_value, new_value), 'reference')
         assert expected.read_bytes() != original.read_bytes()
-        assert compile_new(view.replace(old_value, new_value)).read_bytes() == expected.read_bytes()
+        changed = view.replace(old_value, new_value)
+        if old_value == 'initial_delay: 7':
+            changed = changed.replace('visits(7)', 'visits(3)')
+        assert compile_new(changed).read_bytes() == expected.read_bytes()
     for before, after, reason in (
             ('[20, 20]', '[20, 23]', 'overlapping file ID'),
             ('[20, 20]', '[20, 19]', 'invalid or excessive'),
             ('[20, 20]', '[1, 4294967295]', 'invalid or excessive'),
-            ('[40, 39, 31]', '[40, 39, 39]', 'duplicate or misplaced'),
+            ('}, 31]', '}, 39]', 'duplicate or misplaced'),
             ('[20, 20]', '[20, 21]', 'unclaimed file ID'),
             ('link: {ref: 39}', 'link: {ref: 9999}', 'invalid drawing'),
             ('editor: [', 'editor: 7; unused: [', 'invalid drawing'),
-            ('    link start -> other;', '', 'fewer pulse edges'),
-            ('    link start -> other;', '    link start -> other; link start -> other;', 'more pulse edges')):
+            ('    start -> finish as delayFinish2;', '', 'fewer pulse edges'),
+            ('    start -> finish as delayFinish2;', '    start -> finish as delayFinish2; start -> other;', 'more pulse edges')):
         assert before in view
         compile_new(view.replace(before, after, 1), error=reason)
+    # A live countdown requires exact storage. Exercise unbinding on a fresh edge.
+    original = compile_new(fixture().replace('current_delay: 2', 'current_delay: 7'), 'fresh')
+    baseline = export(original)
+    view = export(original, '--lift')
     free_source = standalone(view)
     assert not re.search(r'^    (script_bindings|object_order|layout):', free_source, re.M)
     free = compile_new(free_source, 'portable')
@@ -328,14 +345,12 @@ object host: Group { id: 120; name: "Host"; members: []; }
     text = export(original, '--compact', '--lift').replace('immediate_3', 'finishNow')
     assert re.findall(r'"id": (\d+)', text.split('"routes":', 1)[1].split('object_order:')[0]) == ['40', '31', '39']
     assert '"width": 2' in text
-    rows = [line for line in text.splitlines() if line.startswith('    link ')]
+    rows = [line for line in text.splitlines() if line.startswith('    In_Start_1 -> ')]
     first, later, now = rows
-    text = text.replace(first, first.replace('link ', 'flow '))
-    first = first.replace('link ', 'flow ')
     for permutation in ([first, later, now], [now, first, later], [first, now, later]):
         source = text.replace('\n'.join([first, later, now]), '\n'.join(permutation))
         assert compile_new(source).read_bytes() == original.read_bytes()
-        free = compile_new(unbound(source))
+        free = compile_new(standalone(source))
         view = export(free)
         missing, extra = behavior_graphs.compare(baseline, view)
         trace_before = execution([dispatch, data], original, baseline)
@@ -361,9 +376,11 @@ object host: Group { id: 120; name: "Host"; members: []; }
         assert before in source
         compile_new(source.replace(before, after, 1), error=message)
 
+    original = compile_new(fixture(), 'saved')
+    text = export(original, '--compact', '--lift').replace('immediate_3', 'finishNow')
     reject(text, first, '', 'Missing active route for s0:BehaviorLink_7')
     reject(text, now, now.replace('Out_Finish_1', 'Out_Other_2'), 'endpoints or delays')
-    reject(text, later, later.replace('initial_delay: 7', 'initial_delay: 8'), 'endpoints or delays')
+    reject(text, later, later.replace('visits(7)', 'visits(8)'), 'explicit pending policy')
     reject(text, '"order": 2', '"order": 1', 'duplicate physical')
     reject(text, '"width": 2', '"width": 4', 'group width')
     reject(text, '"order": 2', '"width": 1, "order": 2', 'nested route group')

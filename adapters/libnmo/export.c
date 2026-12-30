@@ -2283,7 +2283,6 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                 }
                 if (status == NMO_OK && !standalone)
                     status = nmf_export_objects(document, tree, libraries, sha, lift, &source, &size, report);
-                nmf_ast_destroy(tree);
                 /* Prefer the editable creation view for ordinary v9 files.
                  * Preserved file IDs and legacy section layouts may require
                  * the indexed view. Both paths must prove byte identity. */
@@ -2304,7 +2303,25 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                         }
                     }
                     nmf_report_release(&trial);
+                    /* A freshly created scene may have a membership layout
+                     * outside the indexed codec. Try the byte-checked
+                     * creation view with its script connections detached. */
+                    if (tree && !lift && !kept && !options->geometry &&
+                        detachable_failure(status)) {
+                        nmo_status_t created = nmf_export_objects(document, tree, libraries, sha, true,
+                                                                  &source, &size, &trial);
+                        if (created == NMO_OK) {
+                            status = created;
+                            if (report) {
+                                nmf_report_release(report);
+                                *report = trial;
+                                trial = (nmf_report_t){0};
+                            }
+                        }
+                        nmf_report_release(&trial);
+                    }
                 }
+                nmf_ast_destroy(tree);
             } else if (status == NMO_OK)
                 status = decompile_text(document, sha, libraries, imports, import_count,
                                         lift, &source, &size, report, &views, options ? options->names_from : NULL);
