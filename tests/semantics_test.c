@@ -200,6 +200,32 @@ static const sample_t standalone[] = {
     BAD(SCRIPT "graph A {pin p:int;} expose A.pin[0] as pin x from w; \vwire w:int=x+1;}", "cyclic wire"),
     BAD(SCRIPT "in a; out b; a->b delay visits(1) as L;\n"
                "a->b delay visits(2) as \vL;}", "Duplicate pulse path"),
+    BAD("@[\vhost_effects: []] block Defined {} " SCRIPT "}", "only on an extern block"),
+    BAD("@[\vcancel_inputs: [\"Off\"]] block Defined {in Off;} " SCRIPT "}", "only on an extern block"),
+    BAD("@[guid: guid\"11111111-22223333\", version: 1, host_effects: [{domain: \v\"bogus\", access: \"write\"}]]"
+        "extern block E {} " SCRIPT "}", "Unknown host effect domain"),
+    BAD("@[guid: guid\"11111111-22223333\", version: 1, host_effects: [{domain: \"ui\", access: \v\"mutate\"}]]"
+        "extern block E {} " SCRIPT "}", "host effect access"),
+    BAD("@[guid: guid\"11111111-22223333\", version: 1, host_effects: [{domain: \"ui\", access: \"write\", target: \vtrue}]]"
+        "extern block E {} " SCRIPT "}", "no target slot"),
+    BAD("@[guid: guid\"11111111-22223333\", version: 1, host_effects: [{domain: \"ui\", access: \"write\", pin: \v\"Missing\"}]]"
+        "extern block E {} " SCRIPT "}", "declared pin"),
+    BAD("@[guid: guid\"11111111-22223333\", version: 1, host_effects: [\v{domain: \"ui\", access: \"structure\"}]]"
+        "extern block E {} " SCRIPT "}", "'structure' access"),
+    BAD("@[guid: guid\"11111111-22223333\", version: 1, cancel_inputs: [\v\"Missing\"]]"
+        "extern block E {in On;} " SCRIPT "}", "declared input pulse"),
+    BAD(SCRIPT "graph A { @[guid: guid\"11111111-22223333\", version: 1, host_effects: []] extern block E {} }"
+        "graph B { @[guid: \vguid\"11111111-22223333\", version: 1, host_effects: [{domain: \"ui\", access: \"write\"}]]"
+        "extern block E {} }}", "their host effects"),
+    BAD(SCRIPT "graph A { @[guid: guid\"11111111-22223333\", version: 1, cancel_inputs: [\"Off\"]] extern block E {in On; in Off;} }"
+        "graph B { @[guid: \vguid\"11111111-22223333\", version: 1, cancel_inputs: [\"On\"]]"
+        "extern block E {in On; in Off;} }}", "their cancel inputs"),
+    OK("@[guid: guid\"11111111-22223333\", version: 1, host_effects: [{domain: \"ui\", access: \"write\"}],"
+       "cancel_inputs: [\"Stop\"]] extern block Custom {in Run; in Stop;}"
+       SCRIPT "in go; node a: Custom; node b: Custom; go -> [a.Stop, b.Run];}"),
+    BAD("@[guid: guid\"11111111-22223333\", version: 1, host_effects: [{domain: \"ui\", access: \"write\"}],"
+        "cancel_inputs: [\"Stop\"]] extern block Custom {in Run; in Stop;}"
+        SCRIPT "in go; node a: Custom; node b: Custom; go -> [a.Run, \vb.Run];}", "interface state"),
 };
 
 static const sample_t managed[] = {

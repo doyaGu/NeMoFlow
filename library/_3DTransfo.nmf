@@ -12,7 +12,12 @@ export extern block "Add Child" {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"41236987-a54a87a6", version: 65536]
+@[guid: guid"41236987-a54a87a6", version: 65536, host_effects: [{
+        "domain": "transform",
+        "access": "write",
+        "target": true,
+        "hierarchy": "Hierarchy",
+    }]]
 export extern block Scale {
     in In;
     out Out;
@@ -32,7 +37,12 @@ export extern block "Get Euler Orientation" {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"ffffffee-eeffffff", version: 65536]
+@[guid: guid"ffffffee-eeffffff", version: 65536, host_effects: [{
+        "domain": "transform",
+        "access": "write",
+        "target": true,
+        "hierarchy": "Hierarchy",
+    }]]
 export extern block Rotate {
     in In;
     out Out;
@@ -64,7 +74,12 @@ export extern block "Set Scale" {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"0c4966d8-6c0c6d14", version: 65536, creates: ["pin"]]
+@[guid: guid"0c4966d8-6c0c6d14", version: 65536, creates: ["pin"], host_effects: [{
+        "domain": "transform",
+        "access": "write",
+        "target": true,
+        "hierarchy": "Hierarchy",
+    }]]
 export extern block "Set Euler Orientation" {
     in In;
     out Out;
@@ -97,7 +112,10 @@ export extern block "Set Orientation" {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"9d9d9d98-7e7a7f75", version: 65536]
+@[guid: guid"9d9d9d98-7e7a7f75", version: 65536, host_effects: [{
+        "domain": "transform",
+        "access": "write",
+    }]]
 export extern block "Set Parent" {
     in In;
     out Out;
@@ -105,7 +123,12 @@ export extern block "Set Parent" {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"e456e78a-456789aa", version: 65536]
+@[guid: guid"e456e78a-456789aa", version: 65536, host_effects: [{
+        "domain": "transform",
+        "access": "write",
+        "target": true,
+        "hierarchy": "Hierarchy",
+    }]]
 export extern block "Set Position" {
     in In;
     out Out;
@@ -125,7 +148,12 @@ export extern block "Set Quaternion Orientation" {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"aa4aa6f0-ddefdef4", version: 65536]
+@[guid: guid"aa4aa6f0-ddefdef4", version: 65536, host_effects: [{
+        "domain": "transform",
+        "access": "write",
+        "target": true,
+        "hierarchy": "Hierarchy",
+    }]]
 export extern block "Set World Matrix" {
     in In;
     out Out;
@@ -134,7 +162,12 @@ export extern block "Set World Matrix" {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"000d000d-000d000d", version: 65536]
+@[guid: guid"000d000d-000d000d", version: 65536, host_effects: [{
+        "domain": "transform",
+        "access": "write",
+        "target": true,
+        "hierarchy": "Hierarchy",
+    }]]
 export extern block Translate {
     in In;
     out Out;
@@ -171,7 +204,12 @@ export extern block "Keep At Constant Distance" {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"26843971-86249317", version: 65536]
+@[guid: guid"26843971-86249317", version: 65536, host_effects: [{
+        "domain": "transform",
+        "access": "write",
+        "target": true,
+        "hierarchy": "Hierarchy",
+    }]]
 export extern block "Look At" {
     in In;
     out Out;
@@ -316,7 +354,12 @@ export extern block "Set Curve Properties" {
     target Target: T.Curve;
 }
 
-@[guid: guid"676776d0-20d457bd", version: 65536]
+@[guid: guid"676776d0-20d457bd", version: 65536, host_effects: [{
+        "domain": "transform",
+        "access": "write",
+        "target": true,
+        "hierarchy": "Hierarchy",
+    }]]
 export extern block "Position On Curve" {
     in In;
     out Out;
@@ -332,7 +375,10 @@ export extern block "Position On Curve" {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"64221225-769a143f", version: 65536, compatible_class: T."3D Entity"]
+@[guid: guid"64221225-769a143f", version: 65536, compatible_class: T."3D Entity", host_effects: [{
+        "domain": "transform",
+        "access": "write",
+    }]]
 export extern block "Play Animation 3D Entity" {
     in On;
     in Off;
@@ -345,7 +391,10 @@ export extern block "Play Animation 3D Entity" {
     local "": T.Percentage;
 }
 
-@[guid: guid"1c9236e1-42f40996", version: 65536]
+@[guid: guid"1c9236e1-42f40996", version: 65536, host_effects: [{
+        "domain": "transform",
+        "access": "write",
+    }]]
 export extern block "Play Global Animation" {
     in On;
     in Off;

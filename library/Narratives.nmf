@@ -45,7 +45,11 @@ export extern block "Set IC" {
     target Target: T."Behavioral Object";
 }
 
-@[guid: guid"766e4e44-4fac6d52", version: 65536]
+@[guid: guid"766e4e44-4fac6d52", version: 65536, host_effects: [{
+        "domain": "transform",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Restore IC" {
     in In;
     out Out;
@@ -90,7 +94,10 @@ export extern block "Deactivate Global State" {
     pin State: T.State;
 }
 
-@[guid: guid"271538e6-2fae49ac", version: 65536]
+@[guid: guid"271538e6-2fae49ac", version: 65536, host_effects: [{
+        "domain": "scene",
+        "access": "structure",
+    }]]
 export extern block "Object Create" {
     in In;
     out Out;
@@ -100,7 +107,10 @@ export extern block "Object Create" {
     setting Dynamic: bool = true;
 }
 
-@[guid: guid"7bd977d7-26396c0c", version: 65536]
+@[guid: guid"7bd977d7-26396c0c", version: 65536, host_effects: [{
+        "domain": "scene",
+        "access": "structure",
+    }]]
 export extern block "Object Load" {
     in Load;
     in Unload;
@@ -118,7 +128,10 @@ export extern block "Object Load" {
     setting Dynamic: bool = true;
 }
 
-@[guid: guid"3f6b0ac7-47d20f78", version: 131072, variable: ["pin"]]
+@[guid: guid"3f6b0ac7-47d20f78", version: 131072, variable: ["pin"], host_effects: [{
+        "domain": "scene",
+        "access": "structure",
+    }]]
 export extern block "Object Copy" {
     in In;
     out Out;
@@ -129,7 +142,10 @@ export extern block "Object Copy" {
     setting "Awake Object": bool = true;
 }
 
-@[guid: guid"74120ded-76524673", version: 131072]
+@[guid: guid"74120ded-76524673", version: 131072, host_effects: [{
+        "domain": "scene",
+        "access": "structure",
+    }]]
 export extern block "Object Delete" {
     in In;
     out Out;
@@ -145,14 +161,21 @@ export extern block "Object Rename 4CA718CC-03520C5A" {
     target Target: T."Behavioral Object";
 }
 
-@[guid: guid"0cba3195-53440e4c", version: 65536]
+@[guid: guid"0cba3195-53440e4c", version: 65536, host_effects: [{
+        "domain": "scene",
+        "access": "write",
+    }]]
 export extern block "Delete Dynamic Objects" {
     in In;
     out Out;
     pin Scene: T.Scene;
 }
 
-@[guid: guid"00e85ab1-312a731c", version: 65536, creates: ["in"]]
+@[guid: guid"00e85ab1-312a731c", version: 65536, creates: ["in"], host_effects: [{
+        "domain": "material",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Texture Load" {
     in On;
     out Loaded;
@@ -178,7 +201,10 @@ export extern block "sprite Load" {
     target Target: T.Sprite;
 }
 
-@[guid: guid"02bc537c-147c22e0", version: 65536, creates: ["in"]]
+@[guid: guid"02bc537c-147c22e0", version: 65536, creates: ["in"], host_effects: [{
+        "domain": "audio",
+        "access": "write",
+    }]]
 export extern block "Sound Load" {
     in In;
     out Out;
@@ -201,7 +227,11 @@ export extern block "Activate Object" {
     pin "Reset Scripts": bool = false;
 }
 
-@[guid: guid"4c7e7bc3-0b693155", version: 65536, variable: ["pin"], creates: ["pin"]]
+@[guid: guid"4c7e7bc3-0b693155", version: 65536, variable: ["pin"], creates: ["pin"], host_effects: [{
+        "domain": "script",
+        "access": "write",
+        "pin": "Script",
+    }]]
 export extern block "Activate Script" {
     in In;
     out Out;
@@ -210,21 +240,32 @@ export extern block "Activate Script" {
     setting "Awake Object": bool = true;
 }
 
-@[guid: guid"160f4b7d-67de224e", version: 65536]
+@[guid: guid"160f4b7d-67de224e", version: 65536, host_effects: [{
+        "domain": "scene",
+        "access": "write",
+    }]]
 export extern block "Deactivate Object" {
     in In;
     out Out;
     pin Object: T."Behavioral Object";
 }
 
-@[guid: guid"14367c05-635b24f9", version: 65536, variable: ["pin"], creates: ["pin"]]
+@[guid: guid"14367c05-635b24f9", version: 65536, variable: ["pin"], creates: ["pin"], host_effects: [{
+        "domain": "script",
+        "access": "write",
+        "pin": "Script",
+    }]]
 export extern block "Deactivate Script" {
     in In;
     out Out;
     pin Script: T.Script;
 }
 
-@[guid: guid"706c5a40-5bb31a0b", version: 65536]
+@[guid: guid"706c5a40-5bb31a0b", version: 65536, host_effects: [{
+        "domain": "script",
+        "access": "write",
+        "pin": "Script",
+    }]]
 export extern block "Execute Script" {
     in In;
     out Out;

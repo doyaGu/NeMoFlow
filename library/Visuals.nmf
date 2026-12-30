@@ -79,7 +79,11 @@ export extern block "Set 2D Position" {
     target Target: T."2D Entity";
 }
 
-@[guid: guid"3f7e5bff-02326a71", version: 65536]
+@[guid: guid"3f7e5bff-02326a71", version: 65536, host_effects: [{
+        "domain": "material",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Set 2D Material" {
     in In;
     out Out;
@@ -141,7 +145,10 @@ export extern block "Global Blur" {
     pin Material: T.Material;
 }
 
-@[guid: guid"00cd320b-32ed010b", version: 65536]
+@[guid: guid"00cd320b-32ed010b", version: 65536, host_effects: [{
+        "domain": "render",
+        "access": "write",
+    }]]
 export extern block "Planar Filter" {
     in On;
     in Off;
@@ -308,7 +315,12 @@ export extern block "Mark System" {
     setting "Supporting Entity": T."3D Entity";
 }
 
-@[guid: guid"31d97d82-78d54d98", version: 65536]
+@[guid: guid"31d97d82-78d54d98", version: 65536, host_effects: [{
+        "domain": "visibility",
+        "access": "write",
+        "target": true,
+        "hierarchy": "Hierarchy",
+    }]]
 export extern block Hide {
     in In;
     out Out;
@@ -330,7 +342,12 @@ export extern block "Hide 2D Entity" {
     target Target: T."2D Entity";
 }
 
-@[guid: guid"a85a213a-ef78d52a", version: 65536]
+@[guid: guid"a85a213a-ef78d52a", version: 65536, host_effects: [{
+        "domain": "visibility",
+        "access": "write",
+        "target": true,
+        "hierarchy": "Hierarchy",
+    }]]
 export extern block Show {
     in In;
     out Out;
@@ -366,7 +383,10 @@ export extern block "Show Object Information" {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"16f6368f-506b60fc", version: 65536]
+@[guid: guid"16f6368f-506b60fc", version: 65536, host_effects: [{
+        "domain": "ui",
+        "access": "write",
+    }]]
 export extern block "Show Mouse Cursor" {
     in In;
     out Out;
@@ -439,7 +459,10 @@ export extern block FPS {
     pout Fps: float;
 }
 
-@[guid: guid"5fb70201-65595af3", version: 65536]
+@[guid: guid"5fb70201-65595af3", version: 65536, host_effects: [{
+        "domain": "render",
+        "access": "write",
+    }]]
 export extern block Statistics {
     in On;
     in Off;

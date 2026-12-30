@@ -1,6 +1,7 @@
 /* Facts available before a host has selected its native prototypes. The
  * builder still checks actual slot identities, producers and value ranges. */
 #include "static.h"
+#include "audit.h"
 #include "facts.h"
 #include "expression.h"
 #include "../model/set.h"
@@ -8,6 +9,7 @@
 #include "type.h"
 #include "selector.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 
 typedef enum {
@@ -945,3 +947,5 @@ void nmf_static_assertions(nmf_static_t *st, nmf_ast_items_t items, bool partial
     /* A pre-existing parameter loop may be asserted, but not introduced. */
     check_graph(st, items, false, true, partial);
 }
+
+#include "pulse_audit.inc"

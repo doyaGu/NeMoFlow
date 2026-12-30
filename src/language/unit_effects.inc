@@ -2,7 +2,7 @@
  * binding is an edge, never a read. Follow only the queried member back
  * through the caller. Thus mutually importing files and two-way graph
  * wiring don't cause recursive expansion of unrelated members. */
-#include "native_effects.h"
+#include "block_effects.h"
 #include "operation.h"
 #include "static.h"
 #include "literal.h"
@@ -121,7 +121,7 @@ static const expr_t *effect_actual(const effect_scope_t *f, nmf_text_t key, cons
 {
     *param = field_named(f->inputs, key);
     if (*param)
-        return (*param)->argument;
+        return f->parent ? (*param)->argument : NULL;
     if (!f->block)
         return NULL;
     for (size_t i = 0; i < f->block->as.block.parameter_count; ++i) {
@@ -359,26 +359,31 @@ static bool effect_statement(const nmf_ast_stmt_t *v, void *user)
 /* Mutating a table is distinct from replacing the parameter that points
  * to it. These structural operations are conservatively opaque to the
  * scheduler, which must still check them against other host effects. */
-static const char *effect_table(nmf_guid_t guid, nmf_text_t name, nmf_guid_t *selected)
+static bool parse_ast_effect(const nmf_ast_value_t *item, nmf_host_effect_t *eff)
 {
-    static const struct { const char *name; nmf_guid_t guid; const char *access; } table[] = {
-        {"Remove Row If", {0x57865622, 0x662d2fee}, "structure"},
-        {"Remove Row", {0x1fa57136, 0x14310857}, "structure"},
-        {"Remove Key Row", {0x0f8334ea, 0x279a40cd}, "structure"},
-        {"Add Row", {0x1c7e5dc6, 0x3f6423c2}, "structure"},
-        {"Insert Column", {0x05cb7802, 0x04a64a58}, "structure"},
-        {"Remove Column", {0x3f377888, 0x128a7767}, "structure"},
-        {"Set Row", {0x62e87901, 0x2df007dd}, "resource-write"},
-        {"Get Row", {0x33b77f41, 0x07b95c45}, "resource-read"},
-        {"Test Cell", {0x4e6c6da8, 0x636904fc}, "resource-read"},
-        {"Iterator", {0x198f0af9, 0x0268249f}, "resource-read"},
-    };
-    for (size_t i = 0; i < sizeof(table) / sizeof(*table); ++i)
-        if (guid.d1 || guid.d2 ? nmf_guid_equal(guid, table[i].guid) : nmf_text_is(name, table[i].name)) {
-            *selected = table[i].guid;
-            return table[i].access;
-        }
-    return NULL;
+    if (!item || item->kind != NMF_VALUE_RECORD)
+        return false;
+    *eff = (nmf_host_effect_t){0};
+    bool has_dom = false, has_acc = false;
+    for (size_t f = 0; f < item->as.record.count; f++) {
+        const nmf_ast_field_t *field = &item->as.record.fields[f];
+        const nmf_ast_value_t *v = field->value;
+        if (nmf_text_is(field->key, "domain") && v->kind == NMF_VALUE_STRING &&
+            nmf_effect_domain_parse(v->as.text, &eff->domain))
+            has_dom = true;
+        else if (nmf_text_is(field->key, "access") && v->kind == NMF_VALUE_STRING &&
+                 nmf_effect_access_parse(v->as.text, &eff->access))
+            has_acc = true;
+        else if (nmf_text_is(field->key, "target") && v->kind == NMF_VALUE_BOOL && v->as.boolean)
+            eff->on_target = true;
+        else if (nmf_text_is(field->key, "pin") && v->kind == NMF_VALUE_STRING)
+            eff->pin = v->as.text.data;
+        else if (nmf_text_is(field->key, "hierarchy") && v->kind == NMF_VALUE_STRING)
+            eff->hierarchy = v->as.text.data;
+        else
+            return false;
+    }
+    return has_dom && has_acc && !(eff->on_target && eff->pin);
 }
 
 static void effect_native(effect_use_t use, const nmf_ast_item_t *v, const root_t *decl)
@@ -389,25 +394,34 @@ static void effect_native(effect_use_t use, const nmf_ast_item_t *v, const root_
     nmf_guid_t guid = {0};
     const nmf_ast_attribute_t *id = decl ? nmf_ast_attribute(decl, "guid") : NULL;
     const nmf_ast_attribute_t *version = decl ? nmf_ast_attribute(decl, "version") : NULL;
+    const nmf_ast_attribute_t *he = decl ? nmf_ast_attribute(decl, "host_effects") : NULL;
     uint64_t rev = version && version->value && version->value->kind == NMF_VALUE_UNSIGNED
                    ? version->value->as.unsigned_integer : 0;
     bool explicit_id = id || v->as.node.prototype_guid;
     if (explicit_id)
         nmf_ast_guid(id ? id->value : v->as.node.prototype_guid, &guid);
     nmf_text_t fallback = !decl && !explicit_id ? name : (nmf_text_t){0};
-    const native_effect_t *known = native_effect(guid, fallback);
-    nmf_guid_t selected = known ? known->guid : guid;
-    const char *access = effect_table(guid, fallback, &selected);
-    if (!access && known && known->kind != PRIVATE)
-        access = known->read_only ? "resource-read" : "resource-write";
+    const nmf_block_effect_spec_t *spec =
+        nmf_block_effect_find(guid, (uint32_t)rev, version != NULL, fallback);
+    nmf_guid_t selected = spec ? spec->guid : guid;
     /* Source-only inspection has no installed plugin registry. A name
      * match is a possible effect, never evidence that a plugin is pure. */
-    bool unknown = (!known && !access) || !explicit_id || rev != 65536;
+    bool verified = spec && explicit_id && version && rev == spec->version;
+    if (verified && he && he->value && he->value->kind == NMF_VALUE_ARRAY) {
+        if (he->value->as.array.count != spec->effect_count)
+            verified = false;
+        for (size_t i = 0; verified && i < spec->effect_count; i++) {
+            nmf_host_effect_t parsed;
+            if (!parse_ast_effect(he->value->as.array.items[i], &parsed) ||
+                !nmf_host_effect_equal(&parsed, &spec->effects[i]))
+                verified = false;
+        }
+    }
+    bool unknown = !verified;
     use.contract = effect_text(s, "%s/%08x-%08x/v%llu/%s", name.size ? name.data : "prototype",
                                selected.d1, selected.d2, (unsigned long long)rev,
                                unknown ? "unverified" : "catalog-1");
     nmf_ast_search_t walk = {.expression = effect_read, .user = &use, .values_only = true};
-    bool target = false;
     for (size_t i = 0; i < v->as.node.arguments.count; ++i) {
         const expr_t *arg = v->as.node.arguments.items[i].value;
         if (arg->mode == NMF_ARG_WRITES) {
@@ -423,21 +437,37 @@ static void effect_native(effect_use_t use, const nmf_ast_item_t *v, const root_
         const nmf_ast_item_t *p = v->as.node.body.data[j];
         if (p->kind != NMF_ITEM_PORT)
             continue;
-        const expr_t *x = p->as.port.value;
-        nmf_ast_search_expr(&walk, x);
+        nmf_ast_search_expr(&walk, p->as.port.value);
         effect_access(&use, p->as.port.destination, "publish", false);
-        if (!x)
-            continue;
-        if (access && (p->as.port.lane == NMF_PORT_TARGET ||
-            (known && known->kind == SCRIPT_STATE && nmf_text_is(p->as.port.name.text, "Script")))) {
-            target = true;
-            effect_access(&use, x, access, true);
-        }
-        if (unknown && (x->kind == NMF_EXPR_PATH || p->as.port.lane == NMF_PORT_TARGET))
-            effect_access(&use, x, "unknown", true);
+        if (unknown && p->as.port.value &&
+            (p->as.port.value->kind == NMF_EXPR_PATH || p->as.port.lane == NMF_PORT_TARGET))
+            effect_access(&use, p->as.port.value, "unknown", true);
     }
-    if (access && !target)
-        effect_record(&use, access, "*", (effect_target_t){"dynamic", "*"}, v->span);
+    size_t eff_count = spec ? spec->effect_count
+                            : (he && he->value && he->value->kind == NMF_VALUE_ARRAY
+                                   ? he->value->as.array.count : 0);
+    for (size_t k = 0; k < eff_count; ++k) {
+        nmf_host_effect_t eff;
+        if (spec)
+            eff = spec->effects[k];
+        else if (!parse_ast_effect(he->value->as.array.items[k], &eff))
+            continue;
+        const char *access = nmf_effect_access_summary(eff.access);
+        bool matched = false;
+        for (size_t j = 0; j < v->as.node.body.count; ++j) {
+            const nmf_ast_item_t *p = v->as.node.body.data[j];
+            if (p->kind != NMF_ITEM_PORT || !p->as.port.value)
+                continue;
+            if ((eff.on_target && p->as.port.lane == NMF_PORT_TARGET) ||
+                (eff.pin && p->as.port.lane == NMF_PORT_IN && !p->as.port.pulse &&
+                 nmf_text_is(p->as.port.name.text, eff.pin))) {
+                matched = true;
+                effect_access(&use, p->as.port.value, access, true);
+            }
+        }
+        if (!matched)
+            effect_record(&use, access, "*", (effect_target_t){"dynamic", "*"}, v->span);
+    }
     if (unknown)
         effect_record(&use, "unknown", "*", (effect_target_t){"dynamic", "*"}, v->span);
 }

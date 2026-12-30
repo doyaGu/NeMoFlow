@@ -45,7 +45,10 @@ export extern block "Joystick Waiter" {
     setting "Relative Moves": T."Joy Axis" = "Slider 1 | Slider 2 | Pov";
 }
 
-@[guid: guid"1af2274b-6b8c1524", version: 65536, variable: ["pin"]]
+@[guid: guid"1af2274b-6b8c1524", version: 65536, variable: ["pin"], host_effects: [{
+        "domain": "input",
+        "access": "read",
+    }], cancel_inputs: ["Off"]]
 export extern block "Key Event" {
     in On;
     in Off;
@@ -55,7 +58,10 @@ export extern block "Key Event" {
     pout "Key State": bool;
 }
 
-@[guid: guid"016d010b-017d010b", version: 65536, creates: ["pin", "pout"]]
+@[guid: guid"016d010b-017d010b", version: 65536, creates: ["pin", "pout"], host_effects: [{
+        "domain": "input",
+        "access": "read",
+    }]]
 export extern block "Key Waiter" {
     in In;
     out Out;
@@ -90,7 +96,10 @@ export extern block "Switch On Key" {
     pin "Key 1": T."Keyboard Key";
 }
 
-@[guid: guid"693e7e4b-100104c4", version: 65536]
+@[guid: guid"693e7e4b-100104c4", version: 65536, host_effects: [{
+        "domain": "input",
+        "access": "read",
+    }]]
 export extern block "Input String" {
     in On;
     in Off;
@@ -130,7 +139,10 @@ export extern block "Get Mouse Displacement" {
     pout "Displacement Vector": T."Vector 2D";
 }
 
-@[guid: guid"014d010b-015d010b", version: 65536, creates: ["in", "out", "pout"]]
+@[guid: guid"014d010b-015d010b", version: 65536, creates: ["in", "out", "pout"], host_effects: [{
+        "domain": "input",
+        "access": "read",
+    }]]
 export extern block "Mouse Waiter" {
     in On;
     in Off;

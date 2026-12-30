@@ -2686,8 +2686,16 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, symbols_t *sy
         }
         node->as.node.type = (nmf_ast_type_name_t){host, 1};
         node->as.node.guid = block->info.guid;
+        node->as.node.prototype_version = block->info.version;
+        if (block->info.external)
+            node->as.node.declared_block = block;
         if (!e->catalog && !v->as.node.exact)
             node->as.node.declared_ports = &block->declaration->root->as.block.items;
+    } else if (native && e->catalog) {
+        if (!node->as.node.guid.d1 && !node->as.node.guid.d2 && e->catalog->prototype_guid)
+            node->as.node.guid = e->catalog->prototype_guid(e->catalog->user, native);
+        if (e->catalog->prototype_version)
+            node->as.node.prototype_version = e->catalog->prototype_version(e->catalog->user, native);
     }
     node->as.node.arguments = (nmf_ast_arguments_t){0};
     node->as.node.has_arguments = false;
@@ -5223,6 +5231,7 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_che
     const bool indexed = documents && documents->indexed(entry);
     bool prepared = prepare_elaboration(&e, &arena, catalog, sources, diagnostics, &ast);
     e.st.verify_native_order = sources->linked && sources->native_order && documents && indexed;
+    e.st.audit_mode = sources->audit_mode;
     e.document = entry;
     e.documents = documents;
     e.check_behavior = check_behavior;

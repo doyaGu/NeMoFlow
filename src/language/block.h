@@ -2,6 +2,7 @@
 #define NMF_LANGUAGE_BLOCK_H
 
 #include "nmf/block.h"
+#include "block_effects.h"
 #include "operation.h"
 
 /* The blocks a program declares (§3.10, §3.16), at a file's top level or in
@@ -30,6 +31,11 @@ struct nmf_block {
     const nmf_ast_expr_t **defaults[NMF_SLOT_KINDS];
     nmf_block_cond_slot_t *conditionals;
     size_t conditional_count;
+    bool has_host_effects;
+    nmf_host_effect_t *host_effects;
+    size_t host_effect_count;
+    const char **cancel_inputs;
+    size_t cancel_input_count;
 };
 
 typedef struct nmf_blocks {

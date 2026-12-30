@@ -24,7 +24,11 @@ export extern block "Spot Light Properties" {
     target Target: T.Light;
 }
 
-@[guid: guid"32115590-78951230", version: 65536]
+@[guid: guid"32115590-78951230", version: 65536, host_effects: [{
+        "domain": "render",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Set Light Color" {
     in In;
     out Out;

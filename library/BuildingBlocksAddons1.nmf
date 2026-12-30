@@ -205,7 +205,10 @@ export extern block Gauge {
     target Target: T."2D Entity";
 }
 
-@[guid: guid"060a0f8c-09203b5f", version: 65536]
+@[guid: guid"060a0f8c-09203b5f", version: 65536, host_effects: [{
+        "domain": "console",
+        "access": "write",
+    }]]
 export extern block "Time Settings" {
     in In;
     out "out";
@@ -228,7 +231,11 @@ export extern block "Get Texture Info" {
     target Target: T.Texture;
 }
 
-@[guid: guid"798e26a9-34e4169e", version: 65536]
+@[guid: guid"798e26a9-34e4169e", version: 65536, host_effects: [{
+        "domain": "material",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Movie Load" {
     in On;
     out Loaded;

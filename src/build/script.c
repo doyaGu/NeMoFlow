@@ -137,6 +137,12 @@ static bool native_has_guid(void *user, const void *prototype, nmf_guid_t guid)
     return prototype && nmf_guid_equal(((const nmf_prototype_t *)prototype)->guid, guid);
 }
 
+static nmf_guid_t native_guid(void *user, const void *prototype)
+{
+    (void)user;
+    return prototype ? ((const nmf_prototype_t *)prototype)->guid : (nmf_guid_t){0};
+}
+
 static uint32_t native_version(void *user, const void *prototype)
 {
     (void)user;
@@ -170,6 +176,7 @@ static nmf_status_t expand(const nmf_catalog_t *host, const nmf_sources_t *sourc
                                             .declared_operation = declared_operation,
                                             .realize_registered = realize_registered,
                                             .prototype_has_guid = native_has_guid,
+                                            .prototype_guid = native_guid,
                                             .prototype_version = native_version,
                                             .prototype_flags = native_flags};
     nmf_diagnostics_t diagnostics = {.quiet = !d};

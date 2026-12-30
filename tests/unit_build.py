@@ -1506,6 +1506,56 @@ overlay Edit for script("Main") {
         self.build('script S {}', 'aliases an input', output='main.nmf')
         self.assertEqual((self.root / 'main.nmf').read_text(), 'script S {}')
 
+    def test_fixed_object_disjointness_and_native_audit(self):
+        world = '''export object level: Level { name: "Level"; scene: &scene; }
+object scene: Scene { members: [{object: &boxA}, {object: &boxB}]; }
+export object boxA: Entity3D { name: "BoxA"; }
+export object boxB: Entity3D { name: "BoxB"; }
+'''
+        self.put('world.nmf', world)
+        disjoint = '''import "./world.nmf" as World;
+export script toggle for &World.level {
+    in start;
+    node showA: Show with { target Target: CK3dEntity = &World.boxA; pin Hierarchy: bool = false; }
+    node hideB: Hide with { target Target: CK3dEntity = &World.boxB; pin Hierarchy: bool = false; }
+    node seq: Sequencer with { pout Current: int = -1; }
+    node prog: "Bezier Progression" with {
+        pout "Elapsed Time": Time = 120ms;
+        pout Value: float = 0.5 as v;
+    }
+    node readProg: Identity with {
+        pin "pIn 0": float = v;
+        pout "pOut 0": float;
+    }
+    start -> [showA.In, hideB.In];
+    start -> prog.In;
+    prog.Out -> readProg.In;
+}'''
+        self.put('scripts.nmf', disjoint)
+        entry = 'mount "./scripts.nmf" as Scripts; mount "./world.nmf" as World; document {}'
+        # Distinct fixed objects with Hierarchy: false require no activation ordering.
+        self.build(entry, check=True)
+        # Same fixed object conflicts on visibility without ordering.
+        self.put('scripts.nmf', disjoint.replace('&World.boxB', '&World.boxA'))
+        self.build(entry, 'entity visibility', check=True)
+        # Hierarchy: true escalates scope and conflicts even on distinct root objects.
+        self.put('scripts.nmf', disjoint.replace('Hierarchy: bool = false;', 'Hierarchy: bool = true;', 1))
+        self.build(entry, 'entity visibility', check=True)
+
+        # Audit classifies redundant activation on disjoint objects, preserves Sequencer state pout,
+        # and reports unreferenced & dominated Bezier Progression snapshots.
+        self.put('scripts.nmf', disjoint.replace('start -> [showA.In, hideB.In];',
+                                                 'start -> [showA.In, hideB.In]; activation start: showA.In < hideB.In < prog.In;'))
+        self.put('main.nmf', entry)
+        proc = subprocess.run([TOOL, 'audit', '--library', self.library, 'main.nmf'],
+                              cwd=self.root, capture_output=True, text=True, check=True)
+        rows = [line.split('\t') for line in proc.stdout.splitlines()[1:]]
+        verdicts = {(r[0], r[3]): r[1] for r in rows}
+        self.assertEqual(verdicts[('activation', 'start')], 'COMMUTATIVE')
+        self.assertEqual(verdicts[('pout-snapshot', 'prog.Elapsed Time')], 'UNREFERENCED')
+        self.assertEqual(verdicts[('pout-snapshot', 'prog.Value')], 'DOMINATED')
+        self.assertNotIn(('pout-snapshot', 'seq.Current'), verdicts)
+
 
 if __name__ == '__main__':
     unittest.main()

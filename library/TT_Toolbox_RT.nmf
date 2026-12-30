@@ -17,7 +17,11 @@ export extern block "TT Homing Missile" {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"0fd4755f-7de22dc8", version: 65536]
+@[guid: guid"0fd4755f-7de22dc8", version: 65536, host_effects: [{
+        "domain": "transform",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "TT Set Dynamic Position" {
     in On;
     in Off;
@@ -280,7 +284,12 @@ export extern block TT_GetZOrder {
     target Target: T."3D Object";
 }
 
-@[guid: guid"3d4861f8-2861703d", version: 65536]
+@[guid: guid"3d4861f8-2861703d", version: 65536, host_effects: [{
+        "domain": "transform",
+        "access": "write",
+        "target": true,
+        "hierarchy": "Hierarchy",
+    }]]
 export extern block "TT LookAt" {
     in In;
     out Out;
@@ -316,7 +325,10 @@ export extern block TT_ViewFrustumClipping {
     target Target: T."Behavioral Object";
 }
 
-@[guid: guid"325d722d-3d9e16e9", version: 65536]
+@[guid: guid"325d722d-3d9e16e9", version: 65536, host_effects: [{
+        "domain": "scene",
+        "access": "write",
+    }]]
 export extern block TT_Chrono {
     in On;
     in Stop;
@@ -337,7 +349,11 @@ export extern block TT_SearchRow {
     target Target: T.Array;
 }
 
-@[guid: guid"78041c90-16de3cde", version: 65536]
+@[guid: guid"78041c90-16de3cde", version: 65536, host_effects: [{
+        "domain": "transform",
+        "access": "read",
+        "target": true,
+    }]]
 export extern block "TT ChildrenIterator" {
     in Reset;
     in Next;
@@ -349,7 +365,7 @@ export extern block "TT ChildrenIterator" {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"18f96977-18e20f83", version: 65536]
+@[guid: guid"18f96977-18e20f83", version: 65536, host_effects: []]
 export extern block "TT ConvertPixel-Homogen" {
     in On;
     out "Exit On";
@@ -360,7 +376,7 @@ export extern block "TT ConvertPixel-Homogen" {
     setting "Pixel to homogen?:": bool = true;
 }
 
-@[guid: guid"69e34443-459f23db", version: 65536]
+@[guid: guid"69e34443-459f23db", version: 65536, host_effects: []]
 export extern block "TT ConvertTimeToString" {
     in On;
     out "Exit On";
@@ -378,7 +394,7 @@ export extern block TT_ParameterMapper {
     pin "pIn 1": int;
 }
 
-@[guid: guid"750f20fc-3741186d", version: 65536, compatible_class: T."Basic Object"]
+@[guid: guid"750f20fc-3741186d", version: 65536, compatible_class: T."Basic Object", host_effects: []]
 export extern block TT_Counter {
     in Initialize;
     in "Count Up";
@@ -393,7 +409,7 @@ export extern block TT_Counter {
     local Count: int = 0;
 }
 
-@[guid: guid"5ae74e2f-799c49b5", version: 65536, variable: ["pout"]]
+@[guid: guid"5ae74e2f-799c49b5", version: 65536, variable: ["pout"], host_effects: []]
 export extern block TT_SplitString {
     in In;
     out Out;
@@ -427,7 +443,10 @@ export extern block TT_SetMapping {
     target Target: T."3D Object";
 }
 
-@[guid: guid"7e212b2f-24db67c6", version: 65536, creates: ["pin"]]
+@[guid: guid"7e212b2f-24db67c6", version: 65536, creates: ["pin"], host_effects: [{
+        "domain": "render",
+        "access": "write",
+    }]]
 export extern block TT_ReflectionMapping {
     in On;
     in Off;
@@ -459,7 +478,11 @@ export extern block "TT_Set Material Values" {
     target Target: T.Material;
 }
 
-@[guid: guid"38c34dab-5dd03bdf", version: 65536, creates: ["pin"]]
+@[guid: guid"38c34dab-5dd03bdf", version: 65536, creates: ["pin"], host_effects: [{
+        "domain": "material",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block TT_SetMipMapping {
     in In;
     out Out;
@@ -494,7 +517,10 @@ export extern block TT_SaveAlpha {
     target Target: T.Texture;
 }
 
-@[guid: guid"7c663b40-2f4b347e", version: 65536]
+@[guid: guid"7c663b40-2f4b347e", version: 65536, host_effects: [{
+        "domain": "material",
+        "access": "read",
+    }]]
 export extern block TT_TextureInfo {
     in In;
     out Out;
@@ -505,13 +531,19 @@ export extern block TT_TextureInfo {
     pout UsedVideoTextureMemory: float;
 }
 
-@[guid: guid"734f73b4-01fc79ac", version: 65536]
+@[guid: guid"734f73b4-01fc79ac", version: 65536, host_effects: [{
+        "domain": "render",
+        "access": "write",
+    }]]
 export extern block TT_FlushTextures {
     in In;
     out Out;
 }
 
-@[guid: guid"416b4f0e-192d339a", version: 65536]
+@[guid: guid"416b4f0e-192d339a", version: 65536, host_effects: [{
+        "domain": "render",
+        "access": "write",
+    }]]
 export extern block TT_PreloadTextures {
     in In;
     out Out;
@@ -636,7 +668,10 @@ export extern block TT_IsObjectActive {
     pin Object: T."Behavioral Object";
 }
 
-@[guid: guid"2a2a63ca-00826175", version: 65536, creates: ["out"]]
+@[guid: guid"2a2a63ca-00826175", version: 65536, creates: ["out"], host_effects: [{
+        "domain": "transform",
+        "access": "read",
+    }], cancel_inputs: ["Off"]]
 export extern block "TT Scaleable Proximity" {
     in In;
     in Off;
@@ -693,7 +728,12 @@ export extern block "TT Restore Dynamic IC" {
     target Target: T."Behavioral Object";
 }
 
-@[guid: guid"7e0f2f58-232d3109", version: 65536]
+@[guid: guid"7e0f2f58-232d3109", version: 65536, host_effects: [{
+        "domain": "transform",
+        "access": "write",
+        "target": true,
+        "hierarchy": "Hierarchy?",
+    }]]
 export extern block "TT Restore IC" {
     in In;
     out Out;
@@ -701,7 +741,12 @@ export extern block "TT Restore IC" {
     target Target: T."Behavioral Object";
 }
 
-@[guid: guid"30362f34-1935316f", version: 65536]
+@[guid: guid"30362f34-1935316f", version: 65536, host_effects: [{
+        "domain": "transform",
+        "access": "write",
+        "target": true,
+        "hierarchy": "Hierarchy?",
+    }]]
 export extern block "TT Save IC" {
     in In;
     out Out;
@@ -726,7 +771,7 @@ export extern block "TT WriteBack" {
     pin Value: int = 0;
 }
 
-@[guid: guid"4c6513e9-20e11177", version: 65536]
+@[guid: guid"4c6513e9-20e11177", version: 65536, host_effects: []]
 export extern block "TT GetEnvironmentVariable" {
     in "Go and get it!";
     out Found;
@@ -745,7 +790,7 @@ export extern block TT_CopyFile {
     pin Overwrite: bool;
 }
 
-@[guid: guid"556e6df3-24207d37", version: 65536]
+@[guid: guid"556e6df3-24207d37", version: 65536, host_effects: []]
 export extern block TT_GetCurrentDirectory {
     in IN;
     out OK;
@@ -793,7 +838,10 @@ export extern block TT_RemoveDirectory {
     pin Directory: str;
 }
 
-@[guid: guid"524a6bcb-66f67774", version: 65536]
+@[guid: guid"524a6bcb-66f67774", version: 65536, host_effects: [{
+        "domain": "console",
+        "access": "write",
+    }]]
 export extern block TT_ReplacePath {
     in In;
     out Ok;
@@ -837,7 +885,10 @@ export extern block "TT PushButton" {
     target Target: T."2D Entity";
 }
 
-@[guid: guid"14d325d1-6748654e", version: 65536]
+@[guid: guid"14d325d1-6748654e", version: 65536, host_effects: [{
+        "domain": "input",
+        "access": "read",
+    }], cancel_inputs: ["Off"]]
 export extern block "TT PushButton2" {
     in On;
     in Off;
@@ -871,7 +922,10 @@ export extern block TT_KeySwitch {
     pin "Key 1": T."Keyboard Key";
 }
 
-@[guid: guid"52fd6294-612f51a5", version: 65536]
+@[guid: guid"52fd6294-612f51a5", version: 65536, host_effects: [{
+        "domain": "input",
+        "access": "read",
+    }]]
 export extern block "TT InputString" {
     in On;
     in Off;
@@ -900,7 +954,10 @@ export extern block TT_TestForJoystick {
     pin Nr: int;
 }
 
-@[guid: guid"2ffb3ef0-21807ae3", version: 65536, creates: ["pin", "pout"]]
+@[guid: guid"2ffb3ef0-21807ae3", version: 65536, creates: ["pin", "pout"], host_effects: [{
+        "domain": "input",
+        "access": "read",
+    }]]
 export extern block "TT_Key Waiter" {
     in In;
     in Off;
@@ -928,7 +985,10 @@ export extern block "TT Joystick Waiter" {
     setting "Relative Moves": T."Joy Axis" = "Slider 1 | Slider 2 | Pov";
 }
 
-@[guid: guid"6ac67901-7d2a6059", version: 65536]
+@[guid: guid"6ac67901-7d2a6059", version: 65536, host_effects: [{
+        "domain": "scene",
+        "access": "write",
+    }]]
 export extern block TT_Timer {
     in "On/Reset";
     in Pause;
@@ -941,7 +1001,10 @@ export extern block TT_Timer {
     pout "Elapsed Time": time = 0ms;
 }
 
-@[guid: guid"3e715746-45ce3b5a", version: 65536]
+@[guid: guid"3e715746-45ce3b5a", version: 65536, host_effects: [{
+        "domain": "scene",
+        "access": "read",
+    }]]
 export extern block TT_GetTime {
     in In;
     out Out;
@@ -978,7 +1041,10 @@ export extern block TT_LoadMotorSettings {
     local FirstTime: bool = true;
 }
 
-@[guid: guid"09b335b3-12d17cdc", version: 65536]
+@[guid: guid"09b335b3-12d17cdc", version: 65536, host_effects: [{
+        "domain": "audio",
+        "access": "write",
+    }]]
 export extern block TT_LinearVolume {
     in In;
     out Out;
@@ -986,7 +1052,10 @@ export extern block TT_LinearVolume {
     pout "Linear Volume": float;
 }
 
-@[guid: guid"3d00718f-2c8b33a2", version: 65536]
+@[guid: guid"3d00718f-2c8b33a2", version: 65536, host_effects: [{
+        "domain": "console",
+        "access": "write",
+    }]]
 export extern block TT_DebugON {
     in IN;
     out Exit;
@@ -998,7 +1067,10 @@ export extern block TT_DebugOFF {
     out Exit;
 }
 
-@[guid: guid"4a446c43-66fa2375", version: 65536]
+@[guid: guid"4a446c43-66fa2375", version: 65536, host_effects: [{
+        "domain": "console",
+        "access": "write",
+    }]]
 export extern block TT_Debug {
     in IN;
     out Exit;
@@ -1020,7 +1092,11 @@ export extern block "TT Set_2DSprite_old" {
     target Target: T."2D Entity";
 }
 
-@[guid: guid"3c392558-419d2680", version: 65536]
+@[guid: guid"3c392558-419d2680", version: 65536, host_effects: [{
+        "domain": "transform",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "TT Set_2DSprite" {
     in On;
     out "Exit On";
@@ -1061,7 +1137,10 @@ export extern block TT_FontCoordinatesToDataArray {
     pout FontCoordinatesData: T.Array;
 }
 
-@[guid: guid"260e4eb0-0e256b90", version: 65536, creates: ["pin"]]
+@[guid: guid"260e4eb0-0e256b90", version: 65536, creates: ["pin"], host_effects: [{
+        "domain": "ui",
+        "access": "write",
+    }]]
 export extern block TT_CreateFontEx {
     in In;
     out Out;
@@ -1075,7 +1154,7 @@ export extern block TT_CreateFontEx {
     pout Font: T."Font Type";
 }
 
-@[guid: guid"3b826e04-6e764285", version: 65536]
+@[guid: guid"3b826e04-6e764285", version: 65536, host_effects: []]
 export extern block "TT GetMemoryStatus" {
     in In;
     out Out;
@@ -1086,7 +1165,7 @@ export extern block "TT GetMemoryStatus" {
     pout "Available Virtual Address Space": float;
 }
 
-@[guid: guid"4c94621d-24fe2cf3", version: 65536]
+@[guid: guid"4c94621d-24fe2cf3", version: 65536, host_effects: []]
 export extern block "TT OperationSystem" {
     in In;
     out Out;

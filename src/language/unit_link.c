@@ -2,6 +2,7 @@
  * namespace. Only the entry's ordered mount sites give document membership.
  * No recursive expansion of imports or textual substitution is involved. */
 #include "unit_link.h"
+#include "audit.h"
 #include "host_modules.h"
 #include "static.h"
 #include "../model/set.h"
@@ -1107,6 +1108,7 @@ static void check_root(linker_t *l, root_t *r)
 }
 
 #include "unit_effects.inc"
+#include "unit_audit.inc"
 
 static nmf_status_t link_units(nmf_sources_t *files, nmf_arena_t *arena, nmf_instance_view_t **plan,
                               nmf_effects_t *effects,

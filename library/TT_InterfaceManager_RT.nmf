@@ -17,7 +17,10 @@ export extern block "TT Load CMO" {
     pin "CMO Name": str;
 }
 
-@[guid: guid"5bc50af4-41e92536", version: 65536]
+@[guid: guid"5bc50af4-41e92536", version: 65536, host_effects: [{
+        "domain": "console",
+        "access": "write",
+    }]]
 export extern block "TT Exit to System" {
     in In;
     out Out;
@@ -90,7 +93,10 @@ export extern block "TT Limit Framerate" {
     pin Framerate: int = 60;
 }
 
-@[guid: guid"38b84d97-13932f28", version: 65536]
+@[guid: guid"38b84d97-13932f28", version: 65536, host_effects: [{
+        "domain": "render",
+        "access": "write",
+    }]]
 export extern block "TT Change ScreenMode" {
     in In;
     out Out;
@@ -99,7 +105,11 @@ export extern block "TT Change ScreenMode" {
     pin "ScreenMode ID": int;
 }
 
-@[guid: guid"4e7a0194-040328fd", version: 65536]
+@[guid: guid"4e7a0194-040328fd", version: 65536, host_effects: [{
+        "domain": "array",
+        "access": "structure",
+        "pin": "Return: Modes",
+    }]]
 export extern block "TT List ScreenModes" {
     in In;
     out OK;
@@ -109,7 +119,11 @@ export extern block "TT List ScreenModes" {
     pout "Installed Mode": int;
 }
 
-@[guid: guid"62d00456-30eb4245", version: 65536]
+@[guid: guid"62d00456-30eb4245", version: 65536, host_effects: [{
+        "domain": "array",
+        "access": "structure",
+        "pin": "Driver List",
+    }]]
 export extern block "TT List Driver" {
     in In;
     out OK;
@@ -125,7 +139,10 @@ export extern block "TT Window Activate?" {
     out "else";
 }
 
-@[guid: guid"0694658d-7ffd236f", version: 65536]
+@[guid: guid"0694658d-7ffd236f", version: 65536, host_effects: [{
+        "domain": "input",
+        "access": "read",
+    }]]
 export extern block "TT Player Active" {
     in In;
     out Active;
@@ -391,7 +408,11 @@ export extern block TT_WriteRegistry {
     setting "SaveArray-Mode": bool;
 }
 
-@[guid: guid"460044b5-6e927b66", version: 65536, variable: ["pout"]]
+@[guid: guid"460044b5-6e927b66", version: 65536, variable: ["pout"], host_effects: [{
+        "domain": "array",
+        "access": "write",
+        "pin": "Destination-Array",
+    }]]
 export extern block TT_ReadRegistry {
     in In;
     out OK;

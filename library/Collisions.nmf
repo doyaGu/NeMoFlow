@@ -161,7 +161,10 @@ export extern block "Sphere Sphere Intersection" {
     pin "Hierarchy 1": bool = false;
 }
 
-@[guid: guid"64154401-76cf37af", version: 65536]
+@[guid: guid"64154401-76cf37af", version: 65536, host_effects: [{
+        "domain": "transform",
+        "access": "read",
+    }]]
 export extern block "Box Box Intersection" {
     in In;
     out True;

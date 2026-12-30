@@ -1,5 +1,6 @@
 #include "../model/unit_path.h"
 #include "nmf/unit.h"
+#include "../language/audit.h"
 #include "../language/unit_link.h"
 #include "../language/host_modules.h"
 #include "../behavior/model.h"
@@ -695,5 +696,60 @@ nmf_status_t nmf_unit_check_effects(const nmf_unit_plan_t *prior, const nmf_unit
         status = nmf_core_error(diag, NMF_INVALID_SOURCE, "E_FLOW_EFFECT: specialized event layout changed");
     free(expected.data);
     free(actual.data);
+    return status;
+}
+
+nmf_status_t nmf_unit_audit_plan(const nmf_unit_plan_t *p, nmf_unit_audit_t **out,
+                                 nmf_diagnostic_t *d)
+{
+    static const char fallback_standard[] =
+        "@[guid: guid\"47884c3f-432c2c20\", size: 4] export extern type float;\n"
+        "@[guid: guid\"5a5716fd-44e276d7\", size: 4] export extern type int;\n"
+        "@[guid: guid\"54b4422b-730f0f4f\", size: 4, derives: float] export extern type time;\n"
+        "@[guid: guid\"1ad52a8e-5e741920\", size: 4, derives: int] export extern type bool;\n"
+        "@[guid: guid\"6bd010e2-115617ea\", size: 64, variable_size: true, no_endian_conversion: true] export extern type str;\n"
+        "@[guid: guid\"48824eae-2fe47960\", size: 12, components: 3] export extern type vec3;\n";
+    nmf_diagnostic_release(d);
+    if (!p || !out)
+        return NMF_INVALID_ARGUMENT;
+    *out = NULL;
+    nmf_unit_audit_t *audit = nmf_audit_create();
+    if (!audit)
+        return NMF_OUT_OF_MEMORY;
+    const nmf_sources_t *sources = nmf_plan_sources(p);
+    nmf_status_t status = nmf_audit_linked_formals(sources, audit);
+    if (status == NMF_OK) {
+        nmf_sources_t copy = *sources;
+        copy.audit_mode = true;
+        nmf_ast_t *std_tree = NULL;
+        if (!copy.units[NMF_SOURCE_STANDARD].tree) {
+            status = nmf_source_read(
+                (nmf_source_t){NMF_LIBRARY_STANDARD, fallback_standard, sizeof(fallback_standard) - 1},
+                &std_tree, d);
+            if (status == NMF_OK) {
+                copy.units[NMF_SOURCE_STANDARD].path = (char *)NMF_LIBRARY_STANDARD;
+                copy.units[NMF_SOURCE_STANDARD].library = true;
+                copy.units[NMF_SOURCE_STANDARD].tree = std_tree;
+            }
+        }
+        if (status == NMF_OK) {
+            nmf_diagnostics_t errors = {.quiet = !d};
+            nmf_ast_t *tree = nmf_elaborate(NULL, nmf_behavior_check_items, &nmf_document_hooks,
+                                            &copy, NULL, &errors);
+            status = tree ? NMF_OK : nmf_diagnostics_report(&errors, nmf_sources_text(&copy, 0), d);
+            nmf_diagnostics_release(&errors);
+            if (tree) {
+                status = nmf_audit_elaborated_tree(&copy, tree, NULL, audit);
+                nmf_ast_destroy(tree);
+            }
+        }
+        nmf_ast_destroy(std_tree);
+    }
+    if (status == NMF_OK)
+        status = nmf_audit_finalize(audit);
+    if (status == NMF_OK)
+        *out = audit;
+    else
+        nmf_unit_audit_destroy(audit);
     return status;
 }

@@ -70,6 +70,17 @@ const char *nmf_unit_effect_key(const nmf_unit_plan_t *);
  * target validation and the same enforced runtime quotas. */
 nmf_status_t nmf_unit_check_effects(const nmf_unit_plan_t *prior, const nmf_unit_plan_t *candidate,
                                    nmf_diagnostic_t *);
+typedef struct nmf_unit_audit_item {
+    const char *kind, *verdict, *source;
+    size_t line, column;
+    const char *subject, *detail;
+} nmf_unit_audit_item_t;
+typedef struct nmf_unit_audit nmf_unit_audit_t;
+const nmf_unit_audit_item_t *nmf_unit_audit_at(const nmf_unit_audit_t *, size_t index);
+size_t nmf_unit_audit_count(const nmf_unit_audit_t *);
+void nmf_unit_audit_destroy(nmf_unit_audit_t *);
+nmf_status_t nmf_unit_audit_plan(const nmf_unit_plan_t *, nmf_unit_audit_t **out,
+                                 nmf_diagnostic_t *);
 void nmf_unit_plan_destroy(nmf_unit_plan_t *);
 /* Optional libnmo target. A NULL output validates the plan without publishing. */
 nmf_status_t nmf_unit_build(const nmf_unit_plan_t *, const char *data_dir, const char *output,

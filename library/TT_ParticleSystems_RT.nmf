@@ -4,7 +4,10 @@
 // The building blocks of TT_ParticleSystems_RT.dll.
 import types as T;
 
-@[guid: guid"506b40f7-30852e46", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
+@[guid: guid"506b40f7-30852e46", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity", host_effects: [{
+        "domain": "render",
+        "access": "write",
+    }]]
 export extern block "Point Particle System" {
     in On;
     in Off;
@@ -124,7 +127,10 @@ export extern block LinearParticleSystem {
     setting "Interactors/Deflectors Display": bool = true;
 }
 
-@[guid: guid"49957bfe-0ff27ffc", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
+@[guid: guid"49957bfe-0ff27ffc", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity", host_effects: [{
+        "domain": "render",
+        "access": "write",
+    }]]
 export extern block PlanarParticleSystem {
     in On;
     in Off;
@@ -484,7 +490,10 @@ export extern block CylindricalParticleSystem {
     setting "Interactors/Deflectors Display": bool = true;
 }
 
-@[guid: guid"67c88f47-8880721e", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
+@[guid: guid"67c88f47-8880721e", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity", host_effects: [{
+        "domain": "render",
+        "access": "write",
+    }]]
 export extern block SphericalParticleSystem {
     in On;
     in Off;
@@ -544,7 +553,10 @@ export extern block SphericalParticleSystem {
     setting "Interactors/Deflectors Display": bool = true;
 }
 
-@[guid: guid"569d2cc2-3bcb01b9", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity"]
+@[guid: guid"569d2cc2-3bcb01b9", version: 65536, creates: ["in", "out", "pout"], compatible_class: T."3D Entity", host_effects: [{
+        "domain": "render",
+        "access": "write",
+    }]]
 export extern block TT_TimedependentPointParticlesystem {
     in On;
     in Off;

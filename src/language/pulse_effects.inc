@@ -3,10 +3,11 @@
  * In particular, following an output as a reader never runs its producer. */
 /* External keys are shared across graph instances. Unknown native code
  * may access any of these, but cannot name an unrelated private register. */
-#include "native_effects.h"
+#include "block.h"
 typedef struct shared_slot {
-    shared_kind_t kind;
+    nmf_effect_domain_t kind;
     nmf_text_t object, column;
+    const char *label;
 } shared_slot_t;
 
 typedef struct {
@@ -70,7 +71,7 @@ static void accesses(propagation_t *p, access_t **out, binding_t *action, bool w
             return;
         /* Pulling an active random result advances the shared generator,
          * even when the consumer only reads its own input parameter. */
-        bool active_write = slot->shared && slot->shared->kind == RANDOM_SOURCE;
+        bool active_write = slot->shared && slot->shared->kind == NMF_DOMAIN_RANDOM;
         *a = (access_t){action, slot, write || active_write, *out, slot->work_chain};
         *out = a;
         for (dependency_t *d = write ? slot->publishes : slot->reads; d; d = d->next)
@@ -103,15 +104,15 @@ static access_t *reachable(propagation_t *p, binding_t *start)
     return result;
 }
 
-static binding_t *shared_slot(binding_t *owner, shared_kind_t kind, nmf_text_t object,
-                              nmf_text_t column)
+static binding_t *shared_slot(binding_t *owner, nmf_effect_domain_t kind, nmf_text_t object,
+                              nmf_text_t column, const char *label)
 {
     nmf_static_t *st = owner->scope->st;
     binding_t *slot = nmf_static_alloc(st, sizeof(*slot));
     shared_slot_t *key = nmf_static_alloc(st, sizeof(*key));
     if (!slot || !key)
         return NULL;
-    *key = (shared_slot_t){kind, object, column};
+    *key = (shared_slot_t){kind, object, column, label};
     slot->shared = key;
     slot->item = owner->item;
     slot->scope = owner->scope;
@@ -125,37 +126,41 @@ static bool overlap(binding_t *a, binding_t *b)
     const shared_slot_t *x = a->shared, *y = b->shared;
     if (!x || !y)
         return false;
-    if (x->kind == UNKNOWN_HOST || y->kind == UNKNOWN_HOST)
+    if (x->kind == NMF_DOMAIN_UNKNOWN || y->kind == NMF_DOMAIN_UNKNOWN)
         return true;
     if (x->kind != y->kind)
         return false;
-    if (x->kind == RANDOM_SOURCE || x->kind == MESSAGE_QUEUE)
+    if (x->kind == NMF_DOMAIN_RANDOM || x->kind == NMF_DOMAIN_MESSAGE)
         return true;
     return (!x->object.data || !y->object.data || nmf_text_equal(x->object, y->object)) &&
-           (x->kind != COLUMN || !x->column.data || !y->column.data ||
+           (x->kind != NMF_DOMAIN_ARRAY || !x->column.data || !y->column.data ||
             nmf_text_equal(x->column, y->column));
 }
 
 static const char *slot_name(binding_t *b)
 {
     if (b->shared) {
-        if (b->shared->kind == RANDOM_SOURCE) return "random source";
-        if (b->shared->kind == MESSAGE_QUEUE) return "message queue";
-        if (b->shared->object.data) return b->shared->object.data;
-        if (b->shared->kind == POSITION) return "entity transform";
-        if (b->shared->kind == SCRIPT_STATE) return "script activation";
-        if (b->shared->kind == AUDIO_PLAYBACK) return "sound playback";
-        if (b->shared->kind == PHYSICS_CONSTRAINT) return "physics constraints";
-        if (b->shared->kind == COLUMN) return "array storage";
-        return "unknown host resource";
+        if (b->shared->kind == NMF_DOMAIN_RANDOM || b->shared->kind == NMF_DOMAIN_MESSAGE)
+            return nmf_effect_domain_label(b->shared->kind);
+        if (b->shared->label)
+            return b->shared->label;
+        if (b->shared->object.data)
+            return b->shared->object.data;
+        return nmf_effect_domain_label(b->shared->kind);
     }
     const nmf_ast_name_t *name = nmf_ast_item_name(b->item);
     return name && name->text.data ? name->text.data : "pulse";
 }
 
+static bool port_named(const nmf_ast_item_t *port, const char *want)
+{
+    return nmf_text_is(port->as.port.name.text, want) ||
+           (port->as.port.source_name.text.data && nmf_text_is(port->as.port.source_name.text, want));
+}
+
 /* A repeated target spelling makes a more useful diagnostic. Different
  * spellings alone never constitute a proof of disjointness. */
-static const nmf_ast_expr_t *target_hint(binding_t *action, shared_kind_t kind)
+static const nmf_ast_expr_t *target_hint(binding_t *action, nmf_effect_domain_t kind)
 {
     graph_t *g = action->child;
     if (action->item->kind != NMF_ITEM_NODE || !g)
@@ -165,9 +170,11 @@ static const nmf_ast_expr_t *target_hint(binding_t *action, shared_kind_t kind)
         if (port->kind != NMF_ITEM_PORT)
             continue;
         const nmf_ast_expr_t *value = port->as.port.value;
-        if (value &&
-            ((kind == POSITION && port->as.port.lane == NMF_PORT_TARGET) ||
-             (kind == SCRIPT_STATE && nmf_text_is(port->as.port.name.text, "Script"))))
+        if (!value)
+            continue;
+        if (port->as.port.lane == NMF_PORT_TARGET ||
+            (kind == NMF_DOMAIN_SCRIPT && port_named(port, "Script")) ||
+            (kind == NMF_DOMAIN_GROUP && port_named(port, "Group")))
             return value;
     }
     return NULL;
@@ -198,10 +205,10 @@ static void competing_at(access_t *left, access_t *right, binding_t *source, nmf
                     continue;
                 if (a->slot->shared) {
                     nmf_host_conflict_t *p = &source->scope->st->host_conflict;
-                    unsigned precision = a->slot->shared->kind == UNKNOWN_HOST ||
-                                         b->slot->shared->kind == UNKNOWN_HOST ? 1 : 2;
+                    unsigned precision = a->slot->shared->kind == NMF_DOMAIN_UNKNOWN ||
+                                         b->slot->shared->kind == NMF_DOMAIN_UNKNOWN ? 1 : 2;
                     if (precision == 2) {
-                        shared_kind_t kind = a->slot->shared->kind;
+                        nmf_effect_domain_t kind = a->slot->shared->kind;
                         const nmf_ast_expr_t *x = target_hint(a->action, kind);
                         const nmf_ast_expr_t *y = target_hint(b->action, kind);
                         if ((x && y && nmf_ast_expr_equal(x, y)) || shared_input(a->action, b->action))
@@ -214,7 +221,11 @@ static void competing_at(access_t *left, access_t *right, binding_t *source, nmf
                         p->host_source = slot_name(source);
                         p->left = slot_name(a->action);
                         p->right = slot_name(b->action);
-                        p->resource = precision == 1 ? "unknown host resource" : slot_name(a->slot);
+                        p->resource = precision == 1
+                                          ? "unknown host resource"
+                                          : (a->slot->shared->object.data && b->slot->shared->object.data
+                                                 ? slot_name(a->slot)
+                                                 : nmf_effect_domain_label(a->slot->shared->kind));
                     }
                     continue;
                 }
@@ -249,11 +260,57 @@ static void competing(access_t *left, access_t *right, binding_t *source, nmf_sp
     competing_at(left, right, source, at, NULL);
 }
 
-static bool proximity(const nmf_ast_item_t *v)
+static const nmf_block_effect_spec_t *fallback_effect_spec(const nmf_ast_item_t *v)
 {
-    return known(v->as.node.guid) ? nmf_guid_equal(v->as.node.guid, (nmf_guid_t){0x2a2a63ca, 0x00826175})
-                                  : v->as.node.type.count == 1 &&
-                                    nmf_text_is(v->as.node.type.segments[0].text, "TT Scaleable Proximity");
+    nmf_ast_type_name_t type = v->as.node.type;
+    nmf_text_t name = type.count == 1 ? type.segments[0].text : (nmf_text_t){0};
+    uint32_t ver = v->as.node.prototype_version;
+    return nmf_block_effect_find(v->as.node.guid, ver, ver != 0, name);
+}
+
+static bool node_cancels_pulse(binding_t *owner, const nmf_ast_expr_t *input)
+{
+    const nmf_ast_item_t *v = owner->item;
+    const nmf_block_t *decl = v->as.node.declared_block;
+    const nmf_block_effect_spec_t *spec = (!decl || !decl->cancel_input_count) ? fallback_effect_spec(v) : NULL;
+    size_t count = decl && decl->cancel_input_count ? decl->cancel_input_count
+                                                    : (spec && spec->cancel_input ? 1 : 0);
+    if (!count)
+        return false;
+    nmf_text_t name = {0};
+    int64_t index = -1;
+    if (!nmf_static_string(input, &name)) {
+        if (!nmf_static_int(input, &index) || index < 0)
+            return false;
+        if (decl && (size_t)index < decl->info.slots[NMF_SLOT_PULSE_IN]) {
+            const char *s = decl->slots[NMF_SLOT_PULSE_IN][index].name;
+            name = (nmf_text_t){s, strlen(s)};
+        } else if (owner->child) {
+            int64_t seen = 0;
+            for (size_t i = 0; i < owner->child->count; i++) {
+                const nmf_ast_item_t *p = owner->child->bindings[i].item;
+                if (p->kind == NMF_ITEM_PORT && p->as.port.pulse && p->as.port.lane == NMF_PORT_IN) {
+                    if (seen == index) {
+                        name = p->as.port.source_name.text.data ? p->as.port.source_name.text
+                                                                : p->as.port.name.text;
+                        break;
+                    }
+                    seen++;
+                }
+            }
+        }
+        if (!name.data && index == 1 && spec && spec->cancel_input && !strcmp(spec->cancel_input, "Off"))
+            return true;
+    }
+    if (!name.data)
+        return false;
+    if (decl && decl->cancel_input_count) {
+        for (size_t i = 0; i < decl->cancel_input_count; i++)
+            if (nmf_text_is(name, decl->cancel_inputs[i]))
+                return true;
+        return false;
+    }
+    return spec && spec->cancel_input && nmf_text_is(name, spec->cancel_input);
 }
 
 static binding_t *activation(graph_t *g, const nmf_ast_expr_t *e)
@@ -261,23 +318,12 @@ static binding_t *activation(graph_t *g, const nmf_ast_expr_t *e)
     binding_t *owner = lookup(g, e);
     if (!owner || owner->item->kind != NMF_ITEM_NODE)
         return resolve(g, e).slot;
-    /* In both protocols Off takes precedence, consumes only Off and
+    /* In cancel-first protocols Off takes precedence, consumes only Off and
      * returns before any pin read, publication or pulse. On, even when
      * latched concurrently, is a separate request and keeps its effects. */
-    nmf_ast_type_name_t type = owner->item->as.node.type;
-    const native_effect_t *effect = native_effect(owner->item->as.node.guid,
-        type.count == 1 ? type.segments[0].text : (nmf_text_t){0});
-    bool cancel_first = proximity(owner->item) ||
-        (effect && nmf_guid_equal(effect->guid, (nmf_guid_t){0x1af2274b, 0x6b8c1524}));
-    if (cancel_first && e->as.path.count == 1 &&
-        e->as.path.postfix->kind == NMF_POSTFIX_PORT) {
-        const nmf_ast_expr_t *input = e->as.path.postfix->as.port.index;
-        nmf_text_t name;
-        int64_t index;
-        if ((nmf_static_string(input, &name) && nmf_text_is(name, "Off")) ||
-            (nmf_static_int(input, &index) && index == 1))
-            return NULL;
-    }
+    if (e->as.path.count == 1 && e->as.path.postfix->kind == NMF_POSTFIX_PORT &&
+        node_cancels_pulse(owner, e->as.path.postfix->as.port.index))
+        return NULL;
     return owner;
 }
 
@@ -361,24 +407,111 @@ static binding_t *qualified_data(graph_t *g, const nmf_ast_expr_t *e)
     return slot && slot->item->kind == NMF_ITEM_EXPOSE ? slot->alias.slot : slot;
 }
 
-/* Effects beyond the declared pins. A GUID, when present, always wins
- * over a spelling. Unclassified host implementations are opaque. */
-static shared_kind_t native_resource(const nmf_ast_item_t *v, bool *read_only)
+static const char *format_ref_label(nmf_static_t *st, nmf_effect_domain_t domain, nmf_text_t ref)
 {
-    if (proximity(v)) {
-        *read_only = true;
-        return POSITION;
+    const char *dom = nmf_effect_domain_label(domain);
+    size_t i = 0, mod_len = 0;
+    while (i < ref.size && ref.data[i] >= '0' && ref.data[i] <= '9') {
+        mod_len = mod_len * 10 + (size_t)(ref.data[i] - '0');
+        i++;
     }
+    if (i > 0 && i < ref.size && ref.data[i] == ':' && i + 1 + mod_len < ref.size) {
+        const char *mod = ref.data + i + 1;
+        const char *name = mod + mod_len;
+        size_t name_len = ref.size - (i + 1 + mod_len);
+        size_t total = strlen(dom) + mod_len + name_len + 5;
+        char *buf = nmf_static_alloc(st, total);
+        if (buf)
+            snprintf(buf, total, "%s (%.*s#%.*s)", dom, (int)mod_len, mod, (int)name_len, name);
+        return buf;
+    }
+    size_t total = strlen(dom) + ref.size + 4;
+    char *buf = nmf_static_alloc(st, total);
+    if (!buf)
+        return NULL;
+    int prefix = snprintf(buf, total, "%s (", dom);
+    for (size_t k = 0; k < ref.size; k++)
+        buf[(size_t)prefix + k] = ref.data[k] ? ref.data[k] : '.';
+    buf[(size_t)prefix + ref.size] = ')';
+    buf[(size_t)prefix + ref.size + 1] = '\0';
+    return buf;
+}
+
+static binding_t *find_node_port(binding_t *node_binding, bool want_target, const char *pin_name)
+{
+    graph_t *child = node_binding->child;
+    if (!child)
+        return NULL;
+    for (size_t i = 0; i < child->count; i++) {
+        binding_t *slot = &child->bindings[i];
+        const nmf_ast_item_t *p = slot->item;
+        if (p->kind != NMF_ITEM_PORT || p->as.port.pulse)
+            continue;
+        if (want_target && p->as.port.lane == NMF_PORT_TARGET)
+            return slot;
+        if (!want_target && pin_name && p->as.port.lane == NMF_PORT_IN && port_named(p, pin_name))
+            return slot;
+    }
+    return NULL;
+}
+
+/* Isolate a host effect to a single assembled document object only when the
+ * slot is statically bound to a fixed `&ref` with no incoming data link, and
+ * any hierarchy pin is statically `false` with no incoming data link. */
+static void resolve_effect_scope(binding_t *b, const nmf_host_effect_t *eff,
+                                 nmf_text_t *object, const char **label)
+{
+    *object = (nmf_text_t){0};
+    *label = NULL;
+    if (!eff->on_target && !eff->pin)
+        return;
+    if (eff->hierarchy) {
+        binding_t *h = find_node_port(b, false, eff->hierarchy);
+        bool hier = true;
+        if (!h || h->reads || !h->item->as.port.value ||
+            !nmf_static_bool(h->item->as.port.value, &hier) || hier)
+            return;
+    }
+    binding_t *t = find_node_port(b, eff->on_target, eff->pin);
+    if (!t || t->reads || !t->item->as.port.value)
+        return;
+    const nmf_ast_expr_t *val = t->item->as.port.value;
+    if (val->kind == NMF_EXPR_VALUE && val->as.value->kind == NMF_VALUE_REF &&
+        !val->as.value->port && val->as.value->as.text.size) {
+        *object = val->as.value->as.text;
+        *label = format_ref_label(b->scope->st, eff->domain, *object);
+    }
+}
+
+static void attach_node_effects(binding_t *b)
+{
+    const nmf_ast_item_t *v = b->item;
     if (v->as.node.private_behavior)
-        return PRIVATE;
-    nmf_ast_type_name_t type = v->as.node.type;
-    const native_effect_t *effect = native_effect(v->as.node.guid,
-        type.count == 1 ? type.segments[0].text : (nmf_text_t){0});
-    if (effect) {
-        *read_only = effect->read_only;
-        return effect->kind;
+        return;
+    const nmf_block_t *decl = v->as.node.declared_block;
+    const nmf_host_effect_t *effects = NULL;
+    size_t count = 0;
+    if (decl && decl->has_host_effects) {
+        effects = decl->host_effects;
+        count = decl->host_effect_count;
+    } else {
+        const nmf_block_effect_spec_t *spec = fallback_effect_spec(v);
+        if (!spec) {
+            arc(&b->publishes,
+                shared_slot(b, NMF_DOMAIN_UNKNOWN, (nmf_text_t){0}, (nmf_text_t){0}, NULL), v);
+            return;
+        }
+        effects = spec->effects;
+        count = spec->effect_count;
     }
-    return UNKNOWN_HOST;
+    for (size_t i = 0; i < count; i++) {
+        nmf_text_t object = {0};
+        const char *label = NULL;
+        resolve_effect_scope(b, &effects[i], &object, &label);
+        bool read_only = effects[i].access == NMF_EFFECT_READ;
+        arc(read_only ? &b->reads : &b->publishes,
+            shared_slot(b, effects[i].domain, object, (nmf_text_t){0}, label), v);
+    }
 }
 
 static void propagation(propagation_t *p, graph_t *g)
@@ -394,16 +527,10 @@ static void propagation(propagation_t *p, graph_t *g)
             nmf_guid_equal(v->as.operation.guid, (nmf_guid_t){0x3dcb6039, 0x7b744e45})) {
             p->native = true;
             arc(&b->child->bindings[2].reads,
-                shared_slot(b, RANDOM_SOURCE, (nmf_text_t){0}, (nmf_text_t){0}), v);
+                shared_slot(b, NMF_DOMAIN_RANDOM, (nmf_text_t){0}, (nmf_text_t){0}, NULL), v);
         }
-        if (v->kind == NMF_ITEM_NODE) {
+        if (v->kind == NMF_ITEM_NODE)
             p->native = true;
-            bool read_only = false;
-            shared_kind_t kind = native_resource(v, &read_only);
-            if (kind != PRIVATE)
-                arc(read_only ? &b->reads : &b->publishes,
-                    shared_slot(b, kind, (nmf_text_t){0}, (nmf_text_t){0}), v);
-        }
         if (v->kind == NMF_ITEM_NODE && b->child) {
             for (size_t j = 0; j < b->child->count; j++) {
                 binding_t *slot = &b->child->bindings[j];
@@ -436,6 +563,9 @@ static void propagation(propagation_t *p, graph_t *g)
         } else if (a.kind == POUT && a.slot && (z.kind == POUT || z.kind == LOCAL))
             arc(&a.slot->publishes, z.slot, v);
     }
+    for (size_t i = 0; i < g->count && !g->st->failed; i++)
+        if (g->bindings[i].item->kind == NMF_ITEM_NODE)
+            attach_node_effects(&g->bindings[i]);
 }
 
 /* Synchronous statements finish in order. An emit schedules work; its
@@ -492,7 +622,8 @@ static void external_access(propagation_t *p, binding_t *h, access_t *pending,
             nmf_static_string(source->as.path.postfix[0].as.call.items[0].value, &object);
         if (array && arg->as.path.count == 2 && arg->as.path.postfix[1].kind == NMF_POSTFIX_MEMBER)
             column = arg->as.path.postfix[1].as.member.text;
-        binding_t *slot = shared_slot(ref, array ? COLUMN : POSITION, object, column);
+        binding_t *slot = shared_slot(ref, array ? NMF_DOMAIN_ARRAY : NMF_DOMAIN_TRANSFORM,
+                                      object, column, object.data);
         observe(p, h, pending, slot, action || write, call->span);
     }
 }
@@ -800,6 +931,8 @@ static void check_pending(propagation_t *p, graph_t *g)
 
 static void check_pulse_effects(graph_t *g)
 {
+    if (g->st->audit_mode)
+        return;
     propagation_t p = {0};
     propagation(&p, g);
     if (!p.native)

@@ -172,11 +172,14 @@ nmo_status_t nmf_libnmo_decompile_file(nmo_document_t *document, const char *bas
 /** A relocated .nmfp directory contains an explicit module and a canonical
     manifest. Check and compile both rebuild and verify the entire file. */
 struct nmf_unit_plan;
+struct nmf_unit_audit;
 /* Capture a sealed native schedule from an existing graph, or reproduce it
  * from a closed structural module before checking or writing the result. */
 nmf_status_t nmf_native_order_key(const char *path, const char *data_dir, char key[65], nmf_diagnostic_t *);
 nmf_status_t nmf_unit_preserve_order(const struct nmf_unit_plan *, const char *data_dir, const char *key,
                                      const char *output, nmf_diagnostic_t *);
+nmf_status_t nmf_unit_audit_native(const struct nmf_unit_plan *, const char *data_dir,
+                                   struct nmf_unit_audit **out, nmf_diagnostic_t *);
 
 bool nmf_package_path(const char *path);
 nmf_status_t nmf_package_export(nmo_context_t *, const char *graph, const char *package,

@@ -4,7 +4,10 @@
 // The building blocks of Sounds.dll.
 import types as T;
 
-@[guid: guid"5bde0e45-2e2107d5", version: 65536]
+@[guid: guid"5bde0e45-2e2107d5", version: 65536, host_effects: [{
+        "domain": "audio",
+        "access": "write",
+    }]]
 export extern block "Wave Player" {
     in Play;
     in Stop;
@@ -18,7 +21,10 @@ export extern block "Wave Player" {
     target Target: T."Wave Sound";
 }
 
-@[guid: guid"00283a35-38ef6b48", version: 65536]
+@[guid: guid"00283a35-38ef6b48", version: 65536, host_effects: [{
+        "domain": "audio",
+        "access": "write",
+    }]]
 export extern block "Play Sound Instance" {
     in In;
     out Out;
@@ -87,7 +93,10 @@ export extern block "Set Sound Type" {
     target Target: T."Wave Sound";
 }
 
-@[guid: guid"6a5f17af-63480864", version: 65536]
+@[guid: guid"6a5f17af-63480864", version: 65536, host_effects: [{
+        "domain": "audio",
+        "access": "write",
+    }]]
 export extern block "Panning Control" {
     in In;
     out Out;
@@ -95,7 +104,10 @@ export extern block "Panning Control" {
     target Target: T."Wave Sound";
 }
 
-@[guid: guid"33613f21-776b185b", version: 65536]
+@[guid: guid"33613f21-776b185b", version: 65536, host_effects: [{
+        "domain": "audio",
+        "access": "write",
+    }]]
 export extern block "Volume Control" {
     in In;
     out Out;
@@ -103,7 +115,10 @@ export extern block "Volume Control" {
     target Target: T."Wave Sound";
 }
 
-@[guid: guid"7b7c731e-175b27a3", version: 65536]
+@[guid: guid"7b7c731e-175b27a3", version: 65536, host_effects: [{
+        "domain": "audio",
+        "access": "write",
+    }]]
 export extern block "Pitch Control" {
     in In;
     out Out;

@@ -458,6 +458,86 @@ document {
             with self.subTest(fragment=fragment):
                 self.reject(fragment, 'main.nmf:')
 
+    def test_audit_activations_formals_and_pout_snapshots(self):
+        self.put('widgets.nmf', '''@[guid: guid"15151652-aeefffd5", version: 65536, variable: ["pin"], creates: ["pout"], host_effects: []]
+export extern block Identity { in In; out Out; pin "pIn 0": int; pout "pOut 0": int; }
+export inline block Fan(source go, sink left, sink right) {
+    go -> [left, right];
+    activation go: left < right;
+}
+export block Narrowings(inout onlyWritten: int, inout onlyRead: int, inout both: int) {
+    node rd: Identity(onlyRead) writes onlyWritten;
+    node inc: Identity(both) writes both;
+}''')
+        self.entry.write_text('''import "./widgets.nmf" as W;
+@[guid: guid"a2a5a63a-e4e7e8e5", version: 65541, host_effects: []]
+extern block Timer {
+    in In; in "Loop In"; out Out; out "Loop Out";
+    pin Duration: time = 1000ms;
+    pout "Elapsed Time": time; pout "Delta Time": time;
+}
+@[guid: guid"1af2274b-6b8c1524", version: 65536,
+  host_effects: [{domain: "input", access: "read"}], cancel_inputs: ["Off"]]
+extern block KeyWatch { in On; in Off; out Pressed; out Released; pout "Key State": bool; }
+@[guid: guid"11111111-22223333", version: 65536]
+extern block OpaqueBlock { in In; out Out; }
+
+script Main {
+    in start; in alt;
+    local a: int = 0; local b: int = 1; local c: int = 2;
+    node useFormals: W.Narrowings(onlyWritten: inout a, onlyRead: inout b, both: inout c);
+
+    node w1: W.Identity with { pin "pIn 0": int = 1; pout "pOut 0": int = 99 writes a; }
+    node w2: W.Identity with { pin "pIn 0": int = 2; pout "pOut 0": int writes b; }
+    start -> [w1.In, w2.In];
+    activation start: w1.In < w2.In;
+
+    node opq: OpaqueBlock;
+    node key1: KeyWatch;
+    alt -> [opq.In, key1.On];
+    activation alt: opq.In < key1.On;
+
+    in trig1; in trig2;
+    node n1: W.Identity with { pin "pIn 0": int = 3; pout "pOut 0": int writes a; }
+    node n2: W.Identity with { pin "pIn 0": int = 4; pout "pOut 0": int writes a; }
+    node n3: W.Identity with { pin "pIn 0": int = 5; pout "pOut 0": int writes b; }
+    inline safePair: W.Fan(go: trig1, left: n1.In, right: n3.In);
+    inline clashPair: W.Fan(go: trig2, left: n1.In, right: n2.In);
+
+    in runTimer;
+    node t: Timer with {
+        pin Duration: time = 100ms;
+        pout "Elapsed Time": time = 42ms;
+        pout "Delta Time": time = 5ms as dt;
+    }
+    node takeDt: W.Identity with { pin "pIn 0": int = 0; pout "pOut 0": int; }
+    graph sub(inout forwardedWrite: int = c) {
+        in go;
+        node setC: W.Identity with { pin "pIn 0": int = 7; pout "pOut 0": int writes forwardedWrite; }
+        go -> setC.In;
+    }
+    runTimer -> t.In;
+    t."Loop Out" -> t."Loop In" delay visits(1) loops;
+    t.Out -> takeDt.In;
+}''')
+        out = self.invoke('audit', self.entry)
+        header, *lines = out.splitlines()
+        self.assertTrue(header.startswith('audit-v1 '), header)
+        rows = [line.split('\t') for line in lines]
+        by_key = {(r[0], r[3]): (r[1], r[2], r[4]) for r in rows}
+        self.assertEqual(by_key[('activation', 'start')][0], 'COMMUTATIVE')
+        self.assertEqual(by_key[('activation', 'alt')][0], 'OPAQUE')
+        # Shared inline block W.Fan has one COMMUTATIVE instance and one REQUIRED instance -> REQUIRED!
+        self.assertEqual(by_key[('activation', 'go')][0], 'REQUIRED')
+        self.assertIn("access 'a'", by_key[('activation', 'go')][2])
+        self.assertEqual(by_key[('inout', 'Narrowings.onlyWritten')][0], 'NARROW_WRITE')
+        self.assertEqual(by_key[('inout', 'Narrowings.onlyRead')][0], 'NARROW_READ')
+        self.assertNotIn(('inout', 'Narrowings.both'), by_key)
+        self.assertEqual(by_key[('inout', 'Main.sub.forwardedWrite')][0], 'NARROW_WRITE')
+        self.assertEqual(by_key[('pout-snapshot', 'w1.pOut 0')][0], 'UNREFERENCED')
+        self.assertEqual(by_key[('pout-snapshot', 't.Elapsed Time')][0], 'UNREFERENCED')
+        self.assertEqual(by_key[('pout-snapshot', 't.Delta Time')][0], 'UNREFERENCED')
+
 
 if __name__ == '__main__':
     unittest.main()

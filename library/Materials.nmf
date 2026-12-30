@@ -4,7 +4,11 @@
 // The building blocks of Materials.dll.
 import types as T;
 
-@[guid: guid"778d16d4-1dd60060", version: 65536]
+@[guid: guid"778d16d4-1dd60060", version: 65536, host_effects: [{
+        "domain": "material",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Movie Player" {
     in On;
     in Off;
@@ -19,7 +23,11 @@ export extern block "Movie Player" {
     target Target: T.Texture;
 }
 
-@[guid: guid"f11d010a-fb1d010a", version: 65536]
+@[guid: guid"f11d010a-fb1d010a", version: 65536, host_effects: [{
+        "domain": "material",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Texture Scroller" {
     in In;
     out Out;
@@ -40,7 +48,11 @@ export extern block "Texture Sine" {
     local "": float = 0.0;
 }
 
-@[guid: guid"aaaa213a-eaa8d52a", version: 65536]
+@[guid: guid"aaaa213a-eaa8d52a", version: 65536, host_effects: [{
+        "domain": "material",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Set Current Slot" {
     in In;
     out Out;
@@ -73,7 +85,11 @@ export extern block "Set Dest Blend" {
     target Target: T.Material;
 }
 
-@[guid: guid"2f572a66-6a9a0088", version: 65536]
+@[guid: guid"2f572a66-6a9a0088", version: 65536, host_effects: [{
+        "domain": "material",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Set Blend Modes" {
     in In;
     out Out;
@@ -84,7 +100,11 @@ export extern block "Set Blend Modes" {
     target Target: T.Material;
 }
 
-@[guid: guid"e1e1e1e1-1e1e1e1e", version: 131072]
+@[guid: guid"e1e1e1e1-1e1e1e1e", version: 131072, host_effects: [{
+        "domain": "material",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Set Diffuse" {
     in In;
     out Out;
@@ -93,7 +113,11 @@ export extern block "Set Diffuse" {
     target Target: T.Material;
 }
 
-@[guid: guid"d1d1d1d1-30303030", version: 65536]
+@[guid: guid"d1d1d1d1-30303030", version: 65536, host_effects: [{
+        "domain": "material",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Set Emissive" {
     in In;
     out Out;
@@ -142,7 +166,11 @@ export extern block "Set Specular Power" {
     target Target: T.Material;
 }
 
-@[guid: guid"60415d44-0d0174ea", version: 65536]
+@[guid: guid"60415d44-0d0174ea", version: 65536, host_effects: [{
+        "domain": "material",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Set Prelit Color" {
     in In;
     out Out;
@@ -176,7 +204,11 @@ export extern block "Set Src Blend" {
     target Target: T.Material;
 }
 
-@[guid: guid"eb123eb5-5be321be", version: 65536]
+@[guid: guid"eb123eb5-5be321be", version: 65536, host_effects: [{
+        "domain": "material",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Set Texture" {
     in In;
     out Out;
@@ -226,7 +258,11 @@ export extern block "Set Wrap Mode" {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"1144022f-68fd055c", version: 65536]
+@[guid: guid"1144022f-68fd055c", version: 65536, host_effects: [{
+        "domain": "material",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Set Material Z Buffer" {
     in In;
     out Out;
@@ -235,7 +271,11 @@ export extern block "Set Material Z Buffer" {
     target Target: T.Material;
 }
 
-@[guid: guid"1cb5661e-5b5d3fda", version: 65536]
+@[guid: guid"1cb5661e-5b5d3fda", version: 65536, host_effects: [{
+        "domain": "material",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Set Alpha Test" {
     in In;
     out Out;
@@ -311,7 +351,11 @@ export extern block "Write In Texture" {
     target Target: T.Texture;
 }
 
-@[guid: guid"3ebe40f2-3fa41377", version: 65536]
+@[guid: guid"3ebe40f2-3fa41377", version: 65536, host_effects: [{
+        "domain": "material",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Set MipMap Level" {
     in In;
     out Out;
@@ -328,7 +372,11 @@ export extern block "Change Texture Size" {
     target Target: T.Texture;
 }
 
-@[guid: guid"f56d92ef-41eb20c1", version: 65536]
+@[guid: guid"f56d92ef-41eb20c1", version: 65536, host_effects: [{
+        "domain": "material",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Change Texture Video Format" {
     in In;
     out Success;

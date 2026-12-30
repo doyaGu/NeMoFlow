@@ -1,4 +1,5 @@
 #include "internal.h"
+#include "src/language/audit.h"
 #include "src/language/unit_link.h"
 #include "src/documents/objects.h"
 #include "fs.h"
@@ -633,5 +634,55 @@ nmf_status_t nmf_unit_build_against(const nmf_unit_plan_t *prior, const nmf_unit
         status = nmf_unit_check_effects(prior, candidate, d);
     if (status == NMF_OK && output)
         status = nmf_unit_build(candidate, data_dir, output, d);
+    return status;
+}
+
+nmf_status_t nmf_unit_audit_native(const nmf_unit_plan_t *plan, const char *data_dir,
+                                   nmf_unit_audit_t **out, nmf_diagnostic_t *d)
+{
+    nmf_diagnostic_release(d);
+    if (!plan || !out)
+        return NMF_INVALID_ARGUMENT;
+    *out = NULL;
+    const nmf_sources_t *s = nmf_plan_sources(plan);
+    if (!s || !s->units[NMF_SOURCE_STANDARD].tree)
+        return nmf_core_error(d, NMF_INVALID_ARGUMENT,
+                              "provide --library with the generated standard module");
+    nmo_context_t *ctx = nmf_libnmo_create_profile_context(data_dir, NULL);
+    if (!ctx)
+        return nmf_core_error(d, NMF_HOST_FAILED, "cannot load native catalog, check NMO_DATA_DIR");
+    nmf_unit_audit_t *audit = nmf_audit_create();
+    nmf_status_t status = audit ? nmf_audit_linked_formals(s, audit) : NMF_OUT_OF_MEMORY;
+    if (status == NMF_OK) {
+        nmf_sources_t copy = *s;
+        copy.audit_mode = true;
+        nmf_report_t r = {0};
+        nmf_ast_t *elaborated = NULL;
+        nmo_status_t result = nmf_source_elaborate_ex(ctx, &copy, NMF_REALIZE_INLINE, &elaborated, &r);
+        if (result != NMO_OK) {
+            status = nmf_core_error(d, NMF_INVALID_SOURCE, "%s",
+                                    r.detail ? r.detail : nmo_error_string(result));
+            if (d) {
+                d->path = r.path;
+                r.path = NULL;
+                d->line = r.line;
+                d->column = r.column;
+                d->end_line = r.end_line;
+                d->end_column = r.end_column;
+            }
+        } else {
+            const nmf_catalog_t catalog = nmf_libnmo_catalog(ctx);
+            status = nmf_audit_elaborated_tree(&copy, elaborated, &catalog, audit);
+            nmf_ast_destroy(elaborated);
+        }
+        nmf_report_release(&r);
+    }
+    nmo_context_release(ctx);
+    if (status == NMF_OK)
+        status = nmf_audit_finalize(audit);
+    if (status == NMF_OK)
+        *out = audit;
+    else
+        nmf_unit_audit_destroy(audit);
     return status;
 }

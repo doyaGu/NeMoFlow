@@ -57,7 +57,10 @@ export extern block "Clouds Around" {
     local "Struct Effect ProjMat": T.Buffer;
 }
 
-@[guid: guid"151aaaaa-ffd5bdbc", version: 131072]
+@[guid: guid"151aaaaa-ffd5bdbc", version: 131072, host_effects: [{
+        "domain": "render",
+        "access": "write",
+    }]]
 export extern block "Set Fog" {
     in In;
     out Out;
@@ -69,7 +72,10 @@ export extern block "Set Fog" {
     local NewVersion: int = 0;
 }
 
-@[guid: guid"f5faaaaa-fdd5bd00", version: 65536]
+@[guid: guid"f5faaaaa-fdd5bd00", version: 65536, host_effects: [{
+        "domain": "render",
+        "access": "write",
+    }]]
 export extern block "Set Background Color" {
     in In;
     out Out;

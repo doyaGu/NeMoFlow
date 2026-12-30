@@ -49,6 +49,7 @@ typedef struct nmf_sources {
     /* Linked, in-memory rebuild only. The native adapter must discharge
      * all pending-order obligations before publishing the result. */
     const char *native_order;
+    bool audit_mode;
 } nmf_sources_t;
 
 /* The text of source `unit`: what its diagnostics and origins point into. */
@@ -92,6 +93,7 @@ typedef struct nmf_frontend_catalog {
     /* True when a native prototype returned by `find` has `guid` (so a defined
      * identity block does not clash with its own registered prototype inline). */
     bool (*prototype_has_guid)(void *, const void *, nmf_guid_t);
+    nmf_guid_t (*prototype_guid)(void *, const void *);
     uint32_t (*prototype_version)(void *, const void *);
     /* The behavior flags of a native prototype `find` returned: which of its
      * lanes an instance may add slots to. */

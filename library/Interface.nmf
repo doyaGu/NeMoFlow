@@ -143,7 +143,11 @@ export extern block PushButton {
     setting Events: T."Button Events" = "Pressed | Released | Active | Enter Button | Exit Button | In Button";
 }
 
-@[guid: guid"055b29fe-662d5ca0", version: 131072, creates: ["in", "out", "pin", "pout"]]
+@[guid: guid"055b29fe-662d5ca0", version: 131072, creates: ["in", "out", "pin", "pout"], host_effects: [{
+        "domain": "ui",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "2D Text" {
     in On;
     in Off;
@@ -213,7 +217,10 @@ export extern block "BitmapText Display" {
     local "": T.Buffer;
 }
 
-@[guid: guid"f22d010a-f2cd010a", version: 131072, variable: ["pin"], editor: ["settings"]]
+@[guid: guid"f22d010a-f2cd010a", version: 131072, variable: ["pin"], editor: ["settings"], host_effects: [{
+        "domain": "ui",
+        "access": "write",
+    }]]
 export extern block "Text Display" {
     in On;
     in Off;
@@ -231,7 +238,10 @@ export extern block "Text Display" {
     setting "Sprite Size": T."Vector 2D" = T."Vector 2D"(320, 25);
 }
 
-@[guid: guid"1616120f-5b2f48ce", version: 131072, creates: ["pin"]]
+@[guid: guid"1616120f-5b2f48ce", version: 131072, creates: ["pin"], host_effects: [{
+        "domain": "transform",
+        "access": "read",
+    }]]
 export extern block "2D Picking" {
     in In;
     out True;
@@ -333,7 +343,10 @@ export extern block "Delete Font" {
     pin Font: T."Font Type";
 }
 
-@[guid: guid"dacfbd61-7a6e65e7", version: 65536]
+@[guid: guid"dacfbd61-7a6e65e7", version: 65536, host_effects: [{
+        "domain": "ui",
+        "access": "write",
+    }]]
 export extern block "Set Font Properties" {
     in In;
     out Out;
@@ -352,7 +365,10 @@ export extern block "Set Font Properties" {
 }
 
 // The default of 'System Font Name' is not written: Font Name has no literal for "Arial".
-@[guid: guid"936334fc-f243684f", version: 65536]
+@[guid: guid"936334fc-f243684f", version: 65536, host_effects: [{
+        "domain": "ui",
+        "access": "write",
+    }]]
 export extern block "Create System Font" {
     in In;
     out Success;

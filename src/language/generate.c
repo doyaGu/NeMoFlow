@@ -13,6 +13,7 @@
 #include "ast.h"
 #include "catalog_header.h"
 #include "literal.h"
+#include "block_effects.h"
 #include "setting_slots.h"
 #include "../model/angle.h"
 #include "../model/ascii.h"
@@ -759,6 +760,34 @@ static void block_declaration(generating_t *g, nmf_buffer_t *out, const block_t 
     if (block->shared) {
         nmf_printf(&b, ", name: ");
         nmf_literal_write_string(&b, (nmf_text_t){block->name, strlen(block->name)});
+    }
+    const nmf_block_effect_spec_t *effects =
+        nmf_block_effect_find(id, (uint32_t)number_of(x, "version"), true, (nmf_text_t){0});
+    if (effects) {
+        nmf_printf(&b, ", host_effects: [");
+        for (size_t i = 0; i < effects->effect_count; i++) {
+            const nmf_host_effect_t *eff = &effects->effects[i];
+            const char *dom = nmf_effect_domain_word(eff->domain);
+            const char *acc = nmf_effect_access_word(eff->access);
+            nmf_printf(&b, "%s{domain: \"%s\", access: \"%s\"", i ? ", " : "", dom, acc);
+            if (eff->on_target)
+                nmf_printf(&b, ", target: true");
+            if (eff->pin) {
+                nmf_printf(&b, ", pin: ");
+                nmf_literal_write_string(&b, (nmf_text_t){eff->pin, strlen(eff->pin)});
+            }
+            if (eff->hierarchy) {
+                nmf_printf(&b, ", hierarchy: ");
+                nmf_literal_write_string(&b, (nmf_text_t){eff->hierarchy, strlen(eff->hierarchy)});
+            }
+            nmf_printf(&b, "}");
+        }
+        nmf_printf(&b, "]");
+        if (effects->cancel_input) {
+            nmf_printf(&b, ", cancel_inputs: [");
+            nmf_literal_write_string(&b, (nmf_text_t){effects->cancel_input, strlen(effects->cancel_input)});
+            nmf_printf(&b, "]");
+        }
     }
     nmf_printf(&b, "] " PUBLIC_EXTERN "block ");
     nmf_buffer_t named = {0};

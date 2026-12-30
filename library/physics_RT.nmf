@@ -4,7 +4,10 @@
 // The building blocks of physics_RT.dll.
 import types as T;
 
-@[guid: guid"7522370e-37ec15ec", version: 65536, creates: ["pin"]]
+@[guid: guid"7522370e-37ec15ec", version: 65536, creates: ["pin"], host_effects: [{
+        "domain": "physics",
+        "access": "write",
+    }]]
 export extern block Physicalize {
     in Physicalize;
     in Unphysicalize;
@@ -29,7 +32,10 @@ export extern block Physicalize {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"0c7e39bb-16db20d5", version: 65536, creates: ["pin"]]
+@[guid: guid"0c7e39bb-16db20d5", version: 65536, creates: ["pin"], host_effects: [{
+        "domain": "physics",
+        "access": "write",
+    }]]
 export extern block "Physics Impulse" {
     in In;
     out Out;
@@ -43,7 +49,10 @@ export extern block "Physics Impulse" {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"56e20c57-0b926068", version: 65536]
+@[guid: guid"56e20c57-0b926068", version: 65536, host_effects: [{
+        "domain": "physics",
+        "access": "write",
+    }]]
 export extern block SetPhysicsForce {
     in Create;
     in Shutdown;
@@ -58,14 +67,20 @@ export extern block SetPhysicsForce {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"38b851b5-72ca74ac", version: 65536]
+@[guid: guid"38b851b5-72ca74ac", version: 65536, host_effects: [{
+        "domain": "physics",
+        "access": "write",
+    }]]
 export extern block "Physics WakeUp" {
     in In;
     out Out;
     target Target: T."3D Entity";
 }
 
-@[guid: guid"72af347c-03da71e1", version: 65536]
+@[guid: guid"72af347c-03da71e1", version: 65536, host_effects: [{
+        "domain": "physics",
+        "access": "write",
+    }]]
 export extern block "Set Physics Globals" {
     in "Set Values";
     in "Clean Physics World";
@@ -75,7 +90,10 @@ export extern block "Set Physics Globals" {
     target Target: T."Behavioral Object";
 }
 
-@[guid: guid"41cd3653-0de60c1d", version: 65537]
+@[guid: guid"41cd3653-0de60c1d", version: 65537, host_effects: [{
+        "domain": "physics",
+        "access": "write",
+    }]]
 export extern block "Set Physics Hinge" {
     in Create;
     in Shutdown;
@@ -90,7 +108,10 @@ export extern block "Set Physics Hinge" {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"24a06a3a-07100fce", version: 65537]
+@[guid: guid"24a06a3a-07100fce", version: 65537, host_effects: [{
+        "domain": "physics",
+        "access": "write",
+    }]]
 export extern block "Set Physics Spring" {
     in Create;
     in Shutdown;
@@ -109,7 +130,10 @@ export extern block "Set Physics Spring" {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"2973360e-23d31aa7", version: 65537]
+@[guid: guid"2973360e-23d31aa7", version: 65537, host_effects: [{
+        "domain": "physics",
+        "access": "write",
+    }]]
 export extern block "Set Physics Slider" {
     in Create;
     in Shutdown;
@@ -125,7 +149,10 @@ export extern block "Set Physics Slider" {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"5e624f0a-35160450", version: 65537, creates: ["pin"]]
+@[guid: guid"5e624f0a-35160450", version: 65537, creates: ["pin"], host_effects: [{
+        "domain": "physics",
+        "access": "write",
+    }]]
 export extern block "Set Physics Ball Joint" {
     in Create;
     in Shutdown;
@@ -139,7 +166,10 @@ export extern block "Set Physics Ball Joint" {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"7435488d-201d1188", version: 65537]
+@[guid: guid"7435488d-201d1188", version: 65537, host_effects: [{
+        "domain": "physics",
+        "access": "write",
+    }]]
 export extern block PhysicsCollDetection {
     in Create;
     in Stop;
@@ -157,7 +187,10 @@ export extern block PhysicsCollDetection {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"199e4cf1-545a78fe", version: 65537, creates: ["pin"]]
+@[guid: guid"199e4cf1-545a78fe", version: 65537, creates: ["pin"], host_effects: [{
+        "domain": "physics",
+        "access": "write",
+    }]]
 export extern block PhysicsContinuousContact {
     in Create;
     in Stop;
@@ -203,7 +236,10 @@ export extern block "Physics Reset" {
     out Out;
 }
 
-@[guid: guid"1c8e61d1-32723c6f", version: 65536]
+@[guid: guid"1c8e61d1-32723c6f", version: 65536, host_effects: [{
+        "domain": "physics",
+        "access": "read",
+    }]]
 export extern block "Get Profiler Values" {
     in Start;
     in Reset;
@@ -217,7 +253,10 @@ export extern block "Get Profiler Values" {
     target Target: T."Behavioral Object";
 }
 
-@[guid: guid"53bf75aa-770c7021", version: 65536]
+@[guid: guid"53bf75aa-770c7021", version: 65536, host_effects: [{
+        "domain": "physics",
+        "access": "write",
+    }]]
 export extern block DeleteCollisionSurfaces {
     in In;
     out Out;

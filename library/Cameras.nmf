@@ -29,7 +29,10 @@ export extern block "Set Camera Target" {
     target Target: T."Target Camera";
 }
 
-@[guid: guid"652316a2-01aa09a9", version: 65536]
+@[guid: guid"652316a2-01aa09a9", version: 65536, host_effects: [{
+        "domain": "render",
+        "access": "write",
+    }]]
 export extern block "Set Clipping Planes" {
     in In;
     out Out;
@@ -100,7 +103,10 @@ export extern block "Get Current Camera" {
     pout "Current Camera": T.Camera;
 }
 
-@[guid: guid"368f0ab1-2d8957e4", version: 65536]
+@[guid: guid"368f0ab1-2d8957e4", version: 65536, host_effects: [{
+        "domain": "render",
+        "access": "write",
+    }]]
 export extern block "Set As Active Camera" {
     in In;
     out Out;

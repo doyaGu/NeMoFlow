@@ -60,6 +60,7 @@ int main(int argc, char **argv)
     if (argc == 4 && !strcmp(argv[1], "generate"))
         return generate(argv[2], argv[3]);
     bool effects = argc >= 3 && !strcmp(argv[1], "effects");
+    bool audit = argc >= 3 && !strcmp(argv[1], "audit");
     bool build = false;
 #ifdef NMF_UNIT_NATIVE
     build = argc >= 3 && (!strcmp(argv[1], "compile") || !strcmp(argv[1], "check"));
@@ -83,7 +84,7 @@ int main(int argc, char **argv)
         if (status == NMF_OK)
             fwrite(text, 1, size, stdout);
         nmf_free(text);
-    } else if (argc >= 3 && (effects || build || !strcmp(argv[1], "load") || !strcmp(argv[1], "link")) && argc % 2) {
+    } else if (argc >= 3 && (effects || audit || build || !strcmp(argv[1], "load") || !strcmp(argv[1], "link")) && argc % 2) {
         const char *root = NULL, *libraries[64];
 #ifdef NMF_UNIT_NATIVE
         const char *profile = NULL, *order = NULL;
@@ -118,7 +119,7 @@ int main(int argc, char **argv)
             status = nmf_package_build(file, getenv("NMO_DATA_DIR"), profile, libraries, count, output, &d);
         } else
 #endif
-        if (effects || build || !strcmp(argv[1], "link")) {
+        if (effects || audit || build || !strcmp(argv[1], "link")) {
             nmf_unit_plan_t *plan = NULL;
             status = nmf_units_link(file, root, libraries, count, &plan, &d);
 #ifdef NMF_UNIT_NATIVE
@@ -147,8 +148,27 @@ int main(int argc, char **argv)
                     printf("%s#%s\t%s\t%s\t%s\t%s\t%s\t%s@%zu\t%s\n", e->module, e->definition,
                            e->instance, e->access, e->member, e->role, e->target, e->source, e->offset, e->contract);
             }
+            if (audit && status == NMF_OK) {
+                nmf_unit_audit_t *report = NULL;
+#ifdef NMF_UNIT_NATIVE
+                const char *data = getenv("NMO_DATA_DIR");
+                status = (data && *data && count)
+                             ? nmf_unit_audit_native(plan, data, &report, &d)
+                             : nmf_unit_audit_plan(plan, &report, &d);
+#else
+                status = nmf_unit_audit_plan(plan, &report, &d);
+#endif
+                if (status == NMF_OK) {
+                    printf("audit-v1 %zu\n", nmf_unit_audit_count(report));
+                    const nmf_unit_audit_item_t *it;
+                    for (size_t i = 0; (it = nmf_unit_audit_at(report, i)); ++i)
+                        printf("%s\t%s\t%s:%zu:%zu\t%s\t%s\n", it->kind, it->verdict,
+                               it->source, it->line, it->column, it->subject, it->detail);
+                }
+                nmf_unit_audit_destroy(report);
+            }
             const nmf_instance_view_t *v;
-            for (size_t i = 0; !build && !effects && (v = nmf_unit_instance(plan, i)); ++i)
+            for (size_t i = 0; !build && !effects && !audit && (v = nmf_unit_instance(plan, i)); ++i)
                 printf("%s %s %s\n", v->script ? "script" : "object", v->module, v->name);
             nmf_unit_plan_destroy(plan);
         } else {
@@ -162,9 +182,9 @@ int main(int argc, char **argv)
     usage:
         fprintf(stderr, "usage: nemoflow-unit format FILE | generate DATA_DIR LIBRARY_DIR | "
 #ifdef NMF_UNIT_NATIVE
-                        "native-order GRAPH | check|compile [--native-order KEY] [-o OUT] [--profile NAME] --library DIR PACKAGE.nmfp | (check [--against FILE]|compile [--against FILE] -o OUT|load|link|effects) "
+                        "native-order GRAPH | check|compile [--native-order KEY] [-o OUT] [--profile NAME] --library DIR PACKAGE.nmfp | (check [--against FILE]|compile [--against FILE] -o OUT|load|link|effects|audit) "
 #else
-                        "(load|link|effects) "
+                        "(load|link|effects|audit) "
 #endif
                         "[--root DIR] [--library DIR]... FILE\n");
         return 1;

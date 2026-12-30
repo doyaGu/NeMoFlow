@@ -157,6 +157,8 @@ static const struct {
     {"editor", "has no dialog of native code"},
     {"active", "starts when its body is started"},
     {"name", "is known by the name it is declared with"},
+    {"host_effects", "has the effects its body is written with"},
+    {"cancel_inputs", "cancels what its body says"},
 };
 
 static bool identity(declaring_t *d, nmf_block_t *block)
@@ -744,6 +746,149 @@ static bool conditional_slots(declaring_t *d, nmf_block_t *block)
     return true;
 }
 
+static bool has_slot_named(const nmf_block_t *block, nmf_slot_kind_t kind, nmf_text_t name)
+{
+    for (size_t i = 0; i < block->info.slots[kind]; i++)
+        if (nmf_text_is(name, block->slots[kind][i].name))
+            return true;
+    return false;
+}
+
+static bool host_effect_rules(declaring_t *d, nmf_block_t *block)
+{
+    const nmf_ast_root_t *root = root_of(block);
+    const nmf_ast_attribute_t *he = nmf_ast_attribute(root, "host_effects");
+    if (he) {
+        if (he->value->kind != NMF_VALUE_ARRAY) {
+            fail(d, he->value->span, "The attribute 'host_effects' is a list of effect records");
+            return false;
+        }
+        size_t n = he->value->as.array.count;
+        block->has_host_effects = true;
+        if (n) {
+            block->host_effects = nmf_static_alloc(d->st, n * sizeof(*block->host_effects));
+            if (!block->host_effects)
+                return false;
+        }
+        for (size_t i = 0; i < n; i++) {
+            const nmf_ast_value_t *item = he->value->as.array.items[i];
+            if (item->kind != NMF_VALUE_RECORD) {
+                fail(d, item->span, "Each entry of 'host_effects' must be an effect record");
+                return false;
+            }
+            nmf_host_effect_t eff = {0};
+            bool seen_domain = false, seen_access = false, seen_target = false,
+                 seen_pin = false, seen_hierarchy = false;
+            for (size_t f = 0; f < item->as.record.count; f++) {
+                const nmf_ast_field_t *field = &item->as.record.fields[f];
+                const nmf_ast_value_t *v = field->value;
+                if (nmf_text_is(field->key, "domain")) {
+                    if (seen_domain || v->kind != NMF_VALUE_STRING ||
+                        !nmf_effect_domain_parse(v->as.text, &eff.domain)) {
+                        fail(d, v->span, seen_domain ? "Duplicate 'domain' in host effect"
+                                                     : "Unknown host effect domain");
+                        return false;
+                    }
+                    seen_domain = true;
+                } else if (nmf_text_is(field->key, "access")) {
+                    if (seen_access || v->kind != NMF_VALUE_STRING ||
+                        !nmf_effect_access_parse(v->as.text, &eff.access)) {
+                        fail(d, v->span, seen_access ? "Duplicate 'access' in host effect"
+                                                     : "Expected 'read', 'write' or 'structure' for host effect access");
+                        return false;
+                    }
+                    seen_access = true;
+                } else if (nmf_text_is(field->key, "target")) {
+                    if (seen_target || v->kind != NMF_VALUE_BOOL || !v->as.boolean) {
+                        fail(d, v->span, seen_target ? "Duplicate 'target' in host effect"
+                                                     : "The field 'target' is written 'target: true'; leaving it out is false");
+                        return false;
+                    }
+                    if (!block->info.target) {
+                        fail(d, v->span, "Block '%s' has no target slot for 'target: true'",
+                             block->info.name);
+                        return false;
+                    }
+                    seen_target = eff.on_target = true;
+                } else if (nmf_text_is(field->key, "pin")) {
+                    if (seen_pin || v->kind != NMF_VALUE_STRING ||
+                        !has_slot_named(block, NMF_SLOT_IN, v->as.text)) {
+                        fail(d, v->span, seen_pin ? "Duplicate 'pin' in host effect"
+                                                  : "Host effect 'pin' must name a declared pin of the block");
+                        return false;
+                    }
+                    seen_pin = true;
+                    eff.pin = v->as.text.data;
+                } else if (nmf_text_is(field->key, "hierarchy")) {
+                    if (seen_hierarchy || v->kind != NMF_VALUE_STRING ||
+                        !has_slot_named(block, NMF_SLOT_IN, v->as.text)) {
+                        fail(d, v->span, seen_hierarchy ? "Duplicate 'hierarchy' in host effect"
+                                                        : "Host effect 'hierarchy' must name a declared pin of the block");
+                        return false;
+                    }
+                    seen_hierarchy = true;
+                    eff.hierarchy = v->as.text.data;
+                } else {
+                    fail(d, v->span, "Unknown field '%.*s' in host effect",
+                         (int)field->key.size, field->key.data);
+                    return false;
+                }
+            }
+            if (!seen_domain || !seen_access) {
+                fail(d, item->span, "A host effect requires both 'domain' and 'access'");
+                return false;
+            }
+            if (eff.access == NMF_EFFECT_STRUCTURE && eff.domain != NMF_DOMAIN_ARRAY &&
+                eff.domain != NMF_DOMAIN_GROUP && eff.domain != NMF_DOMAIN_SCENE) {
+                fail(d, item->span, "'structure' access applies only to 'array', 'group' or 'scene'");
+                return false;
+            }
+            if (eff.on_target && eff.pin) {
+                fail(d, item->span, "A host effect scopes to either 'target' or 'pin', not both");
+                return false;
+            }
+            if (eff.hierarchy && !eff.on_target && !eff.pin) {
+                fail(d, item->span, "Host effect 'hierarchy' requires 'target: true' or 'pin'");
+                return false;
+            }
+            for (size_t j = 0; j < i; j++)
+                if (nmf_host_effect_equal(&block->host_effects[j], &eff)) {
+                    fail(d, item->span, "Duplicate host effect entry");
+                    return false;
+                }
+            block->host_effects[i] = eff;
+        }
+        block->host_effect_count = n;
+    }
+    const nmf_ast_attribute_t *ci = nmf_ast_attribute(root, "cancel_inputs");
+    if (ci) {
+        if (ci->value->kind != NMF_VALUE_ARRAY || !ci->value->as.array.count) {
+            fail(d, ci->value->span,
+                 "The attribute 'cancel_inputs' is a nonempty list of input names; leaving it out is none");
+            return false;
+        }
+        size_t n = ci->value->as.array.count;
+        block->cancel_inputs = nmf_static_alloc(d->st, n * sizeof(*block->cancel_inputs));
+        if (!block->cancel_inputs)
+            return false;
+        for (size_t i = 0; i < n; i++) {
+            const nmf_ast_value_t *v = ci->value->as.array.items[i];
+            if (v->kind != NMF_VALUE_STRING || !has_slot_named(block, NMF_SLOT_PULSE_IN, v->as.text)) {
+                fail(d, v->span, "Each entry of 'cancel_inputs' must name a declared input pulse of the block");
+                return false;
+            }
+            for (size_t j = 0; j < i; j++)
+                if (nmf_text_is(v->as.text, block->cancel_inputs[j])) {
+                    fail(d, v->span, "Duplicate input '%s' in 'cancel_inputs'", v->as.text.data);
+                    return false;
+                }
+            block->cancel_inputs[i] = v->as.text.data;
+        }
+        block->cancel_input_count = n;
+    }
+    return true;
+}
+
 static bool message_handler(const nmf_ast_item_t *v, void *user)
 {
     (void)user;
@@ -764,7 +909,7 @@ static bool describe(declaring_t *d, nmf_block_t *block)
     block->info.parameters = root->as.block.parameter_count;
     block->behavior = !block->info.external && nmf_ast_behavior_items(root->as.block.items);
     if (!slot_shape(d, block) || !identity(d, block) || !parameters(d, block) ||
-        !slot_rules(d, block) || !conditional_slots(d, block))
+        !slot_rules(d, block) || !conditional_slots(d, block) || !host_effect_rules(d, block))
         return false;
     const nmf_ast_search_t receives = {.item = message_handler};
     if (!block->info.external && nmf_ast_search_items(&receives, root->as.block.items))
@@ -825,6 +970,16 @@ static const char *difference(const nmf_block_t *a, const nmf_block_t *b, nmf_bu
             !same_default(s->type, s->default_value, t->default_value))
             return "their conditional slots";
     }
+    if (a->has_host_effects != b->has_host_effects || a->host_effect_count != b->host_effect_count)
+        return "their host effects";
+    for (size_t i = 0; i < a->host_effect_count; i++)
+        if (!nmf_host_effect_equal(&a->host_effects[i], &b->host_effects[i]))
+            return "their host effects";
+    if (a->cancel_input_count != b->cancel_input_count)
+        return "their cancel inputs";
+    for (size_t i = 0; i < a->cancel_input_count; i++)
+        if (strcmp(a->cancel_inputs[i], b->cancel_inputs[i]))
+            return "their cancel inputs";
     return NULL;
 }
 

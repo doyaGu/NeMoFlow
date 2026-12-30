@@ -4,7 +4,11 @@
 // The building blocks of Logics.dll.
 import types as T;
 
-@[guid: guid"1c7e5dc6-3f6423c2", version: 65536, creates: ["out", "pin"]]
+@[guid: guid"1c7e5dc6-3f6423c2", version: 65536, creates: ["out", "pin"], host_effects: [{
+        "domain": "array",
+        "access": "structure",
+        "target": true,
+    }]]
 export extern block "Add Row" {
     in In;
     out Out;
@@ -13,7 +17,11 @@ export extern block "Add Row" {
     target Target: T.Array;
 }
 
-@[guid: guid"07253edb-4d1237ed", version: 65536, creates: ["pin"]]
+@[guid: guid"07253edb-4d1237ed", version: 65536, creates: ["pin"], host_effects: [{
+        "domain": "array",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Change Value If" {
     in In;
     out Found;
@@ -24,7 +32,11 @@ export extern block "Change Value If" {
     target Target: T.Array;
 }
 
-@[guid: guid"35c9352f-7b1a193b", version: 65536]
+@[guid: guid"35c9352f-7b1a193b", version: 65536, host_effects: [{
+        "domain": "array",
+        "access": "structure",
+        "target": true,
+    }]]
 export extern block "Clear Array" {
     in In;
     out Out;
@@ -79,7 +91,11 @@ export extern block "Create Group From Array" {
     target Target: T.Array;
 }
 
-@[guid: guid"49064205-10e72f7a", version: 65536, creates: ["pin", "pout"]]
+@[guid: guid"49064205-10e72f7a", version: 65536, creates: ["pin", "pout"], host_effects: [{
+        "domain": "array",
+        "access": "read",
+        "target": true,
+    }]]
 export extern block "Get Key Row" {
     in In;
     out Found;
@@ -87,7 +103,11 @@ export extern block "Get Key Row" {
     target Target: T.Array;
 }
 
-@[guid: guid"30ed1c6d-4a3b7067", version: 65536, variable: ["pin"]]
+@[guid: guid"30ed1c6d-4a3b7067", version: 65536, variable: ["pin"], host_effects: [{
+        "domain": "array",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Set Cell" {
     in In;
     out Found;
@@ -98,7 +118,11 @@ export extern block "Set Cell" {
     target Target: T.Array;
 }
 
-@[guid: guid"33b99f51-07d95c45", version: 65536, variable: ["pout"]]
+@[guid: guid"33b99f51-07d95c45", version: 65536, variable: ["pout"], host_effects: [{
+        "domain": "array",
+        "access": "read",
+        "target": true,
+    }]]
 export extern block "Get Cell" {
     in In;
     out Found;
@@ -109,7 +133,11 @@ export extern block "Get Cell" {
     target Target: T.Array;
 }
 
-@[guid: guid"46f71e13-13d26f61", version: 65536, creates: ["pout"]]
+@[guid: guid"46f71e13-13d26f61", version: 65536, creates: ["pout"], host_effects: [{
+        "domain": "array",
+        "access": "read",
+        "target": true,
+    }]]
 export extern block "Get Highest" {
     in In;
     out Found;
@@ -139,7 +167,11 @@ export extern block "Get Nearest" {
     target Target: T.Array;
 }
 
-@[guid: guid"33b77f41-07b95c45", version: 65536, creates: ["pout"]]
+@[guid: guid"33b77f41-07b95c45", version: 65536, creates: ["pout"], host_effects: [{
+        "domain": "array",
+        "access": "read",
+        "target": true,
+    }]]
 export extern block "Get Row" {
     in In;
     out Found;
@@ -157,7 +189,11 @@ export extern block "Get Column Name" {
     target Target: T.Array;
 }
 
-@[guid: guid"198f0af9-0268249f", version: 65536, creates: ["pout"]]
+@[guid: guid"198f0af9-0268249f", version: 65536, creates: ["pout"], host_effects: [{
+        "domain": "array",
+        "access": "read",
+        "target": true,
+    }]]
 export extern block Iterator {
     in In;
     in "Loop In";
@@ -170,7 +206,11 @@ export extern block Iterator {
     target Target: T.Array;
 }
 
-@[guid: guid"6bec4be6-12d64c7c", version: 65536, creates: ["pin", "pout"]]
+@[guid: guid"6bec4be6-12d64c7c", version: 65536, creates: ["pin", "pout"], host_effects: [{
+        "domain": "array",
+        "access": "read",
+        "target": true,
+    }]]
 export extern block "Iterator If" {
     in In;
     in "Loop In";
@@ -193,7 +233,11 @@ export extern block "Array Load" {
     target Target: T.Array;
 }
 
-@[guid: guid"0f8334ea-279a40cd", version: 65536, creates: ["pin"]]
+@[guid: guid"0f8334ea-279a40cd", version: 65536, creates: ["pin"], host_effects: [{
+        "domain": "array",
+        "access": "structure",
+        "target": true,
+    }]]
 export extern block "Remove Key Row" {
     in In;
     out Found;
@@ -201,7 +245,11 @@ export extern block "Remove Key Row" {
     target Target: T.Array;
 }
 
-@[guid: guid"1fa57136-14310857", version: 65536]
+@[guid: guid"1fa57136-14310857", version: 65536, host_effects: [{
+        "domain": "array",
+        "access": "structure",
+        "target": true,
+    }]]
 export extern block "Remove Row" {
     in In;
     out Removed;
@@ -210,7 +258,11 @@ export extern block "Remove Row" {
     target Target: T.Array;
 }
 
-@[guid: guid"57865622-662d2fee", version: 65536, creates: ["pin"]]
+@[guid: guid"57865622-662d2fee", version: 65536, creates: ["pin"], host_effects: [{
+        "domain": "array",
+        "access": "structure",
+        "target": true,
+    }]]
 export extern block "Remove Row If" {
     in In;
     out Found;
@@ -228,7 +280,11 @@ export extern block "Reverse Order" {
     target Target: T.Array;
 }
 
-@[guid: guid"78863443-45af59b6", version: 65536, creates: ["pin"]]
+@[guid: guid"78863443-45af59b6", version: 65536, creates: ["pin"], host_effects: [{
+        "domain": "array",
+        "access": "read",
+        "target": true,
+    }]]
 export extern block "Row Search" {
     in In;
     out Found;
@@ -240,7 +296,11 @@ export extern block "Row Search" {
     target Target: T.Array;
 }
 
-@[guid: guid"4e6c6da8-636904fc", version: 65536, creates: ["pin"]]
+@[guid: guid"4e6c6da8-636904fc", version: 65536, creates: ["pin"], host_effects: [{
+        "domain": "array",
+        "access": "read",
+        "target": true,
+    }]]
 export extern block "Test Cell" {
     in In;
     out True;
@@ -259,7 +319,11 @@ export extern block "Set Key Row" {
     target Target: T.Array;
 }
 
-@[guid: guid"62e87901-2df007dd", version: 65536, creates: ["out", "pin"]]
+@[guid: guid"62e87901-2df007dd", version: 65536, creates: ["out", "pin"], host_effects: [{
+        "domain": "array",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Set Row" {
     in In;
     out Out;
@@ -276,7 +340,11 @@ export extern block "Shuffle Order" {
     target Target: T.Array;
 }
 
-@[guid: guid"6f623e68-62bb5a98", version: 65536]
+@[guid: guid"6f623e68-62bb5a98", version: 65536, host_effects: [{
+        "domain": "array",
+        "access": "structure",
+        "target": true,
+    }]]
 export extern block "Sort Rows" {
     in In;
     out Out;
@@ -302,7 +370,11 @@ export extern block "Make Rows Unique" {
     target Target: T.Array;
 }
 
-@[guid: guid"534377de-75fd478a", version: 65536, creates: ["pin"]]
+@[guid: guid"534377de-75fd478a", version: 65536, creates: ["pin"], host_effects: [{
+        "domain": "array",
+        "access": "read",
+        "target": true,
+    }]]
 export extern block "Value Count" {
     in In;
     out Out;
@@ -324,7 +396,11 @@ export extern block "Array Save" {
     target Target: T.Array;
 }
 
-@[guid: guid"3f377888-128a7767", version: 65536]
+@[guid: guid"3f377888-128a7767", version: 65536, host_effects: [{
+        "domain": "array",
+        "access": "structure",
+        "target": true,
+    }]]
 export extern block "Remove Column" {
     in In;
     out Out;
@@ -332,7 +408,11 @@ export extern block "Remove Column" {
     target Target: T.Array;
 }
 
-@[guid: guid"05cb7802-04a64a58", version: 65536]
+@[guid: guid"05cb7802-04a64a58", version: 65536, host_effects: [{
+        "domain": "array",
+        "access": "structure",
+        "target": true,
+    }]]
 export extern block "Insert Column" {
     in In;
     out Out;
@@ -361,7 +441,10 @@ export extern block "Move Column" {
     target Target: T.Array;
 }
 
-@[guid: guid"25b54079-6ff90545", version: 65536, creates: ["pout"]]
+@[guid: guid"25b54079-6ff90545", version: 65536, creates: ["pout"], host_effects: [{
+        "domain": "scene",
+        "access": "read",
+    }]]
 export extern block "Has Attribute" {
     in In;
     out True;
@@ -371,7 +454,10 @@ export extern block "Has Attribute" {
     target Target: T."Behavioral Object";
 }
 
-@[guid: guid"6bc1494c-0c816ad3", version: 65536, creates: ["pout"]]
+@[guid: guid"6bc1494c-0c816ad3", version: 65536, creates: ["pout"], host_effects: [{
+        "domain": "scene",
+        "access": "read",
+    }]]
 export extern block "Objects With Attribute Iterator" {
     in In;
     in "Loop In";
@@ -383,7 +469,10 @@ export extern block "Objects With Attribute Iterator" {
     local "": int = 0;
 }
 
-@[guid: guid"6b6340c4-61e94a41", version: 65536]
+@[guid: guid"6b6340c4-61e94a41", version: 65536, host_effects: [{
+        "domain": "scene",
+        "access": "write",
+    }]]
 export extern block "Remove Attribute" {
     in In;
     out Out;
@@ -391,7 +480,10 @@ export extern block "Remove Attribute" {
     target Target: T."Behavioral Object";
 }
 
-@[guid: guid"373040f2-05e01b34", version: 65536, creates: ["pin"]]
+@[guid: guid"373040f2-05e01b34", version: 65536, creates: ["pin"], host_effects: [{
+        "domain": "scene",
+        "access": "write",
+    }]]
 export extern block "Set Attribute" {
     in In;
     out Out;
@@ -425,7 +517,7 @@ export extern block "Set Attribute Obsolete" {
     pin Attribute: T.Attribute;
 }
 
-@[guid: guid"4bcd2f9d-382652e2", version: 131072, variable: ["pin"], creates: ["local"]]
+@[guid: guid"4bcd2f9d-382652e2", version: 131072, variable: ["pin"], creates: ["local"], host_effects: []]
 export extern block "Create String" {
     in Create;
     in "Add Line";
@@ -437,7 +529,7 @@ export extern block "Create String" {
     pout Text: str;
 }
 
-@[guid: guid"4afa2f11-034872e2", version: 65536, variable: ["pout"]]
+@[guid: guid"4afa2f11-034872e2", version: 65536, variable: ["pout"], host_effects: []]
 export extern block "Scan String" {
     in In;
     out Out;
@@ -446,7 +538,7 @@ export extern block "Scan String" {
     pout "Elements Found": int;
 }
 
-@[guid: guid"10b16051-26173b39", version: 65536]
+@[guid: guid"10b16051-26173b39", version: 65536, host_effects: []]
 export extern block "Get SubString" {
     in In;
     out Out;
@@ -456,7 +548,10 @@ export extern block "Get SubString" {
     pout SubString: str;
 }
 
-@[guid: guid"391555d6-42f2500e", version: 65536]
+@[guid: guid"391555d6-42f2500e", version: 65536, host_effects: [{
+        "domain": "database",
+        "access": "read",
+    }]]
 export extern block "Load String" {
     in In;
     out Out;
@@ -481,7 +576,7 @@ export extern block "Modify Component" {
     setting Settings: T."Modify Vector Settings";
 }
 
-@[guid: guid"4bc209b8-5b3679b0", version: 131072, variable: ["pin", "pout"], creates: ["pin", "pout"]]
+@[guid: guid"4bc209b8-5b3679b0", version: 131072, variable: ["pin", "pout"], creates: ["pin", "pout"], host_effects: []]
 export extern block Calculator {
     in In;
     out Out;
@@ -503,14 +598,14 @@ export extern block "Get Component" {
     setting "Rectangle/Box Mode": T."Rectangle Mode" = "Corners";
 }
 
-@[guid: guid"47dc3232-64bf203a", version: 131072]
+@[guid: guid"47dc3232-64bf203a", version: 131072, host_effects: []]
 export extern block "Get Delta Time" {
     in In;
     out Out;
     pout "Delta Time": time;
 }
 
-@[guid: guid"15151652-aeefffd5", version: 65536, variable: ["pin"], creates: ["pout"]]
+@[guid: guid"15151652-aeefffd5", version: 65536, variable: ["pin"], creates: ["pout"], host_effects: []]
 export extern block Identity {
     in In;
     out Out;
@@ -518,7 +613,7 @@ export extern block Identity {
     pout "pOut 0": float;
 }
 
-@[guid: guid"55bc3115-1dfe1e40", version: 65536]
+@[guid: guid"55bc3115-1dfe1e40", version: 65536, host_effects: []]
 export extern block "Mini Calculator" {
     in In;
     out Out;
@@ -528,7 +623,7 @@ export extern block "Mini Calculator" {
     pout x: float;
 }
 
-@[guid: guid"2d5d6d01-6a353eb0", version: 131072, creates: ["pin", "pout"], editor: ["settings"]]
+@[guid: guid"2d5d6d01-6a353eb0", version: 131072, creates: ["pin", "pout"], editor: ["settings"], host_effects: []]
 export extern block Op {
     in In;
     out Out;
@@ -540,7 +635,7 @@ export extern block Op {
     local "": int = 0;
 }
 
-@[guid: guid"448e54ce-75a655c5", version: 65536, variable: ["pout"], creates: ["pin", "pout"]]
+@[guid: guid"448e54ce-75a655c5", version: 65536, variable: ["pout"], creates: ["pin", "pout"], host_effects: []]
 export extern block "Per Second" {
     in In;
     out Out;
@@ -548,7 +643,10 @@ export extern block "Per Second" {
     pout "pOut 0": float;
 }
 
-@[guid: guid"0c622386-1c3054f7", version: 65536, variable: ["pout"], creates: ["pin", "pout"]]
+@[guid: guid"0c622386-1c3054f7", version: 65536, variable: ["pout"], creates: ["pin", "pout"], host_effects: [{
+        "domain": "random",
+        "access": "write",
+    }]]
 export extern block Random {
     in In;
     out Out;
@@ -557,7 +655,7 @@ export extern block Random {
     pout Rand: float;
 }
 
-@[guid: guid"6e800755-57b64acb", version: 131072, variable: ["pout"], creates: ["pin"]]
+@[guid: guid"6e800755-57b64acb", version: 131072, variable: ["pout"], creates: ["pin"], host_effects: []]
 export extern block "Set Component" {
     in In;
     out Out;
@@ -568,7 +666,7 @@ export extern block "Set Component" {
     setting "Rectangle/Box Mode": T."Rectangle Mode" = "Corners";
 }
 
-@[guid: guid"655e6af4-08c0596f", version: 65536]
+@[guid: guid"655e6af4-08c0596f", version: 65536, host_effects: []]
 export extern block Threshold {
     in In;
     out "X < MIN";
@@ -612,7 +710,11 @@ export extern block "Add Object To Group" {
     pin Object: T."Behavioral Object";
 }
 
-@[guid: guid"00024125-785420ab", version: 65536]
+@[guid: guid"00024125-785420ab", version: 65536, host_effects: [{
+        "domain": "group",
+        "access": "write",
+        "pin": "Group",
+    }]]
 export extern block "Add To Group" {
     in In;
     out Out;
@@ -620,7 +722,14 @@ export extern block "Add To Group" {
     target Target: T."Behavioral Object";
 }
 
-@[guid: guid"4445257b-70016c57", version: 65536]
+@[guid: guid"4445257b-70016c57", version: 65536, host_effects: [{
+        "domain": "scene",
+        "access": "read",
+    }, {
+        "domain": "group",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block "Fill Group By Class" {
     in In;
     out Out;
@@ -646,7 +755,14 @@ export extern block "Group Clear" {
     target Target: T.Group;
 }
 
-@[guid: guid"085207eb-584950d8", version: 65536]
+@[guid: guid"085207eb-584950d8", version: 65536, host_effects: [{
+        "domain": "group",
+        "access": "read",
+        "pin": "Group",
+    }, {
+        "domain": "transform",
+        "access": "read",
+    }]]
 export extern block "Get Nearest In Group" {
     in In;
     out Out;
@@ -657,7 +773,11 @@ export extern block "Get Nearest In Group" {
     pout Distance: float = 0.0;
 }
 
-@[guid: guid"6050252f-3aa82d40", version: 65536]
+@[guid: guid"6050252f-3aa82d40", version: 65536, host_effects: [{
+        "domain": "group",
+        "access": "read",
+        "pin": "Group",
+    }]]
 export extern block "Group Iterator" {
     in In;
     in "Loop In";
@@ -780,7 +900,7 @@ export extern block "Interpolator Vector" {
     pout C: vec3;
 }
 
-@[guid: guid"35503950-2dde7a65", version: 65536, variable: ["pout"], creates: ["pin"]]
+@[guid: guid"35503950-2dde7a65", version: 65536, variable: ["pout"], creates: ["pin"], host_effects: []]
 export extern block Interpolator {
     in In;
     out Out;
@@ -806,7 +926,7 @@ export extern block "Time Bezier Interpolator" {
     local "": int = 0;
 }
 
-@[guid: guid"6bb8699a-29fb6a4b", version: 65541]
+@[guid: guid"6bb8699a-29fb6a4b", version: 65541, host_effects: []]
 export extern block "Bezier Progression" {
     in In;
     in "Loop In";
@@ -823,7 +943,7 @@ export extern block "Bezier Progression" {
     setting "Time Based": bool = true;
 }
 
-@[guid: guid"998f000f-f000f899", version: 131072]
+@[guid: guid"998f000f-f000f899", version: 131072, host_effects: []]
 export extern block Counter {
     in In;
     in "Loop In";
@@ -849,7 +969,7 @@ export extern block IBCQ {
     local "": float;
 }
 
-@[guid: guid"fff45680-aa512a39", version: 65541]
+@[guid: guid"fff45680-aa512a39", version: 65541, host_effects: []]
 export extern block "Linear Progression" {
     in In;
     in "Loop In";
@@ -884,7 +1004,7 @@ export extern block "Noise Progression" {
     setting "Time Based": bool = true;
 }
 
-@[guid: guid"a2a5a63a-e4e7e8e5", version: 65541]
+@[guid: guid"a2a5a63a-e4e7e8e5", version: 65541, host_effects: []]
 export extern block Timer {
     in In;
     in "Loop In";
@@ -895,7 +1015,7 @@ export extern block Timer {
     pout "Delta Time": time = 0ms;
 }
 
-@[guid: guid"15d472a5-3bea409f", version: 131072]
+@[guid: guid"15d472a5-3bea409f", version: 131072, host_effects: []]
 export extern block Delayer {
     in In;
     out Out;
@@ -933,7 +1053,7 @@ export extern block Chrono {
     pout "Elapsed Time": time = 0ms;
 }
 
-@[guid: guid"419602ec-7822779e", version: 65536]
+@[guid: guid"419602ec-7822779e", version: 65536, host_effects: []]
 export extern block "Collection Iterator" {
     in In;
     in "Loop In";
@@ -944,7 +1064,10 @@ export extern block "Collection Iterator" {
     pout Index: int = 0;
 }
 
-@[guid: guid"3d6c4ae1-72ae2cd6", version: 131072, variable: ["pin"], messages: ["send"]]
+@[guid: guid"3d6c4ae1-72ae2cd6", version: 131072, variable: ["pin"], messages: ["send"], host_effects: [{
+        "domain": "message",
+        "access": "write",
+    }]]
 export extern block "Broadcast Message" {
     in In;
     out Out;
@@ -953,7 +1076,10 @@ export extern block "Broadcast Message" {
     target Target: T."Behavioral Object";
 }
 
-@[guid: guid"61226639-6d390cb7", version: 65536, messages: ["receive"]]
+@[guid: guid"61226639-6d390cb7", version: 65536, messages: ["receive"], host_effects: [{
+        "domain": "message",
+        "access": "write",
+    }]]
 export extern block "Check For Message" {
     in In;
     out "No Message";
@@ -973,7 +1099,10 @@ export extern block "Get Message Data" {
     target Target: T."Behavioral Object";
 }
 
-@[guid: guid"a20e8d5b-df002150", version: 65536, variable: ["pin"], messages: ["send"]]
+@[guid: guid"a20e8d5b-df002150", version: 65536, variable: ["pin"], messages: ["send"], host_effects: [{
+        "domain": "message",
+        "access": "write",
+    }]]
 export extern block "Send Message" {
     in In;
     out Out;
@@ -982,7 +1111,10 @@ export extern block "Send Message" {
     target Target: T."Behavioral Object";
 }
 
-@[guid: guid"5f906952-6df11649", version: 131072, variable: ["pin"], messages: ["send"]]
+@[guid: guid"5f906952-6df11649", version: 131072, variable: ["pin"], messages: ["send"], host_effects: [{
+        "domain": "message",
+        "access": "write",
+    }]]
 export extern block "Send Message To Group" {
     in In;
     out Out;
@@ -991,7 +1123,10 @@ export extern block "Send Message To Group" {
     target Target: T."Behavioral Object";
 }
 
-@[guid: guid"1bb23f1d-17ff14b9", version: 65536, variable: ["out"], creates: ["pin"], messages: ["receive"]]
+@[guid: guid"1bb23f1d-17ff14b9", version: 65536, variable: ["out"], creates: ["pin"], messages: ["receive"], host_effects: [{
+        "domain": "message",
+        "access": "write",
+    }]]
 export extern block "Switch On Message" {
     in On;
     in Off;
@@ -1001,7 +1136,7 @@ export extern block "Switch On Message" {
     pin "Message 1": T.Message;
 }
 
-@[guid: guid"4587ffee-4587ffdd", version: 65536, messages: ["receive"]]
+@[guid: guid"4587ffee-4587ffdd", version: 65536, messages: ["receive"], host_effects: []]
 export extern block "Wait Message" {
     in In;
     in Stop;
@@ -1018,7 +1153,7 @@ export extern block "All But One" {
     out "Out 1";
 }
 
-@[guid: guid"d02d67dd-10211fdd", version: 65536]
+@[guid: guid"d02d67dd-10211fdd", version: 65536, host_effects: []]
 export extern block "Binary Memory" {
     in "In 0";
     in "In 1";
@@ -1027,7 +1162,7 @@ export extern block "Binary Memory" {
     pout State: bool = false;
 }
 
-@[guid: guid"eb506901-984afccc", version: 65536]
+@[guid: guid"eb506901-984afccc", version: 65536, host_effects: []]
 export extern block "Binary Switch" {
     in In;
     out True;
@@ -1082,7 +1217,7 @@ export extern block "One At A Time" {
     local "": int;
 }
 
-@[guid: guid"63eb2b0c-27e2767e", version: 65536, variable: ["in", "pout"], creates: ["pin"]]
+@[guid: guid"63eb2b0c-27e2767e", version: 65536, variable: ["in", "pout"], creates: ["pin"], host_effects: []]
 export extern block "Parameter Selector" {
     in "In 0";
     in "In 1";
@@ -1103,7 +1238,10 @@ export extern block Priority {
     local "": int;
 }
 
-@[guid: guid"79d72fde-2e9d0912", version: 65536, variable: ["out"], creates: ["pin"]]
+@[guid: guid"79d72fde-2e9d0912", version: 65536, variable: ["out"], creates: ["pin"], host_effects: [{
+        "domain": "random",
+        "access": "write",
+    }]]
 export extern block "Random Switch" {
     in In;
     out "Out 1";
@@ -1114,7 +1252,7 @@ export extern block "Random Switch" {
     local "": int;
 }
 
-@[guid: guid"42530844-257b6053", version: 131072, variable: ["out"]]
+@[guid: guid"42530844-257b6053", version: 131072, variable: ["out"], host_effects: []]
 export extern block Sequencer {
     in Reset;
     in In;
@@ -1141,7 +1279,7 @@ export extern block "Stop & Go" {
     out Out;
 }
 
-@[guid: guid"1f0b52bf-4c3342dd", version: 131072, variable: ["in"], creates: ["out"]]
+@[guid: guid"1f0b52bf-4c3342dd", version: 131072, variable: ["in"], creates: ["out"], host_effects: []]
 export extern block "Streaming Event" {
     in "In 0";
     in "In 1";
@@ -1151,7 +1289,7 @@ export extern block "Streaming Event" {
     local "": int = 0;
 }
 
-@[guid: guid"4c42aace-1da45635", version: 65536, variable: ["out", "pin"], creates: ["pin"]]
+@[guid: guid"4c42aace-1da45635", version: 65536, variable: ["out", "pin"], creates: ["pin"], host_effects: []]
 export extern block "Switch On Parameter" {
     in In;
     out None;
@@ -1171,7 +1309,7 @@ export extern block "Keep Active" {
     local "": int = 0;
 }
 
-@[guid: guid"302561c4-0d282980", version: 65536, variable: ["in", "out"]]
+@[guid: guid"302561c4-0d282980", version: 65536, variable: ["in", "out"], host_effects: []]
 export extern block Nop {
     in "In 0";
     out "Out 0";
@@ -1210,7 +1348,7 @@ export extern block Rendezvous {
     target Target: T."Behavioral Object";
 }
 
-@[guid: guid"c044a999-fdfefaf7", version: 65536, variable: ["in"]]
+@[guid: guid"c044a999-fdfefaf7", version: 65536, variable: ["in"], host_effects: []]
 export extern block "Wait For All" {
     in "In 0";
     in "In 1";
@@ -1256,7 +1394,10 @@ export extern block Proximity {
     setting "Use Ouputs:": T."Proximity 7FFF5699-7571336D" = "In Range | Out Range | Enter Range | Exit Range";
 }
 
-@[guid: guid"671e4a87-383b2912", version: 65536]
+@[guid: guid"671e4a87-383b2912", version: 65536, host_effects: [{
+        "domain": "transform",
+        "access": "read",
+    }]]
 export extern block "Ray Intersection" {
     in In;
     out True;
@@ -1297,7 +1438,7 @@ export extern block "Ray Box Intersection" {
     target Target: T."Behavioral Object";
 }
 
-@[guid: guid"17d66d26-726b7dec", version: 65536, variable: ["pin"], creates: ["pin"]]
+@[guid: guid"17d66d26-726b7dec", version: 65536, variable: ["pin"], creates: ["pin"], host_effects: []]
 export extern block Test {
     in In;
     out True;

@@ -714,9 +714,10 @@ struct nmf_ast_item {
              * catalog then supplies; lowering, for a node of a behavior's
              * graph. */
             const void *prototype;
-            /* The explicit selector or the GUID of a resolved extern block.
-             * Zero for a prototype selected by its host name alone. */
+            const struct nmf_block *declared_block;
+            /* The explicit selector or the GUID of a resolved prototype. */
             nmf_guid_t guid;
+            uint32_t prototype_version;
             nmf_ast_priority_t priority;
             /* `Op<Name>`: the parameter operation an Op node computes. */
             nmf_ast_name_t operation;

@@ -55,7 +55,7 @@ typedef struct nmf_host_conflict {
 
 typedef struct nmf_static {
     nmf_host_conflict_t host_conflict;
-    bool verify_native_order, pending_settlement;
+    bool verify_native_order, pending_settlement, audit_mode;
     struct nmf_fact_list *facts;
     const struct nmf_catalog *native_catalog;
     nmf_arena_t *arena; /* Owns computed values and scope tables. */

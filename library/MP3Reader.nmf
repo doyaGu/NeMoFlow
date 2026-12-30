@@ -4,7 +4,7 @@
 // The building blocks of MP3Reader.dll.
 import types as T;
 
-@[guid: guid"47082a75-112b7c1b", version: 65536]
+@[guid: guid"47082a75-112b7c1b", version: 65536, host_effects: []]
 export extern block "Get Sound Spectrum" {
     in In;
     out Out;

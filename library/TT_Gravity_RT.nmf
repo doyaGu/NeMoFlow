@@ -4,7 +4,10 @@
 // The building blocks of TT_Gravity_RT.dll.
 import types as T;
 
-@[guid: guid"36106bd9-51813906", version: 65536]
+@[guid: guid"36106bd9-51813906", version: 65536, host_effects: [{
+        "domain": "transform",
+        "access": "write",
+    }]]
 export extern block "TT Extra" {
     in On;
     in Off;
@@ -42,7 +45,10 @@ export extern block "TT Extra" {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"38571b61-64cd2174", version: 65536]
+@[guid: guid"38571b61-64cd2174", version: 65536, host_effects: [{
+        "domain": "audio",
+        "access": "write",
+    }]]
 export extern block "TT ProximityVolumeControl" {
     in On;
     in Off;
@@ -56,7 +62,10 @@ export extern block "TT ProximityVolumeControl" {
     local Status: bool = false;
 }
 
-@[guid: guid"51bd5521-672c67bf", version: 65536]
+@[guid: guid"51bd5521-672c67bf", version: 65536, host_effects: [{
+        "domain": "transform",
+        "access": "read",
+    }]]
 export extern block "TT SpeedOMeter" {
     in In;
     out Out;
@@ -70,7 +79,10 @@ export extern block "TT SpeedOMeter" {
     target Target: T."3D Entity";
 }
 
-@[guid: guid"7f0517c2-52cc76bb", version: 65536]
+@[guid: guid"7f0517c2-52cc76bb", version: 65536, host_effects: [{
+        "domain": "render",
+        "access": "write",
+    }]]
 export extern block "TT Simple Shadow" {
     in On;
     in Off;
@@ -104,7 +116,10 @@ export extern block "TT RealShadowMapping" {
     target Target: T."3D Object";
 }
 
-@[guid: guid"36691920-3b261630", version: 65536]
+@[guid: guid"36691920-3b261630", version: 65536, host_effects: [{
+        "domain": "render",
+        "access": "write",
+    }]]
 export extern block "TT Sky" {
     in On;
     in Off;
@@ -157,7 +172,11 @@ export extern block "TT Sky" {
     local Skyaround: T.Buffer;
 }
 
-@[guid: guid"009c1208-3a8d779e", version: 65536]
+@[guid: guid"009c1208-3a8d779e", version: 65536, host_effects: [{
+        "domain": "material",
+        "access": "write",
+        "target": true,
+    }]]
 export extern block TT_TextureSine {
     in In;
     out Out;
@@ -170,7 +189,10 @@ export extern block TT_TextureSine {
     target Target: T.Mesh;
 }
 
-@[guid: guid"30fa6a70-3b3f728a", version: 65536]
+@[guid: guid"30fa6a70-3b3f728a", version: 65536, host_effects: [{
+        "domain": "audio",
+        "access": "read",
+    }]]
 export extern block TT_GetSoundProperties {
     in In;
     out Out;
