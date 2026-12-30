@@ -1,6 +1,7 @@
 """Exercise the contracts grammar through public syntax, CLI and engine paths."""
 from pathlib import Path
 from subprocess import run, PIPE, STDOUT
+import re
 import sys
 import tempfile
 
@@ -21,10 +22,27 @@ def syntax(directory, corpus):
         if stage:
             assert f"requires H{stage} " in out[1].splitlines()[1], out[1][:500]
 
-    def reject(source, message):
+    def reject(source, message, location=None):
         file.write_text(source)
         out = invoke(corpus, "dump", file).split("[format]", 1)[0]
         assert "line=" in out and "column=" in out and message in out, (source, out[:600])
+        if location:
+            assert f"E_FLOW_SYNTAX {location}:" in out, out[:600]
+
+    # Exercise complete author examples without maintaining parallel copies.
+    docs = Path(__file__).resolve().parents[1] / "docs/syntax-proposal/handwritten"
+    for page, declaration in (("screen-modes", "export block ScanModes("),
+                              ("level-menu", "export block List("),
+                              ("tutorial", "export action captionFor")):
+        examples = re.findall(r"^```nmf\n(.*?)^```", (docs / (page + ".md")).read_text(), re.M | re.S)
+        example, = (code for code in examples if declaration in code)
+        check(example)
+
+    reject("script G {\n    a -> b\n    in adjacent;\n}", "Expected ';'", "3:5")
+    reject("script G {\n    on tick as { }\n}", "name", "2:16")
+    reject("script G {\n    a -> b delay visits(0);\n}", "32767", "2:25")
+    reject("script G {\n    activation x: y;\n}", "at least two", "2:20")
+    reject("script G {\n    on tick { let x = call f(1); }\n}", "named", "2:30")
 
     check("script G { [a, b] -> x -> [y, z]; s -> { case -1 -> _; default -> z; } }")
     check("script G { activation x: y < z; x -> z delay visits(2) loops as again; }", 3)
@@ -110,7 +128,7 @@ def syntax(directory, corpus):
         reject("script G { " + bad + " }", message)
 
 
-def runtime(directory, cli, engine, data):
+def runtime(directory, cli, engine, data, unit, interpreter):
     rebuilt = directory / "detached"
     rebuilt.mkdir()
     runs = []
@@ -127,6 +145,13 @@ def runtime(directory, cli, engine, data):
         lifted = directory / ("lift-" + source.name)
         source.write_text(text)
         invoke(cli, "compile", "--new", source, "-o", graph)
+        anchored = directory / ("anchored-" + source.name)
+        invoke(cli, "decompile", "--lift", "--inline-raw", graph, "-o", anchored)
+        printed = invoke(unit, "format", anchored)
+        anchored.write_text(printed)
+        assert invoke(unit, "format", anchored) == printed
+        invoke(cli, "compile", anchored, graph, "-o", anchored.with_suffix(".nms"))
+        assert graph.read_bytes() == anchored.with_suffix(".nms").read_bytes()
         invoke(cli, "decompile", "--objects", "--lift", graph, "-o", lifted)
         code = lifted.read_text()
         assert ("start -> done;" if stem == "route" else "on tick") in code, code
@@ -154,6 +179,15 @@ expect emits
 expect reg count 2
 """)
                 runs.append(scenario)
+                scenario.with_suffix(".trace").write_text("""# visit 1 0 start
+write count = 0
+# visit 2 0 tick
+write count = 1
+# visit 3 0 tick
+write count = 2
+emit done
+# visit 4 0 stop tick
+""")
     assert (directory / "count.nms").read_bytes() == (directory / "named.nms").read_bytes()
     invalid = directory / "invalid.nmf"
     for text, diagnostic in (
@@ -183,6 +217,7 @@ expect reg count 2
     listing.write_text("".join(str(p) + "\n" for p in runs))
     required = directory / "required"
     required.write_text("count\nnamed\n")
+    invoke(interpreter, "check", listing)
     out = invoke(engine, data, scratch, listing, required, "")
     assert "4 agreed, 0 not lowered, 0 not driven, 0 failed" in out, out
 
