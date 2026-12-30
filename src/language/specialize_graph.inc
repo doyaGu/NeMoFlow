@@ -966,8 +966,8 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
                     expand_loop(e, s, &rest, &loop, a, b, step, index, (size_t)count);
                     goto complete;
                 }
-                loop.action_loop++;
             }
+            loop.action_loop++;
             s->as.loop.body = statements(&loop, s->as.loop.body);
             break;
         }

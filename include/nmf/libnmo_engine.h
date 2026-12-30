@@ -28,13 +28,30 @@ nmo_status_t nmf_libnmo_engine_register_array_cells(nmo_engine_t *engine);
 /* The host authorizes each access against the current provider generation.
  * A permission query is synchronous, cannot re-enter the engine and must
  * reject stale or unrecognized bindings. The policy outlives its engine. */
+/* A host owns the lease storage and clears it at teardown. Ticket serials
+ * never repeat over the lifetime of this policy. Generation changes include
+ * external layout edits, unload/reload, checkpoint restore and reentry. */
+typedef struct nmf_column_lease {
+    nmo_engine_t *engine;
+    nmo_object_id_t table;
+    int32_t column, ticket;
+    uint64_t generation;
+} nmf_column_lease_t;
+
 typedef struct nmf_resource_policy {
     void *user;
     bool (*allow)(void *user, nmo_engine_t *engine, nmo_object_id_t block, nmo_object_id_t table,
                   int32_t column, bool write, nmo_object_id_t parameter);
+    /* Whole-table operations use column = -1. Layout changes require
+     * explicit structural authority in addition to content rights. */
+    bool (*structure)(void *user, nmo_engine_t *, nmo_object_id_t block, nmo_object_id_t table, int operation);
+    uint64_t (*generation)(void *user, nmo_engine_t *, nmo_object_id_t table);
+    nmf_column_lease_t *leases;
+    size_t capacity;
+    int32_t serial;
 } nmf_resource_policy_t;
 
-nmo_status_t nmf_libnmo_engine_register_views(nmo_engine_t *, const nmf_resource_policy_t *);
+nmo_status_t nmf_libnmo_engine_register_views(nmo_engine_t *, nmf_resource_policy_t *);
 
 /* Install the private synchronous call handlers before starting a graph. */
 nmo_status_t nmf_libnmo_engine_register_sync_calls(nmo_engine_t *engine);

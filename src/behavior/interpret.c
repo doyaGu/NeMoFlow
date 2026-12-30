@@ -204,7 +204,11 @@ bool nmf_runtime_cell(nmf_interpreter_t *in, unsigned column, int32_t row, const
     const nmf_column_t *name = &in->b->columns[column];
     int32_t read = 0;
     nmf_cell_result_t result = NMF_CELL_LOST;
-    if (in->hooks && in->hooks->cell) {
+    /* A view is authorized at the native operation site. The legacy
+     * name-only hook has no generation, representation or role evidence. */
+    if (name->field)
+        result = NMF_CELL_LOST;
+    else if (in->hooks && in->hooks->cell) {
         bool found = false;
         if (in->hooks->cell(in->hook_user, column, row, value, &read, &found))
             result = found ? NMF_CELL_OK : NMF_CELL_NOT_FOUND;

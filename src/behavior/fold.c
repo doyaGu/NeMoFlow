@@ -104,7 +104,8 @@ static size_t operands(nmf_step_t *s, nmf_operand_t *out[3])
     case NMF_STEP_INVOKE:
         out[0] = &s->as.invoke.a;
         out[1] = &s->as.invoke.b;
-        return 2;
+        out[2] = &s->as.invoke.token;
+        return 3;
     case NMF_STEP_SUBSCRIBE:
         out[0] = &s->as.subscribe.sample;
         return 1;

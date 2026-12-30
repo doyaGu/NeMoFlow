@@ -1108,6 +1108,7 @@ static nmf_ast_expr_t *behavior_value(elaboration_t *e, symbols_t *syms, nmf_ast
             return v;
         *cell = *v;
         cell->resource_table = source.source;
+        cell->resource_token = behavior_value(e, syms, v->resource_token);
         cell->as.path.postfix = memcpy(steps, v->as.path.postfix, 2 * sizeof(*steps));
         steps[0].as.index = behavior_value(e, syms, steps[0].as.index);
         return cell;

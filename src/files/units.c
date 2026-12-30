@@ -1,6 +1,7 @@
 #include "../model/unit_path.h"
 #include "nmf/unit.h"
 #include "../language/unit_link.h"
+#include "../language/host_modules.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -183,8 +184,9 @@ static nmf_status_t module(loader_t *l, const char *owner, const char *path, boo
 {
     nmf_units_t *g = l->graph;
     char file[NMF_PATH_CAPACITY];
-    nmf_physical_file_t st;
-    nmf_status_t status = library ? library_path(l, path, file, &st)
+    const char *contract = library ? nmf_host_module(path) : NULL;
+    nmf_physical_file_t st = {0};
+    nmf_status_t status = contract ? NMF_OK : library ? library_path(l, path, file, &st)
                                   : resolve_path(l, l->root, owner, path, file, &st);
     if (status != NMF_OK)
         return status;
@@ -193,7 +195,8 @@ static nmf_status_t module(loader_t *l, const char *owner, const char *path, boo
         const nmf_unit_t *seen = &g->views[i];
         if (!seen->tree)
             continue;
-        if (g->physical[i].device == st.device && g->physical[i].inode == st.inode) {
+        if (contract ? (seen->library && !strcmp(key, seen->name))
+                     : (g->physical[i].device == st.device && g->physical[i].inode == st.inode)) {
             if (library != seen->library || strcmp(key, seen->name))
                 return issue(l, "one physical file has two module identities", path);
             *index = i;
@@ -209,7 +212,8 @@ static nmf_status_t module(loader_t *l, const char *owner, const char *path, boo
     if (!u->path)
         return NMF_OUT_OF_MEMORY;
     u->library = library;
-    status = read_tree(file, true, &u->tree, l->error);
+    status = contract ? nmf_source_read((nmf_source_t){u->path, contract, strlen(contract)}, &u->tree, l->error)
+                      : read_tree(file, true, &u->tree, l->error);
     if (status != NMF_OK)
         return status;
     const nmf_source_t *source = &u->tree->source;

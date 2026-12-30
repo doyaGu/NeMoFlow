@@ -116,7 +116,7 @@ struct nmf_action {
         } loop;
         struct {
             unsigned column;
-            nmf_value_t *row;
+            nmf_value_t *row, *token;
             nmf_value_t *value; /* NULL for a read. */
             unsigned slot;       /* Error code, then the value read. */
         } array;
@@ -187,6 +187,8 @@ typedef struct nmf_column {
     nmf_text_t array, column, object;
     const nmf_ast_expr_t *provider;
     const nmf_field_decl_t *field;
+    int operation;
+    nmf_text_t name;
     size_t storage; /* First declaration of this saved array and column. */
 } nmf_column_t;
 

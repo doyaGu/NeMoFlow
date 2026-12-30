@@ -414,11 +414,15 @@ static int array(builder_t *d, const nmf_action_t *a, int next)
     s.as.invoke.target = a->as.array.column;
     s.as.invoke.dst = a->as.array.slot;
     s.as.invoke.a = bound(d, row);
+    if (a->as.array.token)
+        s.as.invoke.token = bound(d, a->as.array.token);
     if (value)
         s.as.invoke.b = bound(d, value);
     int entry = add(d, s);
     if (value)
         entry = fix(d, value, s.as.invoke.b, entry);
+    if (a->as.array.token)
+        entry = fix(d, a->as.array.token, s.as.invoke.token, entry);
     /* Sample the row before evaluating the write value, even if it faults. */
     return fix(d, row, s.as.invoke.a, entry);
 }

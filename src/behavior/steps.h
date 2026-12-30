@@ -110,7 +110,7 @@ typedef struct nmf_step {
             unsigned target; /* A column, an instance or an entity. */
             unsigned samples; /* CALL: final argument pin plus one, zero if none. */
             unsigned entity; /* CALL: the entity a transform moves. */
-            nmf_operand_t a, b; /* READ/WRITE: row and value. CALL: vector or actual and expected. */
+            nmf_operand_t a, b, token; /* READ/WRITE: row and value. CALL: vector or actual and expected. */
             unsigned dst;
         } invoke;
         unsigned output;

@@ -129,7 +129,8 @@ static size_t operands(const nmf_step_t *s, const nmf_operand_t *out[3])
     case NMF_STEP_INVOKE:
         out[0] = &s->as.invoke.a;
         out[1] = &s->as.invoke.b;
-        return 2;
+        out[2] = &s->as.invoke.token;
+        return 3;
     default:
         return 0;
     }
@@ -573,12 +574,21 @@ static nmf_pin_t array_cell(routine_t *r, const nmf_step_t *s)
     else
         nmf_graph_borrow(g, source->provider, nmf_pin(node, "target", 0));
     nmf_node_field(g, ports, NMF_PORT_IN, "Row Index", "int");
-    nmf_node_integer(g, ports, NMF_PORT_IN, "Column Index", "int", binding.ordinal);
+    if (s->as.invoke.token.kind == NMF_OPERAND_NONE)
+        nmf_node_integer(g, ports, NMF_PORT_IN, "Column Index", "int", binding.ordinal);
+    else {
+        nmf_node_field(g, ports, NMF_PORT_IN, "Column Index", "int");
+        nmf_graph_link(g, nmf_named(nmf_native_operand(n, &s->as.invoke.token)), nmf_pin(node, "pin", 1));
+    }
     if (field) {
         int contract = !field->parameter ? NMF_VIEW_INT :
                        nmf_text_is(field->type.name.text, "bool") ? NMF_VIEW_PARAMETER_BOOL :
                                                                     NMF_VIEW_PARAMETER_INT;
-        nmf_node_integer(g, ports, NMF_PORT_IN, "Contract", "int", contract);
+        nmf_node_integer(g, ports, NMF_PORT_IN, "Contract", "int",
+                         source->operation ? source->operation : contract);
+        nmf_text_t label = source->name.data ? source->name : (nmf_text_t){"", 0};
+        nmf_node_field(g, ports, NMF_PORT_IN, "Label", "str")->as.port.value =
+            nmf_graph_value(g, (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .as.text = label});
     } else {
         nmf_text_t name = n->b->columns[column].column;
         nmf_text_t saved_name = nmf_arena_text(g->arena, name.data, name.size);
@@ -593,7 +603,7 @@ static nmf_pin_t array_cell(routine_t *r, const nmf_step_t *s)
 
     nmf_graph_link(g, nmf_named(nmf_native_operand(n, &s->as.invoke.a)), nmf_pin(node, "pin", 0));
     if (write)
-        nmf_graph_link(g, nmf_named(nmf_native_operand(n, &s->as.invoke.b)), nmf_pin(node, "pin", 3));
+        nmf_graph_link(g, nmf_named(nmf_native_operand(n, &s->as.invoke.b)), nmf_pin(node, "pin", field ? 4 : 3));
     else if (n->cell_readers[result + 1])
         nmf_graph_link(g, nmf_pin(node, "pout", 0), nmf_named(nmf_native_cell(n, result + 1)));
 

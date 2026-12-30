@@ -62,6 +62,7 @@ static const nmf_prototype_t *checked_cell(nmf_prototypes_t *p, bool view, bool 
         {.name = "Row Index", .type = NMF_GUID_INT},
         {.name = "Column Index", .type = NMF_GUID_INT},
         {.name = "Contract", .type = NMF_GUID_INT},
+        {.name = "Label", .type = NMF_GUID_STRING},
         {.name = "Value", .type = NMF_GUID_INT},
     };
 #pragma pop_macro("NMF_GUID_C")
@@ -76,8 +77,8 @@ static const nmf_prototype_t *checked_cell(nmf_prototypes_t *p, bool view, bool 
         .compatible_class = NMF_CLASS_DATA_ARRAY,
         .inputs = entry, .input_count = 1,
         .outputs = exits, .output_count = 3,
-        .input_parameters = slots, .input_parameter_count = write ? 4 : 3,
-        .output_parameters = &slots[3], .output_parameter_count = write ? 0 : 1,
+        .input_parameters = slots, .input_parameter_count = (write ? 4 : 3) + view,
+        .output_parameters = &slots[3 + view], .output_parameter_count = write ? 0 : 1,
     };
     const nmf_prototype_t *actual = nmf_contract_find(p, expected.guid, expected.name);
     if (!actual)

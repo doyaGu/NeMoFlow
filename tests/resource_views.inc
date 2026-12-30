@@ -1,7 +1,8 @@
 typedef struct resource_probe {
     nmo_object_id_t table, flag;
     bool allow_write;
-    unsigned read, write, parameters;
+    unsigned read, write, parameters, generations;
+    bool invalidate;
 } resource_probe_t;
 
 static bool resource_access(void *user, nmo_engine_t *engine, nmo_object_id_t block, nmo_object_id_t table,
@@ -9,11 +10,11 @@ static bool resource_access(void *user, nmo_engine_t *engine, nmo_object_id_t bl
 {
     resource_probe_t *probe = user;
     (void)engine;
-    if (!block || !table || table != probe->table || column < 0)
+    if (!block || !table || table != probe->table || column < -1)
         return false;
     if (parameter) {
         ++probe->parameters;
-        return parameter == probe->flag;
+        return !probe->flag || parameter == probe->flag;
     }
     if (write)
         ++probe->write;
@@ -22,7 +23,22 @@ static bool resource_access(void *user, nmo_engine_t *engine, nmo_object_id_t bl
     return !write || probe->allow_write;
 }
 
-static bool run_resources(nmo_context_t *ctx, const char *path, bool vm)
+static bool grant_structure(void *user, nmo_engine_t *engine, nmo_object_id_t block, nmo_object_id_t table,
+                            int operation)
+{
+    (void)engine;
+    return block && operation && table == ((resource_probe_t *)user)->table;
+}
+
+static uint64_t layout_generation(void *user, nmo_engine_t *engine, nmo_object_id_t table)
+{
+    resource_probe_t *probe = user;
+    (void)engine;
+    ++probe->generations;
+    return table ? 1 + (probe->invalidate && probe->generations > 2) : 0;
+}
+
+static bool run_resources(nmo_context_t *ctx, const char *path, bool vm, bool invalidate)
 {
     nmo_document_t *doc = NULL;
     nmo_engine_t *engine = NULL;
@@ -30,8 +46,15 @@ static bool run_resources(nmo_context_t *ctx, const char *path, bool vm)
         return false;
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     nmo_object_id_t script = behavior_named(repo, "Demo");
-    resource_probe_t probe = {.table = object_named(repo, "Score"), .flag = object_named(repo, "Active")};
-    const nmf_resource_policy_t policy = {&probe, resource_access};
+    resource_probe_t probe = {
+        .invalidate = invalidate, .table = object_named(repo, "Score"), .flag = object_named(repo, "Active")};
+    nmf_column_lease_t leases[4] = {0};
+    nmf_resource_policy_t policy = {.user = &probe,
+                                    .allow = resource_access,
+                                    .structure = grant_structure,
+                                    .generation = layout_generation,
+                                    .leases = leases,
+                                    .capacity = 4};
     nmo_engine_options_t options = nmo_engine_options_default();
     options.exec_flags = vm ? NMO_ENGINE_EXEC_TRACE_VM : NMO_ENGINE_EXEC_DISABLE_VM;
     bool ok = script && probe.table && nmo_engine_create(doc, &options, &engine) == NMO_OK &&
@@ -44,18 +67,28 @@ static bool run_resources(nmo_context_t *ctx, const char *path, bool vm)
         nmo_engine_cell_t cell;
         int32_t fault = -1;
         ok = nmo_engine_activate_script(engine, script, true, true) == NMO_OK &&
-             nmo_engine_step(engine, 0) == NMO_OK &&
-             nmo_engine_array_get_cell(engine, probe.table, 0, 0, &cell) == NMO_OK;
+             nmo_engine_step(engine, 0) == NMO_OK;
+        int32_t rows = nmo_engine_array_row_count(engine, probe.table);
+        if (rows)
+            ok = ok && nmo_engine_array_get_cell(engine, probe.table, 0, 0, &cell) == NMO_OK;
+        int32_t published = -1;
+        nmo_object_id_t output = nmo_engine_behavior_output_parameter(engine, script, 0);
+        if (output && !word(engine, output, &published))
+            ok = false;
+        if (output)
+            printf("shape %d %d published %d\n", rows, nmo_engine_array_column_count(engine, probe.table),
+                   published);
         nmo_object_id_t id = local_named(repo, "$flow.fault");
         if (id)
             word(engine, id, &fault);
-        printf("pass %d %d %u %u %u %d\n", i, ok ? (int)cell.value : -1,
-               probe.read, probe.write, probe.parameters, fault);
+        printf("pass %d %d %u %u %u %d\n", i, ok && rows ? (int)cell.value : -1, probe.read, probe.write,
+               probe.parameters, fault);
         if (probe.flag)
             ok = ok && nmo_engine_array_cell_parameter(engine, probe.table, 0, 1) == probe.flag;
     }
     if (!ok)
-        fprintf(stderr, "resource probe failed, script=%u table=%u flag=%u\n", script, probe.table, probe.flag);
+        fprintf(stderr, "resource probe failed, script=%u table=%u flag=%u\n", script, probe.table,
+                probe.flag);
     if (engine)
         nmo_engine_destroy(engine);
     nmo_document_release(doc);

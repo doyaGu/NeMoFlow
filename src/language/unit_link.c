@@ -2,6 +2,7 @@
  * namespace. Only the entry's ordered mount sites give document membership.
  * No recursive expansion of imports or textual substitution is involved. */
 #include "unit_link.h"
+#include "host_modules.h"
 #include "static.h"
 #include "../model/set.h"
 #include "../model/parameter_types.h"
@@ -782,6 +783,13 @@ static bool expression(const expr_t *expr, void *user)
     if (!e->as.path.count || e->as.path.postfix->kind != NMF_POSTFIX_MEMBER)
         return bad(l, first, "expected a public name after module");
     name_t n = e->as.path.postfix->as.member;
+    const nmf_source_unit_t *provider = &l->files->units[u];
+    if (provider->library && nmf_host_module(provider->path)) {
+        if (e->as.path.count != 2 || e->as.path.postfix[1].kind != NMF_POSTFIX_CALL)
+            return bad(l, n, "expected a host operation invocation");
+        e->host_module = provider->path;
+        return false;
+    }
     if (!lookup(l, u, n.text, ANY) && lookup(l, u, n.text, IDENTITY))
         return bad(l, n, "object identity requires '&' before");
     const root_t *r = member(l, u, n, ANY, true);

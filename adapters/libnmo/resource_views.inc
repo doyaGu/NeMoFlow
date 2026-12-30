@@ -1,15 +1,28 @@
+#include "resource_rows.inc"
+
 /* Physical ordinals never fall back to saved names. Validate shape before
  * classifying a missing row. Parameter cells retain their object identity. */
 static unsigned view_access(nmo_engine_block_t *block, bool write)
 {
     int32_t row, column, contract, value;
-    if (!input_word(block, 0, &row) || (write && !input_word(block, 3, &value)) ||
+    if (!input_word(block, 0, &row) || (write && !input_word(block, 4, &value)) ||
         !input_word(block, 1, &column) || !input_word(block, 2, &contract))
         return 2;
     nmo_engine_t *engine = nmo_engine_block_engine(block);
     nmo_object_id_t table = nmo_engine_block_target(block);
-    const nmf_resource_policy_t *policy = nmo_engine_block_user_data(block);
+    nmf_resource_policy_t *policy = nmo_engine_block_user_data(block);
     nmo_object_id_t id = nmo_engine_block_id(block);
+    if (contract >= NMF_ROWS_COUNT) {
+        if (!table || !nmo_engine_array_exists(engine, table))
+            return 2;
+        if (contract != NMF_ROWS_FLAG)
+            return write ? 2 : run_rows(block, policy, table, contract, row, column);
+        nmf_column_lease_t *lease = column_lease(policy, engine, table, column);
+        if (!lease)
+            return 2;
+        column = lease->column;
+        contract = NMF_VIEW_PARAMETER_BOOL;
+    }
     if (!table || column < 0 || column >= nmo_engine_array_column_count(engine, table) ||
         !policy->allow(policy->user, engine, id, table, column, write, 0))
         return 2;
@@ -57,18 +70,28 @@ static int execute_view(nmo_engine_block_t *block, bool write)
     return NMO_ENGINE_BR_OK;
 }
 
-static int read_view(nmo_engine_block_t *block) { return execute_view(block, false); }
-static int write_view(nmo_engine_block_t *block) { return execute_view(block, true); }
-
-nmo_status_t nmf_libnmo_engine_register_views(nmo_engine_t *engine, const nmf_resource_policy_t *policy)
+static int read_view(nmo_engine_block_t *block)
 {
-    if (!policy || !policy->allow)
+    return execute_view(block, false);
+}
+static int write_view(nmo_engine_block_t *block)
+{
+    return execute_view(block, true);
+}
+
+nmo_status_t nmf_libnmo_engine_register_views(nmo_engine_t *engine, nmf_resource_policy_t *policy)
+{
+    if (!policy || !policy->allow || (policy->capacity && !policy->leases))
         return NMO_ERR_INVALID_ARGUMENT;
     const nmo_engine_block_desc_t blocks[] = {
         {.guid = NMO_GUID(NMF_ARRAY_CELL_GUID_HI, NMF_VIEW_READ_LO),
-         .name = NMF_VIEW_READ, .function = read_view, .user_data = (void *)policy},
+         .name = NMF_VIEW_READ,
+         .function = read_view,
+         .user_data = (void *)policy},
         {.guid = NMO_GUID(NMF_ARRAY_CELL_GUID_HI, NMF_VIEW_WRITE_LO),
-         .name = NMF_VIEW_WRITE, .function = write_view, .user_data = (void *)policy},
+         .name = NMF_VIEW_WRITE,
+         .function = write_view,
+         .user_data = (void *)policy},
     };
     return register_fixed_blocks(engine, blocks, 2);
 }

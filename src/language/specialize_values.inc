@@ -525,14 +525,25 @@ static term_t array_call(env_t *e, expr_t *x, args_t args)
     if (args.count != (is(x->as.path.name, "read") ? 1 : 2))
         mismatch(e, x->span, "Expected a cell and, for write, its new value");
     expr_t *cell = args.items[0].value;
-    if (cell->kind != NMF_EXPR_PATH || cell->as.path.count != 2 ||
-        cell->as.path.postfix[0].kind != NMF_POSTFIX_INDEX ||
-        cell->as.path.postfix[1].kind != NMF_POSTFIX_MEMBER)
+    bool dynamic = cell->kind == NMF_EXPR_PATH && cell->as.path.count == 1 &&
+                   cell->as.path.postfix->column.text.size;
+    if (cell->kind != NMF_EXPR_PATH || cell->as.path.base || args.items[0].key ||
+        (args.count == 2 && args.items[1].key) ||
+        (!dynamic && (cell->as.path.count != 2 || cell->as.path.postfix[1].kind != NMF_POSTFIX_MEMBER)) ||
+        cell->as.path.postfix[0].kind != NMF_POSTFIX_INDEX)
         mismatch(e, x->span, "Expected a cell of a declared extern array");
     binding_t *view = find(e, cell->as.path.name, false);
     const nmf_field_decl_t *field = NULL;
     type_t *element = c->integer;
-    if (view && view->schema && view->schema->kind == NMF_ROOT_SCHEMA) {
+    binding_t *handle = NULL;
+    if (dynamic) {
+        name_t n = cell->as.path.postfix->column;
+        handle = find(e, n, false);
+        if (!view || !handle || handle->borrowed_from != view || handle->consumed)
+            error(e, n.span, "Expected a live column handle for this view", n.text.data);
+        field = view->schema->as.aggregate.fields;
+        element = c->boolean;
+    } else if (view && view->schema && view->schema->kind == NMF_ROOT_SCHEMA) {
         const root_t *schema = view->schema;
         name_t column = cell->as.path.postfix[1].as.member;
         for (size_t i = 0; i < schema->as.aggregate.count; ++i)
@@ -569,7 +580,17 @@ static term_t array_call(env_t *e, expr_t *x, args_t args)
     if (dst) {
         args = copy_call(c, dst);
         cell = args.items[0].value = COPY(c, cell);
-        cell->as.path.postfix = copy(c, cell->as.path.postfix, 2 * sizeof(nmf_ast_postfix_t));
+        if (handle) {
+            nmf_ast_postfix_t *steps = NEW(c, nmf_ast_postfix_t, 2);
+            steps[0] = *cell->as.path.postfix;
+            steps[1].kind = NMF_POSTFIX_MEMBER;
+            steps[1].as.member = handle->name;
+            cell->as.path.count = 2;
+            cell->as.path.postfix = steps;
+            cell->resource_operation = NMF_ROWS_FLAG;
+            cell->resource_token = handle->value.expr;
+        } else
+            cell->as.path.postfix = copy(c, cell->as.path.postfix, 2 * sizeof(nmf_ast_postfix_t));
         if (field) {
             cell->resource_field = field;
             cell->resource_schema = view->schema;
@@ -649,6 +670,8 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
         if (!b && e->action)
             b = position_member(e, x);
         if (b) {
+            if (b->borrowed_from)
+                mismatch(e, x->span, "Column handles cannot be copied or used as values");
             if (b->schema && b->schema->kind == NMF_ROOT_SCHEMA)
                 mismatch(e, x->span, "A resource view cannot be used as a value");
             if (b->schema)

@@ -4,6 +4,7 @@
 #include "frontend.h"
 #include "static.h"
 #include "operation.h"
+#include "nmf/block_ids.h"
 
 #include <limits.h>
 #include <setjmp.h>
@@ -68,6 +69,8 @@ struct binding {
     binding_t *next;
     nmf_dep_kind_t access;
     answer_t *answer;
+    binding_t *borrowed_from;
+    bool consumed;
     const root_t *schema;
     nmf_dependencies_t fields;
 };

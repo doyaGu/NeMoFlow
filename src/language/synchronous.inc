@@ -208,7 +208,7 @@ static term_t borrow(env_t *e, expr_t *x, type_t *t, nmf_dep_kind_t need)
     binding_t *b = bare(e, x);
     if (!b)
         b = position_member(e, x);
-    if (!b || b->stable || b->value.type != t)
+    if (!b || b->borrowed_from || b->stable || b->value.type != t)
         error(e, x->span, "Borrow requires a position of exactly the declared type", NULL);
     nmf_dep_kind_t access = b->access;
     if (!access) {
@@ -226,12 +226,18 @@ static term_t borrow(env_t *e, expr_t *x, type_t *t, nmf_dep_kind_t need)
     return place;
 }
 
+#include "resource_actions.inc"
+
 static bool invoke_action(env_t *e, stmt_t *s, expr_t *x, continuation_t *k)
 {
     ref_t name;
     args_t args;
     if (!nmf_operation_call_name(x, &name, &args))
         error(e, s->span, "Expected a named action", NULL);
+    if (x->host_module) {
+        resource_action(e, s, x, name.name, args, k);
+        return true;
+    }
     def_t *d = definition(e, name, NMF_ROOT_ACTION);
     if (!d) {
         if (s->action_call || s->guard || name.qualifier.text.size || e->action)

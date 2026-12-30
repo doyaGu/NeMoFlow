@@ -60,6 +60,14 @@ static void join_paths(env_t *e, env_t *a, env_t *b)
     binding_t *joined = NULL;
     for (env_t *p = e; p; p = p->parent)
         for (binding_t *v = p->names; v; v = v->next) {
+            if (v->borrowed_from && !v->consumed && v == find(e, v->name, false) &&
+                ((!a->unreachable && find(a, v->name, false)->consumed) ||
+                 (!b->unreachable && find(b, v->name, false)->consumed))) {
+                binding_t *lost = COPY(e->c, v);
+                lost->consumed = true;
+                lost->next = e->names;
+                e->names = lost;
+            }
             if (!v->stable || v->parameter || v != find(e, v->name, false))
                 continue;
             interval_t i = hull(a->unreachable ? empty : find(a, v->name, false)->value.range,

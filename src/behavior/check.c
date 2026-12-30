@@ -1138,7 +1138,8 @@ static nmf_type_t array_operation(checker_t *c, nmf_action_t *a, const nmf_ast_e
                               .column = nmf_arena_text(c->arena, key, (size_t)size),
                               .object = address->resource_live ? provider->as.path.name.text
                                                               : provider->as.value->as.text,
-                              .provider = provider, .field = field};
+                              .provider = provider, .field = field, .operation = address->resource_operation,
+                              .name = address->resource_name};
         if (!entry.column.data) {
             fail(c, call->span, "Out of memory binding a resource column");
             return NMF_TYPE_INVALID;
@@ -1154,6 +1155,8 @@ static nmf_type_t array_operation(checker_t *c, nmf_action_t *a, const nmf_ast_e
     a->kind = NMF_ACTION_ARRAY;
     a->as.array.column = (unsigned)column;
     a->as.array.row = expression_expected(c, address->as.path.postfix[0].as.index, 0, NMF_GUID_INT);
+    if (address->resource_token)
+        a->as.array.token = expression_expected(c, address->resource_token, 0, NMF_GUID_INT);
     a->as.array.slot = new_slots(c, 2);
     a->as.array.value = write ? expression_expected(c, args.items[1].value, 0, NMF_GUID_INT) : NULL;
     if (a->as.array.row && a->as.array.row->type != NMF_TYPE_INT)

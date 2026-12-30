@@ -100,6 +100,47 @@ script Demo for &lvl {in go;out ok;out missed;view object data:Table=&scores; on
     execute("fault", fixed("write(data[2].points,4 / 0) else {emit missed;return;};"), fault)
 
 
+    def rows(body, items=""):
+        return "import Rows as R; " + fixed(body, items=items)
+
+    append = 'let h=call R.appendFlag(table:data,name:"excluded");'
+    build("expired", rows(append + "call R.drop(field:h);call R.drop(field:h);"), "Expired column handle")
+    build("copy", rows(append + "let x=h;"), "cannot be copied")
+    use = "write(data[0,h],true) else {return;};"
+    build("join", rows(append + "if true {call R.drop(field:h);}" + use), "live column handle")
+    build("loop", rows(append + "for i in 0..1 {call R.drop(field:h);}"), "outer column")
+    build("alien", rows(append + use.replace("data", "alias"), "view object alias:Table=&scores;"),
+          "live column handle")
+    build("replaced", rows(append + append.replace("let h", "let newer") + use), "live column handle")
+    build("forged", rows("let h=0;" + use), "live column handle")
+    build("badType", rows(append + use.replace("true", "1")), "Incompatible nominal")
+    execute("count", rows("""let n=call R.count(table:data);
+        write(data[0].points,n) else {return;};"""), ["pass 0 1 1 1 0 0", "pass 1 1 1 1 0 1"])
+    flag = rows(append + use + """let b=read(data[0,h]) else {return;};
+        if b {write(data[0].points,32) else {return;};}
+        call R.drop(field:h);""")
+    execute("flag", flag, ["pass 0 32 1 4 2 0", "pass 1 32 0 1 0 1"])
+    expired = invoke(engine, data, "--resources", directory / "flag.nms", "expire")
+    assert expired.splitlines()[0] == "pass 0 9 0 1 0 1", expired
+    execute("remove", rows(append + """
+        for i in 0..1 {write(data[i,h],true) else {return;};}
+        call R.removeEqual(field:h,value:true);
+        call R.drop(field:h);""").replace("[[9]]", "[[9],[12]]"),
+        ["pass 0 12 1 4 3 0", "pass 1 12 0 1 0 1"])
+    execute("filter", rows("call R.removeBelow(field:data.points,value:10);").replace("[[9]]", "[[9],[12]]"),
+            ["pass 0 12 1 1 0 0", "pass 1 12 0 1 0 1"])
+    video = "import Video as V; " + fixed("""
+        let selected=call V.listModes(driver:0,into:data,installed:write installed) else {return;};
+        """, items="pout installed:int=8;")
+    build("badLayout", video.replace("points:int", "points:str").replace("type:int", "type:str").replace(
+        "[[9]]", '[["str"]]'), "Incompatible video result layout")
+    build("badPermission", video.replace("pout installed", "pin installed"), "read/write permission")
+    execute("modes", video, ["shape 6 4 published 0", "pass 0 0 0 1 0 0",
+                             "shape 6 4 published 0", "pass 1 0 0 1 0 1"])
+    execute("rejection", video.replace("driver:0", "driver:2"),
+            ["shape 0 4 published 8", "pass 0 -1 0 1 0 0", "shape 0 4 published 8", "pass 1 -1 0 1 0 1"])
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
         contracts(Path(tmp), *sys.argv[1:])

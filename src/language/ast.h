@@ -250,6 +250,10 @@ struct nmf_ast_expr {
     nmf_arg_mode_t mode; /* Only at argument and binding boundaries. */
     bool publishing; /* Resolved as a destination, never a read. */
     nmf_guid_t read_object_type; /* Nominal reference type, never a numeric ID. */
+    const char *host_module;
+    int resource_operation;
+    nmf_text_t resource_name;
+    nmf_ast_expr_t *resource_token;
     nmf_ast_expr_t *resource_table;
     const struct nmf_field_decl *resource_field;
     const struct nmf_ast_root *resource_schema;

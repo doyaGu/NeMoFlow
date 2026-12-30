@@ -162,7 +162,7 @@ static nmo_status_t record_resource_effects(nmf_structure_t *s, nmf_report_t *r)
         bool position = guid.d1 == NMF_ENTITY_GUID_HI && guid.d2 == NMF_ENTITY_POSITION_LO;
         if (!array && !moves && !position)
             continue;
-        const nmf_role_t *target = NULL, *ordinal = NULL;
+        const nmf_role_t *target = NULL, *ordinal = NULL, *contract = NULL;
         for (int slot = v->first_child; slot >= 0; slot = s->roles[slot].next_sibling) {
             const nmf_role_t *port = &s->roles[slot];
             if (port->source < 0)
@@ -172,11 +172,19 @@ static nmo_status_t record_resource_effects(nmf_structure_t *s, nmf_report_t *r)
                 target = &s->roles[port->source];
             else if (port->kind == NMF_ROLE_PIN && eq(port->name, "Column Index"))
                 ordinal = &s->roles[port->source];
+            else if (view && port->kind == NMF_ROLE_PIN && eq(port->name, "Contract"))
+                contract = &s->roles[port->source];
         }
-        int32_t column = -1;
+        int32_t column = -1, operation = 0;
         if (!target || (!view && (!target->object_value || !target->reference_file_id)))
             return fail(r, "checked resource effects require a fixed saved target");
-        if (array) {
+        if (view) {
+            if (!contract || !contract->bytes || contract->byte_count != sizeof(operation))
+                return fail(r, "a resource view requires a fixed contract");
+            memcpy(&operation, contract->bytes, sizeof(operation));
+            /* A live column ticket may alias any ordinal. */
+            column = INT32_MAX;
+        } else if (array) {
             if (!ordinal || !ordinal->bytes || ordinal->byte_count != sizeof(column))
                 return fail(r, "checked array cells require a fixed column");
             memcpy(&column, ordinal->bytes, sizeof(column));
@@ -192,13 +200,15 @@ static nmo_status_t record_resource_effects(nmf_structure_t *s, nmf_report_t *r)
         }
         nmf_resource_effect_t effect = {
             .file_id = target->reference_file_id, .column = column,
-            .write = moves || nmf_guid_equal(guid, write) || (view && guid.d2 == NMF_VIEW_WRITE_LO),
+            .write = moves || nmf_guid_equal(guid, write) || (view && (guid.d2 == NMF_VIEW_WRITE_LO ||
+                     (operation >= NMF_ROWS_APPEND_FLAG && operation != NMF_ROWS_FLAG && operation != NMF_ROWS_TEXT))),
             .controller = v->parent,
         };
         for (size_t j = 0; j < count; j++) {
             const nmf_resource_effect_t *other = &bound->resource_effects[j];
             if (effect.controller != other->controller && (!effect.file_id || !other->file_id || effect.file_id == other->file_id) &&
-                effect.column == other->column && (effect.write || other->write))
+                (effect.column == other->column || (effect.column >= 0 && other->column >= 0 &&
+                 (effect.column == INT32_MAX || other->column == INT32_MAX))) && (effect.write || other->write))
                 return nmf_error(r, NMO_ERR_VALIDATION_FAILED,
                                  array ? "E_FLOW_RTL_ARRAY: conflicting accesses in separate controllers (file_id=%u)"
                                        : "E_FLOW_RTL_CONFLICT: separate controllers share entity file_id=%u",
@@ -377,7 +387,9 @@ static const nmf_resource_effect_t *conflicting_regions(const nmf_libnmo_structu
     for (size_t i = 0; i < a->resource_effect_count; ++i)
         for (size_t j = 0; j < b->resource_effect_count; ++j) {
             const nmf_resource_effect_t *x = &a->resource_effects[i], *y = &b->resource_effects[j];
-            if ((!x->file_id || !y->file_id || x->file_id == y->file_id) && x->column == y->column && (x->write || y->write))
+            if ((!x->file_id || !y->file_id || x->file_id == y->file_id) &&
+                (x->column == y->column || (x->column >= 0 && y->column >= 0 &&
+                 (x->column == INT32_MAX || y->column == INT32_MAX))) && (x->write || y->write))
                 return x;
         }
     return NULL;

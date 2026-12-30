@@ -5493,7 +5493,7 @@ int main(int argc, char **argv)
     if (argc == 5 && !strcmp(argv[2], "--resources")) {
         nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
         bool ok = ctx && nmf_libnmo_register_array_cells(ctx) == NMO_OK &&
-                  run_resources(ctx, argv[3], !strcmp(argv[4], "vm"));
+                  run_resources(ctx, argv[3], !strcmp(argv[4], "vm"), !strcmp(argv[4], "expire"));
         if (ctx)
             nmo_context_release(ctx);
         return ok ? EXIT_SUCCESS : EXIT_FAILURE;
