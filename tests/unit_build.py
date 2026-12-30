@@ -80,7 +80,7 @@ export script defaultLevel for &World.level {
     out done;
     local displayModes: CKDataArray = &World.displayModes;
     local same: CKDataArray = &World.displayModes;
-    flow start -> done;
+    start -> done;
 }'''
         self.put('world.nmf', world)
         self.put('scripts.nmf', script)
@@ -125,7 +125,7 @@ export script defaultLevel for &World.level {
     out done;
     local modes: CKDataArray = &World.displayModes;
     local same: CKDataArray = &World.displayModes;
-    flow start -> done;
+    start -> done;
 }
 ''')
         self.put('world.nmf', '''import "./scripts.nmf" as Boot;
@@ -165,18 +165,18 @@ export const number: int = base + 1;
 operation Private { (x: int) -> int = x + 1; }
 export operation Inc { (x: int) -> int = Private(x); }
 export operation Id<T> { (x: T) -> T = x; }
-export block Pass { in i; out o; flow i -> o; }''')
+export block Pass { in i; out o; i -> o; }''')
         self.put('script.nmf', '''import "./math.nmf" as M;
 const base: int = 9;
 export script Boot {
     in go; out done;
     local number: int = M.number;
     node pass: M.Pass;
-    flow go -> pass -> done;
+    go -> pass -> done;
 }''')
         a = self.build('mount "./script.nmf" as B; document {}')
         self.assertEqual(a, self.build('script Boot { in go; out done; local number: int = 4; '
-                                       'graph pass { in i; out o; flow i -> o; } flow go -> pass -> done; }'))
+                                       'graph pass { in i; out o; i -> o; } go -> pass -> done; }'))
         behavior = '''import "./math.nmf" as T;
 script S { in i; in start; in stop; lifecycle(start: start, stop: stop);
            out o; reg n: int = 0; on i as go { n = T.Inc(n); emit o; } }'''
@@ -186,9 +186,9 @@ script S { in i; in start; in stop; lifecycle(start: start, stop: stop);
         self.build(behavior.replace('T.Inc(n)', 'T.Private(n)'), 'private module member')
         self.build(behavior.replace('T.Inc(n)', 'T.number'), check=True)
         self.build('import operations as O; script S { in x; out y; local n: int = 1; '
-                   'wire y2: float = O.Convert(n); flow x -> y; }')
+                   'wire y2: float = O.Convert(n); x -> y; }')
         self.build('import "./math.nmf" as O; script S { in x; out y; local n: int = 1; '
-                   'wire y2: float = O.Convert(n); flow x -> y; }', 'required kind')
+                   'wire y2: float = O.Convert(n); x -> y; }', 'required kind')
 
     def test_class_interface_in_mounted_module(self):
         schema = '@[class: 33] export extern class Model: BeObject { local_position: vec3; }'
@@ -204,14 +204,14 @@ script S { in i; in start; in stop; lifecycle(start: start, stop: stop);
 
     def test_distinct_private_instances_and_script_members(self):
         self.put('first.nmf', 'object dup: Group {} export script State { in i; out o; '
-                 'export local n: int = 5; flow i -> o; }')
+                 'export local n: int = 5; i -> o; }')
         self.put('second.nmf', 'object dup: Group {} export script State { in i; out o; '
-                 'local n: int = 9; flow i -> o; }')
+                 'local n: int = 9; i -> o; }')
         source = '''mount "./first.nmf" as Player;
 mount "./second.nmf" as Menu;
 script Display { in k; out m;
     node x: "Identity" with { pin "pIn 0": int = Player.State.n; pout "pOut 0": int; }
-    flow k -> x -> m;
+    k -> x -> m;
 }
 document {}'''
         self.build(source)
@@ -222,7 +222,7 @@ document {}'''
         top = 'export object table: Group {}'
         const = 'export const table: int = 7;'
         use = ('mount "./provider.nmf" as D; script S { in start; out done; '
-               'local table: int = D.table; local g: CKGroup = &D.table; flow start -> done; }')
+               'local table: int = D.table; local g: CKGroup = &D.table; start -> done; }')
         self.put('provider.nmf', top + const)
         first = self.build(use)
         self.put('provider.nmf', const + top)
@@ -232,7 +232,7 @@ document {}'''
         msg = self.build('mount "./provider.nmf" as D;', "relationships in 'cam'")
         self.assertIn('provider.nmf:1:', msg)
         src = ('script S { in go; out done; local x: int = 1; graph kid { export local a: int = 4; } '
-               'node n: Identity with { pin "pIn 0": int = kid.a; pout "pOut 0": int; } flow go -> n -> done; }')
+               'node n: Identity with { pin "pIn 0": int = kid.a; pout "pOut 0": int; } go -> n -> done; }')
         self.build(src)
         self.build(src.replace('export ', ''), 'private graph member')
         self.build(src.replace('= 4;', '= x;'), 'not a constant')
@@ -275,38 +275,37 @@ script Main for &world {
     def test_live_and_captured_positions(self):
         source = '''block Sample(read observed: int, inout changed: int, inout answer: int) {
     in start; out done;
-    flow on start as send {
-        let before = observed;
-        changed = 9;
-        answer = before;
-        emit done;
-    }
+    node take: Identity(observed) as before;
+    node put: Identity(9) writes changed;
+    node send: Identity(before) writes answer;
+    start -> take -> put -> send -> done;
 }
 script Main { in go; out done;
  local points: int = 4;
  local result: int = 0;
  graph relay(inout score: int = points, inout last: int = result) {
     in start; out done;
-    node copy: Sample(observed: score, changed: score, answer: last);
-    flow start -> copy -> done;
+    node copy: Sample(observed: score, changed: inout score, answer: inout last);
+    start -> copy -> done;
  }
- flow go -> relay -> done;
+ go -> relay -> done;
 }'''
         self.build(source)
         subprocess.run([VERIFY, self.out, 'capture'], check=True)
-        live = source.replace('let before = observed;', '').replace('answer = before;', 'answer = observed;')
+        live = (source.replace('node take: Identity(observed) as before;', '').replace('take -> ', '')
+                .replace('Identity(before)', 'Identity(observed)'))
         self.build(live)
         subprocess.run([VERIFY, self.out, 'live'], check=True)
         branch = (live.replace('read observed:', 'read flag: bool, read observed:')
-                  .replace('answer = observed;\n        emit done;',
-                           'if (flag) { answer = observed; emit done; } else { answer = 4; emit done; }')
+                  .replace('put -> send -> done;', 'put -> choice; choice.True -> send -> done; '
+                           'choice.False -> skip -> done; node choice: Test(flag == true); node skip: Identity(4) writes answer;')
                   .replace('node copy: Sample(', 'local enabled: bool = false; node copy: Sample(flag: enabled, '))
         self.build(branch)
         subprocess.run([VERIFY, self.out, 'skipped'], check=True)
         self.build(branch.replace('false', 'true'))
         subprocess.run([VERIFY, self.out, 'live'], check=True)
         for old, new, reason in [
-                ('inout score', 'read score', "Cannot grant inout 'changed'"),
+                ('inout score:', 'read score:', "cannot publish through read-only 'score'"),
                 ('inout answer', 'read answer', "read-only 'answer'"),
                 ('score: int = points', 'score: int = points + 1', 'Expected a position'),
                 ('last: int', 'last: bool', 'requires exactly bool'),
@@ -353,9 +352,9 @@ script Main { local data: CKDataArray = none; node put: Page(page: data); }''', 
     graph child(read x: int = value, inout y: int = result) {
         in start; out end;
         node cp: Identity(x) writes y;
-        flow start -> cp -> end;
+        start -> cp -> end;
     }
-    flow go -> n -> child -> done;
+    go -> n -> child -> done;
 }'''
         self.build(source)
         self.build(source.replace('read x:', 'inout x:'), 'read-only view')
@@ -368,22 +367,25 @@ script Main { local data: CKDataArray = none; node put: Page(page: data); }''', 
         graph keyboard { export inout local activeRow: int = 2; export inout local oldRow: int = 0; }
         export read selectedRow: int = keyboard.activeRow;
         in start; out done;
-        flow on start as set { keyboard.oldRow = keyboard.activeRow; keyboard.activeRow = 4; emit done; }
+        node remember: Identity(keyboard.activeRow) writes keyboard.oldRow;
+        node select: Identity(4) writes keyboard.activeRow;
+        start -> remember -> select -> done;
     }
-    flow go -> picker;
-    flow on picker.out[0] as select { selected = picker.selectedRow; emit done; }
+    go -> picker;
+    node copy: Identity(picker.selectedRow) writes selected;
+    picker.out[0] -> copy -> done;
 }'''
         first = self.build(source)
         self.expect_locals('Main', activeRow=4, oldRow=2, selected=4)
         self.assertEqual(first, self.build(source.replace('selectedRow', 'row')))
-        self.build(source.replace('selected = picker.selectedRow', 'picker.selectedRow = 9'),
+        self.build(source.replace('Identity(picker.selectedRow) writes selected', 'Identity(9) writes picker.selectedRow'),
                    "read-only 'picker'")
         self.build(source.replace('picker.selectedRow', 'picker.keyboard.activeRow'), 'private graph member')
-        self.build(source.replace('= keyboard.activeRow;', '= selectedRow;', 1), 'direct public interface')
+        self.build(source.replace('= keyboard.activeRow;', '= selectedRow;', 1), 'cyclic alias')
         self.build(source.replace('export read', 'export inout').replace('inout local activeRow', 'local activeRow'),
                    "Cannot grant inout")
-        self.build(source.replace('export read', 'export inout').replace('selected = picker.selectedRow',
-                                                                      'picker.selectedRow = 9'))
+        self.build(source.replace('export read', 'export inout').replace('Identity(picker.selectedRow) writes selected',
+                                                                      'Identity(9) writes picker.selectedRow'))
 
     def test_deferred_wire_operand(self):
         source = '''script Main {
@@ -393,11 +395,11 @@ script Main { local data: CKDataArray = none; node put: Page(page: data); }''', 
         wire value: int = v % 10;
         node first: Identity(value) writes dest;
         node next: Identity(9) writes change;
-        flow start -> first -> next -> end;
+        start -> first -> next -> end;
     }
     local points: int = 4;
     local result: int = 0;
-    flow go -> sample -> done;
+    go -> sample -> done;
 }'''
         self.build(source)
         if ENGINE:
@@ -416,14 +418,14 @@ script Main { local data: CKDataArray = none; node put: Page(page: data); }''', 
     in start; out done;
     node one: Identity(3) writes a;
     node two: Identity(2) writes b;
-    flow start -> one;
-    flow start -> two;
+    start -> one;
+    start -> two;
  }
- flow go -> child -> done;
+ go -> child -> done;
 }'''
         message = self.build(source, "Pulse conflict")
         self.assertIn("'points'", message)
-        self.build(source.replace('flow start -> two;', 'flow one -> two;'))
+        self.build(source.replace('start -> two;', 'one -> two;'))
         other = 'script Store { export inout local points: int = 4; }'
         remote = other + source.replace('= points', '= Store.points')
         conflict = self.build(remote, 'Pulse conflict')
@@ -431,11 +433,11 @@ script Main { local data: CKDataArray = none; node put: Page(page: data); }''', 
         self.assertIn('b -> points', conflict)
         nested = source.replace('graph child(', 'graph child(inout score: int = points) { graph lower(')
         nested = nested.replace('= points,', '= score,').replace('= points) {\n', '= score) {\n')
-        nested = nested.replace('flow go -> child -> done;', ' }')
+        nested = nested.replace('go -> child -> done;', ' }')
         conflict = self.build(nested, 'Pulse conflict')
         self.assertIn('a -> score -> points', conflict)
         self.assertIn('b -> score -> points', conflict)
-        self.build(remote.replace('flow start -> two;', 'flow one -> two;'))
+        self.build(remote.replace('start -> two;', 'one -> two;'))
         self.build(other.replace('Store', 'Other') + remote.replace('= Store.points', '= Other.points', 1))
         self.build('''script S {
  local n: int = 1;
@@ -450,22 +452,22 @@ script Main { local data: CKDataArray = none; node put: Page(page: data); }''', 
         source = '''script Game { export inout local taken: bool = false; }
 script Tutorial { in run; out done;
  graph lesson(inout curr: bool = Game.taken) { in arrive; out leave;
-   graph step(inout flag: bool = curr) { in start; out end; node put: Identity(true) writes flag; flow start -> put -> end; }
-   flow arrive -> step -> leave;
+   graph step(inout flag: bool = curr) { in start; out end; node put: Identity(true) writes flag; start -> put -> end; }
+   arrive -> step -> leave;
  }
- flow run -> lesson -> done;
+ run -> lesson -> done;
 }'''
         game, tutorial = source.split('\n', 1)
         self.put('game.nmf', 'export ' + game)
         entry = 'mount "./game.nmf" as G; document {}' + tutorial.replace('Game.taken', 'G.Game.taken')
         first = self.build(entry)
         via = entry.replace('graph lesson(inout curr: bool = G.Game.taken)', '''
- bundle lessonState: Progress = {picked: G.Game.taken};
+ bundle lessonState: Progress = {picked: inout G.Game.taken};
  graph lesson(bundle curr: Progress = lessonState)''').replace('flag: bool = curr)', 'flag: bool = curr.picked)')
         grouped = 'bundle Progress { inout picked: bool; }' + via
         self.assertEqual(first, self.build(grouped))
         self.expect_locals('Tutorial', taken=1)
-        self.build(grouped.replace('inout picked', 'read picked'), 'read-only view')
+        self.build(grouped.replace('inout picked', 'read picked').replace('inout G.Game', 'G.Game'), 'read-only view')
         self.put('game.nmf', 'export ' + game.replace('inout ', ''))
         self.build(entry, 'read-only view')
         self.put('game.nmf', 'export ' + game.replace('export inout ', ''))
@@ -493,9 +495,15 @@ script Tutorial { in run; out done;
     graph apply(inout f: float = birth.friction, inout b: float = birth.elasticity, inout m: float = birth.mass,
                 inout group: string = birth.collisionGroup, inout ld: float = birth.linearDamping, inout ad: float = birth.angularDamping) {
         in start; out done;
-        flow on start as change { f = 0.5; b = 0.25; m = 2.0; group = "Ball"; ld = 0.125; ad = 0.75; emit done; }
+        node grip: Identity(0.5) writes f;
+        node bounce: Identity(0.25) writes b;
+        node weight: Identity(2.0) writes m;
+        node category: Identity("Ball") writes group;
+        node linear: Identity(0.125) writes ld;
+        node angular: Identity(0.75) writes ad;
+        start -> grip -> bounce -> weight -> category -> linear -> angular -> done;
     }
-    flow go -> apply -> done;
+    go -> apply -> done;
 }'''
         original = self.build(source)
         fields = [('f', 'friction'), ('b', 'elasticity'), ('m', 'mass'), ('group', 'collisionGroup'),
@@ -503,10 +511,10 @@ script Tutorial { in run; out done;
         header = 'bundle Physics { ' + ' '.join(
             f'inout {k}: {"string" if k == "group" else "float"};' for k, _ in fields) + ' }'
         grouped = header + source[:source.index('graph apply(')]
-        grouped += 'bundle plan: Physics = {' + ', '.join(f'{k}: birth.{v}' for k, v in fields) + '};'
+        grouped += 'bundle plan: Physics = {' + ', '.join(f'{k}: inout birth.{v}' for k, v in fields) + '};'
         body = source[source.index('in start; out done;'):]
         for k, _ in fields:
-            body = body.replace(f' {k} =', f' values.{k} =')
+            body = body.replace(f'writes {k};', f'writes values.{k};')
         grouped += 'graph apply(bundle values: Physics = plan) { ' + body
         self.assertEqual(original, self.build(grouped))
         # Moving the contract and renaming its import are independent of
@@ -551,37 +559,37 @@ script S {
 
     def test_generic_supplier_evidence(self):
         source = '''block Supply<T>(seed: T) { export local value: T = seed; }
-block Copy<T>(read src: T, inout dst: T) { in go; out done; node copy: Identity(src) writes dst; flow go -> copy -> done; }
+block Copy<T>(read src: T, inout dst: T) { in go; out done; node copy: Identity(src) writes dst; go -> copy -> done; }
 script S { in go; out done; local result: int = 0;
- node cp: Copy(src: later.value, dst: result);
+ node cp: Copy(src: later.value, dst: inout result);
  node later: Supply(seed: 7);
- flow go -> cp -> done;
+ go -> cp -> done;
 }'''
         binary = self.build(source)
-        self.assertEqual(binary, self.build(source.replace('src: later.value, dst: result',
-                                                           'dst: result, src: later.value')))
+        self.assertEqual(binary, self.build(source.replace('src: later.value, dst: inout result',
+                                                           'dst: inout result, src: later.value')))
         self.assertEqual(binary, self.build(source.replace('Copy(src:', 'Copy<int>(src:')))
         self.put('lib.nmf', '''export block Supply<T>(seed: T) { export local value: T = seed; }
-export block Copy<T>(read src: T, inout dst: T) { in go; out done; node copy: Identity(src) writes dst; flow go -> copy -> done; }''')
+export block Copy<T>(read src: T, inout dst: T) { in go; out done; node copy: Identity(src) writes dst; go -> copy -> done; }''')
         self.assertEqual(binary, self.build('''import "./lib.nmf" as Lib;
 script S { in go; out done; local result: int = 0;
- node cp: Lib.Copy(src: later.value, dst: result);
+ node cp: Lib.Copy(src: later.value, dst: inout result);
  node later: Lib.Supply(seed: 7);
- flow go -> cp -> done;
+ go -> cp -> done;
 }'''))
         self.build('''import "./lib.nmf" as Lib;
-script S { local result: int = 0; node copy: Lib.Copy(src: Other.value, dst: result); }
+script S { local result: int = 0; node copy: Lib.Copy(src: Other.value, dst: inout result); }
 script Other { export local value: int = 1; }''')
         self.build('''block Supply<T> { pout value: T; }
 block Copy<T>(read src: T, inout dst: T) { node copy: Identity(src) writes dst; }
 script S { local result: int = 0;
- node cp: Copy(src: later.value, dst: result);
+ node cp: Copy(src: later.value, dst: inout result);
  node later: Supply with { pout value: int = 1; }
 }''')
         self.build('''block Relay<T>(read x: T, inout outValue: T) {
  graph inner(read a: T = x, inout b: T = outValue) { node copy: Identity(a) writes b; }
 }
-script Main { local n: int = 1; local b: bool = true; node alpha: Relay(outValue: n, x: n); node bravo: Relay(x: b, outValue: b); }''')
+script Main { local n: int = 1; local b: bool = true; node alpha: Relay(outValue: inout n, x: n); node bravo: Relay(x: b, outValue: inout b); }''')
         self.build('''block Send<T>(read src: T, seed: T) { local orig: T = seed; node a: Identity(src); }
 script Main { local x: float = 3.0; node cp: Send(src: x, seed: 0); }''')
         self.build(source.replace('Copy(src:', 'Copy<bool>(src:'), 'Conflicting evidence')
@@ -602,11 +610,11 @@ script S { node a: Cycle(src: b.v); node b: Cycle(src: a.v); }''', 'Undetermined
 
     @unittest.skipUnless(ENGINE, 'requires native engine and Virtools prototypes')
     def test_specializations_do_not_share_bindings(self):
-        self.build('''block Set<T>(read src: T, inout dst: T) { in go; out done; node set: Identity(src) writes dst; flow go -> set -> done; }
+        self.build('''block Set<T>(read src: T, inout dst: T) { in go; out done; node set: Identity(src) writes dst; go -> set -> done; }
 script Main { in go; out done; local points: int = 4; local result: int = 0; local nine: int = 9;
- node a: Set(src: points, dst: result);
- node b: Set(src: nine, dst: points);
- flow go -> a -> b -> done;
+ node a: Set(src: points, dst: inout result);
+ node b: Set(src: nine, dst: inout points);
+ go -> a -> b -> done;
 }''')
         subprocess.run([VERIFY, self.out, 'capture'], check=True)
 
@@ -618,21 +626,21 @@ script Main { in go; out done; local points: int = 4; local result: int = 0; loc
 import "./right.nmf" as R;
 script Main {
     local n: int = 4;
-    bundle pair: L.Pair = { y: n, x: n };
+    bundle pair: L.Pair = { y: inout n, x: n };
     graph child(bundle args: L.Pair = pair) { node copy: Identity(args.x) writes args.y; }
 }'''
         first = self.build(source)
-        self.assertEqual(first, self.build(source.replace('y: n, x: n', 'x: n, y: n')))
+        self.assertEqual(first, self.build(source.replace('y: inout n, x: n', 'x: n, y: inout n')))
         for old, new, error in [
                 ('args: L.Pair', 'args: R.Pair', 'Expected Pair bundle'),
-                ('y: n, x: n', 'x: n', 'missing bundle field'),
-                ('y: n, x: n', 'x: n, y: n, z: n', 'unknown bundle field'),
-                ('y: n, x: n', 'x: n, y: n, y: n', 'duplicate bundle initializer'),
+                ('y: inout n, x: n', 'x: n', 'missing bundle field'),
+                ('y: inout n, x: n', 'x: n, y: inout n, z: n', 'unknown bundle field'),
+                ('y: inout n, x: n', 'x: n, y: inout n, y: inout n', 'duplicate bundle initializer'),
                 ('args.x', 'args.missing', 'unknown bundle member'),
                 ('args.x', 'args.x.y', 'exactly one bundle member'),
                 ('args.x', 'args', 'Select a member'),
                 ('writes args.y', 'writes args.x', 'read-only'),
-                ('y: n', 'y: pair.x', 'read-only view'),
+                ('y: inout n', 'y: inout pair.x', 'read-only view'),
                 ('x: n', 'x: pair.x', 'Cyclic')]:
             with self.subTest(new=new):
                 msg = self.build(source.replace(old, new), error)
@@ -646,30 +654,30 @@ script Main {
 block Copy<T>(read src: T, inout dst: T) {
     in start; out done;
     node cp: Identity(src) writes dst;
-    flow start -> cp -> done;
+    start -> cp -> done;
 }
 script Main {
     in go; out done;
     graph relay(bundle data: Data = storage.pair) {
         in start; out done;
-        node copy: Copy(src: data.before, dst: data.answer);
+        node copy: Copy(src: data.before, dst: inout data.answer);
         node change: Identity(9) writes data.score;
-        flow start -> copy -> change -> done;
+        start -> copy -> change -> done;
     }
     graph storage {
         export bundle pair: Data = memory.pair;
         graph memory {
             local points: int = 4;
             local result: int = 0;
-            export bundle pair: Data = {before: points, score: points, answer: result};
+            export bundle pair: Data = {before: points, score: inout points, answer: inout result};
         }
     }
-    flow go -> relay -> done;
+    go -> relay -> done;
 }'''
         first = self.build(source)
         self.expect_locals('Main', points=9, result=4)
         explicit = source.replace('Copy(src:', 'Copy<int>(src:')
-        regroup = 'bundle view: Data = {score: data.score, before: data.before, answer: data.answer};'
+        regroup = 'bundle view: Data = {score: inout data.score, before: data.before, answer: inout data.answer};'
         for text in (source, explicit):
             self.assertEqual(first, self.build(text))
             self.assertEqual(first, self.build(text.replace('data.', 'view.').replace('node copy:', regroup + ' node copy:')))
@@ -738,12 +746,12 @@ script Main {
     sink normal, sink inactive, source styled, sink paint,
     source painted, sink drawn, sink arm,
 ) {
-    enqueue playable -> normal;
-    flow locked -> inactive;
-    flow draw -> testButton;
-    flow styled -> paint;
-    flow painted -> drawn;
-    dispatch playable -> arm;
+    playable -> normal;
+    locked -> inactive;
+    draw -> testButton;
+    styled -> paint;
+    painted -> drawn;
+    playable -> arm;
 }''')
         route = '''inline route: Buttons.ArmButton(
     draw: draw, testButton: ifButtonInactive,
@@ -752,12 +760,12 @@ script Main {
     styled: selectGameFont03a, paint: textSelected.On,
     painted: textSelected."Exit On", drawn: drawn, arm: arm,
 );'''
-        original = '''enqueue ifButtonInactive.False -> selectGameFont03a.normal;
-    flow ifButtonInactive.True -> selectGameFont03a.inactive;
-    flow draw -> ifButtonInactive;
-    flow selectGameFont03a -> textSelected.On;
-    flow textSelected."Exit On" -> drawn;
-    dispatch ifButtonInactive.False -> arm;'''
+        original = '''ifButtonInactive.False -> selectGameFont03a.normal;
+    ifButtonInactive.True -> selectGameFont03a.inactive;
+    draw -> ifButtonInactive;
+    selectGameFont03a -> textSelected.On;
+    textSelected."Exit On" -> drawn;
+    ifButtonInactive.False -> arm;'''
         switch = 'node ifButtonInactive: "Binary Switch"(buttonInactive);'
         font = '''node selectGameFont03a: "Parameter Selector" with {
         in "In 0" as inactive; in "In 1" as normal;
@@ -810,19 +818,19 @@ script Main {
     def test_inline_forwarding(self):
         source = '''inline block Copy<T>(read src: T, inout dst: T, source begin, sink finish) {
     node cp: Identity(src) writes dst;
-    flow begin -> cp -> finish;
+    begin -> cp -> finish;
 }
 inline block Wrap(read x: int, inout y: int, source start, sink end) {
-    inline inside: Copy(src: x, dst: y, begin: start, finish: end);
+    inline inside: Copy(src: x, dst: inout y, begin: start, finish: end);
 }
 script Main {
     in go; out done; local points: int = 4; local result: int = 0;
-    inline copy: Wrap(x: points, y: result, start: go, end: done);
+    inline copy: Wrap(x: points, y: inout result, start: go, end: done);
 }'''
         direct = '''script Main {
     in go; out done; local points: int = 4; local result: int = 0;
     node cp: Identity(points) writes result;
-    flow go -> cp -> done;
+    go -> cp -> done;
 }'''
         self.assertEqual(self.build(direct), self.build(source))
         self.expect_locals('Main', points=4, result=4)
@@ -844,7 +852,7 @@ script Main {
     inline two: Make;
     node setSeed: Identity(7) writes one.seed;
     node cp: Identity(one.value) writes result;
-    flow go -> setSeed -> one.n -> two.n -> cp -> done;
+    go -> setSeed -> one.n -> two.n -> cp -> done;
 }'''
         self.build(source)
         self.expect_locals('Main', result=7)
@@ -859,16 +867,16 @@ script Main {
 
     def test_inline_delay_and_unused_endpoint(self):
         code = '''inline block Later(source begin, sink finish) {
-    link pause = begin -> finish {current_delay: 1, initial_delay: 2};
+    begin -> finish delay visits(2) as pause;
 }
 script Main {in go;out done;inline later: Later(begin: go, finish: done);}'''
         self.assertEqual(self.build(code), self.build('script Main {in go;out done;'
-            'link pause = go -> done {current_delay: 1, initial_delay: 2};}'))
+            'go -> done delay visits(2) as pause;}'))
         self.build('inline block Ignore(source arg) {} script Main {out wrong;'
                    'inline test: Ignore(arg: wrong);}', 'Expected a graph pulse')
-        self.build('inline block Bad(sink end) {node n: Nop; flow end -> n;} script S {}',
+        self.build('inline block Bad(sink end) {node n: Nop; end -> n;} script S {}',
                    'Invalid pulse direction')
-        self.build('inline block Bad(source start) {node n: Nop; flow start -> missing;} script S {}',
+        self.build('inline block Bad(source start) {node n: Nop; start -> missing;} script S {}',
                    'not declared in this graph')
         self.build('inline block Bad(source start) {node n: Identity(start);}'
                    'script S {in go;inline bad: Bad(start: go);}', 'cannot be used as data')
@@ -882,9 +890,9 @@ script Main {in go;out done;inline later: Later(begin: go, finish: done);}'''
             with self.subTest(kind=kind):
                 # An unbound Set Cell fails. Its continuation must not run.
                 body = f'''node first: {kind}; node last: Nop;
-    link wait = begin -> first.in[0] {{current_delay: 1, initial_delay: 2}};
-    link first.out[0] -> last.in[0];
-    link last.out[0] -> finish;'''
+    begin -> first.in[0] delay visits(2) as wait;
+    first.out[0] -> last.in[0];
+    last.out[0] -> finish;'''
                 flat = 'script Main {in begin; out finish; ' + body + '}'
                 before = self.build(flat)
                 trace = self.trace()
@@ -905,18 +913,18 @@ script Main {in go;out done;inline later: Later(begin: go, finish: done);}'''
 inline block Write(bundle store: State, source start) {
     node one: Identity(3) writes store.a;
     node two: Identity(2) writes store.b;
-    flow start -> one;
-    flow start -> two;
+    start -> one;
+    start -> two;
 }
 script Main {
     in go; local points: int = 4;
-    bundle pair: State = {a: points, b: points};
+    bundle pair: State = {a: inout points, b: inout points};
     inline publish: Write(store: pair, start: go);
 }'''
         conflict = self.build(code, 'Pulse conflict')
         for path in ('a -> points', 'b -> points'):
             self.assertIn(path, conflict)
-        self.build(code.replace('flow start -> two;', 'flow one -> two;'))
+        self.build(code.replace('start -> two;', 'one -> two;'))
         self.expect_locals('Main', points=2)
         self.build(code.replace('inout b:', 'read b:'), 'read-only')
 
@@ -946,11 +954,11 @@ export block ScanModes(bundle data: Inputs) {
     node trim: "Remove Column" with {target Target: CKDataArray = data.modes;}
     node add: "Insert Column" with {target Target: CKDataArray = data.modes;}
     node save: "Set Cell" with {target Target: CKDataArray = data.settings;}
-    flow go -> remove;
-    flow remove.out[0] -> trim;
-    flow trim.out[0] -> add;
-    flow add.out[0] -> save;
-    flow save.out[0] -> done;
+    go -> remove;
+    remove.out[0] -> trim;
+    trim.out[0] -> add;
+    add.out[0] -> save;
+    save.out[0] -> done;
 }'''
         self.put('scan.nmf', scan)
         owner = '''import "./scan.nmf" as Read;
@@ -958,7 +966,7 @@ object table: DataArray {}
 script Main { in go; out done;
     bundle view: Read.Inputs = {modes: &table, settings: &table};
     node scan: Read.ScanModes(data: view);
-    flow go -> scan -> done;
+    go -> scan -> done;
 }'''
         before = self.build(owner)
         rows = [row for row in self.effects() if row[0] == 'main.nmf#Main' and
@@ -973,7 +981,7 @@ script Main { in go; out done;
         self.put('scan.nmf', scan.replace('bundle data: Inputs', 'object table: DataArray')
                  .replace('data.modes', 'table').replace('data.settings', 'table'))
         self.assertEqual(before, self.build(owner.replace('data: view', 'table: &table')))
-        self.put('scan.nmf', scan.replace('flow trim.out[0] -> add;', 'flow go -> add;'))
+        self.put('scan.nmf', scan.replace('trim.out[0] -> add;', 'go -> add;'))
         self.build(owner, 'conflict')
 
     @unittest.skipUnless(REFRESH, "requires the incremental plan driver")
@@ -985,7 +993,7 @@ export inline block Forward(bundle view: L.State, source begin, sink end) {
         leaf = '''export bundle State { read x: int; inout a: int; inout b: int; }
 export inline block Copy(bundle memory: State, source start, sink done) {
     node copy: Identity(memory.x) writes memory.a;
-    flow start -> copy -> done;
+    start -> copy -> done;
 }'''
         self.put('leaf.nmf', leaf)
         main = '''import "./mid.nmf" as M;
@@ -993,7 +1001,7 @@ import "./leaf.nmf" as L;
 script Main {
     in go; out done;
     local input: int = 7; local first: int = 0; local second: int = 0;
-    bundle values: L.State = {x: input, a: first, b: second};
+    bundle values: L.State = {x: input, a: inout first, b: inout second};
     inline send: M.Forward(view: values, begin: go, end: done);
 }'''
         self.put('main.nmf', main)
@@ -1026,25 +1034,26 @@ script Main {
     def test_inline_group_sampling(self):
         grouped = '''bundle State {read prior: int; inout score: int; inout answer: int;}
 inline block Sample(bundle store: State, source start, sink finish) {
-    flow on start as send {
-        let keep = store.prior;
-        store.score = 9;
-        store.answer = keep;
-        emit finish;
-    }
+    node take: Identity(store.prior) as keep;
+    node put: Identity(9) writes store.score;
+    node send: Identity(keep) writes store.answer;
+    start -> take -> put -> send -> finish;
 }
 script Main {in go; out done; local points: int = 4; local result: int = 0;
-    bundle data: State = {prior: points, score: points, answer: result};
+    bundle data: State = {prior: points, score: inout points, answer: inout result};
     inline send: Sample(store: data, start: go, finish: done);
 }'''
         direct = '''script Main {in go; out done; local points: int = 4; local result: int = 0;
-    flow on go as send {let keep = points; points = 9; result = keep; emit done;}
+    node take: Identity(points) as keep;
+    node put: Identity(9) writes points;
+    node send: Identity(keep) writes result;
+    go -> take -> put -> send -> done;
 }'''
         for mode in ['capture', 'live']:
             with self.subTest(mode=mode):
                 if mode == 'live':
-                    direct = direct.replace('let keep = points;', '').replace('= keep;', '= points;')
-                    grouped = grouped.replace('let keep = store.prior;', '').replace('= keep;', '= store.prior;')
+                    direct = direct.replace('node take: Identity(points) as keep;', '').replace('take -> ', '').replace('Identity(keep)', 'Identity(points)')
+                    grouped = grouped.replace('node take: Identity(store.prior) as keep;', '').replace('take -> ', '').replace('Identity(keep)', 'Identity(store.prior)')
                 for text in [direct, grouped]:
                     binary = self.build(text)
                     subprocess.run([VERIFY, self.out, mode], check=True)
@@ -1053,21 +1062,21 @@ script Main {in go; out done; local points: int = 4; local result: int = 0;
                     else:
                         self.assertEqual(binary, expected)
                         self.assertEqual([r[3] for r in self.effects() if r[0] == 'main.nmf#Main' and
-                                          r[2] == 'read'], ['store.prior'])
+                                          r[2] == 'read'], ['store.prior','keep'] if mode == 'capture' else ['store.prior'])
 
     def test_inline_forward_bundle_and_type_arguments(self):
         code = '''bundle Pair {read before: int; inout next: int; script page;}
 inline block Bank(script page) {
     local value: int = 4; local saved: int = 0;
-    export bundle data: Pair = {before: value, next: saved, page: page};
+    export bundle data: Pair = {before: value, next: inout saved, page: page};
 }
 inline block Write<T>(read src: T, inout dst: T, source tick, sink end) {
     node save: Identity(src) writes dst;
-    flow tick -> save -> end;
+    tick -> save -> end;
 }
 object level: Level {}
 script Main {in go; out done;
-    inline store: Write(src: bank.data.before, dst: bank.data.next, tick: go, end: done);
+    inline store: Write(src: bank.data.before, dst: inout bank.data.next, tick: go, end: done);
     inline bank: Bank(page: &Main);
 }'''
         first = self.build(code)
@@ -1088,14 +1097,14 @@ script Main {
         pin value: int = sample;
         wire next: int = O.Addition(sample, sample);
         node save: Identity(next) writes dest;
-        flow go -> save -> finished;
+        go -> save -> finished;
     }
-    link start -> inner.go;
-    link inner.finished -> done;
+    start -> inner.go;
+    inner.finished -> done;
 }'''
         self.build(source)
         self.expect_locals('Main', result=10)
-        self.build(source.replace('int = sample;', 'int = shared;'), 'explicit graph dependency')
+        self.build(source.replace('int = sample;', 'int = shared;'), 'not a constant')
         self.build(source.replace('inout dest:', 'read dest:'), 'read-only')
 
     def test_match_effects_visit_scrutinee_and_scoped_arms(self):
@@ -1112,17 +1121,17 @@ script Main {
     def test_inline_exported_pulse_and_wire(self):
         source = '''inline block Open(source start, sink finish) {
     export node gate: "Binary Switch"(true);
-    flow start -> gate;
-    flow gate.False -> finish;
+    start -> gate;
+    gate.False -> finish;
 }
 script Main {in go; out end; local value: int = 5; local result: int = 0;
     inline one: Open(start: go, finish: end);
-    inline two: Save(val: value, dest: result, tick: one.gate.True);
+    inline two: Save(val: value, dest: inout result, tick: one.gate.True);
 }
 inline block Save(read val: int, inout dest: int, source tick) {
     wire next: int = val % 3;
     node inc: Identity(next) writes dest;
-    flow tick -> inc;
+    tick -> inc;
 }'''
         self.build(source)
         self.expect_locals('Main', result=2)
@@ -1133,9 +1142,9 @@ inline block Save(read val: int, inout dest: int, source tick) {
     def test_inline_static_generation(self):
         direct = '''script Main {in go; out done;
     generate bank for i in 0..2 {node relay: Nop;}
-    link go -> bank[0].relay.in[0];
-    link bank[0].relay.out[0] -> bank[1].relay.in[0];
-    link bank[1].relay.out[0] -> done;
+    go -> bank[0].relay.in[0];
+    bank[0].relay.out[0] -> bank[1].relay.in[0];
+    bank[1].relay.out[0] -> done;
 }'''
         inside = direct.replace('script Main {in go; out done;', 'inline block Pair(source go, sink done) {')
         inside += 'script Main {in go; out done; inline r: Pair(go: go, done: done);}'
@@ -1147,7 +1156,7 @@ inline block Save(read val: int, inout dest: int, source tick) {
         self.build(outside.replace('export node', 'node'), 'private graph member')
         self.build('''inline block Part {node relay: Nop;}
 script Main {in go; out done;
-    generate bank for i in 0..1 {inline r: Part; flow go -> r.relay -> done;}
+    generate bank for i in 0..1 {inline r: Part; go -> r.relay -> done;}
 }''', 'private graph member')
 
     def native(self, *args, error=None):
@@ -1176,11 +1185,11 @@ script Main {in go; out done;
 
     def test_detached_host(self):
         original = self.build('''object level: Level { name: "World"; }
-script Boot for &level { in start; out done; local amount: int = 2; flow start -> done; }
+script Boot for &level { in start; out done; local amount: int = 2; start -> done; }
 document {}''')
         for flags in (['--objects'], ['--objects', '--lift']):
             source = self.native('decompile', self.out, '--no-import', *flags)
-            self.assertIn('for &world', source)
+            self.assertIn('for &world' if '--lift' in flags else 'scripts: [&boot]', source)
             self.out.unlink()
             self.assertEqual(original, self.build(source))
             self.assertEqual(source, self.native('decompile', self.out, '--no-import', *flags))
@@ -1257,7 +1266,7 @@ document {}''')
             moved = moved.replace('    node nop: Nop;', '    ' + site, 1)
             moved = moved.replace('switchOnMessageStartMenu.out[5] -> nop.in',
                                   'switchOnMessageStartMenu.out[5] -> ' + call + '.in')
-            moved = moved.replace('flow nop.out[0] -> pauseLevel', 'flow ' + call + '.out[0] -> pauseLevel')
+            moved = moved.replace('nop.out[0] -> pauseLevel', call + '.out[0] -> pauseLevel')
             self.build(moved, 'route port outside this graph')
             self.assertEqual(original, self.build(moved.replace('&eventHandler.nop,',
                                                                '&eventHandler.' + path + ',')))
@@ -1326,23 +1335,23 @@ document {}''')
     graph Target {
         in In; out Out;
         node inner: Nop { in In; out Out; }
-        link In -> inner.in[0]; link inner.out[0] -> Out;
+        In -> inner.in[0]; inner.out[0] -> Out;
     }
-    link Start -> Source.in[0];
-    link timed = Source.out[0] -> Target.in[0] { current_delay: -2, initial_delay: 5 };
-    link other = Source.out[0] -> Target.in[0] { current_delay: 6, initial_delay: 5 };
+    Start -> Source.in[0];
+    Source.out[0] -> Target.in[0] delay visits(5) as timed;
+    Source.out[0] -> Target.in[0] delay visits(5) as other;
 }''')
         relay = '''export block Relay {
     in Activate; out Done;
     node relay: Nop { in In; out Out; }
-    link Activate -> relay.in[0]; link relay.out[0] -> Done;
+    Activate -> relay.in[0]; relay.out[0] -> Done;
 }'''
         overlay = '''import "./logic.nmf" as R;
 overlay Edit for script("Main") {
     ref src: node<Nop> = path("Source"); ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 5, current_delay: -2); delete old;
+    ref old: edge = edge(src.out[0], dst.in[0], initial_delay: 5, current_delay: -2); delete old;
     node bridge: R.Relay;
-    link src.out[0] -> bridge.in[0]; link bridge.out[0] -> dst.in[0];
+    src.out[0] -> bridge.in[0]; bridge.out[0] -> dst.in[0];
 }'''
         self.put('edit.nmf', overlay)
         self.put('logic.nmf', relay)
@@ -1356,6 +1365,11 @@ overlay Edit for script("Main") {
             self.native('compare', target, replay)
             return target
 
+        # Unequal saved countdowns exist only in a physical document.
+        raw = self.native('decompile', self.out, '--objects')
+        self.assertEqual(raw.count('current_delay: 5, initial_delay: 5'), 2)
+        raw = raw.replace('current_delay: 5,', 'current_delay: 65534,', 1).replace('current_delay: 5,', 'current_delay: 6,', 1)
+        original = self.build(raw)
         changed = patch('first', self.out)
         first = changed.read_bytes()
         self.assertNotEqual(original, first)
@@ -1388,8 +1402,8 @@ overlay Edit for script("Main") {
     in go; out done;
     node display: "Text Display";
     expose display.pin[0] as pin offset;
-    flow go -> display.in[0];
-    flow display.out[0] -> done;
+    go -> display.in[0];
+    display.out[0] -> done;
 }''')
         text = self.native('decompile', self.out, '--objects', '--lift', '--no-import')
         selector = 'display.pin["Offset"]'
@@ -1429,8 +1443,9 @@ overlay Edit for script("Main") {
         for path, expected in [
             ('tests/bound_handler.nmf', ('script Compute for &host', '@[id: 4] node n:',
                                          '@[id: 5] in trigger;', 'on Run as ', 'emit n.in["trigger"];')),
-            ('examples/native-document.nmf', ('script Pass for &world', '@[id: 23] in Start;',
-                                              '@[id: 39] link ', 'current_delay: 2, initial_delay: 7')),
+            ('examples/native-document.nmf', ('script pass for &world', 'id: 23, name: "Start"',
+                                              'id: 39, path: "delayFinish"', 'current_delay: 2, initial_delay: 7',
+                                              'start -> finish delay visits(7) as delayFinish;')),
         ]:
             with self.subTest(path=path):
                 source = (repo / path).read_text()
@@ -1465,7 +1480,7 @@ overlay Edit for script("Main") {
             return self.native('decompile', path, '--objects', '--lift', '--no-import', '--bindings')
 
         source = lift(GAME / 'base.cmo')
-        edge = 'flow start -> iteratorRegisterNmo.in[0];'
+        edge = 'start -> iteratorRegisterNmo.in[0];'
         branch = 'on start as auditBranch { let limit = 4; if limit > 1 { emit iteratorRegisterNmo.in[0]; } }'
         self.assertIn(edge, source)
         counter = Path(__file__).with_name('document_counter.nmf').read_text()

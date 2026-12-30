@@ -72,7 +72,11 @@ on Work as work { for i in 0..1000 { emit Done; } }""", "at most 64 iterations")
     if not marker or prefix != "script script_1":
         raise ValueError("unexpected adapter assertion or projection")
     source = work / "unit-010.nmf"
-    source.write_text(prefix + " {" + body)
+    # The projection is anchored. Create the independent input with an
+    # authored pulse, after checking the complete saved topology.
+    if body.count("link Run -> Done;") != 1:
+        raise ValueError("missing relay edge")
+    source.write_text(prefix + " {" + body.replace("link Run -> Done;", "Run -> Done;"))
     graph = work / "unit-010.nms"
     run("compile", "--new", source, "-o", graph)
     check_graph(graph, "script_1", SAMPLES / "scratch-016.nmf")
@@ -109,8 +113,17 @@ on Work as work { for i in 0..1000 { emit Done; } }""", "at most 64 iterations")
     # native name reloads as none. File IDs come from the actual save.
     source = work / "nested.nmf"
     sample = (SAMPLES / "accept-exact-pulse.nmf").read_text()
-    source.write_text(re.sub(r"@\[file_id: [^]]*\]\s*", "", sample))
+    seed = re.sub(r"@\[file_id: [^]]*\]\s*", "", sample)
+    seed = re.sub(r"link edge_11 = (.*?) \{.*?\};", r"\1 delay visits(32767) as edge_11;", seed)
+    seed = re.sub(r"link edge_10 = (.*?) \{.*?\};", r"\1 as edge_10;", seed)
+    source.write_text(seed.replace("link ", ""))
     run("compile", "--new", source, "-o", "seed.nms")
+    run("decompile", "--objects", "seed.nms", "-o", "physical.nmf")
+    physical = work / "physical.nmf"
+    text = physical.read_text()
+    assert text.count("current_delay: 32767") == 1
+    physical.write_text(text.replace("current_delay: 32767", "current_delay: 32768"))
+    run("compile", "--new", physical, "-o", "seed.nms")
     base = work / "nested.nms"
     ids = subprocess.check_output([rename, data, "seed.nms", base, "--nested"],
                                   cwd=work, text=True, timeout=60).strip().split(";")

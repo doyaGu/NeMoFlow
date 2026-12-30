@@ -259,7 +259,7 @@ operation Triangle<A,B,C> { (a:Edge<A,B>,b:Edge<B,C>,c:Edge<C,A>)->int=1; }
               '] extern ' + external + ' }' + script(""), "captures")
     check(sink + "<bool> with { pin value:int=3; } }", "Conflicting")
     check(sink + " with { pin value=3; } }", "Undetermined")
-    check(sink + "; pin x:int; link x -> s.pin[0]; }", "Undetermined")
+    check(sink + "(pin[0]: x); pin x:int; }", "Undetermined")
     mix = "block Mix<T>(x:T=0,y:T=1.5) { pin p:T=x; } script Main=Mix"
     for actual in ("", "(x:0,y:1.5)", "(y:1.5,x:0)"):
         check(mix + actual + ";")
@@ -284,15 +284,15 @@ operation Triangle<A,B,C> { (a:Edge<A,B>,b:Edge<B,C>,c:Edge<C,A>)->int=1; }
     template = "block Unused<T>{pin v:T;"
     for item, why in (
         ("in A; in A;", "Duplicate graph"),
-        ("in A; flow A -> Missing;", "Unknown graph endpoint"),
-        ("in A; out B; flow B -> A;", "correct direction"),
-        ("in A; out B; link A -> missing.in[0];", "Unknown graph endpoint"),
-        ("pin a:int; pin b:bool; link a -> b;", "Incompatible link"),
-        ("in Go; pin a:int; link Go -> a;", "pulse and a data"),
+        ("in A; A -> Missing;", "Unknown graph endpoint"),
+        ("in A; out B; B -> A;", "correct direction"),
+        ("in A; out B; A -> missing.in[0];", "Unknown graph endpoint"),
+        ("pin a:int; pin b:bool from a;", "Incompatible nominal types"),
+        ("in Go; pin a:int; Go -> a;", "correct direction"),
         ("in Go; lifecycle(start:Go,stop:Missing);", "Unknown graph endpoint"),
         ("node n:UnknownPrototype;", "Unknown block"),
         ("node n:Op(missing+1) as result;", "Unknown value"),
-        ("block Inner{in A; flow A -> Missing;}", "Unknown graph endpoint"),
+        ("block Inner{in A; A -> Missing;}", "Unknown graph endpoint"),
         ("generate g for i in 0..missing {in A;}", "Unknown value"),
         ("generate g for i in 0..0 {wire w:int=missing;}", "Unknown value"),
         ("pin bad:int=Missing();", "Unknown constructor"),
@@ -308,7 +308,7 @@ operation Triangle<A,B,C> { (a:Edge<A,B>,b:Edge<B,C>,c:Edge<C,A>)->int=1; }
         ("wire bad:int=Id::<int>(1);", "Only handler values"),
     ):
         check(template + item + "}" + script(""), why)
-    check(template + "in A; out B; flow A -> B; wire add:T=v+v;}" + script(""))
+    check(template + "in A; out B; A -> B; wire add:T=v+v;}" + script(""))
     check(template + "in A;on A as a{after t(1,x:v);}timer t(x:T):frames{} }" + script(""))
     check(template + "wire add:T=v+v;} script S=Unused<bool>;", "constraint")
     check(template + "node n:Op(v+v) as sum; wire w:T=sum;}" + script(""))
@@ -810,8 +810,8 @@ def check_regions(folder):
         in Start;
         node Source: Nop { in In; out Out; }
         graph Target { in In; out Out; node inner:Nop { in In; out Out; }
-                       link In -> inner.in[0]; link inner.out[0] -> Out; }
-        link Start -> Source.in[0]; link Source.out[0] -> Target.in[0];
+                       In -> inner.in[0]; inner.out[0] -> Out; }
+        Start -> Source.in[0]; Source.out[0] -> Target.in[0];
     }""")
     library = folder / "helpers.nmf"
     source = folder / "overlay.nmf"
@@ -835,14 +835,14 @@ block Worker<T>(initial:T) {
 }
 overlay Edit for script("Main") {
     ref src:node<Nop> = path("Source"); ref dst:graph=path("Target");
-    ref old:link=edge(src.out[0],dst.in[0],initial_delay:0,current_delay:0); delete old;
+    ref old:edge=edge(src.out[0],dst.in[0],initial_delay:0,current_delay:0); delete old;
     graph bridge {
         in Activate; out Done;
         node task:Worker<int>(initial:42);
-        link Activate -> task.in["Start"]; link Activate -> task.in["Run"];
-        link task.out["Done"] -> Done;
+        Activate -> task.in["Start"]; Activate -> task.in["Run"];
+        task.out["Done"] -> Done;
     }
-    link src.out[0] -> bridge.in[0]; link bridge.out[0] -> dst.in[0];
+    src.out[0] -> bridge.in[0]; bridge.out[0] -> dst.in[0];
 }
 """.replace("BODY", body))
         if order == 2:

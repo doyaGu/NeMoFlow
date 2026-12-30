@@ -40,16 +40,20 @@ def main():
             assert not re.search(r'(?m)^\s*(?:records\s*:|raw\s|// nmf raw sidecar|@\[file_id:)', text), name
             assert re.search(r"(?m)^script ", text), name
             assert not re.search(r"(?m)^\s*(?:script_bindings|object_order|layout|sectioned|routes):|"
-                                 r"@\[(?:behavior_state|raw_name|layout):|\$flow\.", text), name
+                                 r"@\[(?:raw_name|layout):|\$flow\.", text), name
             assert not exported.with_suffix(".raw.nmf").exists(), name
             if path.stem == "bound_handler":
                 assert '@[id: 4] node n: "Bezier Progression" {' in text, name
                 assert '@[id: 5] in trigger;' in text and 'emit n.in["trigger"];' in text, name
                 assert "on Run as " in text, name
             if path.stem == "native-document":
-                assert "@[id: 20]" in text and "@[id: 23] in Start;" in text, name
-                assert "@[id: 26] out Finish;" in text and "@[id: 39] link " in text, name
+                assert 'id: 20,' in text and 'id: 23, name: "Start"' in text, name
+                assert 'id: 26, name: "Finish"' in text and 'id: 39, path: "delayFinish"' in text, name
+                assert 'start -> finish delay visits(7) as delayFinish;' in text, name
+                assert text.count('@[behavior_state: {flags: 0x00000002}]') == 1, name
                 assert text.count("current_delay: 2, initial_delay: 7") == 1, name
+            if name != 'examples/native-document.nmf':
+                assert '@[behavior_state:' not in text, name
             if not document:
                 assert not re.search(r"(?m)^document ", text), name
                 counts["plain"] += 1

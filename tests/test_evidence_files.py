@@ -17,10 +17,10 @@ def exercise(folder, target):
     nested = folder / "nested part"
     nested.mkdir()
     child = nested / "inner.nmf"
-    child.write_text("export block Relay {in Enter;out Exit;link Enter->Exit;}\n")
+    child.write_text("export block Relay {in Enter;out Exit;Enter->Exit;}\n")
     leaf.write_text('import "./nested part/inner.nmf" as dep; export block Relay {'
                     'in Enter;out Exit;node unit:dep.Relay;'
-                    'link Enter->unit.in[0];link unit.out[0]->Exit;}\n')
+                    'Enter->unit.in[0];unit.out[0]->Exit;}\n')
     imported = folder / "imported.nmf"
     imported.write_text('import "./leaf.nmf" as inner; script Imported = inner.Relay;\n')
     imports = folder / "imports"
@@ -53,7 +53,7 @@ script Main {
     wire pick:int=O.Random(low,high);
     node take: Identity(pick) writes result;
     node relay: Nop;
-    flow Run -> take -> relay -> Done;
+    Run -> take -> relay -> Done;
 }
 """)
     entry = Path(__file__).resolve().parents[1] / "tools/nmf_evidence.py"
@@ -94,10 +94,10 @@ script Main {
     overlay.write_text("""overlay Edit for script("Main") {
         ref a: node<Identity> = path("take");
         ref b: node<Nop> = path("relay");
-        ref old: link = edge(a.out[0], b.in[0], initial_delay:0, current_delay:0);
+        ref old: edge = edge(a.out[0], b.in[0], initial_delay:0, current_delay:0);
         delete old;
         node bridge: Nop;
-        link a.out[0] -> bridge.in[0]; link bridge.out[0] -> b.in[0];
+        a.out[0] -> bridge.in[0]; bridge.out[0] -> b.in[0];
     }
 """)
     managed = folder / "managed"
@@ -183,7 +183,7 @@ def exercise_host(folder, target, fixture):
         node take:"Get Component" with { pin Variable:Floor=floor;
             pout "Component 1":Geometry; pout "Component 2":bool; pout "Component 3":int;
             add pout "Component 4":bool; add pout "Component 5":bool; }
-        flow Run->take;
+        Run->take;
     }"""
     def reverse_publications(rows):
         indices=[i for i,r in enumerate(rows) if r[0]=="capture-event"]
@@ -195,7 +195,7 @@ def exercise_host(folder, target, fixture):
     unknown = folder / "unknown-copier.nmf"
     unknown.write_text('script Unknown {in Run;local floor:Floor=Floor("Bounding Box",true,2,false,true);'
                        'local saved:Floor=Floor("Bounding Box",false,0,false,false);'
-                       'node copy:Identity(floor) writes saved;flow Run->copy;}')
+                       'node copy:Identity(floor) writes saved;Run->copy;}')
     saved = folder / "unknown-copier"
     saved.mkdir()
     target.compile(saved, unknown, None)
@@ -222,11 +222,11 @@ def exercise_host(folder, target, fixture):
     entity_target=replace(target,profile="libnmo-entity-v1")
     policy=check("entity-contract", """overlay Observe for script("Main") {
         ref a:node<Nop>=path("take"); ref b:node<Nop>=path("relay");
-        ref old:link=edge(a.out[0],b.in[0],initial_delay:0,current_delay:0); delete old;
+        ref old:edge=edge(a.out[0],b.in[0],initial_delay:0,current_delay:0); delete old;
         graph bridge { extern object actor:Entity3D=object("Ball");
             in Start;in Stop;out Done;lifecycle(start:Start,stop:Stop);reg p:vec3;
             on lifecycle.start as run {let v=position(actor);p=v;emit Done;} }
-        link a.out[0]->bridge.in[0];link bridge.out[0]->b.in[0];
+        a.out[0]->bridge.in[0];bridge.out[0]->b.in[0];
     }""",[modify("entity",-3,"2"),modify("entity",-1,"0")],entity_target,base)
     static=produce(store,policy,{"entity:0:0/LiveAt":"static"})
     rejected(lambda: verify(store,policy,static))

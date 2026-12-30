@@ -53,9 +53,12 @@ class Units(unittest.TestCase):
         self.put('read.nmf', '''import "./main.nmf" as Entry;
 export bundle State { read before: int; inout score: int; }
 export inline block Change(bundle data: State, source tick, sink done) {
-    flow on tick as adjust {
-        if data.before > 0 { data.score = 3; emit done; } else { data.score = 2; emit done; }
-    }
+    node choose: Test(data.before > 0);
+    node high: Identity(3) writes data.score;
+    node low: Identity(2) writes data.score;
+    tick -> choose;
+    choose.True -> high -> done;
+    choose.False -> low -> done;
 }''')
         text = '''import "./read.nmf" as R;
 script Main {
@@ -68,7 +71,7 @@ script Main {
         export bundle shared: R.State = mem.grouped;
         graph mem {
             local value: int = 4;
-            export bundle grouped: R.State = {score: value, before: value};
+            export bundle grouped: R.State = {score: inout value, before: value};
         }
     }
 }'''
@@ -76,11 +79,11 @@ script Main {
         result = self.invoke('effects', self.entry)
         self.assertEqual(result, self.invoke('effects', self.entry))
         rows = [r.split('\t') for r in result.splitlines()[1:]]
-        reads = [r for r in rows if r[0] == 'main.nmf#Main']
-        self.assertEqual([r[2] for r in reads], ['read', 'assign', 'assign'])
+        reads = [r for r in rows if r[0] == 'main.nmf#Main' and r[2] in ('read', 'publish')]
+        self.assertEqual([r[2] for r in reads], ['read', 'publish', 'publish'])
         self.assertEqual(len({r[6] for r in reads}), 3)
         self.assertEqual({r[5] for r in reads}, {'main.nmf#Main.store.mem.value'})
-        self.assertIn('assign\tdata.score\tinout\tdata.score', result)
+        self.assertIn('publish\tdata.score\tinout\tdata.score', result)
         self.assertIn('read\tdata.before\tread\tdata.before', result)
 
     def test_effect_targets_preserve_quoted_components(self):
@@ -174,7 +177,7 @@ export script Tick { export local visible: int = 0; local secret: int = 1; }''')
         for definition, reason in [
             ('block Copy<T>(read src: T, read dst: T) { node cp: Identity(src) writes dst; }',
              "read-only 'dst'"),
-            ('block Bad(read input: int) { in start; flow on start as reset { input = 7; } }',
+            ('block Bad(read input: int) { in start; on start as reset { input = 7; } }',
              "read-only 'input'"),
             ('block Bad(read input: int) { graph nested(inout data: int = input) {} }',
              "read-only 'input'"),
@@ -342,14 +345,14 @@ export script Boot for &World.level {
         text = self.roundtrip("""script S {
     in start;
     out next;
-    flow start -> save.store;
-    flow save.store.Found -> next;
-    enqueue proximity.arrival.EnterRange -> proximity.arrival.Off;
-    dispatch proximity.arrival.EnterRange -> next;
-    flow on save.store.Found as received { emit next; }
+    start -> save.store;
+    save.store.Found -> next;
+    proximity.arrival.EnterRange -> proximity.arrival.Off;
+    proximity.arrival.EnterRange -> next;
+    on save.store.Found as received { emit next; }
 }""")
-        self.assertIn("flow start -> save.store;", text)
-        self.assertIn("flow save.store.Found -> next;", text)
+        self.assertIn("start -> save.store;", text)
+        self.assertIn("save.store.Found -> next;", text)
 
     def test_interfaces(self):
         text = self.roundtrip("""export bundle Controls {
@@ -375,7 +378,7 @@ export inline block Save<T>(source sourcePin, sink sinkPin) {
     export node store: "Set Cell" with {
         export pout Result: int as result;
     }
-    flow sourcePin -> store -> sinkPin;
+    sourcePin -> store -> sinkPin;
 }
 """)
         for part in ('export bundle Controls', 'source sourcePin', 'export inline block',
@@ -389,7 +392,7 @@ export inline block Save<T>(source sourcePin, sink sinkPin) {
                          'bundle X { host x: DataArray; }', 'block X(object t: T = &x) {}',
                          'script X { export read x: int = 1; }',
                          'inline block X { graph Child {} }', 'inline block X { in Go; }',
-                         'inline block X { on frame as tick {} }', 'inline block X { reg x: int; }',
+                         'inline block X { on frame as {} }', 'inline block X { reg x: int; }',
                          'script X { export node y: N; }', 'script X { inline x: B(1); }',
                          'script X { export inout setting x: int = 0; }',
                          'script X { bundle x: Y = {a: 1}; }', 'script X { inline x: B(); }',
@@ -451,7 +454,7 @@ document {
                          'document { storage: [{pin: &x, parameter: &a.b.c}]; }',
                          'document { table: [{packed: &p}]; }',
                          'document { script_bindings: [{settings: {pouts: [{packed: &p, constant: &v}]}}]; }',
-                         'script S { link anchor(Ready.Wait) -> P.pin[0]; }'):
+                         'script S { anchor(Ready.Wait) -> P.pin[0]; }'):
             with self.subTest(fragment=fragment):
                 self.reject(fragment, 'main.nmf:')
 
