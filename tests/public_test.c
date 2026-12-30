@@ -33,8 +33,8 @@ static const char beside[] = "script Beside {\n"
                              " in Start; in Stop; in Go; out Done;\n"
                              " lifecycle(start: Start, stop: Stop);\n"
                              " reg lit: bool = false;\n"
-                             " node relay: Nop; node back: Nop;\n"
-                             " link Go -> relay.in[0]; link back.out[0] -> Done;\n"
+                             " node relay: Nop { in In; out Out; } node back: Nop { in In; out Out; }\n"
+                             " Go -> relay.in[0]; back.out[0] -> Done;\n"
                              " on relay.out[0] as toggled { lit = !lit; emit back.in[0]; }\n"
                              "}\n";
 static const char shaker[] =
@@ -347,8 +347,8 @@ static const char game[] =
     " in Start; out Done;\n"
     " node wait: \"Wait Message\";\n"
     " node pick: parts.Picker;\n"
-    " link Start -> wait.in[0];\n"
-    " link wait.out[0] -> Done;\n"
+    " Start -> wait.in[0];\n"
+    " wait.out[0] -> Done;\n"
     "}\n";
 
 /* A library of blocks: one of its own, and Wait Message declared again with
@@ -383,6 +383,10 @@ static void blocks(void)
     nmf_program_t *program = NULL;
     nmf_diagnostic_t d = {0};
     CHECK(nmf_program_analyze(sources, 2, test_libraries(), &program, &d) == NMF_OK);
+    if (!program) {
+        nmf_diagnostic_release(&d);
+        return;
+    }
     CHECK(nmf_program_block_count(program) == 4 && !nmf_program_block(program, 4));
 
     /* A definition: the message handler makes it a receiver. */
@@ -507,10 +511,10 @@ static void blocks(void)
      * file does not see it. Blocks come in the order their units were read. */
     static const char relay[] = "import Logics as L;\n"
                                 "export block Relay { in In; out Out; node n: L.Nop;\n"
-                                "  link In -> n.in[0]; link n.out[0] -> Out; }\n";
+                                "  In -> n.in[0]; n.out[0] -> Out; }\n";
     static const char uses[] = "import \"./parts.nmf\" as parts;\nscript Main = parts.Relay;\n";
     static const char borrows[] = "import \"./parts.nmf\" as parts;\n"
-                                  "script Main { in Start; node n: L.Nop; link Start -> n.in[0]; }\n";
+                                  "script Main { in Start; node n: L.Nop; Start -> n.in[0]; }\n";
     const nmf_source_t through[] = {{"game/main.nmf", uses, strlen(uses)},
                                     {"game/parts.nmf", relay, strlen(relay)}};
     CHECK(nmf_program_analyze(through, 2, test_libraries(), &program, &d) == NMF_OK &&
@@ -831,7 +835,7 @@ static void identity_instances(void)
 #define GATE "@[guid: guid\"4E4D4601-00000002\", version: 1]\nblock Gate {\n" GATE_BODY "}\n"
     static const char *const sources[] = {
         GATE "script Demo { in Start; in Stop; in Go; node g: Gate;\n"
-             " link Start -> g.in[0]; link Stop -> g.in[1]; link Go -> g.in[2]; }\n",
+             " Start -> g.in[0]; Stop -> g.in[1]; Go -> g.in[2]; }\n",
         GATE "script Demo = Gate;\n",
         "script Demo {\n" GATE_BODY
         " local \"$flow.block\": str = \"4E4D4601-00000002 1\";\n}\n",

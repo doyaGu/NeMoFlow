@@ -179,7 +179,12 @@ static void test_roles(void)
     made_open(&m);
 
     /* Declarations to roles, roles to calls. */
-    CHECK(declare(&m, counting));
+    bool declared = declare(&m, counting);
+    CHECK(declared);
+    if (!declared) {
+        made_close(&m);
+        return;
+    }
     CHECK(m.s.standalone && m.s.root == 0 && !strcmp(m.s.roles[0].key, "graph"));
     CHECK(m.s.count == 24 && nmf_structure_present(&m.s) == 24 && m.s.wire_count == 5);
     const nmf_role_t *counter = role_of(&m.s, "graph/node:7:counter/998f000f-f000f899");
@@ -811,7 +816,7 @@ static void test_script_budget(void)
     static const char source[] =
         "script Budget {\n"
         " in Start; node First: Nop; node Second: Nop;\n"
-        " link Start -> First.in[0]; link First.out[0] -> Second.in[0];\n"
+        " Start -> First.in[0]; First.out[0] -> Second.in[0];\n"
         "}\n";
     const nmf_source_t input = {"budget.nmf", source, sizeof(source) - 1};
     fake_host_t host = {0};
@@ -948,8 +953,8 @@ static void test_script(void)
     static const char relay[] = "export block Relay {\n"
                                 " in In; out Out;\n"
                                 " node relay: Nop;\n"
-                                " link In -> relay.in[0];\n"
-                                " link relay.out[0] -> Out;\n"
+                                " In -> relay.in[0];\n"
+                                " relay.out[0] -> Out;\n"
                                 "}\n";
     const nmf_source_t imported[] = {{"main.nmf", entry, sizeof(entry) - 1},
                                      {"parts/relay.nmf", relay, sizeof(relay) - 1}};
@@ -968,7 +973,7 @@ static void test_script(void)
     host.fail_at = 7;
     CHECK(script(&host, imported, 2, NULL, NULL, &out, &d) == NMF_HOST_FAILED &&
           out.host_status == 77 && d.path && !strcmp(d.path, "parts/relay.nmf") &&
-          d.line == 4 && d.column == 2 && d.end_line == 4 && d.end_column == 25);
+          d.line == 4 && d.column == 8 && d.end_line == 4 && d.end_column == 19);
     fake_host_release(&host);
 
     static const char generated[] =
@@ -1032,8 +1037,8 @@ static void test_script(void)
     " on Go as go { if (Open && (mode == Limit)) /* then */ { mode = 0; emit Done; }\n"             \
     "             else { mode = 2; emit Skipped; } }\n"
 #define GATE_WIRING                                                                              \
-    " link Start -> g.in[0]; link Stop -> g.in[1]; link Go -> g.in[2];\n"               \
-    " link g.out[0] -> Finished; link g.out[1] -> Missed;\n"
+    " Start -> g.in[0]; Stop -> g.in[1]; Go -> g.in[2];\n"               \
+    " g.out[0] -> Finished; g.out[1] -> Missed;\n"
 #define GATE_IDENTITY " local \"$flow.block\": str = \"4E4D4601-00000002 1\";\n"
     static const char gate[] = "@[guid: guid\"4E4D4601-00000002\", version: 1]\n"
                                "block Gate {\n" GATE_BODY "}\n";
@@ -1063,7 +1068,7 @@ static void test_script(void)
         CHECK(host.log.data && other.log.data && host.log.size == other.log.size &&
               !memcmp(host.log.data, other.log.data, host.log.size));
         CHECK(a.objects == b.objects && a.features == b.features && a.objects > 100);
-        CHECK(strstr(host.log.data, "$flow.block"));
+        CHECK(host.log.data && strstr(host.log.data, "$flow.block"));
         char *formatted = NULL;
         size_t size = 0;
         CHECK(nmf_ast_format(made.data, made.size, &formatted, &size, &d) == NMF_OK &&
@@ -1121,10 +1126,10 @@ static void test_script(void)
         "@[guid: guid\"302561c4-0d282980\", version: 65536, variable: [\"in\", \"out\"],\n"
         "  name: \"Nop\"] extern block Relay { in \"In 0\"; out \"Out 0\"; }\n"
         "script S { in In; out Out; node r: Relay;\n"
-        " link In -> r.in[0]; link r.out[0] -> Out; }\n";
+        " In -> r.in[0]; r.out[0] -> Out; }\n";
     static const char direct[] =
         "import Logics as L;\nscript S { in In; out Out; node r: L.Nop;\n"
-        " link In -> r.in[0]; link r.out[0] -> Out; }\n";
+        " In -> r.in[0]; r.out[0] -> Out; }\n";
     {
         const nmf_source_t a_source[] = {{"main.nmf", renamed, sizeof(renamed) - 1}};
         const nmf_source_t b_source[] = {{"main.nmf", direct, sizeof(direct) - 1}};
