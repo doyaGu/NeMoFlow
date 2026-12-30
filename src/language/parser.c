@@ -60,13 +60,18 @@ typedef struct parser {
 
 /* Formatting and inspection accept the complete grammar. Do not let an
  * unimplemented construct disappear in expansion, even in an unused import. */
-static void pending(parser_t *p, unsigned stage, const char *feature)
+static void pending_at(parser_t *p, nmf_span_t span, unsigned stage, const char *feature)
 {
     if (p->tree && !p->tree->pending_stage) {
         p->tree->pending_stage = stage;
-        p->tree->pending_span = p->lex.span;
+        p->tree->pending_span = span;
         p->tree->pending_feature = feature;
     }
+}
+
+static void pending(parser_t *p, unsigned stage, const char *feature)
+{
+    pending_at(p, p->lex.span, stage, feature);
 }
 
 /* ---- Errors and tokens ------------------------------------------------- */
@@ -781,7 +786,7 @@ static nmf_ast_arguments_t arguments(parser_t *p, unsigned depth, arg_site_t sit
             if (key && !simple_key && !(site == COMPONENT_ARGS && lane_label(key)))
                 fail_at(p, key->span, "An argument's key is a name or a quoted name");
             if (key && !simple_key)
-                pending(p, 2, "Indexed component arguments");
+                pending_at(p, key->span, 2, "Indexed component arguments");
             argument.key = argument.value;
             argument.value = actual(p, depth, site);
             if (nmf_selector_file_id_key(key) && argument.value &&
@@ -1748,7 +1753,7 @@ static bool signed_link_delay(const nmf_ast_value_t *v)
 }
 
 /* from -> to; after `link`, or name = from -> to followed by two delays. */
-static nmf_ast_expr_t *link_endpoint(parser_t *p, bool saved)
+static nmf_ast_expr_t *saved_endpoint(parser_t *p)
 {
     if (!at_word(p, "anchor"))
         return selector(p, 0);
@@ -1756,10 +1761,6 @@ static nmf_ast_expr_t *link_endpoint(parser_t *p, bool saved)
     nmf_lexer_next(&next);
     if (next.kind != '(')
         return selector(p, 0);
-    if (!saved) {
-        fail(p, "anchor requires a saved link endpoint");
-        return NULL;
-    }
     advance(p);
     need(p, '(');
     nmf_ast_name_t root;
@@ -1779,7 +1780,7 @@ static nmf_ast_expr_t *link_endpoint(parser_t *p, bool saved)
     return e;
 }
 
-static void connection(parser_t *p, nmf_ast_item_t *item, bool saved)
+static void saved_connection(parser_t *p, nmf_ast_item_t *item)
 {
     item->kind = NMF_ITEM_CONNECT;
     nmf_lexer_t ahead = p->lex;
@@ -1787,9 +1788,9 @@ static void connection(parser_t *p, nmf_ast_item_t *item, bool saved)
     const bool named = item->as.connect.file_id || ahead.kind == '=';
     if (named && (!structural_name(p, &item->as.connect.name) || !need(p, '=')))
         return;
-    item->as.connect.from = link_endpoint(p, saved);
+    item->as.connect.from = saved_endpoint(p);
     arrow(p);
-    item->as.connect.to = link_endpoint(p, saved);
+    item->as.connect.to = saved_endpoint(p);
     if (named && !p->failed) {
         const size_t begin = p->lex.span.begin;
         if (!need(p, '{'))
@@ -2021,13 +2022,12 @@ static void edge_keys(parser_t *p, const nmf_ast_expr_t *e)
             return;
         }
         *seen = true;
-        {
-            nmf_ast_expr_t *x = args.items[i].value;
-            if (x->kind != NMF_EXPR_VALUE ||
-                (seen == &file_id ? x->as.value->kind != NMF_VALUE_UNSIGNED ||
-                                    !x->as.value->as.unsigned_integer : !signed_link_delay(x->as.value)))
-                fail_at(p, x->span, "Expected a positive file ID or signed 16-bit delay");
-        }
+        nmf_ast_expr_t *x = args.items[i].value;
+        if (x->kind != NMF_EXPR_VALUE || x->grouping ||
+            (seen == &file_id ? x->as.value->kind != NMF_VALUE_UNSIGNED ||
+                                !x->as.value->as.unsigned_integer || x->as.value->as.unsigned_integer > UINT32_MAX
+                              : !signed_link_delay(x->as.value)))
+            fail_at(p, x->span, "Expected a positive file ID or signed 16-bit delay");
     }
 }
 
@@ -2751,9 +2751,12 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
                 fail_found(p, "Expected node, graph, edge, parameter or object but found %s");
                 break;
             }
-            if (at_word(p, "edge"))
-                pending(p, 7, "Editing a saved edge");
+
             item.as.ref.object = word_name(p);
+            if (nmf_text_is(item.as.ref.object.text, "edge") && p->lex.kind == '<') {
+                fail(p, "A saved edge cannot assert a type");
+                break;
+            }
             bool assigned = false;
             if (take(p, '<')) {
                 item.as.ref.type = type_name(p);
@@ -2866,14 +2869,14 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             item.span = span_from(p, begin);
             if (!saved_port(p, &item, saved_active, disabled))
                 break;
-        } else if ((p->lex.kind == NMF_TOKEN_IDENTIFIER ||
-                                  p->lex.kind == NMF_TOKEN_STRING || p->lex.kind == '[')) {
+        } else if (p->lex.kind == NMF_TOKEN_IDENTIFIER ||
+                   p->lex.kind == NMF_TOKEN_STRING || p->lex.kind == '[') {
             nmf_lexer_t next = p->lex;
             nmf_lexer_next(&next);
             bool operand = next.kind == NMF_TOKEN_IDENTIFIER || next.kind == NMF_TOKEN_STRING;
             if (body != BODY_GRAPH || p->node_slots || p->external)
                 fail(p, "Pulse connections belong in a graph body");
-            else if (at_word(p, "link") || ((operand || next.kind == '[') &&
+            else if (at_word(p, "link") || (operand &&
                      (at_word(p, "flow") || at_word(p, "enqueue") || at_word(p, "dispatch"))))
                 fail(p, "Use a bare arrow for pulses, named arguments for data or 'on' for handlers");
             else if (at_word(p, "activation") && operand)
@@ -2896,12 +2899,13 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             case NMF_ITEM_WIRE:
             case NMF_ITEM_BINDING:
             case NMF_ITEM_FLOW:
+            case NMF_ITEM_ACTIVATION:
             case NMF_ITEM_CONNECT:
             case NMF_ITEM_GENERATE:
             case NMF_ITEM_CONST:
                 break;
             case NMF_ITEM_HANDLER:
-                pending(p, 3, "Inline handlers");
+                pending_at(p, span_from(p, begin), 3, "Inline handlers");
                 break;
             case NMF_ITEM_PORT:
                 if (item.as.port.lane == NMF_PORT_LOCAL)
@@ -3801,7 +3805,7 @@ static bool records(parser_t *p, unsigned depth, bool document, bool lifted, con
                 } else {
                     record.item->as.connect.file_id = record.file_id;
                     record.file_id = 0;
-                    connection(p, record.item, true);
+                    saved_connection(p, record.item);
                     record.symbol = record.item->as.connect.name;
                 }
             }

@@ -32,7 +32,7 @@ static nmf_ast_expr_t *action_invocation(parser_t *p, bool result)
         return NULL;
     }
     if (e->as.path.count == 2)
-        pending(p, 4, "Qualified action calls");
+        pending_at(p, e->span, 4, "Qualified action calls");
     nmf_ast_arguments_t args = e->as.path.postfix[e->as.path.count-1].as.call;
     for (size_t i = 0; i < args.count; ++i)
         if (!args.items[i].key)

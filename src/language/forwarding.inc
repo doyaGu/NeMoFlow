@@ -139,8 +139,14 @@ static nmf_ast_expr_t *flow_end(elaboration_t *e, nmf_ast_items_t items, nmf_ast
     if (bare && child && child->kind == NMF_ITEM_PORT && child->as.port.pulse &&
         child->as.port.lane == (from ? NMF_PORT_IN : NMF_PORT_OUT))
         return x;
+    if (child && child->kind == NMF_ITEM_PULSE) {
+        nmf_diagnostics_add(e->st.diagnostics, NMF_DIAGNOSTIC_CAPABILITY, e->st.source, x->span,
+                            "This syntax requires H3 (internal pulse routes)");
+        e->st.failed = true;
+        return NULL;
+    }
     if (!child || (child->kind != NMF_ITEM_NODE && child->kind != NMF_ITEM_GRAPH)) {
-        fail(e, x->span, "Expected a graph pulse or direct child in flow; use link for an internal pulse");
+        fail(e, x->span, "Expected a graph pulse or direct child. Bind data with named arguments");
         return NULL;
     }
     slots_t ports = pulse_slots(e, child, from ? NMF_PORT_OUT : NMF_PORT_IN);
@@ -174,7 +180,7 @@ static flow_ends_t flow_list(elaboration_t *e, nmf_ast_items_t items, nmf_ast_ex
             break;
         for (size_t j = 0; j < i; ++j)
             if (nmf_ast_expr_equal(ends[i], ends[j])) {
-                fail(e, ends[i]->span, "Repeated pulse in flow list after port binding");
+                fail(e, ends[i]->span, "Repeated pulse in endpoint list after port binding");
                 break;
             }
     }

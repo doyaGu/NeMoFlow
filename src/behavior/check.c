@@ -1947,9 +1947,19 @@ static void declare_machine(checker_t *c, const nmf_ast_item_t *v)
 
 /* Keep diagnostics printable without manufacturing a source-level name.
  * Empty names are illegal, and dispatch identity is the reaction index. */
-static nmf_text_t reaction_label(nmf_ast_name_t name)
+static nmf_text_t reaction_label(checker_t *c, nmf_ast_name_t name)
 {
-    return name.text.data ? name.text : (nmf_text_t){"<anonymous>", 0};
+    if (name.text.data)
+        return name.text;
+    nmf_buffer_t display = {0};
+    nmf_printf(&display, "<on #%zu>", c->reactions.count + 1);
+    nmf_text_t label = display.failed ? (nmf_text_t){0} : nmf_arena_text(c->arena, display.data, display.size);
+    free(display.data);
+    if (!label.data)
+        out_of_memory(c);
+    /* Only diagnostics consume the display text. No nonempty order key
+     * can resolve this declaration, even through a quoted identifier. */
+    return (nmf_text_t){label.data, 0};
 }
 
 static void check_state(checker_t *c, unsigned owner)
@@ -1995,7 +2005,7 @@ static void check_state(checker_t *c, unsigned owner)
             fail(c, name.span, "'%s' is already declared", name.text.data);
             return;
         }
-        reaction.name = reaction_label(name);
+        reaction.name = reaction_label(c, name);
         const nmf_ast_expr_t *event = v->as.handler.event;
         if (composite_event(event))
             composite(c, &reaction, event);
@@ -2309,7 +2319,7 @@ static void module_handler(checker_t *c, const nmf_ast_item_t *v)
     operation_site(c, v);
     nmf_ast_name_t name = v->as.handler.name;
     const nmf_ast_expr_t *event = v->as.handler.event;
-    nmf_reaction_t reaction = {.name = reaction_label(name), .span = v->span, .entity = -1,
+    nmf_reaction_t reaction = {.name = reaction_label(c, name), .span = v->span, .entity = -1,
                                .continuation = v->as.handler.continuation};
     bool composed = composite_event(event);
     if (!composed && !plain_event(c, event, &reaction)) {

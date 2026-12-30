@@ -72,6 +72,30 @@ def syntax(directory, corpus):
     reject("script G { on x(let {}) {} }", "name")
     reject("action f() { emit done; }", "synchronous")
     reject("script G { on e { reject; } }", "action")
+    check('overlay Bridge for script("Script") { ref old: edge = edge(a.out[0], b.in[0], initial_delay: -2, current_delay: 4, file_id: 3); delete old; graph G { in a; out b; a -> b; } }', 7)
+    check('script G { fsm Mode(initial: Ready) { state Ready { on x { return; } on y as handler { return; } } } }')
+    check('inline block B(source a, sink b) { a -> b; }')
+    check('inline block B(source a, sink b) { on a { emit b; } }', 3)
+    check('script G { in a; out b; a -> b; on a { emit b; } }')
+    check('script G { on x { if a < b { write = writes[0]; } } }')
+    check('script G { in start; out done; activation start: relay.in[0] < child.enter; }', 3)
+    check('script G { on e { let x = match (y) => { A(a) => a; }; } }')
+    check('script G { on tick { let v = read(table[0].id) else {return;}; } }', 4)
+    check('script G { "on" -> next; frame -> next; node n: B(x: writes "Root local", y: writes &"Root local"); }', 2)
+    check('inline block Join(source start, sink done) { activation start: a < b; start -> [a,b]; }', 3)
+    check('script G { in start; pulse p; start -> p; }', 3)
+    check('overlay Edit for script("Game") { a -> b; }', 7)
+    reject('overlay Edit for script("Game") { ref x: edge = edge(a,b,file_id:0); }', "file ID")
+    reject('overlay Edit for script("Game") { ref x: edge = edge(a,b,current_delay:32768); }', "signed 16-bit")
+    reject('overlay Edit for script("Game") { ref x: edge = edge(a,b,file_id:2,file_id:3); }', "repeated")
+    reject('script G { on tick { a -> b; } }', "graph body")
+    reject('script G { a.pin[1] -> b; }', "named arguments")
+    reject('script G { a -> b -> { default -> done; } }', "intermediate")
+    reject('script G { fsm M(initial: S) { state S { a -> b; } } }', "graph body")
+    reject('script G { on old(tick) {} }', "event")
+    reject('script G { a -> b delay 1; }', "visits")
+    reject('script G { a -> b delay visits(32768); }', "32767")
+    reject('script G { on e { let v = x[i, field]; } }', "Expected ']'")
     for word in ("link", "flow", "enqueue", "dispatch"):
         reject(f"script G {{ {word} x -> y; }}", "bare arrow")
     for bad, message in (
@@ -131,6 +155,19 @@ expect reg count 2
 """)
                 runs.append(scenario)
     assert (directory / "count.nms").read_bytes() == (directory / "named.nms").read_bytes()
+    invalid = directory / "invalid.nmf"
+    for text, diagnostic in (
+        ("script G { in a; in b; in start; in stop; lifecycle(start:start,stop:stop); "
+         "reg n: int; on a {n=1;} on b {n=2;} }", "E_FLOW_RTL_CONFLICT"),
+        ("script G { pin x: int; pout y: int; x -> y; }", "named arguments"),
+        ("script G { in a; on a {} on a {} }", "already takes"),
+        ("script G { in a; out b; a -> b delay visits(1); }", "requires H3"),
+        ("script G { in a; out b; a -> b; } record R { v: int; }", "requires H4"),
+    ):
+        invalid.write_text(text)
+        out = invalid.with_suffix(".nms")
+        log = invoke(cli, "compile", "--new", invalid, "-o", out, success=False)
+        assert diagnostic in log and not out.exists(), log
     mixed = directory / "mixed.nmf"
     mixed.write_text("""script Forward {
         in start; in stop; in tick; out done; out observed;

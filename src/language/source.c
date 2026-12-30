@@ -46,7 +46,8 @@ static bool edit_item(nmf_item_kind_t kind)
     case NMF_ITEM_GRAPH:
     case NMF_ITEM_NODE:
     case NMF_ITEM_CONST:
-    case NMF_ITEM_CONNECT:
+    case NMF_ITEM_FLOW:
+    case NMF_ITEM_ACTIVATION:
         return true;
     default:
         return false;
@@ -57,7 +58,7 @@ static bool reference_type(const nmf_ast_item_t *v, nmf_diagnostics_t *d)
 {
     nmf_text_t kind = v->as.ref.object.text;
     bool asserted = v->as.ref.type.count || v->as.ref.prototype_guid;
-    bool bare = nmf_text_is(kind, "graph") || nmf_text_is(kind, "link");
+    bool bare = nmf_text_is(kind, "graph") || nmf_text_is(kind, "edge");
     if (asserted != bare)
         return true;
     nmf_diagnostics_add(d, NMF_DIAGNOSTIC_STATIC, v->origin, v->span,
@@ -76,13 +77,6 @@ static bool placement(nmf_ast_items_t items, const char *body, bool overlay, nmf
         case NMF_ITEM_DELETE: edit = "delete"; break;
         case NMF_ITEM_DELETE_REGION: edit = "delete region"; break;
         case NMF_ITEM_REPLACE: edit = "replace"; break;
-        case NMF_ITEM_CONNECT:
-            if (overlay && !body && v->as.connect.delays) {
-                nmf_diagnostics_add(d, NMF_DIAGNOSTIC_STATIC, v->origin, v->span,
-                                     "Declare a named pulse link inside a new graph in an overlay");
-                return false;
-            }
-            break;
         case NMF_ITEM_EXPOSE:
             if (overlay && !body) {
                 nmf_diagnostics_add(d, NMF_DIAGNOSTIC_STATIC, v->origin, v->span,
@@ -135,6 +129,12 @@ static bool placement(nmf_ast_items_t items, const char *body, bool overlay, nmf
         }
         if (overlay && !body && v->kind == NMF_ITEM_REF && !reference_type(v, d))
             return false;
+        if (overlay && !body && ((v->kind == NMF_ITEM_REF && nmf_text_is(v->as.ref.object.text, "edge")) ||
+                                v->kind == NMF_ITEM_FLOW)) {
+            nmf_diagnostics_add(d, NMF_DIAGNOSTIC_CAPABILITY, v->origin, v->span,
+                                "This syntax requires H7 (editing saved pulse edges)");
+            return false;
+        }
         if (v->kind == NMF_ITEM_PORT && !v->as.port.name.text.size) {
             nmf_diagnostics_add(d, NMF_DIAGNOSTIC_STATIC, v->origin, v->span,
                                 "A graph slot name cannot be empty");
