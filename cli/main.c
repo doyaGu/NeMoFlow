@@ -86,6 +86,10 @@ static void usage(FILE *out)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--revision")) {
+        puts(NMF_LANGUAGE_REVISION);
+        return 0;
+    }
     nmf_cli_request_t request = {0};
     const char *language = "values";
     const char *data_dir = NULL, *format = NULL, *target = NULL, *profile = NULL;

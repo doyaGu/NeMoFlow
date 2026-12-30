@@ -1,6 +1,8 @@
 #ifndef NMF_COMMON_H
 #define NMF_COMMON_H
 
+#define NMF_LANGUAGE_REVISION "0.4"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
