@@ -46,12 +46,34 @@ static bool endpoint(const nmf_ast_expr_t *e, const char *name, const char *port
     return label ? eq(nmf_literal_text(step->as.port.index, NMF_VALUE_STRING), label)
                  : nmf_literal_unsigned(step->as.port.index, &index) && !index;
 }
+/* Bridge edits can arrive as authored arrows or resolved unit edges.
+ * A chain, fan-out or choice is never one boundary of a bridge. */
+static bool single_arrow(const nmf_ast_item_t *item, nmf_ast_item_t *edge)
+{
+    if (item->kind == NMF_ITEM_CONNECT) {
+        *edge = *item;
+        return true;
+    }
+    if (item->kind != NMF_ITEM_FLOW || item->as.flow.count || item->as.flow.path.count != 1 ||
+        item->as.flow.source->kind == NMF_EXPR_LIST ||
+        item->as.flow.path.steps[0]->kind == NMF_EXPR_LIST)
+        return false;
+    *edge = (nmf_ast_item_t){.kind = NMF_ITEM_CONNECT, .span = item->span};
+    edge->as.connect.from = item->as.flow.source;
+    edge->as.connect.to = item->as.flow.path.steps[0];
+    edge->as.connect.name = item->as.flow.name;
+    edge->as.connect.visits = item->as.flow.visits ? (int16_t)item->as.flow.visits->as.unsigned_integer : 0;
+    edge->as.connect.loops = item->as.flow.loops;
+    return true;
+}
 static bool connection(const nmf_ast_item_t *v, const char *from, const char *fp, const char *fl,
                        const char *to, const char *tp, const char *tl)
 {
-    return v->kind == NMF_ITEM_CONNECT && !v->as.connect.delays && !v->as.connect.visits &&
-           endpoint(v->as.connect.from, from, fp, fl) &&
-           endpoint(v->as.connect.to, to, tp, tl);
+    nmf_ast_item_t edge;
+    return single_arrow(v, &edge) && !edge.as.connect.delays && !edge.as.connect.visits &&
+           !edge.as.connect.loops && !edge.as.connect.delivery && !edge.as.connect.name.text.size &&
+           endpoint(edge.as.connect.from, from, fp, fl) &&
+           endpoint(edge.as.connect.to, to, tp, tl);
 }
 nmo_status_t nmf_overlay_check_file_id(const nmf_ast_root_t *overlay, const char *sha,
                                         nmf_report_t *r)
@@ -471,11 +493,14 @@ static nmo_status_t plan_build(nmo_document_t *workspace, const char *sha, const
     if (!selector || !eq(selector, "edge") || !edge_assertions(edge, &query))
         return nmf_error(r, NMO_ERR_INVALID_ARGUMENT, "E_FLOW_BINDING: invalid saved edge assertions");
     const nmf_ast_expr_t *se = edge->items[0].value, *te = edge->items[1].value;
-    const nmf_ast_item_t *enter = items.data[5], *leave = items.data[6];
+    nmf_ast_item_t in_edge, out_edge;
+    if (!single_arrow(items.data[5], &in_edge) || !single_arrow(items.data[6], &out_edge))
+        goto shape;
+    const nmf_ast_item_t *enter = &in_edge, *leave = &out_edge;
     if (se->kind != NMF_EXPR_PATH || !nmf_name_is(se->as.path.name, sn) ||
         te->kind != NMF_EXPR_PATH || !nmf_name_is(te->as.path.name, tn) ||
-        enter->kind != NMF_ITEM_CONNECT || !nmf_ast_expr_equal(enter->as.connect.from, se) ||
-        !endpoint(enter->as.connect.to, gn, "in", NULL) || leave->kind != NMF_ITEM_CONNECT ||
+        !nmf_ast_expr_equal(enter->as.connect.from, se) ||
+        !endpoint(enter->as.connect.to, gn, "in", NULL) ||
         !endpoint(leave->as.connect.from, gn, "out", NULL) ||
         !nmf_ast_expr_equal(leave->as.connect.to, te))
         goto shape;

@@ -2126,7 +2126,7 @@ static void physical_route(parser_t *p, nmf_ast_item_t *item)
     if (p->failed)
         return;
     if (route.as.flow.count || route.as.flow.path.count != 1 ||
-        route.as.flow.source->kind != NMF_EXPR_PATH || route.as.flow.path.steps[0]->kind != NMF_EXPR_PATH) {
+        route.as.flow.source->kind == NMF_EXPR_LIST || route.as.flow.path.steps[0]->kind == NMF_EXPR_LIST) {
         fail(p, "A saved route must resolve to one physical edge");
         return;
     }
