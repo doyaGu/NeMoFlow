@@ -214,6 +214,7 @@ static void source_signatures(declaring_t *d, const nmf_scope_operation_t *o,
         const nmf_ast_overload_t *overload = &root->as.operation_definition.overloads[i];
         nmf_source_overload_t *signature = &signatures[i];
         *signature = (nmf_source_overload_t){.syntax = overload, .declaration = o,
+                                             .origin = nmf_sources_text(d->sources, o->unit),
                                              .number = table->overload_count++};
         size_t n = overload->parameter_count;
         if (n && !(signature->inputs = nmf_static_alloc(d->st, n * sizeof(*signature->inputs))))

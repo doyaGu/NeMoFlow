@@ -128,7 +128,7 @@ typedef struct nmf_test_input {
     int32_t word;
 } nmf_test_input_t;
 /* Parse an input line for a behavior pin and locate its live source. */
-bool nmf_test_pin_input(const nmf_behavior_t *, char *const *words, size_t count, nmf_test_input_t *);
+bool nmf_test_pin_input(const nmf_test_scenario_t *, char *const *words, size_t count, nmf_test_input_t *);
 
 /* Bitmask of behavior outputs emitted in an interpreter trace slice. */
 uint32_t nmf_test_emitted(const nmf_behavior_t *behavior, const char *trace, size_t size);

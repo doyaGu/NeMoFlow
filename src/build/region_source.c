@@ -324,7 +324,7 @@ nmf_status_t nmf_region_source_declare(nmf_structure_t *s, const nmf_objects_t *
     nmf_diagnostics_t diagnostics = {.quiet = !d};
     nmf_static_t st = {.arena = &arena, .diagnostics = &diagnostics, .source = &region->source};
     if (status == NMF_OK) {
-        nmf_operation_context_t ops = {.sources = &sources};
+        nmf_operation_context_t ops = {.entry = region};
         nmf_extern_operations_t external = {0};
         ops.globals = nmf_static_alloc(&st, NMF_SOURCE_UNITS * sizeof(*ops.globals));
         if (!ops.globals || !nmf_scopes_build(&ops.scopes, &st, &sources) ||

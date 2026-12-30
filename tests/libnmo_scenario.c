@@ -797,10 +797,11 @@ outcome_t nmf_test_run_libnmo(nmo_context_t *ctx, const char *scratch, const cha
             continue;
         }
         nmf_test_input_t input;
-        if (nmf_test_pin_input(b, w, n, &input)) {
-            const nmo_object_id_t slot = local_named(repo, input.local);
-            if (nmf_world_parameter(world, w[1], input.value) != NMF_OK || !slot ||
-                nmo_engine_set_param_value(r.engine, slot, &input.word, sizeof(input.word)) != NMO_OK) {
+        if (nmf_test_pin_input(&scenario, w, n, &input)) {
+            const nmo_object_id_t slot = input.local[0] ? local_named(repo, input.local) : 0;
+            if (nmf_world_parameter(world, w[1], input.value) != NMF_OK ||
+                (input.local[0] && (!slot ||
+                nmo_engine_set_param_value(r.engine, slot, &input.word, sizeof(input.word)) != NMO_OK))) {
                 nmf_printf(summary, "%s:%zu: cannot set input '%s' in both engines\n", stem, line_number, w[1]);
                 agreed = false;
             }

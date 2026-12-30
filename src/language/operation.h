@@ -29,6 +29,8 @@ typedef struct nmf_extern_operations {
 
 typedef struct nmf_source_overload {
     const nmf_ast_overload_t *syntax;
+    /* The declaring tree outlives the temporary source set used by edits. */
+    const nmf_source_t *origin;
     const nmf_scope_operation_t *declaration;
     const nmf_extern_type_t **inputs; /* In parameter order. */
     const nmf_extern_type_t *result;
@@ -53,7 +55,7 @@ typedef struct nmf_operation_context {
     nmf_scopes_t scopes;
     nmf_extern_types_t types;
     nmf_source_operations_t definitions;
-    const nmf_sources_t *sources;
+    const nmf_ast_t *entry;
     nmf_static_scope_t *globals;
 } nmf_operation_context_t;
 

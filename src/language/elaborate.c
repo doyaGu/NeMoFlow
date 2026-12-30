@@ -4879,7 +4879,7 @@ static bool prepare_elaboration(elaboration_t *e, nmf_arena_t *arena,
             *operations = (nmf_operation_context_t){.scopes = e->blocks.scopes,
                                                     .types = e->blocks.types,
                                                     .definitions = e->blocks.source_operations,
-                                                    .sources = sources, .globals = e->globals};
+                                                    .entry = sources->units[0].tree, .globals = e->globals};
             e->operations = operations;
         }
     }

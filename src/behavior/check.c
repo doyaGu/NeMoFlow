@@ -641,7 +641,7 @@ static nmf_value_t *inline_call(checker_t *c, const nmf_ast_expr_t *e, nmf_ast_n
     c->definition = selected;
     if (!old_definition)
         c->inline_at = e->span;
-    c->source = nmf_sources_text(c->operations->sources, selected->declaration->unit);
+    c->source = selected->origin;
     for (size_t i = 0; i < args.count && !c->failed; i++)
         push_local(c, selected->syntax->parameters[i].name.text, actual[i].value->type,
                    actual[i].slot, actual[i].value->bounds);
