@@ -55,7 +55,8 @@ typedef struct term {
     interval_t range;
     struct term *parts; /* Variant tag, then scalar payload lanes in declaration order. */
     size_t count;
-    bool captured, boolean_cell;
+    bool captured;
+    type_t *cell_type;
 } term_t;
 typedef struct {
     term_t payload;
@@ -308,6 +309,8 @@ static type_t *resolve(env_t *e, ref_t ref)
 {
     if (!ref.name.text.data)
         return NULL;
+    if (!ref.qualifier.text.data && !ref.args && is(ref.name, "string"))
+        ref.name.text = word("str").text;
     binding_t *b = !ref.qualifier.text.data && !ref.name.quoted ? find(e, ref.name, true) : NULL;
     if (b && !ref.args)
         return b->value.type;

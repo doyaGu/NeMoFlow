@@ -1,4 +1,5 @@
 #include "resource_rows.inc"
+#include "resource_host.inc"
 
 /* Physical ordinals never fall back to saved names. Validate shape before
  * classifying a missing row. Parameter cells retain their object identity. */
@@ -12,6 +13,8 @@ static unsigned view_access(nmo_engine_block_t *block, bool write)
     nmo_object_id_t table = nmo_engine_block_target(block);
     nmf_resource_policy_t *policy = nmo_engine_block_user_data(block);
     nmo_object_id_t id = nmo_engine_block_id(block);
+    if (contract == NMF_VIEW_STR || contract == NMF_VIEW_FLOAT || contract == NMF_ROWS_TEXT)
+        return scalar_cell(block, policy, table, column, row, contract, write, write ? value : 0);
     if (contract >= NMF_ROWS_COUNT) {
         if (!table || !nmo_engine_array_exists(engine, table))
             return 2;
@@ -84,6 +87,12 @@ nmo_status_t nmf_libnmo_engine_register_views(nmo_engine_t *engine, nmf_resource
     if (!policy || !policy->allow || (policy->capacity && !policy->leases))
         return NMO_ERR_INVALID_ARGUMENT;
     const nmo_engine_block_desc_t blocks[] = {
+        {.guid = NMO_GUID(NMF_ARRAY_CELL_GUID_HI, NMF_HOST_WORD_LO),
+         .name = NMF_HOST_WORD, .function = host_word, .user_data = policy},
+        {.guid = NMO_GUID(NMF_ARRAY_CELL_GUID_HI, NMF_HOST_KEY_LO),
+         .name = NMF_HOST_KEY, .function = host_key, .user_data = policy},
+        {.guid = NMO_GUID(NMF_ARRAY_CELL_GUID_HI, NMF_HOST_DRAW_LO),
+         .name = NMF_HOST_DRAW, .function = host_draw, .user_data = policy},
         {.guid = NMO_GUID(NMF_ARRAY_CELL_GUID_HI, NMF_VIEW_READ_LO),
          .name = NMF_VIEW_READ,
          .function = read_view,
@@ -93,5 +102,5 @@ nmo_status_t nmf_libnmo_engine_register_views(nmo_engine_t *engine, nmf_resource
          .function = write_view,
          .user_data = (void *)policy},
     };
-    return register_fixed_blocks(engine, blocks, 2);
+    return register_fixed_blocks(engine, blocks, sizeof(blocks) / sizeof(*blocks));
 }

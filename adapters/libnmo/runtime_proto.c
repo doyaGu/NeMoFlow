@@ -71,7 +71,21 @@ nmo_status_t nmf_libnmo_register_array_cells(nmo_context_t *ctx)
         {.name = "Label", .type_guid = CKPGUID_STRING_INIT},
         {.name = "Value", .type_guid = CKPGUID_INT_INIT},
     };
-    nmo_behavior_proto_t prototypes[4] = {{
+    static const nmo_behavior_param_desc_t key[] = {
+        {.name = "Row Index", .type_guid = CKPGUID_INT_INIT},
+        {.name = "Column Index", .type_guid = CKPGUID_INT_INIT},
+        {.name = "Contract", .type_guid = CKPGUID_INT_INIT},
+        {.name = "Label", .type_guid = CKPGUID_STRING_INIT},
+        {.name = "Binding", .type_guid = CKPGUID_KEY_INIT},
+    };
+    static const nmo_behavior_param_desc_t draw[] = {
+        {.name = "Row Index", .type_guid = CKPGUID_INT_INIT},
+        {.name = "Column Index", .type_guid = CKPGUID_INT_INIT},
+        {.name = "Contract", .type_guid = CKPGUID_INT_INIT},
+        {.name = "Label", .type_guid = CKPGUID_STRING_INIT},
+        {.name = "Surface", .type_guid = CKPGUID_2DENTITY_INIT},
+    };
+    nmo_behavior_proto_t prototypes[7] = {{
         .guid = NMO_GUID(NMF_ARRAY_CELL_GUID_HI, NMF_ARRAY_CELL_READ_LO),
         .name = NMF_ARRAY_CELL_READ, .category = "NeMoFlow",
         .version = NMF_ARRAY_CELL_VERSION,
@@ -96,7 +110,21 @@ nmo_status_t nmf_libnmo_register_array_cells(nmo_context_t *ctx)
     prototypes[3].guid = NMO_GUID(NMF_ARRAY_CELL_GUID_HI, NMF_VIEW_WRITE_LO);
     prototypes[3].input_params = view;
     prototypes[3].input_param_count = 5;
-    return add_prototypes(ctx, prototypes, 4);
+    prototypes[4] = prototypes[2];
+    prototypes[4].compatible_class_id = NMO_CID_BEOBJECT;
+    prototypes[4].behavior_flags = 0;
+    prototypes[4].name = NMF_HOST_WORD;
+    prototypes[4].guid = NMO_GUID(NMF_ARRAY_CELL_GUID_HI, NMF_HOST_WORD_LO);
+    prototypes[5] = prototypes[4];
+    prototypes[5].name = NMF_HOST_KEY;
+    prototypes[5].guid = NMO_GUID(NMF_ARRAY_CELL_GUID_HI, NMF_HOST_KEY_LO);
+    prototypes[5].input_params = key;
+    prototypes[5].input_param_count = 5;
+    prototypes[6] = prototypes[5];
+    prototypes[6].name = NMF_HOST_DRAW;
+    prototypes[6].guid = NMO_GUID(NMF_ARRAY_CELL_GUID_HI, NMF_HOST_DRAW_LO);
+    prototypes[6].input_params = draw;
+    return add_prototypes(ctx, prototypes, 7);
 }
 
 nmo_status_t nmf_libnmo_register_sync_calls(nmo_context_t *ctx)

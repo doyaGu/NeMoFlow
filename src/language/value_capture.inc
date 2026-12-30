@@ -51,6 +51,10 @@ static void guard_path(env_t *e, expr_t *condition, bool truth)
 static term_t capture_value(env_t *e, term_t v, nmf_span_t at)
 {
     context_t *c = e->c;
+    if (v.type && is(v.type->name, "str") && v.expr && v.expr->kind == NMF_EXPR_VALUE) {
+        v.captured = true;
+        return v;
+    }
     if (!v.type || !e->prefix)
         return v;
     term_t saved = layout(e, v.type, at, 0);
@@ -61,7 +65,8 @@ static term_t capture_value(env_t *e, term_t v, nmf_span_t at)
         s->kind = NMF_STMT_LET;
         s->span = at;
         s->as.let.name = unique(c, "capture", at);
-        s->as.let.type = erased(from->type, at);
+        s->as.let.type = is(from->type->name, "str") || is(from->type->name, "float") ?
+                         word("int") : erased(from->type, at);
         s->as.let.annotation.name = s->as.let.type;
         s->as.let.value = e->guard ? branch(e, e->guard, *from, *to, at).expr : from->expr;
         push_stmt(e, e->prefix, e->prefix_capacity, s);

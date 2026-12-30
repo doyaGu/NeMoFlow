@@ -1093,14 +1093,17 @@ static nmf_ast_expr_t *behavior_value(elaboration_t *e, symbols_t *syms, nmf_ast
 {
     if (!v || !syms || e->st.failed)
         return v;
-    if (v->resource_table && e->frame) {
+    if ((v->resource_table || (v->resource_operation && v->kind == NMF_EXPR_PATH)) && e->frame) {
         nmf_ast_expr_t *table = v->resource_table;
-        dependency_value_t source = v->resource_live ? dependency_place(e, e->frame, table, false, 0)
-                                                     : dependency_identity(e, e->frame, table);
-        if (!source.source || source.schema != v->resource_schema ||
-            source.role != (v->resource_live ? NMF_DEP_READ : NMF_DEP_OBJECT)) {
-            fail(e, v->span, "Invalid table provider or resource role");
-            return v;
+        dependency_value_t source = {0};
+        if (table) {
+            source = v->resource_live ? dependency_place(e, e->frame, table, false, 0)
+                                      : dependency_identity(e, e->frame, table);
+            if (!source.source || source.schema != v->resource_schema ||
+                (v->resource_live ? !source.slot || source.role == NMF_DEP_WRITE : source.role != NMF_DEP_OBJECT)) {
+                fail(e, v->span, "Invalid resource provider or role");
+                return v;
+            }
         }
         nmf_ast_expr_t *cell = nmf_static_alloc(&e->st, sizeof(*cell));
         nmf_ast_postfix_t *steps = nmf_static_alloc(&e->st, 2 * sizeof(*steps));

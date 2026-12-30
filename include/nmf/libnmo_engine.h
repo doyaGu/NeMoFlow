@@ -49,6 +49,15 @@ typedef struct nmf_resource_policy {
     nmf_column_lease_t *leases;
     size_t capacity;
     int32_t serial;
+    /* Immutable string snapshots live until the host's next quiescent
+     * boundary. Provide a byte arena, then reset used to zero only there. */
+    char *strings;
+    size_t bytes, used;
+    /* Approve input and logging operations. draw returns NMO_OK on
+     * confirmed success, NMO_ERR_NOT_FOUND on rejection, otherwise Fault. */
+    bool (*host)(void *user, nmo_engine_t *, nmo_object_id_t block, int operation);
+    nmo_status_t (*draw)(void *user, nmo_engine_t *, nmo_object_id_t block,
+                         nmo_object_id_t surface, const char *text);
 } nmf_resource_policy_t;
 
 nmo_status_t nmf_libnmo_engine_register_views(nmo_engine_t *, nmf_resource_policy_t *);

@@ -9,6 +9,7 @@
 #include "object/nmo_class_ids.h"
 #include "type/nmo_type_guids.h"
 #include "engine/nmo_engine_render.h"
+#include "engine/nmo_engine_host.h"
 
 #include <limits.h>
 #include <math.h>

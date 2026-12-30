@@ -141,6 +141,41 @@ script Demo for &lvl {in go;out ok;out missed;view object data:Table=&scores; on
             ["shape 0 4 published 8", "pass 0 -1 0 1 0 0", "shape 0 4 published 8", "pass 1 -1 0 1 0 1"])
 
 
+    key = 'import Input as I; ' + fixed("""
+        let down=call I.isHeld(binding:selectedKey);
+        if down { write(data[0].points,14) else {return;}; }
+    """, items='pin selectedKey:"Keyboard Key"=key("Enter");')
+    build("notKey", key.replace('"Keyboard Key"=key("Enter")', "int=28"), "readable host binding")
+    execute("key", key, ["pass 0 14 0 1 0 0", "pass 1 14 0 0 0 0"])
+    draw = 'import Text as T; ' + fixed("""
+        call T.draw(surface:v,text:"ok") else {return;};
+    """, 'object screen:Entity2D{name:"Surface";}', 'pin v:CK2dEntity=&screen;')
+    execute("draw", draw, ["draw Surface ok", "pass 0 9 0 0 0 0", "draw Surface ok", "pass 1 9 0 0 0 0"])
+    caption = """import Rows as R; import Log as L;
+        schema Table for DataArray {points:int at 0; caption:str at 1;}
+        action find(object a:Table)->string rejects {
+            let t=call R.textAt(table:a,row:0,index:1) else {reject;};
+            return t;
+        }
+        object scores:DataArray {name:"Score";columns:[{name:"i",type:int},{name:"s",type:str}];
+            rows:[[9,"old"]];}
+        object lvl:Level{name:"Level";}
+        script Demo for &lvl { in go;out ok;view object data:Table=&scores;
+            on go {
+                let t=call find(a:data) else {return;};
+                write(data[0].caption,"new") else {return;};
+                call L.error(text:t);
+                emit ok;
+            }
+        }"""
+    execute("snapshot", caption, ["log old", "pass 0 9 2 1 0 0", "pass 1 9 2 1 0 1"])
+    execute("direct", caption.replace("call R.textAt(table:a,row:0,index:1)", "read(a[0].caption)"),
+            ["log old", "pass 0 9 1 1 0 0", "pass 1 9 1 1 0 1"])
+    execute("columnMiss", caption.replace("index:1", "index:9"), ["pass 0 9 1 0 0 0", "pass 1 9 1 0 0 0"])
+    execute("representationFirst", caption.replace("row:0,index:1", "row:8,index:0"),
+            ["pass 0 9 2 0 0 1", "pass 1 9 2 0 0 1"])
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
         contracts(Path(tmp), *sys.argv[1:])

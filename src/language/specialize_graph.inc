@@ -84,7 +84,7 @@ static void validate_type(env_t *e, ref_t ref)
     if (ref.args)
         for (size_t i = 0; i < ref.args->count; i++)
             validate_type(e, ref.args->items[i]);
-    if (t && !t->rigid && !t->decl && t->domain == OTHER)
+    if (t && !t->rigid && !t->decl && t->domain == OTHER && !is(t->name, "str") && !is(t->name, "float"))
         error(e, ref.name.span, "Unknown value type", ref.name.text.data);
 }
 

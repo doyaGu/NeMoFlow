@@ -560,18 +560,21 @@ static nmf_pin_t array_cell(routine_t *r, const nmf_step_t *s)
     const char *node = nmf_graph_name(g, write ? "array_write" : "array_read", column);
     const nmf_column_t *source = &n->b->columns[column];
     const nmf_field_decl_t *field = source->field;
-    const char *prototype = field ? (write ? NMF_VIEW_WRITE : NMF_VIEW_READ)
+    bool host = source->operation >= NMF_HOST_LOG;
+    const char *prototype = source->operation == NMF_HOST_HELD ? NMF_HOST_KEY :
+                            source->operation == NMF_HOST_TEXT ? NMF_HOST_DRAW :
+                            host ? NMF_HOST_WORD : field ? (write ? NMF_VIEW_WRITE : NMF_VIEW_READ)
                                   : (write ? NMF_ARRAY_CELL_WRITE : NMF_ARRAY_CELL_READ);
     nmf_ast_items_t *ports = nmf_graph_node(g, node, prototype, "In", false);
     nmf_node_pulse(g, ports, NMF_PORT_OUT, "Found");
     nmf_node_pulse(g, ports, NMF_PORT_OUT, "Not Found");
     nmf_node_pulse(g, ports, NMF_PORT_OUT, "Fault");
-    nmf_ast_item_t *target = nmf_node_field(g, ports, NMF_PORT_TARGET, "Target", "Array");
-    if (!field)
+    nmf_ast_item_t *target = host ? NULL : nmf_node_field(g, ports, NMF_PORT_TARGET, "Target", "Array");
+    if (!host && !field)
         target->as.port.value = nmf_graph_object(g, binding.file_id);
-    else if (source->provider->kind == NMF_EXPR_VALUE)
+    else if (!host && source->provider->kind == NMF_EXPR_VALUE)
         target->as.port.value = (nmf_ast_expr_t *)source->provider;
-    else
+    else if (!host)
         nmf_graph_borrow(g, source->provider, nmf_pin(node, "target", 0));
     nmf_node_field(g, ports, NMF_PORT_IN, "Row Index", "int");
     if (s->as.invoke.token.kind == NMF_OPERAND_NONE)
@@ -580,8 +583,8 @@ static nmf_pin_t array_cell(routine_t *r, const nmf_step_t *s)
         nmf_node_field(g, ports, NMF_PORT_IN, "Column Index", "int");
         nmf_graph_link(g, nmf_named(nmf_native_operand(n, &s->as.invoke.token)), nmf_pin(node, "pin", 1));
     }
-    if (field) {
-        int contract = !field->parameter ? NMF_VIEW_INT :
+    if (field || host) {
+        int contract = host ? source->operation : !field->parameter ? NMF_VIEW_INT :
                        nmf_text_is(field->type.name.text, "bool") ? NMF_VIEW_PARAMETER_BOOL :
                                                                     NMF_VIEW_PARAMETER_INT;
         nmf_node_integer(g, ports, NMF_PORT_IN, "Contract", "int",
@@ -595,6 +598,15 @@ static nmf_pin_t array_cell(routine_t *r, const nmf_step_t *s)
         g->failed |= !saved_name.data;
         nmf_node_field(g, ports, NMF_PORT_IN, "Column Name", "str")->as.port.value =
             nmf_graph_value(g, (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .as.text = saved_name});
+    }
+    if (source->operation == NMF_HOST_HELD || source->operation == NMF_HOST_TEXT) {
+        bool key = source->operation == NMF_HOST_HELD;
+        nmf_ast_item_t *port = nmf_node_field(g, ports, NMF_PORT_IN, key ? "Binding" : "Surface",
+                                             key ? "Keyboard Key" : "2D Entity");
+        if (source->provider->kind == NMF_EXPR_VALUE)
+            port->as.port.value = (nmf_ast_expr_t *)source->provider;
+        else
+            nmf_graph_borrow(g, source->provider, nmf_pin(node, "pin", 4));
     }
     if (write)
         nmf_node_field(g, ports, NMF_PORT_IN, "Value", "int");

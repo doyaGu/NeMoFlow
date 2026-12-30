@@ -206,7 +206,7 @@ bool nmf_runtime_cell(nmf_interpreter_t *in, unsigned column, int32_t row, const
     nmf_cell_result_t result = NMF_CELL_LOST;
     /* A view is authorized at the native operation site. The legacy
      * name-only hook has no generation, representation or role evidence. */
-    if (name->field)
+    if (name->field || name->operation)
         result = NMF_CELL_LOST;
     else if (in->hooks && in->hooks->cell) {
         bool found = false;

@@ -38,6 +38,20 @@ static uint64_t layout_generation(void *user, nmo_engine_t *engine, nmo_object_i
     return table ? 1 + (probe->invalidate && probe->generations > 2) : 0;
 }
 
+static bool grant_host(void *user, nmo_engine_t *engine, nmo_object_id_t block, int op)
+{
+    (void)user;
+    return engine && block && op;
+}
+
+static nmo_status_t draw_text(void *user, nmo_engine_t *engine, nmo_object_id_t block,
+                              nmo_object_id_t surface, const char *text)
+{
+    (void)block;
+    printf("draw %s %s\n", nmo_engine_object_name(engine, surface), text);
+    return ((resource_probe_t *)user)->allow_write ? NMO_OK : NMO_ERR_NOT_FOUND;
+}
+
 static bool run_resources(nmo_context_t *ctx, const char *path, bool vm, bool invalidate)
 {
     nmo_document_t *doc = NULL;
@@ -49,7 +63,9 @@ static bool run_resources(nmo_context_t *ctx, const char *path, bool vm, bool in
     resource_probe_t probe = {
         .invalidate = invalidate, .table = object_named(repo, "Score"), .flag = object_named(repo, "Active")};
     nmf_column_lease_t leases[4] = {0};
-    nmf_resource_policy_t policy = {.user = &probe,
+    char strings[128];
+    nmf_resource_policy_t policy = {.user = &probe, .strings = strings, .bytes = sizeof(strings),
+                                    .host = grant_host, .draw = draw_text,
                                     .allow = resource_access,
                                     .structure = grant_structure,
                                     .generation = layout_generation,
@@ -64,6 +80,8 @@ static bool run_resources(nmo_context_t *ctx, const char *path, bool vm, bool in
     for (int i = 0; ok && i < 2; ++i) {
         probe.read = probe.write = probe.parameters = 0;
         probe.allow_write = i == 0;
+        policy.used = 0;
+        nmo_engine_set_key(engine, 0x1c, i == 0);
         nmo_engine_cell_t cell;
         int32_t fault = -1;
         ok = nmo_engine_activate_script(engine, script, true, true) == NMO_OK &&
@@ -71,6 +89,10 @@ static bool run_resources(nmo_context_t *ctx, const char *path, bool vm, bool in
         int32_t rows = nmo_engine_array_row_count(engine, probe.table);
         if (rows)
             ok = ok && nmo_engine_array_get_cell(engine, probe.table, 0, 0, &cell) == NMO_OK;
+        nmo_engine_console_line_t line;
+        for (int j = 0; j < nmo_engine_console_line_count(engine); ++j)
+            if (nmo_engine_console_line(engine, j, &line))
+                printf("log %s\n", line.text);
         int32_t published = -1;
         nmo_object_id_t output = nmo_engine_behavior_output_parameter(engine, script, 0);
         if (output && !word(engine, output, &published))

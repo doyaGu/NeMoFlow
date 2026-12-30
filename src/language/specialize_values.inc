@@ -553,6 +553,8 @@ static term_t array_call(env_t *e, expr_t *x, args_t args)
             error(e, column.span, "Unknown resource column", column.text.data);
         if (is(field->type.name, "bool"))
             element = c->boolean;
+        else if (!field->parameter && (is(field->type.name, "str") || is(field->type.name, "float")))
+            element = simple(e, field->type.name);
         else if (!is(field->type.name, "int"))
             error(e, column.span, "No checked cell representation for", field->type.name.text.data);
     } else if (e->action) {
@@ -572,7 +574,7 @@ static term_t array_call(env_t *e, expr_t *x, args_t args)
     }
     expr_t *dst = committing(e) ? COPY(c, x) : NULL;
     term_t result = term(NULL, dst);
-    result.boolean_cell = element == c->boolean;
+    result.cell_type = element;
     env_t next = child(e);
     expr_t *index = cell->as.path.postfix[0].as.index;
     term_t row = infer(&next, index, c->integer);
@@ -592,6 +594,10 @@ static term_t array_call(env_t *e, expr_t *x, args_t args)
         } else
             cell->as.path.postfix = copy(c, cell->as.path.postfix, 2 * sizeof(nmf_ast_postfix_t));
         if (field) {
+            if (is(element->name, "str"))
+                cell->resource_operation = NMF_VIEW_STR;
+            if (is(element->name, "float"))
+                cell->resource_operation = NMF_VIEW_FLOAT;
             cell->resource_field = field;
             cell->resource_schema = view->schema;
             cell->resource_live = view->access == NMF_DEP_READ;
@@ -603,6 +609,10 @@ static term_t array_call(env_t *e, expr_t *x, args_t args)
     }
     if (args.count == 2) {
         term_t value = infer(&next, args.items[1].value, element);
+        if (dst && is(element->name, "str") && value.expr && value.expr->kind == NMF_EXPR_VALUE) {
+            args.items[0].value->resource_name = value.expr->as.value->as.text;
+            value.expr = literal(c, 0, false, x->span);
+        }
         if (dst && element == c->boolean)
             value = branch(e, value.expr, term(c->integer, literal(c, 1, false, x->span)),
                            term(c->integer, literal(c, 0, false, x->span)), x->span);

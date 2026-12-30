@@ -52,10 +52,12 @@ static stmt_t *host_step(env_t *e, binding_t *table, const nmf_field_decl_t *fie
                          expr_t *row, expr_t *token, name_t result, nmf_span_t at)
 {
     context_t *c = e->c;
-    expr_t *cell = path(c, table->name);
-    cell->resource_schema = table->schema;
-    cell->resource_live = table->access == NMF_DEP_READ;
-    cell->resource_table = table->value.expr ? table->value.expr : path(c, table->name);
+    expr_t *cell = path(c, table ? table->name : word("$host"));
+    if (table) {
+        cell->resource_schema = table->schema;
+        cell->resource_live = table->access == NMF_DEP_READ || !table->schema;
+        cell->resource_table = table->value.expr ? table->value.expr : path(c, table->name);
+    }
     cell->resource_field = field;
     cell->resource_operation = op;
     cell->resource_name = label;
@@ -66,7 +68,7 @@ static stmt_t *host_step(env_t *e, binding_t *table, const nmf_field_decl_t *fie
     steps[0].kind = NMF_POSTFIX_INDEX;
     steps[0].as.index = row ? row : literal(c, 0, false, at);
     steps[1].kind = NMF_POSTFIX_MEMBER;
-    steps[1].as.member = field->name;
+    steps[1].as.member = field ? field->name : word("$value");
     expr_t *call = path(c, word("read"));
     call->span = at;
     call->as.path.count = 1;
@@ -88,6 +90,8 @@ static void resource_action(env_t *e, stmt_t *s, expr_t *x, name_t member, args_
     const char *module = x->host_module;
     int op = 0;
     if (!strcmp(module, "Rows")) {
+        if (is(member, "textAt"))
+            op = NMF_ROWS_TEXT;
         if (is(member, "count"))
             op = NMF_ROWS_COUNT;
         if (is(member, "appendFlag"))
@@ -108,15 +112,25 @@ static void resource_action(env_t *e, stmt_t *s, expr_t *x, name_t member, args_
         if (is(member, "listModes"))
             op = NMF_VIDEO_MODES;
     }
+    if (!strcmp(module, "Input") && is(member, "isHeld"))
+        op = NMF_HOST_HELD;
+    if (!strcmp(module, "Log") && is(member, "error"))
+        op = NMF_HOST_LOG;
+    if (!strcmp(module, "Text") && is(member, "draw"))
+        op = NMF_HOST_TEXT;
     if (!op || x->type_args)
         error(e, member.span, "Unknown or unsupported host operation", member.text.data);
     bool video = op == NMF_VIDEO_DRIVERS || op == NMF_VIDEO_MODES;
     bool append = op == NMF_ROWS_APPEND_FLAG;
     bool filter = op >= NMF_ROWS_EQUAL && op <= NMF_ROWS_UNEQUAL;
-    if (args.count != (video ? 2u + (op == NMF_VIDEO_MODES) : append || filter ? 2u : 1u))
+    bool text = op == NMF_ROWS_TEXT;
+    bool host = op >= NMF_HOST_LOG;
+    bool held = op == NMF_HOST_HELD, draw = op == NMF_HOST_TEXT;
+    bool rejects = text || video || draw;
+    if (args.count != (text ? 3u : draw ? 2u : video ? 2u + (op == NMF_VIDEO_MODES) : append || filter ? 2u : 1u))
         error(e, x->span, "Wrong host argument count", member.text.data);
     expr_t *a = named_actual(e, args,
-                             video                           ? "into"
+                             held ? "binding" : host ? "text" : video ? "into"
                              : filter || op == NMF_ROWS_DROP ? "field"
                                                              : "table",
                              x->span);
@@ -124,7 +138,23 @@ static void resource_action(env_t *e, stmt_t *s, expr_t *x, name_t member, args_
     const nmf_field_decl_t *field = NULL;
     nmf_text_t label = {0};
     expr_t *row = NULL, *token = NULL, *publish = NULL;
-    if (filter || op == NMF_ROWS_DROP) {
+    if (host) {
+        if (!held && !nmf_static_string(a, &label)) {
+            term_t string = solve(e, a, simple(e, word("str")));
+            row = string.expr;
+            if (row && nmf_static_string(row, &label))
+                row = NULL;
+        }
+        if (held || draw) {
+            expr_t *address = held ? a : named_actual(e, args, "surface", x->span);
+            table = bare(e, address);
+            if (!table)
+                table = position_member(e, address);
+            if (!table || !table->value.type || table->access == NMF_DEP_WRITE || table->stable ||
+                !is(table->value.type->name, held ? "Keyboard Key" : "CK2dEntity"))
+                error(e, address->span, "Expected a readable host binding", held ? "Keyboard Key" : "CK2dEntity");
+        }
+    } else if (filter || op == NMF_ROWS_DROP) {
         binding_t *h = bare(e, a);
         if (h && h->borrowed_from) {
             if (h->consumed)
@@ -162,6 +192,19 @@ static void resource_action(env_t *e, stmt_t *s, expr_t *x, name_t member, args_
         }
     } else {
         table = table_argument(e, a);
+        if (text) {
+            expr_t *r = named_actual(e, args, "row", x->span);
+            expr_t *i = named_actual(e, args, "index", x->span);
+            for (size_t j = 0; j < args.count; ++j) {
+                expr_t *actual = args.items[j].value;
+                if (actual == r || actual == i) {
+                    term_t v = solve(e, actual, c->integer);
+                    if (!e->symbolic)
+                        v = capture_value(e, v, actual->span);
+                    *(actual == r ? &row : &token) = v.expr;
+                }
+            }
+        }
         if (append && !nmf_static_string(named_actual(e, args, "name", x->span), &label))
             error(e, x->span, "Column name requires a static string", NULL);
         if (video) {
@@ -183,12 +226,25 @@ static void resource_action(env_t *e, stmt_t *s, expr_t *x, name_t member, args_
             for (binding_t *prior = p->names; prior; prior = prior->next)
                 if (prior->borrowed_from == table && !prior->consumed && find(e, prior->name, false) == prior)
                     consume_column(e, prior, x->span);
-    if (!field)
+    if (!field && !host)
         field = table->schema->as.aggregate.fields;
-    bool value = append || video || op == NMF_ROWS_COUNT;
+    bool value = append || video || held || text || op == NMF_ROWS_COUNT;
     name_t result = value ? unique(c, "host", x->span) : word("_");
     stmt_t *step = host_step(e, table, field, op, label, row, token, result, x->span);
     term_t v = value ? term(c->integer, path(c, result)) : term(NULL, NULL);
+    if (text) {
+        v.type = simple(e, word("str"));
+        v.captured = true;
+    }
+    if (held) {
+        expr_t *test = NEW(c, expr_t, 1);
+        test->kind = NMF_EXPR_BINARY;
+        test->span = x->span;
+        test->as.binary.op = "!=";
+        test->as.binary.left = v.expr;
+        test->as.binary.right = literal(c, 0, false, x->span);
+        v = term(c->boolean, test);
+    }
     if (append) {
         if (s->kind != NMF_STMT_LET || s->guard || s->unpack || s->as.let.annotation.name.text.size ||
             is(s->as.let.name, "_"))
@@ -199,11 +255,11 @@ static void resource_action(env_t *e, stmt_t *s, expr_t *x, name_t member, args_
         e->names->borrowed_from = table;
         step->as.if_let.then = resume(k);
     } else {
-        step->as.if_let.then = deliver(k, s, v, video, false, false);
-        if (video) {
+        step->as.if_let.then = deliver(k, s, v, rejects, false, text);
+        if (rejects) {
             step->as.if_let.has_else = true;
-            step->as.if_let.otherwise =
-                deliver(k, s, term(c->integer, literal(c, 0, false, x->span)), true, true, false);
+            v.expr = literal(c, 0, false, x->span);
+            step->as.if_let.otherwise = deliver(k, s, v, true, true, text);
             if (publish && !e->symbolic) {
                 stmt_t *store = NEW(c, stmt_t, 1);
                 store->span = x->span;

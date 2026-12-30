@@ -88,6 +88,32 @@ static const nmf_prototype_t *checked_cell(nmf_prototypes_t *p, bool view, bool 
                ? actual : NULL;
 }
 
+static const nmf_prototype_t *checked_host(nmf_prototypes_t *p, const char *name, nmf_buffer_t *why)
+{
+    static const char *const entry[] = {"In"};
+    static const char *const exits[] = {"Found", "Not Found", "Fault"};
+    bool key = !strcmp(name, NMF_HOST_KEY), draw = !strcmp(name, NMF_HOST_DRAW);
+    const nmf_slot_t slots[] = {
+        {.name = "Row Index", .type = NMF_GUID_INT}, {.name = "Column Index", .type = NMF_GUID_INT},
+        {.name = "Contract", .type = NMF_GUID_INT}, {.name = "Label", .type = NMF_GUID_STRING},
+        {.name = key ? "Binding" : "Surface",
+         .type = key ? NMF_GUID_KEYBOARD_KEY : (nmf_guid_t){0x181671e3, 0x1bdc1503}},
+        {.name = "Value", .type = NMF_GUID_INT},
+    };
+    const nmf_prototype_t expected = {
+        .guid = {NMF_ARRAY_CELL_GUID_HI, key ? NMF_HOST_KEY_LO : draw ? NMF_HOST_DRAW_LO : NMF_HOST_WORD_LO},
+        .name = name, .version = NMF_ARRAY_CELL_VERSION, .compatible_class = NMF_CLASS_BEHAVIORAL_OBJECT,
+        .inputs = entry, .input_count = 1, .outputs = exits, .output_count = 3,
+        .input_parameters = slots, .input_parameter_count = key || draw ? 5 : 4,
+        .output_parameters = slots + 5, .output_parameter_count = 1,
+    };
+    const nmf_prototype_t *actual = nmf_contract_find(p, expected.guid, name);
+    if (!actual)
+        nmf_printf(why, "'%s' is absent", name);
+    return actual && nmf_contract_same_prototype(&p->catalog, &expected, actual, (nmf_ast_items_t){0}, why)
+               ? actual : NULL;
+}
+
 static const nmf_prototype_t *checked_wall(nmf_prototypes_t *p, uint32_t low, const char *name,
                                           nmf_buffer_t *why)
 {
@@ -231,6 +257,10 @@ static nmf_status_t bind_columns(const nmf_objects_t *objects, const nmf_behavio
 {
     for (size_t i = 0; i < b->column_count; i++) {
         const nmf_column_t *column = &b->columns[i];
+        if (column->operation >= NMF_HOST_LOG) {
+            out[i].ordinal = 0;
+            continue;
+        }
         if (column->field) {
             out[i].ordinal = (int32_t)column->field->column;
             continue;
@@ -332,6 +362,8 @@ static nmf_status_t bind(nmf_prototypes_t *p, nmf_ast_items_t items, nmf_diagnos
                 v->as.node.prototype = checked_cell(p, false, !strcmp(name, NMF_ARRAY_CELL_WRITE), difference);
             else if (!strcmp(name, NMF_VIEW_READ) || !strcmp(name, NMF_VIEW_WRITE))
                 v->as.node.prototype = checked_cell(p, true, !strcmp(name, NMF_VIEW_WRITE), difference);
+            else if (!strcmp(name, NMF_HOST_WORD) || !strcmp(name, NMF_HOST_KEY) || !strcmp(name, NMF_HOST_DRAW))
+                v->as.node.prototype = checked_host(p, name, difference);
             else if (!strcmp(name, NMF_CHECK_INT_NAME))
                 v->as.node.prototype = checked_call(p, NMF_CHECK_INT_GUID_LO, name, difference);
             else if (!strcmp(name, NMF_CALL_NOP_NAME))
