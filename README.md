@@ -39,6 +39,17 @@ to include those instances in the scene. Attach a script with
 `script Start for &World.level { … }`. Pass storage to child graphs with
 `read` or `inout`. The import itself grants no write permission.
 
+### Verify the built game
+
+Run `build` and `game` in BallanceSource with the same toolchain, then run the
+following from NeMoFlow. It compares each lossless output byte for byte and
+replays the actual maintenance build against the original game. It also checks
+the traced and untraced VM against ordinary execution in both projects.
+
+```sh
+python3 -B tests/project_replay.py "$build" ../BallanceSource "$BALLANCE_DIR" "$NMO_DATA_DIR"
+```
+
 ## Try NeMoFlow
 
 Start with [`examples/merge.nmf`](examples/merge.nmf). After the script receives
@@ -1290,8 +1301,8 @@ check the edit, save it to a separate file, and verify patch replay.
 Managed edits track region identities. Keep the output, its commit manifest and
 region map, and the `.flow-artifacts` directory together for subsequent edits and
 recovery. Every managed edit writes a `regions.v49` map with a `dag.v1` layout
-for each region. The schema 2 manifest lists the graph, map, original file and
-any requested patch. Replay checks the input hashes and verifies both the
+for each region. The schema 3 manifest lists the graph, map, original file and
+any requested patch. Both the manifest and the patch carry the language revision. Replay checks the input hashes and verifies both the
 resulting graph and region state before publication. Use `--require-schedule-preserved` on
 compilation or replay to require a proof under the supported scheduling model.
 An overlay can assert a saved node or graph with a nested `ref` path such as

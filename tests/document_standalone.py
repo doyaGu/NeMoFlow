@@ -25,7 +25,7 @@ import behavior_graphs  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from nmf_unbind import standalone, unbound  # noqa: E402
 
-# These witnesses came from independent H0 portable builds, not the
+# These witnesses came from independent portable builds, not the
 # graph under test. Check the complete refusal before supplying a key.
 CONFLICTS = {}
 for row in Path(__file__).with_name('document-schedules.tsv').read_text().splitlines():
