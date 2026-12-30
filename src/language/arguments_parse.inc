@@ -85,7 +85,6 @@ static nmf_ast_expr_t *actual(parser_t *p, unsigned depth, arg_site_t site)
     }
     if (!mode)
         return selector(p, depth);
-    pending(p, 2, "Component binding modes");
     advance(p);
     nmf_ast_expr_t *e = selector(p, depth);
     validate_actual(p, e, mode);

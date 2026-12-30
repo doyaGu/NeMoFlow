@@ -248,6 +248,7 @@ static inline const char *nmf_arg_prefix(nmf_arg_mode_t mode)
 
 struct nmf_ast_expr {
     nmf_arg_mode_t mode; /* Only at argument and binding boundaries. */
+    bool publishing; /* Resolved as a destination, never a read. */
     nmf_expr_kind_t kind;
     nmf_span_t span;
     bool saved_anchor;
@@ -307,6 +308,16 @@ typedef enum {
     NMF_DEP_NONE, NMF_DEP_OBJECT, NMF_DEP_SCRIPT, NMF_DEP_READ, NMF_DEP_INOUT,
     NMF_DEP_HOST, NMF_DEP_BUNDLE, NMF_DEP_SOURCE, NMF_DEP_SINK, NMF_DEP_WRITE
 } nmf_dep_kind_t;
+
+static inline bool nmf_is_position_role(nmf_dep_kind_t role)
+{
+    return role == NMF_DEP_READ || role == NMF_DEP_WRITE || role == NMF_DEP_INOUT;
+}
+
+static inline nmf_arg_mode_t nmf_position_mode(nmf_dep_kind_t role)
+{
+    return role == NMF_DEP_WRITE ? NMF_ARG_WRITE : role == NMF_DEP_INOUT ? NMF_ARG_INOUT : NMF_ARG_VALUE;
+}
 
 static inline const char *nmf_dep_word(nmf_dep_kind_t k)
 {

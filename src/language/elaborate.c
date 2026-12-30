@@ -907,6 +907,10 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, symbols_t 
         }
         if (parameters[j].dependency)
             continue;
+        if (args.items[i].value->mode) {
+            fail(e, key->span, "Static argument '%s' requires a value", name.data);
+            return false;
+        }
         const nmf_ast_expr_t *argument = nmf_static_argument(
             &e->st, caller, args.items[i].value, 0, nmf_text_is(parameters[j].type.text, "float"));
         if (!nmf_static_bind(&e->st, &actual, name, key->span, argument))

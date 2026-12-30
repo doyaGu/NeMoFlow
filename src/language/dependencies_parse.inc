@@ -25,8 +25,6 @@ static bool dependency(parser_t *p, nmf_dependency_t *d, dependency_site_t site,
         fail(p, "source and sink require an inline block");
         return false;
     }
-    if (d->kind == NMF_DEP_WRITE)
-        pending(p, 2, "Write-only dependencies");
     advance(p);
     if (!identifier(p, &d->name))
         return false;
@@ -34,7 +32,7 @@ static bool dependency(parser_t *p, nmf_dependency_t *d, dependency_site_t site,
         return true;
     if (!need(p, ':'))
         return false;
-    if (d->kind == NMF_DEP_READ || d->kind == NMF_DEP_INOUT)
+    if (nmf_is_position_role(d->kind))
         return value_type(p, &d->type);
     if (!qualified_type(p, &d->type))
         return false;

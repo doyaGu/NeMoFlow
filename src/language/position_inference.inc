@@ -36,7 +36,7 @@ static void propagate_positions(env_t *e, position_cell_t *work)
 
 static bool typed_position(const nmf_dependency_t *d)
 {
-    return d && (d->kind == NMF_DEP_READ || d->kind == NMF_DEP_INOUT);
+    return d && nmf_is_position_role(d->kind);
 }
 
 static ref_t position_field(nmf_ast_items_t items, name_t n)

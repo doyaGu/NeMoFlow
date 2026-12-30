@@ -43,7 +43,7 @@ static dependency_value_t field_source(elaboration_t *e, dependency_frame_t *f,
     if (!x || !f || e->st.failed)
         return (dependency_value_t){0};
     dependency_value_t v = {0};
-    bool position = d->kind == NMF_DEP_INOUT || d->kind == NMF_DEP_READ;
+    bool position = nmf_is_position_role(d->kind);
     if (x->kind == NMF_EXPR_PATH && !x->as.path.count && !x->as.path.base && f->provider) {
         nmf_ast_expr_t *arg = NULL;
         const nmf_dependency_t *dep = provider_input(f, x->as.path.name.text, &arg);
@@ -53,8 +53,8 @@ static dependency_value_t field_source(elaboration_t *e, dependency_frame_t *f,
                 return v;
             }
             v = field_source(e, f->parent, arg, dep);
-            if (dep->kind == NMF_DEP_READ && v.slot)
-                v.role = NMF_DEP_READ;
+            if (nmf_is_position_role(dep->kind) && v.slot && v.role == NMF_DEP_INOUT)
+                v.role = dep->kind;
         }
     }
     if (!v.role && !e->st.failed)

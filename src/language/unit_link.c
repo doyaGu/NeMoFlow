@@ -174,7 +174,7 @@ static void require_publication(linker_t *l, name_t n)
     const nmf_dependency_t *d = formal(l, n.text);
     if (d && d->kind == NMF_DEP_READ)
         bad(l, n, "cannot publish through read-only");
-    else if (d && d->kind != NMF_DEP_INOUT && d->kind != NMF_DEP_BUNDLE)
+    else if (d && d->kind != NMF_DEP_INOUT && d->kind != NMF_DEP_WRITE && d->kind != NMF_DEP_BUNDLE)
         bad(l, n, "cannot rebind an identity");
 }
 
@@ -184,6 +184,7 @@ static void publication(linker_t *l, const expr_t *x)
 {
     if (!x || l->status)
         return;
+    ((expr_t *)x)->publishing = true;
     if (x->kind == NMF_EXPR_LIST) {
         for (size_t i = 0; i < x->as.list.count; ++i)
             publication(l, x->as.list.items[i]);
@@ -592,7 +593,9 @@ static void check_fields(linker_t *l, const nmf_ast_item_t *v)
             bad(l, f->name, "unknown bundle field");
         else if (field_named(fields, f->name.text) != f)
             bad(l, f->name, "duplicate bundle initializer");
-        else if (member->kind == NMF_DEP_INOUT)
+        else if (f->argument->mode != nmf_position_mode(member->kind))
+            bad(l, f->name, "wrong binding mode for bundle member");
+        else if (member->kind == NMF_DEP_INOUT || member->kind == NMF_DEP_WRITE)
             publication(l, f->argument);
     }
     for (size_t i = 0; i < schema.count; ++i)
@@ -612,7 +615,7 @@ static void member_publication(linker_t *l, const expr_t *x)
         return;
     name_t name = x->as.path.postfix->as.member;
     const nmf_dependency_t *field = field_named(schema->as.bundle, name.text);
-    if (field && field->kind != NMF_DEP_INOUT)
+    if (field && field->kind != NMF_DEP_INOUT && field->kind != NMF_DEP_WRITE)
         bad(l, name, field->kind == NMF_DEP_READ ? "cannot publish through read-only view of" :
                                                 "cannot rebind an identity");
 }
@@ -722,6 +725,8 @@ static bool expression(const expr_t *expr, void *user)
     expr_t *e = (expr_t *)expr;
     if (l->status)
         return true;
+    if (e->mode == NMF_ARG_WRITES || e->mode == NMF_ARG_WRITE || e->mode == NMF_ARG_INOUT)
+        publication(l, e);
     arguments(l, e->type_args, false);
     if (e->value_expr)
         type(l, e->value_expr->make, TYPE, false);
@@ -743,6 +748,11 @@ static bool expression(const expr_t *expr, void *user)
             script_path(l, e, l->unit, r, 0);
         else
             child_path(l, e);
+        if (!l->status && !e->publishing) {
+            const nmf_dependency_t *d = e->as.path.field ? e->as.path.field : formal(l, first.text);
+            if (d && d->kind == NMF_DEP_WRITE)
+                bad(l, first, "cannot read through write-only dependency");
+        }
         return l->status != NMF_OK;
     }
     if (!e->as.path.count || e->as.path.postfix->kind != NMF_POSTFIX_MEMBER)
@@ -846,13 +856,16 @@ static bool item(const nmf_ast_item_t *v, void *user)
                 if (d.kind == NMF_DEP_HOST && prior->kind == NMF_DEP_HOST)
                     bad(l, d.name, "duplicate host dependency");
             }
-            if (d.kind == NMF_DEP_INOUT)
+            if (d.kind == NMF_DEP_INOUT || d.kind == NMF_DEP_WRITE)
                 publication(l, d.argument);
             dependency(l, v->as.graph.bindings.items + i, false);
         }
         break;
     case NMF_ITEM_BINDING:
         shadow(l, v->as.binding.declaration.name, true);
+        if (v->as.binding.declaration.kind == NMF_DEP_WRITE ||
+            v->as.binding.declaration.kind == NMF_DEP_INOUT)
+            publication(l, v->as.binding.declaration.argument);
         dependency(l, (nmf_dependency_t *)&v->as.binding.declaration, public && !l->graph_depth);
         check_fields(l, v);
         for (size_t i = 0; i < v->as.binding.fields.count; ++i)

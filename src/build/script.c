@@ -218,7 +218,7 @@ nmf_status_t nmf_build_check_new(const nmf_ast_t *ast, bool multiple, nmf_diagno
         const nmf_ast_root_t *root = ast->roots[i];
         /* Declarations bind nothing of a document. */
         if (root->kind == NMF_ROOT_CONST || root->kind == NMF_ROOT_IMPORT || root->kind == NMF_ROOT_CLASS ||
-            root->kind == NMF_ROOT_BLOCK || root->kind == NMF_ROOT_TYPE ||
+            root->kind == NMF_ROOT_BLOCK || root->kind == NMF_ROOT_BUNDLE || root->kind == NMF_ROOT_TYPE ||
             root->kind == NMF_ROOT_OPERATION || root->kind == NMF_ROOT_OPERATION_DEFINITION)
             continue;
         size_t allowed = (nmf_ast_attribute(root, "behavior_state") != NULL) +
