@@ -78,6 +78,21 @@ static const char *sync_source(sync_t *p, nmf_span_t at)
     return effect_name(s, nmf_arena_text(s->link->arena, source->text + at.begin, at.end - at.begin));
 }
 
+/* A view's spelling stays the same when its defining module changes
+ * the physical column mapping. Pin the declaration in its own unit. */
+static void sync_schema(sync_t *p, const nmf_dependency_t *d)
+{
+    if (!d || !d->schema || d->schema->kind != NMF_ROOT_SCHEMA)
+        return;
+    effect_scope_t origin = *p->use.scope;
+    origin.unit = d->schema_unit;
+    sync_t decl = *p;
+    decl.use.scope = &origin;
+    const char *module = origin.summary->link->files->units[origin.unit].path;
+    const char *schema = sync_source(&decl, d->schema->span);
+    event(p, "schema", effect_text(origin.summary, "%s#%s", module, schema), d->name.span);
+}
+
 static void unknown_sync(sync_t *p, nmf_span_t at)
 {
     p->unknown = true;
@@ -420,6 +435,7 @@ static void sync_shape(const effect_scope_t *f, const root_t *r)
     for (size_t i = 0; i < r->as.block.parameter_count; ++i) {
         const nmf_ast_parameter_t *a = r->as.block.parameters + i;
         const nmf_dependency_t *d = a->dependency;
+        sync_schema(&p, d);
         const char *type = d ? d->type.name.text.data : a->type.text.data;
         effect_record(&p.use, "parameter", a->name.text.data,
                       (effect_target_t){d ? nmf_dep_word(d->kind) : "value", type ? type : "-"},

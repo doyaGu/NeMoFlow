@@ -543,7 +543,9 @@ bool nmf_ast_search_items(const nmf_ast_search_t *s, nmf_ast_items_t items)
             if (s->local) {
                 const nmf_unpack_t *u = v->as.handler.unpack;
                 for (size_t j = 0; j < (u ? u->count : 1); j++) {
-                    const nmf_ast_name_t *name = u ? &u->fields[j].binding : &v->as.handler.payload;
+                    const nmf_ast_name_t *name = &v->as.handler.payload;
+                    if (u)
+                        name = u->fields[j].binding.text.size ? &u->fields[j].binding : &u->fields[j].label;
                     if (name->text.size && !nmf_text_is(name->text, "_"))
                         s->local(name, s->user);
                 }

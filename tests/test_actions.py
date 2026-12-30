@@ -380,6 +380,23 @@ script G=Life;"""
     check_effect(removal, removal.replace("Life", "NewLife"))
     check_effect(removal, removal.replace("Ok(_)", "Err(_)"), "arm")
 
+    # The same typed notification does not justify a different mutation,
+    # even if both columns have the same representation.
+    table = """schema Table for DataArray {lives:int at 0;}
+object scores:DataArray {
+    name:"Score"; columns:[{name:"first", type:int},{name:"second", type:int}]; rows:[[9,9]];
+}
+object lvl:Level {name:"Level";}
+script G for &lvl {in go;out removed:int;view object data:Table=&scores;
+    on go {if let Ok(_) = write(data[0].lives,0) {emit removed(1);}}
+}"""
+    summary = check_effect(table, table)
+    assert "\tborrow\tdata\tobject\tmain.nmf#scores" in summary
+    assert summary.index("\tpostcondition\t") < summary.index("\tsnapshot\t")
+    check_effect(table, table.replace("Ok(_)", "Err(_)"), "arm")
+    check_effect(table, table.replace("lives,0", "lives,1"), "postcondition")
+    check_effect(table, table.replace("int at 0", "int at 1"), "schema")
+
     for key, src, error in [
         ("noValue", "script G {in x:int;on x {}}", "to receive"),
         ("discard", "script G {in x;on x(let _) {}}", "No payload"),

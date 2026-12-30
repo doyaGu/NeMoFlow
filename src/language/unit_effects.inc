@@ -263,7 +263,7 @@ static effect_target_t effect_resolve(const effect_scope_t *f, const expr_t *x, 
     const expr_t *actual = effect_actual(f, key, &d);
     if (actual)
         return effect_resolve(f->parent, actual, field, depth + 1);
-    if (d && field.size && d->schema)
+    if (d && field.size && d->schema && d->schema->kind == NMF_ROOT_BUNDLE)
         d = field_named(d->schema->as.bundle, field);
     if (d && (d->kind == NMF_DEP_SOURCE || d->kind == NMF_DEP_SINK))
         return (effect_target_t){0};
@@ -483,6 +483,8 @@ static void effect_walk(const effect_scope_t *f, size_t depth)
                                 v->kind == NMF_ITEM_TIMER || v->kind == NMF_ITEM_FSM ||
                                 v->kind == NMF_ITEM_REG || v->kind == NMF_ITEM_WIRE)) {
             sync_t bound = {.use = {f, f->path, "sync-1", NULL}};
+            if (v->kind == NMF_ITEM_VIEW)
+                sync_schema(&bound, &v->as.binding.declaration);
             event(&bound, "contract", sync_source(&bound, v->span), v->span);
         }
         if (s->events && v->kind == NMF_ITEM_NODE && v->as.node.suffix) {
