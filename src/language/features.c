@@ -351,6 +351,8 @@ static bool search_statements(const nmf_ast_search_t *s, nmf_ast_block_t body)
         if (s->statement && s->statement(v, s->user))
             return true;
         bool found = false;
+        if (nmf_ast_search_expr(s, v->payload) || (v->guard && nmf_ast_search_block(s, *v->guard)))
+            return true;
         switch (v->kind) {
         case NMF_STMT_LET:
             found = nmf_ast_search_expr(s, v->as.let.value);
@@ -394,6 +396,14 @@ static bool search_statements(const nmf_ast_search_t *s, nmf_ast_block_t body)
         case NMF_STMT_EMIT:
             found = nmf_ast_search_expr(s, v->as.emit);
             break;
+        case NMF_STMT_REJECT:
+            break;
+        case NMF_STMT_MATCH:
+            found = nmf_ast_search_expr(s, v->as.match.subject);
+            for (size_t j = 0; !found && j < v->as.match.count; ++j)
+                found = nmf_ast_search_block(s, *v->as.match.arms[j].body);
+            break;
+        case NMF_STMT_WRITE:
         case NMF_STMT_CALL:
             found = nmf_ast_search_expr(s, v->as.call);
             break;

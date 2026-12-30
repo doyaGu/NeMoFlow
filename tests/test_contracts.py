@@ -51,6 +51,27 @@ def syntax(directory, corpus):
     reject("schema S for DataArray { id: bool at 1; }", "Parameter")
     reject("action f(x: int = 1) { }", "Expected ')'")
     reject("script G { view object t: S = raw; }", "Expected '&'")
+    check('export action readFirstMode(object modes: Tables.Modes) -> Reading<int> rejects { let id = read(modes[0].id) else { reject; }; return make Reading<int>(value: id, row: 0); }', 4)
+    check('script G { on select { let {value: x, row} = call Display.readFirstMode(modes: rows) else { return; }; } }', 4)
+    check('script G { on e { match (r) { Ok({value: x, row: _}) => { write(t[0].column, x) else { return; }; } Err(_) => { return; } } } }', 4)
+    check('script G { on ping(let {row, revision: _}) as test { emit child.show(make Msg(id: row)); } }', 6)
+    check('script G { on e { let r = match (x) => { Ok({id}) => id; Err(_) => 0; }; } }', 4)
+    check('script G { on e { let v = make A.T<int>(x: 3).x; } }', 4)
+    check('script G { on e { let v = read(table[row, field]); } }', 5)
+    check('script G { on x.out[0](let y) { emit dest.in[1](y); } }', 6)
+    check('script G { on e { if let Ok(v) = call test(x: write dst) { return; } } }', 4)
+    check('action set(inout storage: S) rejects { storage.a = 3; call f(x: inout storage.a) else { reject; }; }', 4)
+    check('script G { on "any"(let _) { emit "all"(1); } }', 6)
+    check("script G { on e { write = 2; let t = make Maybe<int>::Some(1); } }")
+    reject("script G { on e { let x = y else { return; }; } }", "guard")
+    reject("script G { on e { let x = call f(1); } }", "named")
+    reject("script G { on e { let x = make R(a: 1, 2); } }", "unquoted")
+    reject("script G { on e { match (a) { Ok(x) => x; } } }", "Expected '{'")
+    reject("script G { on e { emit p(1,2); } }", "Expected ')'")
+    reject("script G { on any(let x) {} }", "single pulse")
+    reject("script G { on x(let {}) {} }", "name")
+    reject("action f() { emit done; }", "synchronous")
+    reject("script G { on e { reject; } }", "action")
     for word in ("link", "flow", "enqueue", "dispatch"):
         reject(f"script G {{ {word} x -> y; }}", "bare arrow")
     for bad, message in (
@@ -110,6 +131,15 @@ expect reg count 2
 """)
                 runs.append(scenario)
     assert (directory / "count.nms").read_bytes() == (directory / "named.nms").read_bytes()
+    mixed = directory / "mixed.nmf"
+    mixed.write_text("""script Forward {
+        in start; in stop; in tick; out done; out observed;
+        lifecycle(start: start, stop: stop);
+        tick -> done;
+        on tick { emit observed; }
+    }""")
+    invoke(cli, "compile", "--new", mixed, "-o", mixed.with_suffix(".nms"))
+    invoke(engine, data, "--forward", mixed.with_suffix(".nms"))
     scratch = directory / "engine"
     scratch.mkdir()
     listing = directory / "run.list"

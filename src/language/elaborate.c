@@ -240,7 +240,22 @@ static bool block_uses(nmf_ast_block_t block, nmf_text_t name)
         for (size_t j = 0; j < s->then_count; j++)
             if (expr_uses(s->thens[j].port, name) || block_uses(s->thens[j].body, name))
                 return true;
+        if (expr_uses(s->payload, name) || (s->guard && block_uses(*s->guard, name)))
+            return true;
         switch (s->kind) {
+        case NMF_STMT_REJECT:
+            break;
+        case NMF_STMT_WRITE:
+            if (expr_uses(s->as.call, name))
+                return true;
+            break;
+        case NMF_STMT_MATCH:
+            if (expr_uses(s->as.match.subject, name))
+                return true;
+            for (size_t j = 0; j < s->as.match.count; ++j)
+                if (block_uses(*s->as.match.arms[j].body, name))
+                    return true;
+            break;
         case NMF_STMT_LET:
             if (expr_uses(s->as.let.value, name))
                 return true;

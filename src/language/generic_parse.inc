@@ -161,6 +161,55 @@ static bool value_declaration(parser_t *p, nmf_ast_root_t *r)
     return need(p, '}');
 }
 
+/* One binding grammar for let, event payloads and constructor fields. */
+static bool value_binding(parser_t *p, nmf_ast_name_t *name, nmf_unpack_t **unpack)
+{
+    if (p->lex.kind != '{')
+        return binding_name(p, name);
+    pending(p, 4, "Record destructuring");
+    advance(p);
+    struct { nmf_unpack_field_t *items; size_t count, capacity; } fields = {0};
+    do {
+        nmf_unpack_field_t f = {0};
+        if (!identifier(p, &f.label) || (take(p, ':') && !binding_name(p, &f.binding)))
+            return false;
+        PUSH(p, fields, f);
+    } while (!p->failed && take(p, ',') && p->lex.kind != '}');
+    if (!need(p, '}'))
+        return false;
+    *unpack = allocate(p, sizeof(**unpack));
+    if (!*unpack)
+        return false;
+    **unpack = (nmf_unpack_t){fields.items, fields.count};
+    return true;
+}
+
+static bool pattern(parser_t *p, nmf_match_arm_t *a)
+{
+    if (!identifier(p, &a->name) || !need(p, '('))
+        return false;
+    struct { nmf_ast_name_t *items; size_t count, capacity; } bindings = {0};
+    struct { nmf_unpack_t **items; size_t count, capacity; } unpacks = {0};
+    while (!p->failed && p->lex.kind != ')') {
+        nmf_ast_name_t b = {0};
+        nmf_unpack_t *u = NULL;
+        if (!value_binding(p, &b, &u))
+            return false;
+        PUSH(p, bindings, b);
+        PUSH(p, unpacks, u);
+        if (!take(p, ','))
+            break;
+    }
+    a->bindings = bindings.items;
+    a->unpacks = unpacks.items;
+    a->count = bindings.count;
+    if (!need(p, ')') || !take(p, NMF_TOKEN_FAT_ARROW)) {
+        fail(p, "Expected '=>' after a match pattern");
+        return false;
+    }
+    return true;
+}
+
 /* Trial reads use a copied lexer. Only the complete delimiter commits. */
 static bool value_head(parser_t *p, bool make)
 {
@@ -192,6 +241,13 @@ static bool value_head(parser_t *p, bool make)
         } while (level);
         nmf_lexer_next(&l);
     }
+    if (make && l.kind == '(') {
+        nmf_lexer_next(&l);
+        if (l.kind != NMF_TOKEN_IDENTIFIER)
+            return false;
+        nmf_lexer_next(&l);
+        return l.kind == ':';
+    }
     return l.kind == (make ? NMF_TOKEN_SCOPE : NMF_TOKEN_FAT_ARROW);
 }
 
@@ -210,17 +266,28 @@ static nmf_ast_expr_t *algebraic(parser_t *p, unsigned depth, bool make)
         return NULL;
     e->value_expr = v;
     if (make) {
-        if (!value_type(p, &v->make) || !take(p, NMF_TOKEN_SCOPE) ||
-            !identifier(p, &e->as.path.name) || !need(p, '('))
+        if (!value_type(p, &v->make))
+            return NULL;
+        v->record = !take(p, NMF_TOKEN_SCOPE);
+        if (v->record) {
+            pending(p, 4, "Record construction");
+            e->as.path.name = v->make.name;
+        } else if (!identifier(p, &e->as.path.name))
+            return NULL;
+        if (!need(p, '('))
             return NULL;
         nmf_ast_postfix_t *call = allocate(p, sizeof(*call));
         if (!call)
             return NULL;
         call->kind = NMF_POSTFIX_CALL;
         call->as.call = arguments(p, depth + 1, VALUE_ARGS);
-        for (size_t i = 0; i < call->as.call.count; ++i)
-            if (call->as.call.items[i].key)
+        for (size_t i = 0; !p->failed && i < call->as.call.count; ++i) {
+            const nmf_ast_expr_t *key = call->as.call.items[i].key;
+            if (v->record && (!key || key->as.path.name.quoted))
+                fail(p, "Record fields need unquoted names");
+            else if (!v->record && key)
                 fail(p, "Constructor payloads are positional");
+        }
         need(p, ')');
         e->as.path.postfix = call;
         e->as.path.count = 1;
@@ -232,23 +299,8 @@ static nmf_ast_expr_t *algebraic(parser_t *p, unsigned depth, bool make)
         struct { nmf_match_arm_t *items; size_t count, capacity; } arms = {0};
         do {
             nmf_match_arm_t a = {0};
-            if (!identifier(p, &a.name) || !need(p, '('))
+            if (!pattern(p, &a))
                 return NULL;
-            struct { nmf_ast_name_t *items; size_t count, capacity; } bindings = {0};
-            while (!p->failed && p->lex.kind != ')') {
-                nmf_ast_name_t b = {0};
-                if (!binding_name(p, &b))
-                    return NULL;
-                PUSH(p, bindings, b);
-                if (!take(p, ','))
-                    break;
-            }
-            a.bindings = bindings.items;
-            a.count = bindings.count;
-            if (!need(p, ')') || !take(p, NMF_TOKEN_FAT_ARROW)) {
-                fail(p, "Expected '=>' after a match pattern");
-                return NULL;
-            }
             a.value = selector(p, depth + 1);
             need(p, ';');
             PUSH(p, arms, a);

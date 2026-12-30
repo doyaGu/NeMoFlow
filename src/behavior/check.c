@@ -229,6 +229,11 @@ static void scan_block(usage_t *u, nmf_ast_block_t block)
     for (size_t i = 0; i < block.count; i++) {
         const nmf_ast_stmt_t *s = block.items[i];
         switch (s->kind) {
+        case NMF_STMT_REJECT:
+        case NMF_STMT_WRITE:
+        case NMF_STMT_MATCH:
+            /* Gated at source admission. */
+            break;
         case NMF_STMT_LET:
             u->effects |= (array_action(s->as.let.value) &&
                            !nmf_operation_callee(u->item, s->as.let.value)) ||
@@ -1386,6 +1391,11 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
             fail(c, s->thens[0].span,
                  "then follows a statement in a handler's body");
         switch (s->kind) {
+        case NMF_STMT_REJECT:
+        case NMF_STMT_WRITE:
+        case NMF_STMT_MATCH:
+            fail(c, s->span, "Contract statement is not available for lowering");
+            break;
         case NMF_STMT_IF:
             if (s->as.branch.via)
                 fail(c, s->as.branch.via->span,

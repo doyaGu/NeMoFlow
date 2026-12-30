@@ -48,6 +48,8 @@ typedef struct parser {
     bool persistent; /* Hosted script with a saved interface. */
     bool action;
     bool action_call;
+    bool receiver, emitter;
+    unsigned cell_depth;
     bool identified; /* Hosted script with declaration-local object IDs. */
     bool hosted; /* Inside a script for a named document object. */
     nmf_resource_t **resource_tail;
@@ -736,7 +738,7 @@ static nmf_ast_expr_t *value_expr(parser_t *p, nmf_ast_value_t *v)
 }
 static nmf_ast_expr_t *record_literal(parser_t *p);
 
-typedef enum { VALUE_ARGS, COMPONENT_ARGS, ACTION_ARGS, BUNDLE_ARGS } arg_site_t;
+typedef enum { VALUE_ARGS, COMPONENT_ARGS, ACTION_ARGS, BUNDLE_ARGS, CELL_ARGS } arg_site_t;
 
 #include "arguments_parse.inc"
 
@@ -767,8 +769,13 @@ static nmf_ast_arguments_t arguments(parser_t *p, unsigned depth, arg_site_t sit
             argument.value = new_expr(p, NMF_EXPR_PATH, key.span.begin);
             if (argument.value)
                 argument.value->as.path.name = key;
-        } else
+        } else {
+            unsigned saved = p->cell_depth;
+            if (site == CELL_ARGS && !list.count)
+                p->cell_depth = depth + 1;
             argument.value = selector(p, depth);
+            p->cell_depth = saved;
+        }
         if (take(p, ':')) {
             const nmf_ast_expr_t *key = argument.value;
             if (key && !simple_key && !(site == COMPONENT_ARGS && lane_label(key)))
@@ -795,6 +802,13 @@ static bool port_lane(nmf_text_t name)
         if (strlen(lanes[i]) == name.size && !memcmp(name.data, lanes[i], name.size))
             return true;
     return false;
+}
+
+static bool next_word(const parser_t *p, const char *text)
+{
+    nmf_lexer_t ahead = p->lex;
+    nmf_lexer_next(&ahead);
+    return nmf_lexer_is(&ahead, text);
 }
 
 #include "generic_parse.inc"
@@ -832,6 +846,9 @@ static nmf_ast_expr_t *path(parser_t *p, unsigned depth, nmf_ast_name_t name, nm
             if (p->lex.kind != '(')
                 fail(p, "Expected '(' after explicit type arguments");
         }
+        if (depth == 1 && p->lex.kind == '(' &&
+            (p->emitter || (p->receiver && next_word(p, "let"))))
+            break;
         if (take(p, '(')) {
             if (called) {
                 fail(p, "A path can contain only one call");
@@ -839,7 +856,9 @@ static nmf_ast_expr_t *path(parser_t *p, unsigned depth, nmf_ast_name_t name, nm
             }
             called = true;
             step.kind = NMF_POSTFIX_CALL;
-            step.as.call = arguments(p, depth + 1, action_call ? ACTION_ARGS : VALUE_ARGS);
+            bool cell = !chain.count && !base && !name.quoted &&
+                        (nmf_text_is(name.text, "read") || nmf_text_is(name.text, "write"));
+            step.as.call = arguments(p, depth + 1, action_call ? ACTION_ARGS : cell ? CELL_ARGS : VALUE_ARGS);
             need(p, ')');
         } else if (take(p, '[')) {
             step.kind = NMF_POSTFIX_INDEX;
@@ -848,6 +867,11 @@ static nmf_ast_expr_t *path(parser_t *p, unsigned depth, nmf_ast_name_t name, nm
                 break;
             }
             step.as.index = selector(p, depth + 1);
+            if (p->lex.kind == ',' && p->cell_depth && p->cell_depth == depth) {
+                pending(p, 5, "Named resource columns");
+                advance(p);
+                identifier(p, &step.column);
+            }
             need(p, ']');
         } else if (take(p, '.')) {
             if (p->lex.kind != NMF_TOKEN_IDENTIFIER && p->lex.kind != NMF_TOKEN_STRING) {
@@ -1053,7 +1077,9 @@ static nmf_ast_expr_t *expression(parser_t *p, unsigned depth, int minimum)
 {
     size_t begin = p->lex.span.begin;
     nmf_ast_expr_t *left = primary(p, depth + 1);
-    if (left && !p->failed && (p->lex.kind == '.' || p->lex.kind == '[' || p->lex.kind == '(')) {
+    bool payload = !depth && p->lex.kind == '(' &&
+                   (p->emitter || (p->receiver && next_word(p, "let")));
+    if (left && !p->failed && !payload && (p->lex.kind == '.' || p->lex.kind == '[' || p->lex.kind == '(')) {
         if (p->lex.kind == '(' && left->kind == NMF_EXPR_VALUE && left->as.value->kind == NMF_VALUE_STRING)
             fail(p, "A parenthesized string is not callable");
         nmf_ast_name_t head = {.text = {"", 0}, .span = left->span};
@@ -1381,6 +1407,8 @@ static void reject_via(parser_t *p)
         fail(p, "Unexpected via. Declare a node and activate it with a pulse connection or emit");
 }
 
+#include "actions_parse.inc"
+
 static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
 {
     if (depth > BLOCK_DEPTH) {
@@ -1389,7 +1417,14 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
     }
     size_t begin = p->lex.span.begin;
     nmf_ast_stmt_t s = {0};
-    if (word(p, "if")) {
+    if (p->action && (at_word(p, "emit") || at_word(p, "update") || at_word(p, "after") ||
+                      at_word(p, "goto") || at_word(p, "cancel"))) {
+        fail(p, "A synchronous action cannot schedule work or update a batch");
+        return NULL;
+    }
+    if (at_word(p, "match") && followed_by(p, '(')) {
+        match_statement(p, &s, depth);
+    } else if (word(p, "if")) {
         nmf_ast_block_t *then, *otherwise;
         bool *has_else;
         if (word(p, "let")) {
@@ -1402,7 +1437,8 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
             binding_name(p, &s.as.if_let.name);
             need(p, ')');
             need(p, '=');
-            s.as.if_let.value = header_expr(p);
+            s.action_call = at_word(p, "call");
+            s.as.if_let.value = s.action_call ? action_invocation(p, true) : header_expr(p);
             then = &s.as.if_let.then;
             otherwise = &s.as.if_let.otherwise;
             has_else = &s.as.if_let.has_else;
@@ -1472,17 +1508,34 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
         s.as.loop.body = block(p, depth + 1);
     } else if (word(p, "emit")) {
         s.kind = NMF_STMT_EMIT;
+        p->emitter = true;
         s.as.emit = selector(p, 0);
+        p->emitter = false;
         if (!p->failed && !pulse_path(s.as.emit, "in"))
             fail_at(p, s.as.emit->span, "Expected a pulse output after emit");
-        s.loops = word(p, "loops");
-        successors(p, &s, depth);
-    } else if (word(p, "call")) {
+        if (p->lex.kind == '(') {
+            pending(p, 6, "Event payloads");
+            if (!p->failed && !payload_endpoint(s.as.emit, "in"))
+                fail(p, "Expected an event endpoint before the payload");
+            advance(p);
+            s.payload = selector(p, 0);
+            need(p, ')');
+            need(p, ';');
+        } else {
+            s.loops = word(p, "loops");
+            successors(p, &s, depth);
+        }
+    } else if (at_word(p, "call")) {
         s.kind = NMF_STMT_CALL;
-        p->action_call = true;
+        s.as.call = action_invocation(p, false);
+        result_guard(p, &s, depth);
+    } else if (at_word(p, "write") && followed_by(p, '(')) {
+        pending(p, 5, "Resource write statements");
+        s.kind = NMF_STMT_WRITE;
         s.as.call = selector(p, 0);
-        p->action_call = false;
-        need(p, ';');
+        if (!p->failed && !cell_operation(s.as.call))
+            fail(p, "Expected a standalone write operation");
+        result_guard(p, &s, depth);
     } else if (word(p, "after")) {
         s.kind = NMF_STMT_AFTER;
         structural_name(p, &s.as.after.name);
@@ -1503,16 +1556,28 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
         need(p, ';');
     } else if (word(p, "return")) {
         s.kind = NMF_STMT_RETURN;
+        if (p->action && p->lex.kind != ';')
+            s.payload = selector(p, 0);
+        need(p, ';');
+    } else if (at_word(p, "reject") && followed_by(p, ';')) {
+        if (!p->action) {
+            fail(p, "Only a synchronous action may reject");
+            return NULL;
+        }
+        s.kind = NMF_STMT_REJECT;
+        advance(p);
         need(p, ';');
     } else if (word(p, "let")) {
         s.kind = NMF_STMT_LET;
-        binding_name(p, &s.as.let.name);
-        if (take(p, ':') && value_type(p, &s.as.let.annotation))
+        if (!value_binding(p, &s.as.let.name, &s.unpack))
+            return NULL;
+        if (!s.unpack && take(p, ':') && value_type(p, &s.as.let.annotation))
             s.as.let.type = s.as.let.annotation.name;
         need(p, '=');
-        s.as.let.value = selector(p, 0);
+        s.action_call = at_word(p, "call");
+        s.as.let.value = s.action_call ? action_invocation(p, true) : selector(p, 0);
         reject_via(p);
-        need(p, ';');
+        result_guard(p, &s, depth);
     } else {
         s.kind = NMF_STMT_ASSIGN;
         if (structural_name(p, &s.as.assign.name) && p->action && p->lex.kind == '.') {
@@ -2098,7 +2163,9 @@ static void handler_item(parser_t *p, nmf_ast_item_t *item)
         fail(p, "Expected an event after 'on'");
         return;
     }
+    p->receiver = true;
     nmf_ast_expr_t *event = selector(p, 0);
+    p->receiver = false;
     if (p->failed)
         return;
     if (!event_shape(p, event)) {
@@ -2106,6 +2173,17 @@ static void handler_item(parser_t *p, nmf_ast_item_t *item)
         return;
     }
     item->as.handler.event = event;
+    if (p->lex.kind == '(') {
+        pending(p, 6, "Event payloads");
+        if (!payload_endpoint(event, "out")) {
+            fail_at(p, event->span, "A payload binding needs a single pulse endpoint");
+            return;
+        }
+        advance(p);
+        if (!need_word(p, "let") ||
+            !value_binding(p, &item->as.handler.payload, &item->as.handler.unpack) || !need(p, ')'))
+            return;
+    }
     if (word(p, "as") && !structural_name(p, &item->as.handler.name))
         return;
     item->as.handler.body = block(p, 0);
@@ -2164,13 +2242,6 @@ static bool saved_port(parser_t *p, nmf_ast_item_t *item, bool saved_active, boo
 static bool saved_behavior_state(parser_t *p, const nmf_ast_value_t *state);
 
 /* Whether the token after the current one is the word `text`. */
-static bool next_word(const parser_t *p, const char *text)
-{
-    nmf_lexer_t ahead = p->lex;
-    nmf_lexer_next(&ahead);
-    return nmf_lexer_is(&ahead, text);
-}
-
 #include "dependencies_parse.inc"
 
 /* Find the declaration before validating its attributes. Malformed lists
@@ -4422,11 +4493,14 @@ nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
 const nmf_ast_expr_t *nmf_syntax_parse_expression(nmf_arena_t *arena, const char *text, size_t size,
                                                   nmf_diagnostics_t *diagnostics)
 {
-    parser_t p = {.arena = arena, .diagnostics = diagnostics};
+    nmf_ast_t syntax = {0};
+    parser_t p = {.tree = &syntax, .arena = arena, .diagnostics = diagnostics};
     nmf_lexer_start(&p.lex, (nmf_source_t){NULL, text, size});
     if (p.lex.error)
         fail(&p, p.lex.error);
     const nmf_ast_expr_t *e = p.failed ? NULL : selector(&p, 0);
+    if (!p.failed && syntax.pending_stage)
+        fail_at(&p, syntax.pending_span, "This expression requires H%u", syntax.pending_stage);
     if (!p.failed && p.lex.kind != NMF_TOKEN_END)
         fail_found(&p, "Expected the end of the expression but found %s");
     if (!p.failed && arena->failed)

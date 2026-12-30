@@ -69,7 +69,7 @@ static bool publication_list(nmf_lexer_t look)
 static nmf_ast_expr_t *actual(parser_t *p, unsigned depth, arg_site_t site)
 {
     nmf_arg_mode_t mode = NMF_ARG_VALUE;
-    if (site != VALUE_ARGS && p->lex.kind == NMF_TOKEN_IDENTIFIER) {
+    if (site != VALUE_ARGS && site != CELL_ARGS && p->lex.kind == NMF_TOKEN_IDENTIFIER) {
         nmf_lexer_t look = p->lex;
         nmf_lexer_next(&look);
         bool target = look.kind == NMF_TOKEN_STRING || look.kind == NMF_TOKEN_IDENTIFIER || look.kind == '&';

@@ -178,6 +178,28 @@ static json_t *arguments(tree_t *t, nmf_ast_arguments_t list)
     return a;
 }
 
+static json_t *unpack_fields(tree_t *t, const nmf_unpack_t *unpack)
+{
+    json_t *fields = array(t);
+    for (size_t i = 0; i < unpack->count; ++i) {
+        json_t *f = object(t);
+        put_name(t, f, "label", unpack->fields[i].label);
+        if (unpack->fields[i].binding.text.data)
+            put_name(t, f, "binding", unpack->fields[i].binding);
+        append(t, fields, f);
+    }
+    return fields;
+}
+
+static json_t *pattern_bindings(tree_t *t, const nmf_match_arm_t *arm)
+{
+    json_t *bindings = array(t);
+    for (size_t j = 0; j < arm->count; ++j)
+        append(t, bindings, arm->unpacks && arm->unpacks[j] ? unpack_fields(t, arm->unpacks[j])
+                                                            : string(t, arm->bindings[j].text));
+    return bindings;
+}
+
 static json_t *expression(tree_t *t, const nmf_ast_expr_t *e)
 {
     if (e->mode) {
@@ -231,11 +253,9 @@ static json_t *expression(tree_t *t, const nmf_ast_expr_t *e)
             json_t *arms = array(t);
             for (size_t i = 0; i < v->count; ++i) {
                 const nmf_match_arm_t *arm = v->arms + i;
-                json_t *entry = object(t), *bindings = array(t);
+                json_t *entry = object(t);
                 put_name(t, entry, "constructor", arm->name);
-                for (size_t j = 0; j < arm->count; ++j)
-                    append(t, bindings, string(t, arm->bindings[j].text));
-                put(t, entry, "bindings", bindings);
+                put(t, entry, "bindings", pattern_bindings(t, arm));
                 put(t, entry, "result", expression(t, arm->value));
                 append(t, arms, entry);
             }
@@ -245,7 +265,7 @@ static json_t *expression(tree_t *t, const nmf_ast_expr_t *e)
         if (v) {
             json_t *made = object(t);
             put_type_ref(t, made, v->make);
-            put(t, o, "make", made);
+            put(t, o, v->record ? "record" : "make", made);
         }
         if (e->as.path.base)
             put(t, o, "base", expression(t, e->as.path.base));
@@ -267,6 +287,8 @@ static json_t *expression(tree_t *t, const nmf_ast_expr_t *e)
             case NMF_POSTFIX_INDEX:
                 link = object(t);
                 put(t, link, "index", expression(t, step->as.index));
+                if (step->column.text.data)
+                    put_name(t, link, "column", step->column);
                 append(t, access, link);
                 break;
             case NMF_POSTFIX_MEMBER:
@@ -331,6 +353,12 @@ static json_t *block(tree_t *t, nmf_ast_block_t body);
 static json_t *statement(tree_t *t, const nmf_ast_stmt_t *s)
 {
     json_t *o = object(t);
+    if (s->action_call)
+        put(t, o, "action", checked(t, yyjson_mut_bool(t->doc, true)));
+    if (s->guard)
+        put(t, o, "guard", block(t, *s->guard));
+    if (s->payload)
+        put(t, o, "payload", expression(t, s->payload));
     switch (s->kind) {
     case NMF_STMT_IF:
         put(t, o, "value", expression(t, s->as.branch.condition));
@@ -409,11 +437,36 @@ static json_t *statement(tree_t *t, const nmf_ast_stmt_t *s)
         put_name(t, o, "name", s->as.target);
         put_kind(t, o, s->kind == NMF_STMT_GOTO ? "goto" : "cancel");
         break;
+    case NMF_STMT_MATCH: {
+        put_kind(t, o, "match");
+        put(t, o, "subject", expression(t, s->as.match.subject));
+        json_t *arms = array(t);
+        for (size_t i = 0; i < s->as.match.count; ++i) {
+            const nmf_match_arm_t *arm = s->as.match.arms + i;
+            json_t *entry = object(t);
+            put_name(t, entry, "name", arm->name);
+            put(t, entry, "bindings", pattern_bindings(t, arm));
+            put(t, entry, "body", block(t, *arm->body));
+            append(t, arms, entry);
+        }
+        put(t, o, "arms", arms);
+        break;
+    }
+    case NMF_STMT_REJECT:
+        put_kind(t, o, "reject");
+        break;
+    case NMF_STMT_WRITE:
+        put_kind(t, o, "write");
+        put(t, o, "value", expression(t, s->as.call));
+        break;
     case NMF_STMT_RETURN:
         put_kind(t, o, "return");
         break;
     case NMF_STMT_LET:
-        put_name(t, o, "name", s->as.let.name);
+        if (s->unpack)
+            put(t, o, "unpack", unpack_fields(t, s->unpack));
+        else
+            put_name(t, o, "name", s->as.let.name);
         if (s->as.let.annotation.args || s->as.let.annotation.qualifier.text.data)
             put_type_ref(t, o, s->as.let.annotation);
         else if (s->as.let.type.text.data)
@@ -628,6 +681,10 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
         break;
     }
     case NMF_ITEM_HANDLER:
+        if (v->as.handler.unpack)
+            put(t, o, "payload", unpack_fields(t, v->as.handler.unpack));
+        else if (v->as.handler.payload.text.data)
+            put_name(t, o, "payload", v->as.handler.payload);
         if (v->as.handler.name.text.data)
             put_name(t, o, "name", v->as.handler.name);
         put(t, o, "event", expression(t, v->as.handler.event));

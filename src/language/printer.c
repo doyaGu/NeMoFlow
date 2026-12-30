@@ -324,6 +324,38 @@ static bool bare_path_head(const nmf_ast_expr_t *e)
     return !e->as.path.count || e->as.path.postfix[0].kind == NMF_POSTFIX_INDEX || path_has_call(e);
 }
 
+static void value_binding(out_t *b, nmf_ast_name_t id, const nmf_unpack_t *unpack)
+{
+    if (!unpack) {
+        raw(b, id);
+        return;
+    }
+    text(b, "{ ");
+    for (size_t i = 0; i < unpack->count; ++i) {
+        const nmf_unpack_field_t *f = unpack->fields + i;
+        if (i)
+            text(b, ", ");
+        raw(b, f->label);
+        if (f->binding.text.data) {
+            text(b, ": ");
+            raw(b, f->binding);
+        }
+    }
+    text(b, " }");
+}
+
+static void pattern(out_t *b, const nmf_match_arm_t *a)
+{
+    raw(b, a->name);
+    text(b, "(");
+    for (size_t j = 0; j < a->count; ++j) {
+        if (j)
+            text(b, ", ");
+        value_binding(b, a->bindings[j], a->unpacks ? a->unpacks[j] : NULL);
+    }
+    text(b, ") =>");
+}
+
 static void expression_at(out_t *b, const nmf_ast_expr_t *e, int minimum)
 {
     if (e->mode) {
@@ -385,14 +417,8 @@ static void expression_at(out_t *b, const nmf_ast_expr_t *e, int minimum)
                 text(b, ") => { ");
                 for (size_t i = 0; i < v->count; ++i) {
                     const nmf_match_arm_t *a = &v->arms[i];
-                    raw(b, a->name);
-                    text(b, "(");
-                    for (size_t j = 0; j < a->count; ++j) {
-                        if (j)
-                            text(b, ", ");
-                        raw(b, a->bindings[j]);
-                    }
-                    text(b, ") => ");
+                    pattern(b, a);
+                    text(b, " ");
                     expression(b, a->value);
                     text(b, "; ");
                 }
@@ -400,8 +426,10 @@ static void expression_at(out_t *b, const nmf_ast_expr_t *e, int minimum)
             } else {
                 text(b, "make ");
                 type_reference(b, v->make);
-                text(b, "::");
-                raw(b, e->as.path.name);
+                if (!v->record) {
+                    text(b, "::");
+                    raw(b, e->as.path.name);
+                }
                 arguments(b, e->as.path.postfix[0].as.call);
             }
             break;
@@ -452,6 +480,10 @@ static void expression_at(out_t *b, const nmf_ast_expr_t *e, int minimum)
             case NMF_POSTFIX_INDEX:
                 text(b, "[");
                 expression(b, step->as.index);
+                if (step->column.text.data) {
+                    text(b, ", ");
+                    raw(b, step->column);
+                }
                 text(b, "]");
                 break;
             case NMF_POSTFIX_MEMBER:
@@ -581,6 +613,15 @@ static void output_binding(out_t *b, nmf_ast_name_t alias, const nmf_ast_expr_t 
     }
 }
 
+static void event_endpoint(out_t *b, const nmf_ast_expr_t *e, bool payload)
+{
+    /* A quoted event called "any" is not the composite event any(...). */
+    if (payload && e->kind == NMF_EXPR_PATH && !e->as.path.count && e->as.path.name.quoted)
+        nmf_literal_write_string(b->text, e->as.path.name.text);
+    else
+        expression(b, e);
+}
+
 /* " {" through the closing brace, without a final newline. */
 static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
 {
@@ -647,6 +688,8 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             text(b, s->as.if_let.err ? "if let Err(" : "if let Ok(");
             raw(b, s->as.if_let.name);
             text(b, ") = ");
+            if (s->action_call)
+                text(b, "call ");
             expression(b, s->as.if_let.value);
             block(b, s->as.if_let.then, depth + 1);
             if (s->as.if_let.has_else) {
@@ -665,12 +708,38 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             text(b, s->kind == NMF_STMT_GOTO ? "goto " : "cancel ");
             name(b, s->as.target);
             break;
+        case NMF_STMT_MATCH:
+            text(b, "match (");
+            expression(b, s->as.match.subject);
+            text(b, ") {\n");
+            for (size_t j = 0; j < s->as.match.count; ++j) {
+                const nmf_match_arm_t *arm = s->as.match.arms + j;
+                indent(b, depth + 1);
+                pattern(b, arm);
+                block(b, *arm->body, depth + 2);
+                text(b, "\n");
+            }
+            indent(b, depth);
+            text(b, "}\n");
+            continue;
+        case NMF_STMT_REJECT:
+            text(b, "reject");
+            break;
         case NMF_STMT_RETURN:
             text(b, "return");
+            if (s->payload) {
+                text(b, " ");
+                expression(b, s->payload);
+            }
             break;
         case NMF_STMT_EMIT:
             text(b, "emit ");
-            expression(b, s->as.emit);
+            event_endpoint(b, s->as.emit, s->payload != NULL);
+            if (s->payload) {
+                text(b, "(");
+                expression(b, s->payload);
+                text(b, ")");
+            }
             if (s->loops)
                 text(b, " loops");
             for (size_t i = 0; i < s->then_count; i++) {
@@ -685,13 +754,16 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
                 continue;
             }
             break;
+        case NMF_STMT_WRITE:
+            expression(b, s->as.call);
+            break;
         case NMF_STMT_CALL:
             text(b, "call ");
             expression(b, s->as.call);
             break;
         case NMF_STMT_LET:
             text(b, "let ");
-            raw(b, s->as.let.name);
+            value_binding(b, s->as.let.name, s->unpack);
             if (s->as.let.type.text.data) {
                 text(b, ": ");
                 if (s->as.let.annotation.args || s->as.let.annotation.qualifier.text.data)
@@ -700,6 +772,8 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
                     name(b, s->as.let.type);
             }
             text(b, " = ");
+            if (s->action_call)
+                text(b, "call ");
             expression(b, s->as.let.value);
             break;
         case NMF_STMT_ASSIGN:
@@ -713,6 +787,10 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
                 text(b, " = ");
             expression(b, s->as.assign.value);
             break;
+        }
+        if (s->guard) {
+            text(b, " else");
+            block(b, *s->guard, depth + 1);
         }
         text(b, ";\n");
     }
@@ -1063,7 +1141,12 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         return;
     case NMF_ITEM_HANDLER:
         text(b, "on ");
-        expression(b, v->as.handler.event);
+        event_endpoint(b, v->as.handler.event, v->as.handler.payload.text.data || v->as.handler.unpack);
+        if (v->as.handler.payload.text.data || v->as.handler.unpack) {
+            text(b, "(let ");
+            value_binding(b, v->as.handler.payload, v->as.handler.unpack);
+            text(b, ")");
+        }
         if (v->as.handler.name.text.data) {
             text(b, " as ");
             name(b, v->as.handler.name);

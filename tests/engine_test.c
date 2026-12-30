@@ -5141,14 +5141,23 @@ static bool expected_result(const char *row, const char *stem, outcome_t outcome
     return true;
 }
 
+typedef struct forward_trace {
+    const nmo_object_repository_t *repo;
+    nmo_object_id_t done, observed;
+    unsigned pulses, admissions;
+} forward_trace_t;
+
 static void observe_forward(const nmo_engine_event_t *event, void *user)
 {
-    identity_exit_t *trace = user;
+    forward_trace_t *trace = user;
     if (event->kind != NMO_ENGINE_EVENT_LINK)
         return;
     const nmo_object_t *edge = nmo_object_repository_find_by_id(trace->repo, event->object_id);
-    if (edge && edge->class_id == NMO_CID_BEHAVIORLINK && nmo_behaviorlink_out_io_id(edge->state) == trace->done)
-        ++trace->pulses;
+    if (edge && edge->class_id == NMO_CID_BEHAVIORLINK) {
+        nmo_object_id_t target = nmo_behaviorlink_out_io_id(edge->state);
+        trace->pulses += target == trace->done;
+        trace->admissions += target == trace->observed;
+    }
 }
 
 /* A pure route has no behavior model. Count actual edges to the script output. */
@@ -5159,7 +5168,8 @@ static bool check_forward(nmo_context_t *ctx, const char *file)
         return false;
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     nmo_object_id_t script = behavior_named(repo, "Forward");
-    identity_exit_t trace = {.repo = repo, .done = object_named(repo, "done")};
+    forward_trace_t trace = {.repo = repo, .done = object_named(repo, "done"),
+                             .observed = object_named(repo, "observed")};
     nmo_engine_t *engine = NULL;
     bool ok = script && trace.done && bind_control_script(doc, script) &&
               nmo_engine_create(doc, NULL, &engine) == NMO_OK &&
@@ -5168,7 +5178,18 @@ static bool check_forward(nmo_context_t *ctx, const char *file)
     if (ok) {
         nmo_engine_set_trace(engine, observe_forward, &trace);
         ok = nmo_engine_activate_script(engine, script, true, true) == NMO_OK &&
-             nmo_engine_step(engine, 0) == NMO_OK && trace.pulses == 1;
+             nmo_engine_step(engine, 0) == NMO_OK;
+        if (trace.observed) {
+            /* Direct delivery survives Stop. The handler is admitted on
+             * the first tick only. Both see the very same input. */
+            ok = ok && !trace.pulses && !trace.admissions &&
+                 nmo_engine_behavior_activate_input(engine, script, 2) &&
+                 nmo_engine_step(engine, 0) == NMO_OK && trace.pulses == 1 && trace.admissions == 1 &&
+                 nmo_engine_behavior_activate_input(engine, script, 1) &&
+                 nmo_engine_behavior_activate_input(engine, script, 2) &&
+                 nmo_engine_step(engine, 0) == NMO_OK && trace.pulses == 2 && trace.admissions == 1;
+        } else
+            ok = ok && trace.pulses == 1;
     }
     if (engine)
         nmo_engine_destroy(engine);
