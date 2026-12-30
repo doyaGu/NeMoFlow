@@ -121,11 +121,11 @@ static void cell(analysis_t *a, const nmf_action_t *access)
     value(a, access->as.array.token);
     bool write = access->as.array.value != NULL || nmf_view_mutates_table(source->operation);
     touch(a, a->columns + source->storage, write, access->span);
-    if (!source->field)
+    if (!source->field && source->operation != NMF_ROWS_TEXT)
         return;
     for (size_t i = 0; i < a->b->column_count; ++i) {
         const nmf_column_t *peer = a->b->columns + i;
-        if (!peer->field || peer->storage == source->storage)
+        if ((!peer->field && peer->operation != NMF_ROWS_TEXT) || peer->storage == source->storage)
             continue;
         if (peer->operation || source->operation || (peer->field->parameter && source->field->parameter) ||
             (peer->field->column == source->field->column &&

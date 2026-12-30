@@ -175,6 +175,8 @@ static type_t *formal_type(env_t *e, nmf_ast_parameter_t p)
     }
     if (p.dependency->schema)
         return NULL;
+    if (table_role(p.dependency))
+        return intern(e->c, p.dependency->type.name, NULL, NULL);
     if (!nmf_is_position_role(p.dependency->kind))
         error(e, p.name.span, "Expected a synchronous value or position parameter", p.name.text.data);
     type_t *t = resolve(e, p.dependency->type);
@@ -208,7 +210,7 @@ static term_t borrow(env_t *e, expr_t *x, type_t *t, nmf_dep_kind_t need)
     binding_t *b = bare(e, x);
     if (!b)
         b = position_member(e, x);
-    if (!b || b->borrowed_from || b->stable || b->value.type != t)
+    if (!b || b->schema || b->borrowed_from || b->stable || b->value.type != t)
         error(e, x->span, "Borrow requires a position of exactly the declared type", NULL);
     nmf_dep_kind_t access = b->access;
     if (!access) {
@@ -269,6 +271,17 @@ static bool invoke_action(env_t *e, stmt_t *s, expr_t *x, continuation_t *k)
         if (arg->mode != nmf_position_mode(role))
             error(e, arg->span, "Action argument requires exact parameter mode", p.name.text.data);
         type_t *t = formal_type(&body, p);
+        if (table_role(p.dependency)) {
+            binding_t *source = text_provider(e, arg);
+            if (source->schema || (source->access == NMF_DEP_OBJECT) != (role == NMF_DEP_OBJECT))
+                error(e, arg->span, "Expected the same table role without stripping a schema", p.name.text.data);
+            term_t actual = source->value;
+            if (!actual.expr)
+                actual.expr = path(c, source->name);
+            bind(&body, p.name, actual, false, false);
+            authorize(&body, p.dependency);
+            continue;
+        }
         if (p.dependency && p.dependency->schema) {
             binding_t *group = bare(e, arg);
             if (!group)

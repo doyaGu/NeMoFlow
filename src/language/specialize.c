@@ -491,6 +491,13 @@ static void push_stmt(env_t *, nmf_ast_block_t *, size_t *, nmf_ast_stmt_t *);
 #include "inference.inc"
 #include "refinement.inc"
 /* A bundle is a compile-time path, never a record or a runtime cell. */
+static bool table_role(const nmf_dependency_t *d)
+{
+    return d && !d->schema && !d->type.qualifier.text.size && !d->type.args &&
+           ((d->kind == NMF_DEP_OBJECT && is(d->type.name, "DataArray")) ||
+            (d->kind == NMF_DEP_READ && is(d->type.name, "CKDataArray")));
+}
+
 static void authorize(env_t *e, const nmf_dependency_t *d)
 {
     if (!d)
@@ -499,6 +506,8 @@ static void authorize(env_t *e, const nmf_dependency_t *d)
         error(e, d->name.span, "A dependency needs a name", NULL);
     e->names->access = d->kind;
     e->names->schema = d->schema;
+    if (table_role(d))
+        e->names->value.type = intern(e->c, d->type.name, NULL, NULL);
 }
 
 static binding_t *position_member(env_t *e, expr_t *x)
@@ -507,7 +516,8 @@ static binding_t *position_member(env_t *e, expr_t *x)
         return NULL;
     const nmf_dependency_t *field = x->as.path.field;
     binding_t *group = find(e, x->as.path.name, false);
-    if (!group || !group->schema || group->schema->kind != NMF_ROOT_BUNDLE || (!field->schema && !nmf_is_position_role(field->kind)))
+    if (!group || !group->schema || group->schema->kind != NMF_ROOT_BUNDLE ||
+        (!field->schema && !table_role(field) && !nmf_is_position_role(field->kind)))
         return NULL;
     for (binding_t *p = group->projections; p; p = p->next)
         if (same(p->name, field->name))
@@ -527,7 +537,9 @@ static binding_t *position_member(env_t *e, expr_t *x)
     b->name = field->name;
     b->access = field->kind;
     b->schema = field->schema;
-    b->value = term(field->schema ? NULL : resolve(e, field->type), source);
+    type_t *type = field->schema ? NULL : table_role(field) ? intern(e->c, field->type.name, NULL, NULL)
+                                                            : resolve(e, field->type);
+    b->value = term(type, source);
     if (field->schema && (!e->c->trial || e->c->trial->commit)) {
         b->next = group->projections;
         group->projections = b;

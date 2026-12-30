@@ -1293,7 +1293,7 @@ static root_t *transform(env_t *e, const root_t *root)
         scope.inline_block = r->flat ? r : NULL;
         for (size_t i = 0; i < r->as.block.parameter_count; ++i) {
             const nmf_dependency_t *d = r->as.block.parameters[i].dependency;
-            if (typed_position(d) || (d && d->schema)) {
+            if (typed_position(d) || table_role(d) || (d && d->schema)) {
                 type_t *t = typed_position(d) ? slot_type(&scope, d->type) : NULL;
                 bind(&scope, d->name, term(t, NULL), false, false);
                 authorize(&scope, d);

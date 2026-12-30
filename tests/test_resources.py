@@ -216,6 +216,15 @@ script Demo for &lvl {
     execute("snapshot", caption, ["log old", "pass 0 9 2 1 0 0", "pass 1 9 2 1 0 1"])
     execute("direct", caption.replace("call R.textAt(table:a,row:0,index:1)", "read(a[0].caption)"),
             ["log old", "pass 0 9 1 1 0 0", "pass 1 9 1 1 0 1"])
+    raw = caption.replace("object a:Table", "object a:DataArray").replace("find(a:data)", "find(a:&scores)")
+    execute("fixedCaption", raw, ["log old", "pass 0 9 2 1 0 0", "pass 1 9 2 1 0 1"])
+    live_text = raw.replace("object a:DataArray", "read a:CKDataArray").replace(
+        "view object data", "local current:CKDataArray=&scores; view object data").replace(
+        "find(a:&scores)", "find(a:current)")
+    execute("liveCaption", live_text, ["log old", "pass 0 9 2 1 0 0", "pass 1 9 2 1 0 1"])
+    build("wrongObject", raw.replace("find(a:&scores)", "find(a:&lvl)"), "assembled DataArray", *ext)
+    build("stripSchema", raw.replace("find(a:&scores)", "find(a:data)"), "same table role", *ext)
+    build("wrongProvider", live_text.replace("find(a:current)", "find(a:&scores)"), "same table role", *ext)
     execute("columnMiss", caption.replace("index:1", "index:9"), ["pass 0 9 1 0 0 0", "pass 1 9 1 0 0 0"])
     execute("representationFirst", caption.replace("row:0,index:1", "row:8,index:0"),
             ["pass 0 9 2 0 0 1", "pass 1 9 2 0 0 1"])

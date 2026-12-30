@@ -28,6 +28,31 @@ static binding_t *table_argument(env_t *e, expr_t *x)
     return v;
 }
 
+/* Dynamic lookup proves representation at the selected ordinal. It
+ * does not manufacture a nominal view or authorize a structural edit. */
+static binding_t *text_provider(env_t *e, expr_t *x)
+{
+    if (x->kind == NMF_EXPR_VALUE && x->as.value->kind == NMF_VALUE_REF) {
+        const root_t *object = x->as.value->linked_object;
+        if (!object || !is(object->as.object.type.name, "DataArray"))
+            error(e, x->span, "Expected an assembled DataArray", NULL);
+        binding_t *b = NEW(e->c, binding_t, 1);
+        b->name = object->name;
+        b->access = NMF_DEP_OBJECT;
+        b->value = term(intern(e->c, word("DataArray"), NULL, NULL), x);
+        return b;
+    }
+    binding_t *b = bare(e, x);
+    if (!b)
+        b = position_member(e, x);
+    if (b && b->schema && b->schema->kind == NMF_ROOT_SCHEMA)
+        return b;
+    if (!b || b->stable || b->access == NMF_DEP_WRITE || !b->value.type ||
+        !is(b->value.type->name, b->access == NMF_DEP_OBJECT ? "DataArray" : "CKDataArray"))
+        error(e, x->span, "Expected a fixed DataArray or readable CKDataArray position", NULL);
+    return b;
+}
+
 static void consume_column(env_t *e, binding_t *b, nmf_span_t at)
 {
     if (b->consumed)
@@ -55,7 +80,7 @@ static stmt_t *host_step(env_t *e, binding_t *table, const nmf_field_decl_t *fie
     expr_t *cell = path(c, table ? table->name : word("$host"));
     if (table) {
         cell->resource_schema = table->schema;
-        cell->resource_live = table->access == NMF_DEP_READ || !table->schema;
+        cell->resource_live = table->access != NMF_DEP_OBJECT;
         cell->resource_table = table->value.expr ? table->value.expr : path(c, table->name);
     }
     cell->resource_field = field;
@@ -191,7 +216,7 @@ static void resource_action(env_t *e, stmt_t *s, expr_t *x, name_t member, args_
                        : v.expr;
         }
     } else {
-        table = table_argument(e, a);
+        table = text ? text_provider(e, a) : table_argument(e, a);
         if (text) {
             expr_t *r = named_actual(e, args, "row", x->span);
             expr_t *i = named_actual(e, args, "index", x->span);
@@ -226,7 +251,7 @@ static void resource_action(env_t *e, stmt_t *s, expr_t *x, name_t member, args_
             for (binding_t *prior = p->names; prior; prior = prior->next)
                 if (prior->borrowed_from == table && !prior->consumed && find(e, prior->name, false) == prior)
                     consume_column(e, prior, x->span);
-    if (!field && !host)
+    if (!field && !host && table->schema)
         field = table->schema->as.aggregate.fields;
     bool value = append || video || held || text || op == NMF_ROWS_COUNT;
     name_t result = value ? unique(c, "host", x->span) : word("_");

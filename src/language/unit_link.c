@@ -519,6 +519,8 @@ static const root_t *identity(linker_t *l, value_t *v, bool saved)
     }
     if (!d->site)
         return d;
+    if (!rest.size && !v->port && d->kind == NMF_ROOT_OBJECT)
+        v->linked_object = d;
     nmf_text_t target = d->site->key;
     if (rest.size && !l->status) {
         char *p = nmf_arena_alloc(l->arena, target.size + rest.size + 2);

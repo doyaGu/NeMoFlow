@@ -257,7 +257,7 @@ static nmf_status_t bind_columns(const nmf_objects_t *objects, const nmf_behavio
 {
     for (size_t i = 0; i < b->column_count; i++) {
         const nmf_column_t *column = &b->columns[i];
-        if (column->operation >= NMF_HOST_LOG) {
+        if (column->operation >= NMF_HOST_LOG || column->operation == NMF_ROWS_TEXT) {
             out[i].ordinal = 0;
             continue;
         }
@@ -488,7 +488,7 @@ static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *o
                                   "E_FLOW_CAPABILITY: checked arrays require libnmo-sync-v3");
         bool views = false;
         for (size_t i = 0; i < b->column_count; ++i)
-            views |= b->columns[i].field != NULL;
+            views |= b->columns[i].field != NULL || b->columns[i].operation == NMF_ROWS_TEXT;
         if (!checked_cell(prototypes, false, false, why) || !checked_cell(prototypes, false, true, why) ||
             (views && (!checked_cell(prototypes, true, false, why) || !checked_cell(prototypes, true, true, why))))
             return nmf_core_error(report, NMF_UNSUPPORTED,
