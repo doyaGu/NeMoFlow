@@ -231,17 +231,17 @@ class HandlerLedger(unittest.TestCase):
         before = """script game for &host {
     graph showVersion {
         node showVersion: Show with {}
-        flow input -> showVersion.in[0];
+        input -> showVersion.in[0];
     }
-    flow start -> showVersion.in[0];
+    start -> showVersion.in[0];
 }
             instance: &game.showVersion,
             instance: &game.showVersion.showVersion,
 """
         after = rename_visibility(before)
         self.assertIn('node visibilityTest0: Show', after)
-        self.assertIn('flow input -> visibilityTest0.in[0]', after)
-        self.assertIn('flow start -> showVersion.in[0]', after)
+        self.assertIn('input -> visibilityTest0.in[0]', after)
+        self.assertIn('start -> showVersion.in[0]', after)
         self.assertIn('instance: &game.showVersion,', after)
         self.assertIn('instance: &game.showVersion.visibilityTest0,', after)
 
@@ -249,7 +249,7 @@ class HandlerLedger(unittest.TestCase):
         source = """script game for &host {
     node show: Show;
     node save: Save;
-    flow start -> show -> save -> done;
+    start -> show -> save -> done;
 }
     script_bindings: [
             instance: &game,
@@ -257,7 +257,7 @@ class HandlerLedger(unittest.TestCase):
             instance: &game.show,
 """
         renamed = rename_visibility(source)
-        self.assertIn('flow start -> visibilityTest0 -> save -> done;', renamed)
+        self.assertIn('start -> visibilityTest0 -> save -> done;', renamed)
         handlers = handler_sources(renamed, [{31}, {32}, {33}])
         self.assertEqual([h.trigger for h in handlers], ['start', 'visibilityTest0.out[0]', 'save.out[0]'])
         self.assertEqual([h.producers for h in handlers], ['input', 'Show', 'Save'])
@@ -266,15 +266,14 @@ class HandlerLedger(unittest.TestCase):
         source = """script game for &host {
     graph rotate {
         node turn: "Key Event" with {}
-        flow turn {
+        turn -> {
             case 1 -> _;
             case 2 -> output;
             default -> done;
         }
     }
-    flow start -> rotate.in[0];
-    link later =
-        start -> rotate.in[0] { current_delay: 1, initial_delay: 1 };
+    start -> rotate.in[0];
+    start -> rotate.in[0] delay visits(1) as later;
 }
     script_bindings: [
             instance: &game,
@@ -296,9 +295,9 @@ class HandlerLedger(unittest.TestCase):
     node save: Save;
     node check: Check;
     node next: Activate;
-    flow check.out[0] -> next.in[0];
-    flow next.out[0] -> done;
-    flow save.out[0] -> next.in[0];
+    check.out[0] -> next.in[0];
+    next.out[0] -> done;
+    save.out[0] -> next.in[0];
 }
     script_bindings: [
             instance: &game,

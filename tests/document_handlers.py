@@ -22,6 +22,12 @@ class Handler:
     entries: tuple = ()
 
 
+# Canonical document output has one physical path per statement, a
+# chain of single-port children, or a switch with one arm per line.
+PULSE_LINE = re.compile(
+    r'^ *(?:case .+?|default|\w+(?:\.out\[(?:\d+|"(?:[^"\\]|\\.)*")\])?) -> .+$', re.M)
+
+
 def handler_sources(lifted, groups):
     """Join readable physical edges to saved dispatch groups using route
     order, never the spelling of a graph or the traversal order of bindings."""
@@ -31,10 +37,14 @@ def handler_sources(lifted, groups):
     stack, nodes, physical = [], {}, defaultdict(list)
     lines = source.splitlines()
     for line, text in enumerate(lines, 1):
-        m = re.match(r'^( *)(script|graph|node|flow|link|case|default) (.*)', text)
-        if not m:
+        m = re.match(r'^( *)(script|graph|node|case|default) (.*)', text)
+        if m:
+            space, kind, tail = m.groups()
+        elif PULSE_LINE.fullmatch(text):
+            tail = text.lstrip()
+            space, kind = text[:len(text) - len(tail)], 'path'
+        else:
             continue
-        space, kind, tail = m.groups()
         depth = len(space) // 4
         scope = stack[:depth]
         if kind in ('script', 'graph'):
@@ -45,7 +55,7 @@ def handler_sources(lifted, groups):
             name, proto = tail.split(': ', 1)
             nodes[(*scope, name)] = re.split(r' with | \{|;|\(', proto)[0].strip('"')
             continue
-        if kind == 'flow' and tail.endswith(' {'):
+        if kind == 'path' and tail.endswith(' {'):
             switch, slot = tail.split()[0], 0
             continue
         if kind in ('case', 'default'):
@@ -55,14 +65,12 @@ def handler_sources(lifted, groups):
                 continue
             trigger = f'{switch}.out[{slot if kind == "case" else 0}]'
         else:
-            if tail.endswith(' ='):
-                tail = lines[line].strip()
-            trigger = tail.split(' -> ')[0].split(' = ')[-1]
+            trigger = tail.split(' -> ', 1)[0]
         rows = physical['.'.join(scope)]
         rows.append((line, trigger))
         # A bare intermediate child has exactly one pulse in each
         # direction. Each step consumes its own physical binding row.
-        if kind == 'flow':
+        if kind == 'path':
             for child in re.findall(r' -> (\w+)(?= -> )', tail):
                 rows.append((line, f'{child}.out[0]'))
 

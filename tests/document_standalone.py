@@ -12,6 +12,7 @@ With --project replace every document at once, including the tutorial dependenci
 
 import argparse
 import collections
+import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
@@ -24,36 +25,14 @@ import behavior_graphs  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from nmf_unbind import standalone, unbound  # noqa: E402
 
-# Removing native scheduling evidence must not authorize unordered writers.
-# Each tuple pins the actual source, both consumers and their shared place.
-CONFLICTS = {
-    # ringOpen and ringClose both write animTrafoRingpart1.
-    'AnimTrafo.nmo': ('Out', 'setPositionAnimTrafoFrame01', 'setPositionAnimTrafoFrame01', 'entity transform'),
-    'Levelinit.nmo': ('output', 'sendPartLoaded5', 'sendPartLoaded', 'message queue'),
-    'PC_TwoFlames.nmo': ('Out', 'activateScript', 'deactivateScript3', 'script activation'),
-    'P_Extra_Life.nmo': ('start', 'scalePExtraLifeSphere', 'setPositionPExtraLifeMf', 'entity transform'),
-    'Balls.nmo': ('input', 'physicsCollDetectionBallWoodPiece01', 'physicsCollDetectionBallWoodPiece07', 'speed0_1_2'),
-    'Gameplay.nmo': ('Out', 'setCamRotActive', 'binaryMemoryCamRotActive', 'camRotActive2'),
-    'Intro.nmo': ('nop', 'linearProgression', 'interpolator', 'Value'),
-    'MenuLevel.nmo': ('Out', 'parameterSelector', 'ttSky', 'Selected'),
-    'PE_Balloon.nmo': ('True', 'playMusicFinal', 'playMiscUfoAnim', 'sound playback'),
-    'Menu.nmo': ('Exit On', 'setActiveRow2', 'getMenuMainShowHide', 'activeRow'),
-    # Off cannot feed EnterRange back into either fork. The array targets
-    # remain dynamic, and both hinge paths still use the physics manager.
-    'P_Extra_Point.nmo': ('Activated', 'getIngameParameterArray', 'setEnergyArray', 'array storage'),
-    'P_Modul_08.nmo': ('Out', 'ifActive2', 'setActive2', 'active'),
-    'P_Modul_18.nmo': ('input0', 'setTurnOffPermission', 'ifTurnOnPermission', 'turnOnPermission'),
-    'P_Modul_26.nmo': ('Out', 'ifActive', 'setActive2', 'active'),
-    'P_Modul_29.nmo': ('True', 'setPhysicsHingePModul29Platte06',
-                       'setPhysicsHingePModul29HingeFrame01', 'physics constraints'),
-    'Sound.nmo': ('Found', 'getKeyRowBallSound', 'getHitDome', 'HitDome'),
-    'base.cmo': ('output', 'getIntroEnd', 'executeScript', 'res'),
-}
-
-
-def expected_rejection(name):
-    if name in CONFLICTS:
-        return "Pulse conflict on '{}': '{}' and '{}' access '{}' without ordering".format(*CONFLICTS[name])
+# These witnesses came from independent H0 portable builds, not the
+# graph under test. Check the complete refusal before supplying a key.
+CONFLICTS = {}
+for row in Path(__file__).with_name('document-schedules.tsv').read_text().splitlines():
+    filename, key, reason = row.split('\t')
+    if filename in CONFLICTS or not re.fullmatch('[0-9a-f]{64}', key):
+        raise ValueError(f'invalid schedule fixture for {filename}')
+    CONFLICTS[filename] = key, reason
 
 
 def first_error(result):
@@ -230,7 +209,7 @@ def project(dispatch, root, rebuilt, paths, points, listeners, workers):
         print(f'{total} paired frames matched')
 
 
-def check(cli, path, compare, dispatch, retail, root, project_dir, paths, points, listeners):
+def check(cli, path, compare, dispatch, retail, root, project_dir, paths, points, listeners, unit):
     with tempfile.TemporaryDirectory(prefix='nmf-standalone-') as tmp:
         work = Path(tmp)
         lifted, source, built = work / 'lifted.nmf', work / 'standalone.nmf', work / 'standalone.nmo'
@@ -255,15 +234,6 @@ def check(cli, path, compare, dispatch, retail, root, project_dir, paths, points
         scripts = re.search(r'^script ', text, re.M)
         if not scripts and re.search(r'^object .*: Behavior ', text, re.M):
             return 'records only', ''
-        if retail and path.name in CONFLICTS:
-            # Plain deletion still fails. Never grant an exemption to an
-            # unbound graph or retry with an unchecked native binding.
-            source.write_text(unbound(text), encoding='utf-8')
-            result = run('compile', '--new', source, '-o', built)
-            detail = first_error(result)
-            if (result.returncode != 2 or built.exists() or not detail.startswith('Error: E_FLOW_STATIC ')
-                    or re.sub(r'^Error: E_FLOW_STATIC \d+:\d+: ', '', detail) != expected_rejection(path.name)):
-                return 'wrong rejection', detail
         isolated = work / 'portable'
         isolated.mkdir()
         source = isolated / 'only.nmf'
@@ -273,6 +243,16 @@ def check(cli, path, compare, dispatch, retail, root, project_dir, paths, points
             return 'native tables retained', ''
         source.write_text(free, encoding='utf-8')
         result = run('compile', '--new', source, '-o', built)
+        if retail and path.name in CONFLICTS:
+            key, reason = CONFLICTS[path.name]
+            detail = first_error(result)
+            if (result.returncode != 2 or built.exists() or not detail.startswith('Error: E_FLOW_STATIC ')
+                    or re.sub(r'^Error: E_FLOW_STATIC \d+:\d+: ', '', detail) != reason):
+                return 'wrong rejection', detail
+            result = subprocess.run(
+                [unit, 'compile', '--root', isolated, '--library', cli[4], '--native-order', key,
+                 '-o', built, source], capture_output=True, text=True, timeout=600,
+                env={**os.environ, 'NMO_DATA_DIR': str(cli[2])})
         if result.returncode:
             return 'compile', first_error(result)
         if not scripts:
@@ -322,6 +302,7 @@ def check(cli, path, compare, dispatch, retail, root, project_dir, paths, points
 
 def main():
     args = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    args.add_argument('--unit', type=Path, help='matching nemoflow-unit for verified native schedules')
     args.add_argument('--cli', type=Path, required=True, help='nemoflow executable')
     args.add_argument('--data-dir', type=Path, required=True)
     args.add_argument('--library', type=Path, default=Path(__file__).resolve().parent.parent / 'library')
@@ -344,12 +325,13 @@ def main():
     if not paths:
         args.error('no documents found')
     cli = [opts.cli.resolve(), '--data-dir', opts.data_dir.resolve(), '--library', opts.library.resolve()]
+    unit = opts.unit.resolve() if opts.unit else opts.cli.resolve().parents[1] / "nemoflow-unit"
     locations, points, listeners = {}, {}, []
     with tempfile.TemporaryDirectory(prefix='nmf-standalone-project-') as tmp:
         directory = Path(tmp) if opts.project else None
         with ThreadPoolExecutor(max_workers=opts.jobs) as pool:
             results = list(pool.map(lambda p: check(cli, p, opts.compare, dispatch, opts.retail,
-                                                    root, directory, locations, points, listeners), paths))
+                                                    root, directory, locations, points, listeners, unit), paths))
         failures, passed, without, rejected = [], 0, 0, set()
         for path, (stage, why) in zip(paths, results):
             if stage == 'no scripts':

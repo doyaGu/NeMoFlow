@@ -10,7 +10,7 @@ import re
 import subprocess
 import tempfile
 
-from document_handlers import handler_report, handler_sources, probe_report, trigger_edges
+from document_handlers import PULSE_LINE, handler_report, handler_sources, probe_report, trigger_edges
 from document_project import project_report, unwired_inputs
 from document_replay import (ADVANCE, CLOUDS, DEAD_BACK, DEBUG, DUPLICATE_PROFILE, EARLY_STOP, END_EXIT, EXIT, EXTENDED, FANS,
                              GAME_OVER, GAMEPLAY, HIDDEN_ASSETS, HOST_CASES, INSTALLED, KEY_LINKS, LOW_MEMORY, PAUSED,
@@ -57,7 +57,7 @@ def rename_visibility(lifted):
     """Rename Show/Hide nodes in their owning graph, including binding paths."""
     aliases, stack, lines = {}, [], []
     for line in lifted.splitlines(keepends=True):
-        m = re.match(r'^( *)(script|graph|node|flow|link) (\w+)', line)
+        m = re.match(r'^( *)(script|graph|node) (\w+)', line)
         if m:
             spaces, kind, name = m.groups()
             depth = len(spaces) // 4
@@ -143,7 +143,7 @@ def check_project_syntax(path, scripts):
             'Test(distanceOutput < 4.3)',
             '"Switch On Parameter"(resetType, [1, 2])',
             'Op(O."Get Object By Name"("Ball_Paper"))\n                as ballPaperOutput writes ballPaper;',
-            'flow getBallMatrix.out[0] -> getBallPaper -> getBallWood.in[0];',
+            'getBallMatrix.out[0] -> getBallPaper -> getBallWood.in[0];',
         ),
     }
     for fragment in examples.get(path.name, ()):
@@ -192,15 +192,16 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
                 lifted, re.M):
             raise ValueError(f'{path}: lifted document has anchors, companions or unlifted behavior objects')
         script_text = lifted.split('\nobject ', 1)[0]
-        counts = Counter(re.findall(r'^ *(script|graph|node|flow|link|case|wire) ', script_text, re.M))
+        counts = Counter(re.findall(r'^ *(script|graph|node|case|wire) ', script_text, re.M))
+        paths = PULSE_LINE.findall(script_text)
         if counts['script']:
             if not '@[persist:' in lifted or re.search(
                     r'^    (?:script_bindings|object_order|layout):|&Behavior(?:IO|Link)?_\d+\b', lifted, re.M):
                 raise ValueError(f'{path}: hosted document fell back to native bindings')
-        counts['routes'] = counts['link'] + len(re.findall(r'^ *(?:(?:flow|case) .+|default) -> (?!_;)', script_text, re.M))
+        counts['routes'] = sum(not path.endswith((' -> {', ' -> _;')) for path in paths)
         counts['intermediates'] = len(re.findall(r' -> (\w+)(?= -> )', script_text))
         counts['routes'] += counts['intermediates']
-        counts['choices'] = len(re.findall(r'^ *flow \w+ \{', script_text, re.M))
+        counts['choices'] = sum(path.endswith(' -> {') for path in paths)
         rebuild('lifted', lifted)
         # The executable source contains physical links, not edit groups.
         # Ask the separate naming/editing projection for the group ledger
@@ -210,8 +211,7 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
             run('decompile', '--objects', '--lift', '--bindings',
                 path, '-o', 'groups.nmf')
             ledger = (directory / 'groups.nmf').read_text(encoding='utf-8')
-            if re.findall(r'^ *(?:flow|case|link|default) .+', ledger, re.M) != re.findall(
-                    r'^ *(?:flow|case|link|default) .+', lifted, re.M):
+            if PULSE_LINE.findall(ledger) != paths:
                 raise ValueError(f'{path}: graph differs from the editing projection')
         counts['ports'] = len(re.findall(r'symbol: &BehaviorIO_\d+,', ledger))
         visibility = re.findall(r'^ *node (\w+): (Show|Hide)\b', script_text, re.M)
@@ -259,7 +259,7 @@ def check(cli, path, dispatch=None, project_file=None, coverage=None):
                 counts['physics'] = ' physics' in result.stdout
             # Attach a conditional handler alongside an existing physical
             # route. The bound route keeps its identity and its destination.
-            route = re.search(r'^ *flow ((?:(?! -> ).)+?) -> ((?:(?! -> ).)+?);$', lifted, re.M)
+            route = re.search(r'^ *((?:(?! -> ).)+?) -> ((?:(?! -> ).)+?);$', lifted, re.M)
             host = re.search(r'^script \w+ for &(\w+) \{', lifted, re.M)
             if not host or not route:
                 raise ValueError(f'{path}: no editable route or script host')
@@ -937,7 +937,7 @@ def main():
         f'`--objects` 普通源码、全部符号改名后的源码、`--objects --lift` 和 `--records` 分别通过 {len(paths)} 份。',
         f'其中 {sum(bool(r[7]["script"]) for r in results)} 份包含脚本，共 {lifted["script"]} 个脚本、'
         f'{lifted["graph"]} 个子图、{lifted["node"]} 个原生节点、{lifted["groups"]} 个处理器、'
-        f'{lifted["flow"]} 条 flow、{lifted["link"]} 条 link、{lifted["wire"]} 条 wire。'
+        f'{lifted["routes"]} 条脉冲路径、{lifted["wire"]} 条 wire。'
         f'{lifted["choices"]} 张选择表含 {lifted["case"]} 个整数分支。所有图共覆盖 {lifted["routes"]} 条原生边。', '',
         f'共 {lifted["visibility"]} 个 Show / Hide 节点，其中 {lifted["visibility_named"]} 个名称含目标或角色。'
         f'在 {lifted["visibility_files"]} 份文档中重命名这些节点并更新引用，独立首编仍逐字节一致。', '',
