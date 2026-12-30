@@ -706,6 +706,7 @@ struct nmf_ast_item {
             bool pulse; /* Expanded or recovered control edge. */
             /* Expanded routes are stored in activation-stack order. */
             const nmf_ast_item_t *written; /* Edge at this position before permutation. */
+            const nmf_ast_item_t *contract; /* Printed once, on the last immediate path. */
             int16_t visits; /* Positive source cadence, independent of saved native state. */
             /* Explicit operations on one source's native activation queue. */
             enum { NMF_LINK, NMF_ENQUEUE, NMF_DISPATCH } delivery;

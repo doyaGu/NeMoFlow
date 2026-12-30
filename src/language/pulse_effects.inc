@@ -261,7 +261,7 @@ static void subscribe(propagation_t *p, graph_t *g, const nmf_ast_expr_t *e, bin
     /* Only a complete, checked enqueue...dispatch program has one
      * subscriber. All its targets remain reachable through that action,
      * including when an ordinary upstream fork reaches the program. */
-    if (site->kind == NMF_ITEM_CONNECT && site->as.connect.delivery) {
+    if (g->closed && site->kind == NMF_ITEM_CONNECT && site->as.connect.delivery) {
         binding_t *batch = src->delivery;
         if (!src->fires)
             arc(&src->fires, batch, batch->item);

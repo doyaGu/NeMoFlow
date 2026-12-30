@@ -290,13 +290,13 @@ static bool scan_item(const nmf_ast_item_t *v, void *user)
     if (v->kind == NMF_ITEM_CONNECT) {
         if (scan_endpoint(g, v->as.connect.from, true, true) || scan_endpoint(g, v->as.connect.to, false, true))
             return true;
-    } else if (v->kind == NMF_ITEM_FLOW) {
+    } else if (v->kind == NMF_ITEM_FLOW || v->kind == NMF_ITEM_ACTIVATION) {
         if (scan_endpoint(g, v->as.flow.source, true, true))
             return true;
         const nmf_ast_route_t *path;
         for (size_t i = 0; (path = nmf_ast_flow_route(v, i)); ++i)
             for (size_t j = 0; j < path->count; ++j)
-                if (scan_endpoint(g, path->steps[j], false, j + 1 == path->count))
+                if (scan_endpoint(g, path->steps[j], false, v->kind == NMF_ITEM_ACTIVATION || j + 1 == path->count))
                     return true;
     } else if (v->kind == NMF_ITEM_EXPOSE) {
         if (scan_endpoint(g, v->as.expose.parameter, true, false))

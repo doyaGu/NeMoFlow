@@ -459,6 +459,7 @@ static void effect_walk(const effect_scope_t *f, size_t depth)
         switch (v->kind) {
         case NMF_ITEM_BINDING:
         case NMF_ITEM_DECLARATION:
+        case NMF_ITEM_ACTIVATION:
         case NMF_ITEM_FLOW:
             break;
         case NMF_ITEM_GRAPH:

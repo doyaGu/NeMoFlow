@@ -538,9 +538,9 @@ static void connection(graph_t *g, binding_t *edge)
                                                     : "only an output writes a qualified path");
         return;
     }
-    if (v->as.connect.delivery && (!g->closed || a.kind != SEND || b.kind != RECEIVE ||
+    if (v->as.connect.delivery && (a.kind != SEND || b.kind != RECEIVE ||
                                    !a.slot || !b.slot || a.slot->selector || b.slot->selector)) {
-        error(g, v->span, "Native dispatch requires resolved pulse ports in a closed structural script");
+        error(g, v->span, "An activation requires real graph or child ports, not relays or unresolved endpoints");
         return;
     }
     relation(g, fact, v, a, b);

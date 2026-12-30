@@ -502,6 +502,7 @@ bool nmf_ast_search_items(const nmf_ast_search_t *s, nmf_ast_items_t items)
             found = search_arguments(s, v->as.node.arguments) ||
                     nmf_ast_search_expr(s, v->as.node.destination);
             break;
+        case NMF_ITEM_ACTIVATION:
         case NMF_ITEM_FLOW: {
             found = nmf_ast_search_expr(s, v->as.flow.source);
             const nmf_ast_route_t *path;
@@ -622,6 +623,7 @@ bool nmf_ast_behavior_beside(nmf_ast_items_t items, const nmf_ast_item_t *v)
     case NMF_ITEM_GRAPH:
     case NMF_ITEM_GENERATE:
     case NMF_ITEM_CONNECT:
+    case NMF_ITEM_ACTIVATION:
     case NMF_ITEM_FLOW:
     case NMF_ITEM_OPERATION:
     case NMF_ITEM_EXPOSE:

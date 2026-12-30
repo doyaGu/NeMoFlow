@@ -196,6 +196,7 @@ typedef struct flow_edge {
 typedef struct flow_source {
     const nmf_ast_expr_t *key;
     flow_edge_t *first, *last;
+    nmf_ast_item_t **ordered;
 } flow_source_t;
 
 static bool same_flow_source(const void *a, const void *b)
@@ -396,6 +397,62 @@ static void link_children(elaboration_t *e, nmf_ast_items_t items)
     }
 }
 
+/* Collect after all inline instances and chains have contributed paths.
+ * A constraint is a permutation of existing immediate positions. It never
+ * creates a request or moves a delayed or unrelated edge. */
+static void order_deliveries(forwarding_t *f, const nmf_ast_item_t *v)
+{
+    elaboration_t *e = f->e;
+    e->st.source = v->origin;
+    nmf_ast_expr_t *src = flow_end(e, f->items, v->as.flow.source, true);
+    if (!src)
+        return;
+    flow_source_t key = {.key = src};
+    flow_source_t *group = (flow_source_t *)nmf_set_find(
+        &f->sources, nmf_hash_text(src->as.path.name.text), &key);
+    if (!group || !group->first) {
+        fail(e, src->span, "An activation requires existing immediate paths from this source");
+        return;
+    }
+    if (group->ordered) {
+        fail(e, src->span, "Duplicate activation constraint on the same source pulse");
+        return;
+    }
+    nmf_ast_route_t path = v->as.flow.path;
+    group->ordered = nmf_static_alloc(&e->st, path.count * sizeof(*group->ordered));
+    if (!group->ordered)
+        return;
+    for (size_t i = 0; i < path.count; ++i) {
+        nmf_ast_expr_t *target = flow_end(e, f->items, path.steps[i], false);
+        if (!target)
+            return;
+        nmf_ast_item_t *member = NULL;
+        for (flow_edge_t *p = group->first; p; p = p->next) {
+            if (!nmf_ast_expr_equal(p->link->as.connect.to, target))
+                continue;
+            if (member || p->link->as.connect.delivery) {
+                fail(e, target->span, "An activation needs distinct destinations with one immediate path each");
+                return;
+            }
+            member = p->link;
+        }
+        if (!member) {
+            fail(e, target->span, "No immediate path from this activation source to this destination");
+            return;
+        }
+        group->ordered[i] = member;
+        member->as.connect.delivery = i + 1 == path.count ? NMF_DISPATCH : NMF_ENQUEUE;
+        if (i + 1 == path.count)
+            member->as.connect.contract = v;
+    }
+    for (flow_edge_t *p = group->first; p; p = p->next)
+        if (!p->link->as.connect.delivery) {
+            e->st.source = p->link->origin;
+            fail(e, p->link->span, "Immediate path omitted from the activation constraint");
+            return;
+        }
+}
+
 static void forwarding_links(elaboration_t *e, item_list_t *output)
 {
     /* A queue must include even ordinary links using another spelling
@@ -403,7 +460,8 @@ static void forwarding_links(elaboration_t *e, item_list_t *output)
      * the graph, without turning them into authored slot overrides. */
     for (size_t i = 0; i < output->count; ++i) {
         const nmf_ast_item_t *edge = output->items[i];
-        if (edge->kind != NMF_ITEM_CONNECT || !edge->as.connect.delivery)
+        if (edge->kind != NMF_ITEM_ACTIVATION &&
+            (edge->kind != NMF_ITEM_CONNECT || !edge->as.connect.delivery))
             continue;
         for (size_t j = 0; j < output->count; ++j) {
             nmf_ast_item_t *child = output->items[j];
@@ -432,7 +490,8 @@ static void forwarding_links(elaboration_t *e, item_list_t *output)
     if (e->st.failed)
         return;
     size_t first = 0;
-    while (first < output->count && output->items[first]->kind != NMF_ITEM_FLOW)
+    while (first < output->count && output->items[first]->kind != NMF_ITEM_FLOW &&
+           output->items[first]->kind != NMF_ITEM_ACTIVATION)
         ++first;
     if (first == output->count) {
         f.result = *output;
@@ -441,6 +500,8 @@ static void forwarding_links(elaboration_t *e, item_list_t *output)
     }
     for (size_t i = 0; i < f.items.count && !e->st.failed; ++i) {
         const nmf_ast_item_t *v = f.items.data[i];
+        if (v->kind == NMF_ITEM_ACTIVATION)
+            continue;
         if (v->kind != NMF_ITEM_FLOW)
             append(e, &f.result, v);
         else if (!v->as.flow.count)
@@ -463,15 +524,24 @@ static void forwarding_links(elaboration_t *e, item_list_t *output)
     if (e->st.failed)
         return;
     check_claims(&f);
+    const nmf_source_t *origin = e->st.source;
+    for (size_t i = 0; i < f.items.count && !e->st.failed; ++i)
+        if (f.items.data[i]->kind == NMF_ITEM_ACTIVATION)
+            order_deliveries(&f, f.items.data[i]);
+    e->st.source = origin;
+    if (e->st.failed)
+        return;
     for (size_t i = 0; i < f.sources.capacity; ++i) {
         const flow_source_t *group = f.sources.keys[i];
         if (!group)
             continue;
         flow_edge_t *back = group->last;
+        size_t index = 0;
         for (flow_edge_t *p = group->first; p; p = p->next, back = back->previous) {
             /* Reprinting the expanded graph must not reverse a fan-out twice. */
-            back->link->as.connect.written = p->link;
-            f.result.items[p->position] = back->link;
+            nmf_ast_item_t *selected = group->ordered ? group->ordered[index++] : back->link;
+            selected->as.connect.written = p->link;
+            f.result.items[p->position] = selected;
         }
     }
     *output = f.result;

@@ -339,6 +339,7 @@ static bool items_use(nmf_ast_items_t items, nmf_text_t name)
                 (v->as.node.with_values && items_use(v->as.node.body, name)))
                 return true;
             break;
+        case NMF_ITEM_ACTIVATION:
         case NMF_ITEM_FLOW: {
             if (expr_uses(v->as.flow.source, name))
                 return true;
@@ -4319,7 +4320,8 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         }
         if (v->kind == NMF_ITEM_HANDLER && !v->as.handler.name.text.data)
             continue; /* Anonymous declarations never enter lexical lookup. */
-        if (v->kind == NMF_ITEM_FLOW || v->kind == NMF_ITEM_CONNECT || v->kind == NMF_ITEM_DELETE ||
+        if (v->kind == NMF_ITEM_FLOW || v->kind == NMF_ITEM_ACTIVATION ||
+            v->kind == NMF_ITEM_CONNECT || v->kind == NMF_ITEM_DELETE ||
             v->kind == NMF_ITEM_DELETE_REGION || v->kind == NMF_ITEM_DECLARATION)
             continue;
         const nmf_ast_name_t *name = nmf_ast_item_name(v);
@@ -4418,6 +4420,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
                 append(e, output, o);
             break;
         }
+        case NMF_ITEM_ACTIVATION:
         case NMF_ITEM_FLOW:
             expand_route(e, env, &syms, v, output);
             break;

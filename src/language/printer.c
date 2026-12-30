@@ -1319,6 +1319,15 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
                 text(b, " as ");
                 name(b, edge->as.connect.name);
             }
+            const nmf_ast_item_t *contract = v->as.connect.contract;
+            if (contract) {
+                text(b, "; activation ");
+                expression(b, contract->as.flow.source);
+                for (size_t i = 0; i < contract->as.flow.path.count; ++i) {
+                    text(b, i ? " < " : ": ");
+                    expression(b, contract->as.flow.path.steps[i]);
+                }
+            }
             break;
         }
         if (record || !v->as.connect.pulse || v->as.connect.name.text.data ||

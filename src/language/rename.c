@@ -416,6 +416,7 @@ static void walk_item(renaming_t *r, const scope_t *scope, nmf_ast_item_t *item)
         for (size_t i = 0; i < item->as.node.body.count; i++)
             walk_item(r, scope, item->as.node.body.data[i]);
         return;
+    case NMF_ITEM_ACTIVATION:
     case NMF_ITEM_FLOW: {
         walk_expr(r, scope, item->as.flow.source, true);
         const nmf_ast_route_t *path;

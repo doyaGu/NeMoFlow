@@ -735,6 +735,7 @@ static bool same_item(comparison_t *c, const nmf_ast_item_t *a, const nmf_ast_it
     }
     if (a->kind == NMF_ITEM_CONNECT)
         return a->as.connect.delivery == b->as.connect.delivery &&
+               a->as.connect.visits == b->as.connect.visits &&
                a->as.connect.file_id == b->as.connect.file_id &&
                same_reference(c, a->as.connect.from, b->as.connect.from, true) &&
                same_reference(c, a->as.connect.to, b->as.connect.to, true) &&
@@ -772,7 +773,7 @@ static bool same_item(comparison_t *c, const nmf_ast_item_t *a, const nmf_ast_it
                same_expr(c, a->as.node.destination, b->as.node.destination) &&
                nmf_text_equal(a->as.node.operation.text, b->as.node.operation.text);
     if (a->kind == NMF_ITEM_FSM || a->kind == NMF_ITEM_HANDLER || a->kind == NMF_ITEM_FLOW ||
-        a->kind == NMF_ITEM_TIMER) {
+        a->kind == NMF_ITEM_ACTIVATION || a->kind == NMF_ITEM_TIMER) {
         nmf_ast_item_t *x = (nmf_ast_item_t *)a, *y = (nmf_ast_item_t *)b;
         return same_declarations((nmf_ast_items_t){&x, 1}, (nmf_ast_items_t){&y, 1});
     }

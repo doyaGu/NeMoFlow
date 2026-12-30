@@ -2130,7 +2130,6 @@ static void flow_item(parser_t *p, nmf_ast_item_t *item)
 static void activation(parser_t *p, nmf_ast_item_t *item)
 {
     item->kind = NMF_ITEM_ACTIVATION;
-    pending(p, 3, "Activation constraints");
     advance(p);
     item->as.flow.source = expression(p, 0, NMF_PREC_UNARY);
     flow_endpoint(p, item->as.flow.source, "out");

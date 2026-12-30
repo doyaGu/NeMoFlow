@@ -22,7 +22,8 @@ static void template_endpoint(env_t *e, const expr_t *x, bool source, bool flow)
         return; /* Position rights are checked at the dependency boundary. */
     if (!a)
         error(e, x->span, "Unknown graph endpoint in generic block", name.data);
-    if (a->kind == NMF_ITEM_NODE || a->kind == NMF_ITEM_GRAPH || a->kind == NMF_ITEM_GENERATE)
+    if (a->kind == NMF_ITEM_NODE || a->kind == NMF_ITEM_GRAPH || a->kind == NMF_ITEM_GENERATE ||
+        (flow && a->kind == NMF_ITEM_PULSE))
         return;
     bool pulse = a->kind == NMF_ITEM_PORT && a->as.port.pulse;
     if ((pulse && a->as.port.lane != (source ? NMF_PORT_IN : NMF_PORT_OUT)) || (flow && !pulse))
@@ -101,6 +102,7 @@ static void template_structure(env_t *e, bool overrides)
         if (!overrides && n && n->text.size && graph_item(e, *n) != a)
             error(e, n->span, "Duplicate graph declaration", n->text.data);
         switch (a->kind) {
+        case NMF_ITEM_ACTIVATION:
         case NMF_ITEM_FLOW: {
             template_endpoint(e, a->as.flow.source, true, true);
             const nmf_ast_route_t *path;

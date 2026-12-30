@@ -46,6 +46,40 @@ def pulses(folder, cli, engine, data):
     build("relayChain", root + "pulse middle; go -> middle -> done;", "direct child")
     build("feedback", root + "go -> done delay visits(2) loops;", "loops marks a loop")
 
+    children = "in go; in other; out finish; node a: Nop; node b: Nop; "
+    routes = "go -> b; other -> a; go -> finish delay visits(1); go -> a; other -> b; "
+    order = 'activation go: a.in["In 0"] < b; activation other: b < a.in[0];'
+    inter = build("interleaved", children + order + routes)
+    assert re.findall(r"link (?:wait1 = )?(\w+) -> (\w+)", reload(inter)) == [
+        ("go", "a"), ("other", "b"), ("go", "finish"), ("go", "b"), ("other", "a")]
+    assert build("ordinary", children + routes).read_bytes() == inter.read_bytes()
+    moved = "go -> [a,b]; other -> [b,a]; go -> finish delay visits(1); "
+    assert build("moved", children + moved + order).read_bytes() != inter.read_bytes()
+    build("aliased", children + 'go -> a; a -> [b,finish]; activation a.out["Out 0"]: finish < b;')
+    build("duplicateGroup", children + routes + order + "activation go: b < a;", "Duplicate activation")
+    build("sameSlot", children + routes + "activation go: a < a.in[0];", "distinct destinations")
+    build("missing", children + "activation go: a < b;", "existing immediate paths")
+    build("delayedMember", children + routes + "activation go: b < finish;", "No immediate path")
+    build("omitted", children + routes + order + "go -> finish;", "omitted")
+    build("parallelGroup", children + "go -> a as left; go -> a as right; go -> b;" + order,
+          "distinct destinations")
+    build("internal", children + "pulse q; go -> [q,a]; activation go: q < a;", "not relays")
+    build("aliasedInput", children + "go -> [a,a.in[0]];", "Repeated pulse")
+    inline = "inline block Pair(source e,sink a,sink b) { activation e: a < b; e -> [b,a]; }"
+    outputs = "in go; out one; out two; "
+    call = "inline t: Pair(e: go, a: one, b: two); "
+    assert build("inline", outputs + call, prelude=inline).read_bytes() == build(
+        "flat", outputs + "go -> [two,one];").read_bytes()
+    build("outside", outputs + "out three; " + call + "go -> three;", "omitted", inline)
+    io = "in go; in alt; local x:int=7; local y:int; node copy:Identity(2) writes x; node peek:Identity(x) writes y; "
+    fork = "go -> [copy,peek]; "
+    ordered = "activation go: copy < peek; "
+    build("unordered", io + fork, "access 'x'")
+    build("causal", io + "go -> copy -> peek;")
+    build("closed", io + fork + ordered)
+    build("notClosed", io + fork + ordered + "on alt {}", "access 'x'")
+    build("notCompletion", io + "on go { emit copy.in[0]; emit peek.in[0]; }", "access 'x'")
+
 
 if __name__ == "__main__":
     with TemporaryDirectory() as temp:
