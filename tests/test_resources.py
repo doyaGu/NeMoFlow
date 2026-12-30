@@ -99,6 +99,9 @@ object choices:DataArray {name:"Buttons";columns:[{name:"button",type:Parameter,
 object lvl:Level {name:"Level";}
 script Demo for &lvl {view object buttons:ChoiceRows=&choices;}"""
     build("choiceWidget", choice)
+    build("importedWidget", 'import types as T; ' + choice.replace('CK2dEntity', 'T."2D Entity"'))
+    build("spoofWidget", '@[guid: guid"1ad52a8e-5e741920", size: 4] extern type CK2dEntity; ' + choice,
+          "Parameter GUID disagrees")
     build("wrongWidget", choice.replace("181671e3-1bdc1503", "1ad52a8e-5e741920"),
           "Incompatible parameter representation")
     build("missingWidget", choice.replace("CK2dEntity", "Unregistered"),

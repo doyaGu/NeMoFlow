@@ -1070,14 +1070,20 @@ static void schema_parameters(env_t *e, const root_t *schema, const nmf_dependen
     const nmf_frontend_catalog_t *catalog = e->c->catalog;
     for (size_t i = 0; i < schema->as.aggregate.count; ++i) {
         const nmf_field_decl_t *f = schema->as.aggregate.fields + i;
-        if (!f->parameter || nmf_word_of_name(f->type.name.text.data))
+        if (!f->parameter)
             continue;
+        const nmf_word_t *builtin = nmf_word_of_name(f->type.name.text.data);
         nmf_guid_t expected, actual;
-        if (!catalog || !catalog->type_guid ||
-            !catalog->type_guid(catalog->user, f->type.name.text.data, &expected))
+        if (builtin)
+            expected = builtin->guid;
+        else if (!catalog || !catalog->type_guid ||
+                 !catalog->type_guid(catalog->user, f->type.name.text.data, &expected))
             error(e, binding ? binding->name.span : f->type.name.span,
                   "No parameter representation evidence for", f->type.name.text.data);
-        if (!binding)
+        if ((f->type_guid.d1 || f->type_guid.d2) && !nmf_guid_equal(expected, f->type_guid))
+            error(e, binding ? binding->name.span : f->type.name.span,
+                  "Parameter GUID disagrees with the target catalog for", f->type.name.text.data);
+        if (!binding || builtin)
             continue;
         const root_t *object = binding->argument->as.value->linked_object;
         const nmf_ast_value_t *columns = object ? nmf_ast_record_field(object->as.object.fields, "columns") : NULL;

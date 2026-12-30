@@ -981,6 +981,7 @@ typedef struct nmf_field_decl {
     nmf_ast_type_ref_t type;
     bool parameter;
     uint32_t column;
+    nmf_guid_t type_guid; /* Linked extern Parameter<T>, if declared. */
 } nmf_field_decl_t;
 
 typedef struct nmf_ast_root {

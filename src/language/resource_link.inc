@@ -32,8 +32,17 @@ static void check_schema(linker_t *l, const root_t *r)
         nmf_field_decl_t f = r->as.aggregate.fields[i];
         if (f.column > INT32_MAX)
             bad(l, f.name, "column exceeds host ordinal range");
-        if (f.parameter && (f.type.qualifier.text.size || f.type.args))
-            bad(l, f.type.name, "no parameter representation evidence for");
+        if (f.parameter) {
+            const root_t *decl = f.type.qualifier.text.size ?
+                qualified(l, f.type.qualifier, f.type.name, TYPE) : lookup(l, l->unit, f.type.name.text, TYPE);
+            if (decl && (decl->kind != NMF_ROOT_TYPE || decl->value_decl || (r->exported && !decl->exported)))
+                bad(l, f.type.name, "expected a visible extern parameter type for");
+            if (decl && !l->status) {
+                const nmf_ast_attribute_t *guid = nmf_ast_attribute(decl, "guid");
+                if (!guid || !nmf_ast_guid(guid->value, &r->as.aggregate.fields[i].type_guid))
+                    bad(l, f.type.name, "missing parameter representation GUID for");
+            }
+        }
         for (size_t j = 0; j < i; ++j) {
             nmf_field_decl_t prior = r->as.aggregate.fields[j];
             if (nmf_text_equal(prior.name.text, f.name.text))
