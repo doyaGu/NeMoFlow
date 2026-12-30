@@ -963,9 +963,14 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
     if (v->exported && v->kind != NMF_ITEM_PORT)
         text(b, "export ");
     switch (v->kind) {
+    case NMF_ITEM_VIEW:
     case NMF_ITEM_BINDING: {
+        if (v->kind == NMF_ITEM_VIEW)
+            text(b, "view ");
         const nmf_dependency_t *d = &v->as.binding.declaration;
         dependency(b, d);
+        if (!d->argument && !v->as.binding.fields.count)
+            break;
         text(b, " = ");
         if (d->argument)
             expression(b, d->argument);
@@ -1256,6 +1261,10 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
     case NMF_ITEM_PULSE:
         text(b, "pulse ");
         name(b, v->as.pulse);
+        if (v->payload_type.name.text.data) {
+            text(b, ": ");
+            type_reference(b, v->payload_type);
+        }
         break;
     case NMF_ITEM_WIRE:
         text(b, "wire ");
@@ -1316,7 +1325,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         }
         if (v->as.port.typeless)
             text(b, ": none");
-        else if (!v->as.port.pulse && v->as.port.type.name.text.data) {
+        else if (v->as.port.type.name.text.data) {
             text(b, ": ");
             type_reference(b, v->as.port.type);
         }
@@ -1668,10 +1677,11 @@ static void definition(out_t *b, const nmf_ast_root_t *r, unsigned depth)
     }
     if (r->flat)
         text(b, "inline ");
-    text(b, r->as.block.external ? "extern block " : "block ");
+    text(b, r->kind == NMF_ROOT_ACTION ? "action " : r->kind == NMF_ROOT_INTERFACE ? "interface " :
+            r->as.block.external ? "extern block " : "block ");
     name(b, r->name);
     type_params(b, &r->parameters);
-    if (r->as.block.parameter_count) {
+    if (r->as.block.parameter_count || r->kind == NMF_ROOT_ACTION) {
         text(b, "(");
         for (size_t i = 0; i < r->as.block.parameter_count; i++) {
             const nmf_ast_parameter_t *parameter = &r->as.block.parameters[i];
@@ -1683,13 +1693,30 @@ static void definition(out_t *b, const nmf_ast_root_t *r, unsigned depth)
             }
             raw(b, parameter->name);
             text(b, ": ");
-            name(b, parameter->type);
+            if (parameter->value_type.name.text.data)
+                type_reference(b, parameter->value_type);
+            else
+                name(b, parameter->type);
             if (parameter->fallback) {
                 text(b, " = ");
                 expression(b, parameter->fallback);
             }
         }
         text(b, ")");
+    }
+    if (r->kind == NMF_ROOT_ACTION) {
+        if (r->as.block.result.name.text.data) {
+            text(b, " -> ");
+            type_reference(b, r->as.block.result);
+        }
+        if (r->as.block.rejects)
+            text(b, " rejects");
+        block(b, r->as.block.body, depth + 1);
+        return;
+    }
+    if (r->as.block.implements.name.text.data) {
+        text(b, " implements ");
+        type_reference(b, r->as.block.implements);
     }
     bounds(b, &r->parameters);
     items(b, r->as.block.items, depth + 1);
@@ -1704,6 +1731,35 @@ static void owner(out_t *b, const nmf_ast_value_t *file_id)
 static void root(out_t *b, const nmf_ast_root_t *r)
 {
     switch (r->kind) {
+    case NMF_ROOT_SCHEMA:
+    case NMF_ROOT_RECORD: {
+        bool schema = r->kind == NMF_ROOT_SCHEMA;
+        attributes(b, r);
+        text(b, schema ? "schema " : "record ");
+        raw(b, r->name);
+        if (schema) {
+            text(b, " for ");
+            type_reference(b, r->as.aggregate.owner);
+        } else {
+            type_params(b, &r->parameters);
+            bounds(b, &r->parameters);
+        }
+        text(b, " {\n");
+        for (size_t i = 0; i < r->as.aggregate.count; ++i) {
+            const nmf_field_decl_t *field = &r->as.aggregate.fields[i];
+            indent(b, 1);
+            raw(b, field->name);
+            text(b, field->parameter ? ": Parameter<" : ": ");
+            type_reference(b, field->type);
+            if (field->parameter)
+                text(b, ">");
+            if (schema)
+                nmf_printf(b->text, " at %u", field->column);
+            text(b, ";\n");
+        }
+        text(b, "}");
+        break;
+    }
     case NMF_ROOT_BUNDLE:
         attributes(b, r);
         text(b, "bundle ");
@@ -1866,6 +1922,8 @@ static void root(out_t *b, const nmf_ast_root_t *r)
         records(b, r->as.document.records, r->as.document.record_count, 1);
         text(b, "\n");
         break;
+    case NMF_ROOT_INTERFACE:
+    case NMF_ROOT_ACTION:
     case NMF_ROOT_BLOCK:
     case NMF_ROOT_TYPE:
     case NMF_ROOT_OPERATION:

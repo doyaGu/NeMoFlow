@@ -2262,6 +2262,11 @@ static bool slot(parser_t *p, nmf_ast_item_t *item, nmf_port_kind_t lane, bool p
         if (have && has_nul(item->as.port.name.text))
             fail_at(p, item->as.port.name.span, "A port name cannot contain NUL");
     }
+    if (pulse && !with_values && !p->node_slots && !p->external && p->lex.kind == ':') {
+        pending(p, 6, "Typed event ports");
+        advance(p);
+        value_type(p, &item->as.port.type);
+    }
     if (!pulse) {
         bool typed = with_values ? take(p, ':') : need(p, ':');
         if (typed && in_with && lane == NMF_PORT_IN && at_word(p, "none")) {
@@ -2566,14 +2571,28 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             if (item.writable)
                 advance(p);
             bool allowed = p->node_slots ? p->flat && at_word(p, "pout") :
-                at_word(p, "local") || at_word(p, "bundle") || at_word(p, "read") || at_word(p, "write") ||
+                at_word(p, "local") || at_word(p, "bundle") || at_word(p, "read") ||
+                at_word(p, "view") || at_word(p, "write") ||
                 at_word(p, "inout") || (p->flat && at_word(p, "node"));
             if (!allowed || body != BODY_GRAPH || p->external) {
                 fail(p, "Invalid export in this body");
                 break;
             }
         }
-        if ((at_word(p, "bundle") ||
+        if (at_word(p, "view") && (next_word(p, "object") || next_word(p, "read"))) {
+            if (body != BODY_GRAPH || p->node_slots || p->external) {
+                fail(p, "A view belongs in a graph");
+                break;
+            }
+            pending(p, 5, "Resource views");
+            advance(p);
+            item.kind = NMF_ITEM_VIEW;
+            nmf_dependency_t *d = &item.as.binding.declaration;
+            if (!dependency(p, d, DEP_GRAPH, false) || !need(p, '='))
+                break;
+            d->argument = d->kind == NMF_DEP_OBJECT ? value_expr(p, identity_ref(p)) : place(p);
+            need(p, ';');
+        } else if ((at_word(p, "bundle") ||
             (item.exported && (at_word(p, "read") || at_word(p, "write") || at_word(p, "inout"))))) {
             if (body != BODY_GRAPH || p->node_slots || p->external)
                 fail(p, "A binding belongs in a graph");
@@ -2696,6 +2715,11 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
         } else if (word(p, "pulse")) {
             item.kind = NMF_ITEM_PULSE;
             structural_name(p, &item.as.pulse);
+            if (p->lex.kind == ':') {
+                pending(p, 6, "Typed internal events");
+                advance(p);
+                value_type(p, &item.payload_type);
+            }
             need(p, ';');
         } else if (word(p, "wire")) {
             wire_item(p, &item);
@@ -3152,6 +3176,10 @@ static void parameters(parser_t *p, nmf_ast_root_t *root)
     } list = {0};
     need(p, '(');
     if (!p->failed && p->lex.kind == ')') {
+        if (root->kind == NMF_ROOT_ACTION) {
+            advance(p);
+            return;
+        }
         fail(p, "A block without parameters is written 'block Name { ... }'");
         return;
     }
@@ -3162,11 +3190,17 @@ static void parameters(parser_t *p, nmf_ast_root_t *root)
             if (!parameter.dependency || !dependency(p, parameter.dependency, DEP_PARAM, root->flat))
                 break;
             parameter.name = parameter.dependency->name;
+            if (root->kind == NMF_ROOT_ACTION && parameter.dependency->kind == NMF_DEP_SCRIPT)
+                fail_at(p, parameter.name.span, "An action cannot bind a script");
         } else {
             identifier(p, &parameter.name);
             need(p, ':');
-            single_type(p, &parameter.type);
-            if (take(p, '='))
+            if (root->kind == NMF_ROOT_ACTION) {
+                value_type(p, &parameter.value_type);
+                parameter.type = parameter.value_type.name;
+            } else
+                single_type(p, &parameter.type);
+            if (root->kind != NMF_ROOT_ACTION && take(p, '='))
                 parameter.fallback = selector(p, 0);
         }
         PUSH(p, list, parameter);
@@ -3988,6 +4022,11 @@ static bool block_declaration(parser_t *p, nmf_ast_root_t *root, bool external, 
         type_params(p, root);
     if (p->lex.kind == '(')
         parameters(p, root);
+    if (!external && !root->flat && at_word(p, "implements")) {
+        pending(p, 4, "Component interfaces");
+        advance(p);
+        value_type(p, &root->as.block.implements);
+    }
     constraints(p, root);
     p->external = external;
     bool outer_flat = p->flat;
@@ -4143,6 +4182,8 @@ static bool operation_definition(parser_t *p, nmf_ast_root_t *root)
 
 /* A declaration inside a graph: attributes, then block, extern block,
  * extern type or extern operation. */
+#include "contracts_parse.inc"
+
 static bool definition_in_place(parser_t *p, nmf_ast_root_t *out, unsigned depth)
 {
     size_t start = p->lex.span.begin;
@@ -4195,6 +4236,8 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
             external(p, out->as.item);
         return true;
     }
+    if (at_word(p, "schema") || at_word(p, "record") || at_word(p, "action") || at_word(p, "interface"))
+        return contract_declaration(p, out);
     if (word(p, "inline")) {
         out->flat = true;
         return need_word(p, "block") && block_declaration(p, out, false, 0);

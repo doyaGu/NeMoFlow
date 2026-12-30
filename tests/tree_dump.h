@@ -502,7 +502,10 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
     if (v->flat)
         put(t, o, "inline", checked(t, yyjson_mut_bool(t->doc, true)));
     switch (v->kind) {
+    case NMF_ITEM_VIEW:
     case NMF_ITEM_BINDING:
+        if (v->kind == NMF_ITEM_VIEW)
+            put_kind(t, o, "view");
         put(t, o, "binding", dependency(t, &v->as.binding.declaration));
         put(t, o, "fields", dependencies(t, v->as.binding.fields));
         break;
@@ -654,6 +657,8 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
         put_kind(t, o, v->kind == NMF_ITEM_DELETE ? "delete" : "delete_region");
         break;
     case NMF_ITEM_PULSE:
+        if (v->payload_type.name.text.data)
+            put_type_ref(t, o, v->payload_type);
         put_name(t, o, "name", v->as.pulse);
         put_kind(t, o, "pulse");
         break;
@@ -744,7 +749,7 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
             if (v->as.port.label.text.data)
                 put_name(t, o, "raw_name", v->as.port.label);
         }
-        if (!v->as.port.pulse && v->as.port.type.name.text.data)
+        if (v->as.port.type.name.text.data)
             put_type_ref(t, o, v->as.port.type);
         if (v->as.port.value)
             put(t, o, "value", expression(t, v->as.port.value));
@@ -961,6 +966,30 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
         put(t, o, "target", expression(t, r->as.object_overlay.updates.items[0].key));
         put(t, o, "value", expression(t, r->as.object_overlay.updates.items[0].value));
         break;
+    case NMF_ROOT_RECORD:
+    case NMF_ROOT_SCHEMA: {
+        bool schema = r->kind == NMF_ROOT_SCHEMA;
+        put_kind(t, o, schema ? "schema" : "record");
+        put_name(t, o, "name", r->name);
+        if (schema)
+            put_type_ref(t, o, r->as.aggregate.owner);
+        json_t *fields = array(t);
+        for (size_t i = 0; i < r->as.aggregate.count; ++i) {
+            const nmf_field_decl_t *f = &r->as.aggregate.fields[i];
+            json_t *entry = object(t);
+            put_name(t, entry, "name", f->name);
+            put_type_ref(t, entry, f->type);
+            if (schema) {
+                put(t, entry, "at", checked(t, yyjson_mut_uint(t->doc, f->column)));
+                put(t, entry, "parameter", checked(t, yyjson_mut_bool(t->doc, f->parameter)));
+            }
+            append(t, fields, entry);
+        }
+        put(t, o, "fields", fields);
+        break;
+    }
+    case NMF_ROOT_INTERFACE:
+    case NMF_ROOT_ACTION:
     case NMF_ROOT_BLOCK: {
         json_t *parameters = array(t);
         for (size_t i = 0; i < r->as.block.parameter_count; i++) {
@@ -971,12 +1000,27 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
             }
             json_t *entry = object(t);
             put_name(t, entry, "name", parameter->name);
-            put_name(t, entry, "type", parameter->type);
+            if (parameter->value_type.name.text.data)
+                put_type_ref(t, entry, parameter->value_type);
+            else
+                put_name(t, entry, "type", parameter->type);
             if (parameter->fallback)
                 put(t, entry, "default", expression(t, parameter->fallback));
             append(t, parameters, entry);
         }
-        put_kind(t, o, r->as.block.external ? "extern_block" : "block");
+        put_kind(t, o, r->kind == NMF_ROOT_ACTION ? "action" : r->kind == NMF_ROOT_INTERFACE ? "interface" :
+                r->as.block.external ? "extern_block" : "block");
+        if (r->as.block.implements.name.text.data) {
+            json_t *impl = object(t);
+            put_type_ref(t, impl, r->as.block.implements);
+            put(t, o, "implements", impl);
+        }
+        if (r->kind == NMF_ROOT_ACTION) {
+            if (r->as.block.result.name.text.data)
+                put_type_ref(t, o, r->as.block.result);
+            put(t, o, "rejects", checked(t, yyjson_mut_bool(t->doc, r->as.block.rejects)));
+            put(t, o, "body", block(t, r->as.block.body));
+        }
         put(t, o, "attrs", attributes(t, r));
         put_name(t, o, "name", r->name);
         put(t, o, "params", parameters);

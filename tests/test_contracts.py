@@ -40,6 +40,17 @@ def syntax(directory, corpus):
     reject("script G { node n: X(x: inout &a); }", "data endpoint")
     reject("script G { node n: X(x[0]: y); }", "argument")
     reject("script G { operation n: A(int) -> int with { pin[x] = i; } }", "static operation")
+    check('export record Reading<T> where CaptureValue<T> { value: T; row: int; }', 4)
+    check('export schema Modes for DataArray { id: int at 0; width: float at 1; label: str at 2; obj: Parameter<A.Type> at 3; }', 5)
+    check('export interface Observe<T>(read current: T) where CaptureValue<T> { in inspect: Reading<T>; out observed: Reading<T>; export write y: int; export bundle model: M; }', 4)
+    check('block Observer<T>(read current: T) implements I.Observe<T> where CaptureValue<T> { in inspect: Reading<T>; }', 4)
+    check('script G { view object table: Tables.Modes = &World.menu; export view read rows: Tables.Rows = data.raw; }', 5)
+    check('script G { in ping: Record<int>; pulse p: int; out done: int; }', 6)
+    check('action reset() rejects { return; }', 4)
+    reject("interface F { node child: B; }", "interface member")
+    reject("schema S for DataArray { id: bool at 1; }", "Parameter")
+    reject("action f(x: int = 1) { }", "Expected ')'")
+    reject("script G { view object t: S = raw; }", "Expected '&'")
     for word in ("link", "flow", "enqueue", "dispatch"):
         reject(f"script G {{ {word} x -> y; }}", "bare arrow")
     for bad, message in (

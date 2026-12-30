@@ -481,6 +481,7 @@ typedef enum nmf_item_kind {
     NMF_ITEM_PULSE,        /* pulse name; */
     NMF_ITEM_BINDING,       /* Bundle instance or public place forwarding. */
     NMF_ITEM_WIRE,         /* wire name: type = expr; */
+    NMF_ITEM_VIEW,         /* A typed resource view in as.binding. */
     NMF_ITEM_ACTIVATION    /* Source and ordered delivery targets in as.flow. */
 } nmf_item_kind_t;
 
@@ -532,6 +533,7 @@ typedef struct nmf_operation_binding {
 } nmf_operation_binding_t;
 
 struct nmf_ast_item {
+    nmf_ast_type_ref_t payload_type;
     nmf_item_kind_t kind;
     bool exported, writable, flat;
     nmf_text_t saved_path; /* Lexical segments of a flattened saved declaration. */
@@ -783,6 +785,7 @@ typedef struct nmf_ast_parameter {
     nmf_ast_name_t name, type;
     nmf_ast_expr_t *fallback; /* Optional default. */
     nmf_dependency_t *dependency;
+    nmf_ast_type_ref_t value_type; /* Runtime value parameter of an action. */
 } nmf_ast_parameter_t;
 
 typedef struct nmf_ast_behavior_state {
@@ -865,7 +868,8 @@ typedef enum nmf_root_kind {
     NMF_ROOT_EXACT_DOCUMENT, /* saved objects outside script roots */
     NMF_ROOT_OBJECT_OVERLAY,
     NMF_ROOT_BUNDLE, NMF_ROOT_SAVED,
-    NMF_ROOT_CLASS, NMF_ROOT_OBJECT, NMF_ROOT_DOCUMENT
+    NMF_ROOT_CLASS, NMF_ROOT_OBJECT, NMF_ROOT_DOCUMENT,
+    NMF_ROOT_RECORD, NMF_ROOT_SCHEMA, NMF_ROOT_INTERFACE, NMF_ROOT_ACTION
 } nmf_root_kind_t;
 
 /* The punctuation between two attribute groups, for comment projection
@@ -912,6 +916,13 @@ typedef struct nmf_instance_site {
     size_t unit, order;
     nmf_text_t spelling, key;
 } nmf_instance_site_t;
+
+typedef struct nmf_field_decl {
+    nmf_ast_name_t name;
+    nmf_ast_type_ref_t type;
+    bool parameter;
+    uint32_t column;
+} nmf_field_decl_t;
 
 typedef struct nmf_ast_root {
     const nmf_instance_site_t *site;
@@ -987,7 +998,16 @@ typedef struct nmf_ast_root {
             bool external;         /* Implemented by the host: slots only. */
             nmf_ast_parameter_t *parameters; /* Compile-time parameters. */
             size_t parameter_count;
+            nmf_ast_type_ref_t implements;
+            nmf_ast_type_ref_t result;
+            nmf_ast_block_t body;
+            bool rejects;
         } block;
+        struct {
+            nmf_ast_type_ref_t owner;
+            nmf_field_decl_t *fields;
+            size_t count;
+        } aggregate;
         struct {
             nmf_type_body_t body;
             nmf_ast_member_t *members;
