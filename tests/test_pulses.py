@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from test_contracts import invoke
 
 
-def pulses(folder, cli, engine, data):
+def pulses(folder, cli, engine, data, runtime):
     library = Path(__file__).resolve().parents[1] / "library"
 
     def build(name, body, error=None, prelude=""):
@@ -381,6 +381,39 @@ def pulses(folder, cli, engine, data):
         on go {}"""
     group_visit, = visits(build("expanded", group), "")
     assert sent(group_visit, "first", "second") == ["second", "first"] * 2
+
+
+    # A structural input alone cannot admit a batch. Simultaneous Start
+    # and Go must consume the relay even if the dispatcher was already queued.
+    def scenario(name, body, visits):
+        path = folder / (name + ".scn")
+        path.with_suffix(".nmf").write_text("script Forward { " + body + " }")
+        path.write_text(visits)
+        return str(path)
+
+    host = """in Start; in Stop; in Go; out Done; lifecycle(start:Start,stop:Stop);
+              reg lit:bool=false;"""
+    drive = "visit 1 0 Start\nvisit 2 0 Go\nvisit 3 0 Stop\nvisit 4 0 Start Go\n"
+    peer = scenario("peer", host + """
+        node relay:Nop {in "In 0"; out "Out 0";}
+        node back:Nop {in "In 0"; out "Out 0";}
+        Go -> relay.in[0]; back.out[0] -> Done;
+        on relay.out[0] {lit = !lit; emit back.in[0];}
+        on lifecycle.stop {emit Done;}""", drive)
+    chain = scenario("hops", host + """
+        pulse sent; pulse received; pulse unused;
+        Go -> sent; on sent {emit received;} on received {lit = !lit; emit Done;}""", drive)
+    # The reference interpreter consumes an independent pin fixture.
+    # Both native implementations must instead evaluate the actual wire.
+    sample = "visit 1 0 Start\nvisit 2 0 Go\nexpect emits Done\n"
+    read = "on Go {if ready {emit Done;}}"
+    computed = scenario("pull", host + "pin ready:bool from ok; wire ok:bool=1 < 2;" + read, sample)
+    reference = scenario("fixture", host + "pin ready:bool=true;" + read, sample)
+    manifest = folder / "dual.list"
+    manifest.write_text(f"{peer}\n{chain}\n{computed}\t{reference}\n")
+    scratch = folder / "dual"
+    scratch.mkdir()
+    assert "3 inline+registered dual" in invoke(runtime, data, scratch, manifest)
 
 
 if __name__ == "__main__":

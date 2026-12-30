@@ -616,15 +616,16 @@ static bool test_wall_timer_on_libnmo(nmo_context_t *ctx, const char *scratch)
 int main(int argc, char **argv)
 {
     bool kernel = argc == 5 && !strcmp(argv[4], "--kernel");
-    if (kernel)
+    bool corpus = argc == 5 && !strcmp(argv[4], "--corpus");
+    if (kernel || corpus)
         --argc;
     if (argc != 6 && argc != 4) {
-        fprintf(stderr, "usage: test_nmf_libnmo_runtime DATA_DIR SCRATCH SCENARIOS_LIST [--kernel | RUNS_LIST VARIANTS_LIST]\n");
+        fprintf(stderr, "usage: test_nmf_libnmo_runtime DATA_DIR SCRATCH LIST [--kernel | --corpus | RUNS_LIST VARIANTS_LIST]\n");
         return EXIT_FAILURE;
     }
     /* The lift manifest is built with the message profile, which
      * includes lazy wire selection. Use its operation registry here too. */
-    nmo_context_t *ctx = argc == 4 ? nmf_libnmo_create_wire_context(argv[1])
+    nmo_context_t *ctx = argc == 4 && !corpus ? nmf_libnmo_create_wire_context(argv[1])
                                   : nmo_context_create_with_catalog(&(nmo_context_desc_t){.data_dir = argv[1]},
                                                                     nmf_test_corpus_catalog, NULL);
     if (!ctx) {
@@ -638,9 +639,11 @@ int main(int argc, char **argv)
               nmf_libnmo_register_sync_calls(ctx) == NMO_OK &&
               nmf_libnmo_register_entities(ctx) == NMO_OK &&
               nmf_libnmo_register_wall_timers(ctx) == NMO_OK;
-    ok &= test_list(ctx, argv[2], argv[3], NULL, 0x4E4D4671u, &scen_reg, &scen_dual, kernel);
+    ok &= test_list(ctx, argv[2], argv[3], corpus ? "first" : NULL,
+                    corpus ? 0x4E4D4672u : 0x4E4D4671u, &scen_reg, &scen_dual, kernel);
     if (argc == 4) {
-        printf("lifted scripts: %zu registered, %zu inline+registered dual\n", scen_reg, scen_dual);
+        printf("%s: %zu registered, %zu inline+registered dual\n",
+               corpus ? "corpus" : "scripts", scen_reg, scen_dual);
         nmo_context_release(ctx);
         return ok ? EXIT_SUCCESS : EXIT_FAILURE;
     }

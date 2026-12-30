@@ -414,6 +414,16 @@ if(TARGET nmf_libnmo_engine AND TARGET nmo::bb_virtools)
                 --runtime "$<TARGET_FILE:test_nmf_libnmo_runtime>" --data "${libnmo_DATA_DIR}")
         endif()
         file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/engine-registered")
+        # Run every current scenario independently of the H8-only harness
+        # fixtures. These three still contain explicit data or pulse links.
+        set(pulse_scenarios ${scenario_files})
+        list(FILTER pulse_scenarios EXCLUDE REGEX "/(beside-structure|internal-pulses|lazy-wire)[.]scn$")
+        list(JOIN pulse_scenarios "\n" pulse_scenario_lines)
+        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/pulses.list" "${pulse_scenario_lines}\n")
+        file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/engine-pulses")
+        add_test(NAME nmf_pulse_scenarios
+            COMMAND test_nmf_libnmo_runtime "${libnmo_DATA_DIR}"
+                "${CMAKE_CURRENT_BINARY_DIR}/engine-pulses" "${CMAKE_CURRENT_BINARY_DIR}/pulses.list")
         add_test(NAME nmf_file_registered
             COMMAND test_nmf_libnmo_runtime "${libnmo_DATA_DIR}"
                 "${CMAKE_CURRENT_BINARY_DIR}/engine-registered"
@@ -805,7 +815,7 @@ if(Python3_Interpreter_FOUND)
     if(TARGET test_nmf_engine AND TARGET nmf_cli AND TARGET nmf_unit)
         add_test(NAME nmf_pulses COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/test_pulses.py" "$<TARGET_FILE:nmf_cli>"
-            "$<TARGET_FILE:test_nmf_engine>" "${libnmo_DATA_DIR}")
+            "$<TARGET_FILE:test_nmf_engine>" "${libnmo_DATA_DIR}" "$<TARGET_FILE:test_nmf_libnmo_runtime>")
         add_test(NAME nmf_assembly COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/test_assembly.py" "$<TARGET_FILE:nmf_cli>"
             "$<TARGET_FILE:nmf_unit>" "$<TARGET_FILE:test_nmf_engine>" "${libnmo_DATA_DIR}")
