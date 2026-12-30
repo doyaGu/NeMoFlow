@@ -91,10 +91,13 @@ static body_t resume(continuation_t *k)
 
 static body_t if_answer(env_t *e, stmt_t *s, answer_t *a, continuation_t *k)
 {
-    env_t yes = child(e);
+    env_t yes = child(e), no = child(e);
+    yes.private_scope = no.private_scope = true;
     bind_answer(&yes, a, s->as.if_let.err, s->as.if_let.name, NULL, s->span);
-    body_t t = sequence(&yes, s->as.if_let.then, false, k);
-    body_t f = sequence(e, s->as.if_let.otherwise, false, k);
+    body_t t = sequence(&yes, s->as.if_let.then, !k, k);
+    body_t f = sequence(&no, s->as.if_let.otherwise, !k, k);
+    if (!k)
+        join_paths(e, &yes, &no);
     return a->failed == s->as.if_let.err ? t : f;
 }
 
@@ -113,8 +116,10 @@ static body_t deliver(continuation_t *k, stmt_t *s, term_t value, bool rejects, 
     if (s->guard) {
         if (!rejects || !leaves(*s->guard))
             error(e, s->span, "A rejection guard requires a Result and must terminate", NULL);
-        if (failed)
+        if (failed) {
+            e->private_scope = true;
             return sequence(e, *s->guard, false, NULL);
+        }
     } else if (rejects) {
         if (!binding || s->unpack || s->as.let.type.text.size)
             error(e, s->span, "A rejecting call requires a Result binding or else guard", NULL);
@@ -327,6 +332,7 @@ static void match_statement(env_t *e, stmt_t *s, continuation_t *k)
         for (size_t i = 0; i < 2; ++i) {
             nmf_match_arm_t *arm = result_arm(e, v, i);
             env_t branch = child(e);
+            branch.private_scope = true;
             bind_answer(&branch, a, i, arm->bindings[0], arm->unpacks[0], arm->name.span);
             body_t b = sequence(&branch, *arm->body, !k, k);
             env_t prior = exits;
@@ -368,6 +374,7 @@ static void match_statement(env_t *e, stmt_t *s, continuation_t *k)
         if (arm->count != args.count)
             error(e, arm->name.span, "Wrong constructor arity", arm->name.text.data);
         env_t branch = child(e);
+        branch.private_scope |= v->count == 1;
         for (size_t z = 0; z < args.count; ++z) {
             term_t part = e->symbolic ? term(resolve(&fields, args.items[z]), NULL) : src.parts[start + z];
             bind_pattern(&branch, arm->bindings[z], arm->unpacks[z], part, arm->name.span);

@@ -646,10 +646,11 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
                 return array_call(e, x, args);
             if (!name.qualifier.text.data && !x->type_args && is(name.name, "vec3"))
                 return term(simple(e, name.name), x);
-            if (e->symbolic && !e->pure && (name.qualifier.text.data || !is(name.name, "position")))
+            if ((e->symbolic || e->private_scope) && !e->pure &&
+                (name.qualifier.text.data || !is(name.name, "position")))
                 mismatch(e, name.name.span, "Unknown operation in generic block");
         }
-        if (e->symbolic && !e->pure && !x->as.path.base && !nmf_ast_callee(x).data &&
+        if ((e->symbolic || e->private_scope) && !e->pure && !x->as.path.base && !nmf_ast_callee(x).data &&
             !is(x->as.path.name, "NotFound") && !is(x->as.path.name, "Rejected")) {
             name_t head = x->as.path.name;
             const item_t *a = graph_item(e, head);
@@ -657,7 +658,8 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
                 if (!a || (a->kind != NMF_ITEM_EXPOSE && a->kind != NMF_ITEM_OPERATION &&
                            !(a->kind == NMF_ITEM_NODE && same(head, a->as.node.alias)) &&
                            !(a->kind == NMF_ITEM_PORT && same(head, a->as.port.alias))))
-                    mismatch(e, x->span, "Unknown value in generic block");
+                    mismatch(e, x->span, e->private_scope ? "Unknown value in Result arm" :
+                                                            "Unknown value in generic block");
             } else if (!a && !find(e, head, false) && !qualified(e, head))
                 mismatch(e, x->span, "Unknown value path in generic block");
         }

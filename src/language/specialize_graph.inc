@@ -613,7 +613,7 @@ static const item_t *timer_named(env_t *e, name_t name)
 static void local_name(env_t *e, name_t name)
 {
     binding_t *prior = find(e, name, false);
-    if (prior && (e->symbolic || variant(prior->value.type)))
+    if (prior && (e->symbolic || e->private_scope || variant(prior->value.type)))
         error(e, name.span, "Duplicate or shadowed local binding", name.text.data);
 }
 
@@ -777,7 +777,13 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
                 s->as.let.annotation = concrete(t, n.span);
             }
             s->as.let.value = v.expr;
+            /* A statically selected arm is spliced into its surrounding
+             * block. Its bindings still end at the original closing brace. */
             v.expr = NULL;
+            if (e->private_scope && !is(n, "_")) {
+                s->as.let.name = unique(c, "arm", n.span);
+                v.expr = path(c, s->as.let.name);
+            }
             bind(e, n, v, true, false);
             break;
         }
@@ -797,7 +803,7 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
                     s->as.assign.name = dest->as.path.name;
                     s->as.assign.place = NULL;
                 }
-            } else if (e->symbolic) {
+            } else if (e->symbolic || e->private_scope) {
                 const item_t *item = graph_item(e, s->as.assign.name);
                 bool port = item && item->kind == NMF_ITEM_PORT && !item->as.port.pulse &&
                             (item->as.port.lane == NMF_PORT_OUT || item->as.port.lane == NMF_PORT_LOCAL);
@@ -850,7 +856,7 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
             break;
         }
         case NMF_STMT_EMIT:
-            if (e->symbolic)
+            if (e->symbolic || e->private_scope)
                 check_pulse(e, s->as.emit, NMF_PORT_OUT);
             break;
         case NMF_STMT_CANCEL:

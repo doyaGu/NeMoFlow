@@ -89,6 +89,21 @@ action forward(inout counter:int) -> Pair<int> rejects {
     build("joined", script("let x=n;let v=make Side::Left();match(v){"
           "Left()=>{if x<0||x>10{return;}} Right()=>{return;}} let y:P=x;other=y;",
           "variant Side {Left(); Right();} refine P=int[0..=10];"), scenario="expect reg other 3")
+    scoped = "action f() rejects {}"
+    build("armScope", script("let r=call f();match(r){Ok(_)=>{let tmp=1;n=tmp;}Err(_)=>{}} "
+          "let tmp=5;other=tmp;", scoped), scenario="expect reg n 1\nexpect reg other 5")
+    build("ifScope", script("let r=call f();if let Ok(_) = r {let tmp=1;n=tmp;} "
+          "let tmp=5;other=tmp;", scoped), scenario="expect reg n 1\nexpect reg other 5")
+    build("armEscape", script("let r=call f();match(r){Ok(_)=>{let tmp=1;}Err(_)=>{}} n=tmp;",
+          scoped), "tmp")
+    build("singleEscape", script("let v=make One::Only();match(v){Only()=>{let tmp=1;}} n=tmp;",
+          "variant One {Only();}"), "tmp")
+    build("unselected", script("let r=call f();match(r){Ok(_)=>{}Err(_)=>{n=absent;}}", scoped),
+          "Unknown value")
+    build("unknownGuard", script("call f() else {absent=1;return;};", scoped), "assignment target")
+    build("absentOutput", script("call f() else {emit typo;return;};", scoped), "Unknown emit")
+    build("reason", script("let r=call f();match(r){Ok(_)=>{}Err(e)=>{if e==NotFound{n=1;}}}",
+          scoped), "Wrong Result error")
     build("chosen", script(f"let result={call}; other=match(result)=>{{"
           "Err(_)=>1/0; Ok({second,first:_})=>second;};", change),
           scenario="expect emits done\nexpect reg n 7\nexpect reg other 7")

@@ -40,6 +40,7 @@ static term_t match_answer(env_t *e, nmf_value_expr_t *v, answer_t *a, type_t *w
     for (size_t i = 0; i < 2; ++i) {
         nmf_match_arm_t *arm = result_arm(e, v, i);
         env_t scope = child(e);
+        scope.private_scope = true;
         bind_answer(&scope, a, i, arm->bindings[0], arm->unpacks[0], arm->name.span);
         /* The other arm still participates in inference. Drop any private
          * captures it generated rather than evaluating them on this path. */

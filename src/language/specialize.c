@@ -138,6 +138,7 @@ struct env {
     bool unreachable, pure, symbolic;
     struct invocation *action;
     unsigned action_loop;
+    bool private_scope;
     nmf_ast_block_t *prefix;
     size_t *prefix_capacity;
     expr_t *guard;
@@ -342,6 +343,7 @@ static env_t child(env_t *parent)
                    .pure = parent->pure,
                    .action = parent->action,
                    .action_loop = parent->action_loop,
+                   .private_scope = parent->private_scope,
                    .symbolic = parent->symbolic,
                    .prefix = parent->prefix,
                    .prefix_capacity = parent->prefix_capacity,
