@@ -588,3 +588,56 @@ nmf_status_t nmf_units_link(const char *entry, const char *root, const char *con
         *out = NULL;
     return nmf_units_refresh(entry, root, libraries, count, out, d);
 }
+
+/* Definitions are useful for inspection, but are not independent clients.
+ * Compare only the exact entry/instance projections produced at assembly. */
+static const nmf_unit_effect_t *assembled_effect(const nmf_unit_plan_t *p, size_t *i, bool *inside)
+{
+    const nmf_unit_effect_t *v;
+    while ((v = nmf_unit_effect(p, (*i)++))) {
+        if (!strcmp(v->access, "script"))
+            *inside = true;
+        if (*inside) {
+            if (!strcmp(v->access, "end-script"))
+                *inside = false;
+            return v;
+        }
+    }
+    return NULL;
+}
+
+nmf_status_t nmf_unit_check_effects(const nmf_unit_plan_t *prior, const nmf_unit_plan_t *candidate,
+                                   nmf_diagnostic_t *diag)
+{
+    if (!prior || !candidate)
+        return NMF_INVALID_ARGUMENT;
+    size_t i = 0, j = 0, entries = 0;
+    bool left = false, right = false;
+    for (;;) {
+        const nmf_unit_effect_t *a = assembled_effect(prior, &i, &left);
+        const nmf_unit_effect_t *b = assembled_effect(candidate, &j, &right);
+        if (!a && !b)
+            break;
+        if (!a || !b || strcmp(a->module, b->module) || strcmp(a->definition, b->definition) ||
+            strcmp(a->instance, b->instance) || strcmp(a->contract, b->contract) ||
+            strcmp(a->access, b->access) || strcmp(a->role, b->role) || strcmp(a->target, b->target))
+            return nmf_core_error(diag, NMF_INVALID_SOURCE,
+                                  "E_FLOW_EFFECT: synchronous prefix differs at %s: expected %s, got %s",
+                                  b ? b->instance : a->instance, a ? a->access : "end", b ? b->access : "end");
+        if (!strcmp(a->access, "unknown") || !strcmp(a->role, "dynamic"))
+            return nmf_core_error(diag, NMF_INVALID_SOURCE,
+                                  "E_FLOW_EFFECT: insufficient synchronous evidence at %s", a->instance);
+        if (!strcmp(a->access, "cost")) {
+            if (!strcmp(a->member, "unknown") || !strcmp(b->member, "unknown") ||
+                strtoull(b->member, NULL, 10) > strtoull(a->member, NULL, 10))
+                return nmf_core_error(diag, NMF_INVALID_SOURCE,
+                                      "E_FLOW_EFFECT: synchronous cost %s exceeds bound %s at %s",
+                                      b->member, a->member, b->instance);
+            entries++;
+        } else if (strcmp(a->member, b->member))
+            return nmf_core_error(diag, NMF_INVALID_SOURCE,
+                                  "E_FLOW_EFFECT: changed %s at %s: expected %s, got %s",
+                                  a->access, a->instance, a->member, b->member);
+    }
+    return entries ? NMF_OK : nmf_core_error(diag, NMF_INVALID_SOURCE, "E_FLOW_EFFECT: no synchronous entry");
+}

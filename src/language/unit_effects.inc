@@ -3,6 +3,7 @@
  * through the caller. Thus mutually importing files and two-way graph
  * wiring don't cause recursive expansion of unrelated members. */
 #include "native_effects.h"
+#include "operation.h"
 #include "static.h"
 #include "literal.h"
 #include <stdlib.h>
@@ -12,6 +13,7 @@ typedef struct {
     nmf_effects_t *out;
     const char *module, *definition;
     size_t work, limit;
+    bool synchronous;
 } summary_t;
 
 typedef struct effect_scope {
@@ -438,6 +440,8 @@ static void effect_native(effect_use_t use, const nmf_ast_item_t *v, const root_
         effect_record(&use, "unknown", "*", (effect_target_t){"dynamic", "*"}, v->span);
 }
 
+#include "sync_effects.inc"
+
 /* Definition and instance views use the same visitor. Traverse call edges,
  * not import edges. Graph feedback is a reference to an existing slot,
  * never a call. No specialization is necessary to union branch effects. */
@@ -445,6 +449,8 @@ static void effect_walk(const effect_scope_t *f, size_t depth)
 {
     summary_t *s = f->summary;
     linker_t *l = s->link;
+    if (s->synchronous && f->block && !f->lexical)
+        sync_shape(f, f->block);
     for (size_t i = 0; i < f->items.count && !l->status; ++i) {
         const nmf_ast_item_t *v = f->items.data[i];
         const name_t *n = nmf_ast_item_name(v);
@@ -456,6 +462,14 @@ static void effect_walk(const effect_scope_t *f, size_t depth)
         }
         nmf_ast_search_t walk = {.expression = effect_read, .statement = effect_statement,
                                  .user = &use, .values_only = true, .shallow = true};
+        if (s->synchronous && !f->block && v->kind == NMF_ITEM_PORT && v->as.port.lane != NMF_PORT_LOCAL) {
+            sync_t port = {.use = {f, f->path, "sync-1", NULL}};
+            event(&port, "port", sync_source(&port, v->span), v->span);
+        }
+        if (s->synchronous && v->kind == NMF_ITEM_HANDLER) {
+            sync_entry(use, NULL, v->as.handler.event->span, v->as.handler.body);
+            continue;
+        }
         switch (v->kind) {
         case NMF_ITEM_BINDING:
         case NMF_ITEM_DECLARATION:
@@ -524,19 +538,34 @@ static void effect_walk(const effect_scope_t *f, size_t depth)
 static void summarize(linker_t *l, nmf_effects_t *out)
 {
     summary_t s = {.link = l, .out = out, .limit = NMF_STATIC_WORK};
-    for (size_t u = 0; u < l->files->count; ++u)
-        s.limit += l->files->units[u].tree->source.size;
+    for (size_t u = 0; u < l->files->count; ++u) {
+        const nmf_ast_t *t = l->files->units[u].tree;
+        s.limit += t->source.size;
+        for (size_t i = 0; i < t->root_count; ++i)
+            s.synchronous |= t->roots[i]->kind == NMF_ROOT_INTERFACE || t->roots[i]->kind == NMF_ROOT_ACTION ||
+                             (t->roots[i]->kind == NMF_ROOT_BLOCK && t->roots[i]->exported &&
+                              !t->roots[i]->as.block.external);
+    }
     for (size_t u = 0; u < l->files->count && !l->status; ++u) {
         const nmf_ast_t *t = l->files->units[u].tree;
         for (size_t j = 0; j < t->root_count && !l->status; ++j) {
             const root_t *r = t->roots[j];
-            if (!script(r) && (r->kind != NMF_ROOT_BLOCK || r->as.block.external))
+            if (!script(r) && r->kind != NMF_ROOT_ACTION && r->kind != NMF_ROOT_INTERFACE &&
+                (r->kind != NMF_ROOT_BLOCK || r->as.block.external))
                 continue;
             s.work = 0;
             s.module = l->files->units[u].path;
             s.definition = effect_name(&s, r->name.text);
             effect_scope_t f = {.unit = u, .summary = &s, .path = s.definition};
             effect_scope_t caller = f;
+            if (r->kind == NMF_ROOT_ACTION || r->kind == NMF_ROOT_INTERFACE) {
+                f.block = r;
+                f.items = r->as.block.items;
+                sync_shape(&f, r);
+                if (r->kind == NMF_ROOT_ACTION)
+                    sync_entry((effect_use_t){&f, f.path, NULL, NULL}, f.path, r->name.span, r->as.block.body);
+                continue;
+            }
             if (r->kind == NMF_ROOT_SCRIPT)
                 f = effect_script(&s, r, u);
             else if (r->kind == NMF_ROOT_BLOCK) {
@@ -550,7 +579,13 @@ static void summarize(linker_t *l, nmf_effects_t *out)
                     f.parent = &caller;
                 }
             }
+            bool assembled = s.synchronous && script(r) && r->site;
+            sync_t root = {.use = {&f, f.path, "sync-1", NULL}};
+            if (assembled)
+                event(&root, "script", s.definition, r->name.span);
             effect_walk(&f, 0);
+            if (assembled)
+                event(&root, "end-script", s.definition, r->name.span);
         }
     }
 }

@@ -6,7 +6,7 @@ import sys
 from test_contracts import invoke
 
 
-def contracts(directory, cli, engine, data, registered):
+def contracts(directory, cli, unit, engine, data, registered):
     runs = []
 
     def script(body, declarations="", items=""):
@@ -194,6 +194,37 @@ start->[a.start,b.start]; left->a.tick;right->b.tick; a.first->newItem; b.first-
         "newItem", "next", "newItem", "next"]
     for graph in (original, other):
         assert "done" in observe(graph, "")
+    library = Path(__file__).resolve().parents[1] / "library"
+    # A separately pinned assembly, never the candidate's own refreshed bound.
+    before, after = [directory / x / "main.nmf" for x in ("before", "after")]
+    before.parent.mkdir()
+    after.parent.mkdir()
+    baseline = signature + impl + root
+    before.write_text(baseline)
+
+    def replace(candidate, error=None):
+        after.write_text(candidate)
+        dest = after.with_suffix(".nms")
+        log = invoke(unit, "compile", "--library", library, "--against", before,
+                     "-o", dest, after, success=not error)
+        if error:
+            assert error in log and not dest.exists(), log
+        else:
+            assert dest.is_file()
+            dest.unlink()
+
+    replace(baseline.replace("Twice", "Alternative"))
+    replace(baseline.replace("emit done;", "result=1;emit done;"), "synchronous prefix")
+    replace(baseline.replace("amount*2", "amount/0"), "may-fault")
+    replace(baseline.replace("emit done;", "let x=3;emit done;"), "cost")
+    before.write_text(script(f"let r={call} else {{return;}}; other=r.second;", change))
+    replace(before.read_text().replace("return pair;", "reject;"), "reject")
+    summary = invoke(unit, "effects", "--library", library, before)
+    rows = [r.split("\t") for r in summary.splitlines() if r.startswith("main.nmf#Example\t")]
+    events = [r[2] for r in rows]
+    assert events.index("may-fault") < events.index("assign") < events.index("reject"), events
+    assert events.count("read") == 3 and all(r[5].endswith("#Example.n") for r in rows if r[2]=="read"), rows
+    assert rows[-2][2] == "cost" and int(rows[-2][3]) > 0
     scratch = directory / "engine"
     scratch.mkdir()
     listing = directory / "run.list"

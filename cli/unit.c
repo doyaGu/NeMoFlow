@@ -57,7 +57,7 @@ int main(int argc, char **argv)
 #ifdef NMF_UNIT_NATIVE
     build = argc >= 3 && (!strcmp(argv[1], "compile") || !strcmp(argv[1], "check"));
 #endif
-    const char *output = NULL;
+    const char *output = NULL, *against = NULL;
     const char *file = argv[argc - 1];
     nmf_diagnostic_t d = {0};
     nmf_status_t status;
@@ -74,6 +74,8 @@ int main(int argc, char **argv)
         for (int i = 2; i < argc - 1; i += 2) {
             if (!root && !strcmp(argv[i], "--root"))
                 root = argv[i + 1];
+            else if (build && !against && !strcmp(argv[i], "--against"))
+                against = argv[i + 1];
             else if (build && !output && !strcmp(argv[i], "-o"))
                 output = argv[i + 1];
             else if (count < 64 && !strcmp(argv[i], "--library"))
@@ -87,7 +89,18 @@ int main(int argc, char **argv)
             nmf_unit_plan_t *plan = NULL;
             status = nmf_units_link(file, root, libraries, count, &plan, &d);
 #ifdef NMF_UNIT_NATIVE
-            if (build && status == NMF_OK)
+            if (build && against && status == NMF_OK) {
+                nmf_unit_plan_t *prior = NULL;
+                status = nmf_units_link(against, root, libraries, count, &prior, &d);
+                if (status == NMF_OK)
+                    status = nmf_unit_build(prior, getenv("NMO_DATA_DIR"), NULL, &d);
+                if (status == NMF_OK)
+                    status = nmf_unit_build(plan, getenv("NMO_DATA_DIR"), NULL, &d);
+                if (status == NMF_OK)
+                    status = nmf_unit_check_effects(prior, plan, &d);
+                nmf_unit_plan_destroy(prior);
+            }
+            if (build && status == NMF_OK && (!against || output))
                 status = nmf_unit_build(plan, getenv("NMO_DATA_DIR"), output, &d);
 #endif
             if (effects && status == NMF_OK) {
@@ -112,7 +125,7 @@ int main(int argc, char **argv)
     usage:
         fprintf(stderr, "usage: nemoflow-unit format FILE | generate DATA_DIR LIBRARY_DIR | "
 #ifdef NMF_UNIT_NATIVE
-                        "(check|compile -o OUT|load|link|effects) "
+                        "(check [--against FILE]|compile [--against FILE] -o OUT|load|link|effects) "
 #else
                         "(load|link|effects) "
 #endif
