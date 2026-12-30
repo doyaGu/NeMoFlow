@@ -173,7 +173,7 @@ static nmo_status_t compile_new(nmo_context_t *ctx, const char *source_path, con
     nmf_report_t *r = report;
     nmf_report_release(r);
     bool dry = o && o->dry_run;
-    if (!ctx || !source_path || (!dry && !output_path && !expected))
+    if (!ctx || !source_path || (!dry && !output_path && !expected && !verified))
         return NMO_ERR_INVALID_ARGUMENT;
     if (o && (o->managed || o->map_input_path || o->map_output_path || o->emit_patch_path ||
               o->require_schedule_preserved))
@@ -315,6 +315,11 @@ publish:
             *verified = source;
             source = (nmf_buffer_t){0};
         }
+        goto done;
+    }
+    if (status == NMO_OK && verified) {
+        *verified = output;
+        output = (nmf_buffer_t){0};
         goto done;
     }
     if (status == NMO_OK)
@@ -542,8 +547,8 @@ done:
     return status;
 }
 
-nmf_status_t nmf_unit_build(const nmf_unit_plan_t *plan, const char *data_dir, const char *output,
-                            nmf_diagnostic_t *d)
+nmf_status_t nmf_render_unit(const nmf_unit_plan_t *plan, const char *data_dir, const char *profile,
+                             const char *output, nmf_buffer_t *capture, nmf_diagnostic_t *d)
 {
     const nmf_sources_t *s = nmf_plan_sources(plan);
     nmf_diagnostic_release(d);
@@ -551,13 +556,13 @@ nmf_status_t nmf_unit_build(const nmf_unit_plan_t *plan, const char *data_dir, c
         return nmf_core_error(d, NMF_INVALID_ARGUMENT, "provide --library with the generated standard module");
     if (output && nmf_plan_input(plan, output))
         return nmf_core_error(d, NMF_INVALID_ARGUMENT, "output aliases an input module or resource");
-    nmo_context_t *ctx = nmf_libnmo_create_profile_context(data_dir, NULL);
+    nmo_context_t *ctx = nmf_libnmo_create_profile_context(data_dir, profile);
     if (!ctx)
         return nmf_core_error(d, NMF_HOST_FAILED, "cannot load native catalog, check NMO_DATA_DIR");
-    nmf_compile_options_t options = {.dry_run = !output, .libraries = nmf_plan_libraries(plan)};
+    nmf_compile_options_t options = {.dry_run = !output && !capture, .libraries = nmf_plan_libraries(plan)};
     nmf_report_t r = {0};
     nmo_status_t result = compile_new(ctx, nmf_sources_text(s, 0)->path, output, &options,
-                                      &r, NULL, NULL, s);
+                                      &r, NULL, capture, s);
     nmf_status_t status = NMF_OK;
     if (result != NMO_OK) {
         status = nmf_core_error(d, NMF_INVALID_SOURCE, "%s", r.detail ? r.detail : nmo_error_string(result));
@@ -573,6 +578,12 @@ nmf_status_t nmf_unit_build(const nmf_unit_plan_t *plan, const char *data_dir, c
     nmf_report_release(&r);
     nmo_context_release(ctx);
     return status;
+}
+
+nmf_status_t nmf_unit_build(const nmf_unit_plan_t *plan, const char *data_dir, const char *output,
+                            nmf_diagnostic_t *d)
+{
+    return nmf_render_unit(plan, data_dir, NULL, output, NULL, d);
 }
 
 nmf_status_t nmf_unit_build_against(const nmf_unit_plan_t *prior, const nmf_unit_plan_t *candidate,

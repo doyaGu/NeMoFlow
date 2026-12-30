@@ -1,6 +1,7 @@
 #ifndef NMF_INTERNAL_H
 #define NMF_INTERNAL_H
 #include "nmf/libnmo.h"
+#include "nmf/unit.h"
 #include "format/nmo_object.h"
 #include "format/nmo_chunk.h"
 #include "format/nmo_id_remap.h"
@@ -15,6 +16,8 @@
 #include "src/language/readable.h"
 #include "nmf/workflow.h"
 #include "src/regions/plan.h"
+nmf_status_t nmf_render_unit(const nmf_unit_plan_t *, const char *, const char *, const char *,
+                             nmf_buffer_t *, nmf_diagnostic_t *);
 /* Translate the return status and consume the optional diagnostic. */
 nmo_status_t nmf_core_status(nmf_report_t *, nmf_status_t, nmf_diagnostic_t *);
 nmo_status_t nmf_report_core_error(nmf_report_t *, nmo_status_t, nmf_diagnostic_t *);

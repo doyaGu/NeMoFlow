@@ -1,5 +1,8 @@
 /* Inspect, link or compile a module graph with explicit project and library roots. */
 #include "nmf/unit.h"
+#ifdef NMF_UNIT_NATIVE
+#include "nmf/libnmo.h"
+#endif
 #include "nmf/export.h"
 
 #include <stdio.h>
@@ -70,12 +73,19 @@ int main(int argc, char **argv)
         nmf_free(text);
     } else if (argc >= 3 && (effects || build || !strcmp(argv[1], "load") || !strcmp(argv[1], "link")) && argc % 2) {
         const char *root = NULL, *libraries[64];
+#ifdef NMF_UNIT_NATIVE
+        const char *profile = NULL;
+#endif
         size_t count = 0;
         for (int i = 2; i < argc - 1; i += 2) {
             if (!root && !strcmp(argv[i], "--root"))
                 root = argv[i + 1];
             else if ((build || effects) && !against && !strcmp(argv[i], "--against"))
                 against = argv[i + 1];
+#ifdef NMF_UNIT_NATIVE
+            else if (build && nmf_package_path(file) && !profile && !strcmp(argv[i], "--profile"))
+                profile = argv[i + 1];
+#endif
             else if (build && !output && !strcmp(argv[i], "-o"))
                 output = argv[i + 1];
             else if (count < 64 && !strcmp(argv[i], "--library"))
@@ -85,6 +95,13 @@ int main(int argc, char **argv)
         }
         if (build && ((output != NULL) != (strcmp(argv[1], "compile") == 0)))
             goto usage;
+#ifdef NMF_UNIT_NATIVE
+        if (nmf_package_path(file)) {
+            if (!build || root || against)
+                goto usage;
+            status = nmf_package_build(file, getenv("NMO_DATA_DIR"), profile, libraries, count, output, &d);
+        } else
+#endif
         if (effects || build || !strcmp(argv[1], "link")) {
             nmf_unit_plan_t *plan = NULL;
             status = nmf_units_link(file, root, libraries, count, &plan, &d);
@@ -127,7 +144,7 @@ int main(int argc, char **argv)
     usage:
         fprintf(stderr, "usage: nemoflow-unit format FILE | generate DATA_DIR LIBRARY_DIR | "
 #ifdef NMF_UNIT_NATIVE
-                        "(check [--against FILE]|compile [--against FILE] -o OUT|load|link|effects) "
+                        "check|compile [-o OUT] [--profile NAME] --library DIR PACKAGE.nmfp | (check [--against FILE]|compile [--against FILE] -o OUT|load|link|effects) "
 #else
                         "(load|link|effects) "
 #endif

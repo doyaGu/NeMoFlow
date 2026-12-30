@@ -1,4 +1,7 @@
 """Independent edits must select an edge in its owner and preserve physical state."""
+import hashlib
+import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -78,7 +81,6 @@ def managed(folder, cli):
         assert restored.read_bytes() == signed.read_bytes()
     assert (folder / 'new0.nms').read_bytes() == (folder / 'new1.nms').read_bytes()
     assert (folder / 'new0.nms').read_bytes() != (folder / 'new2.nms').read_bytes()
-
 
     # Binding the original input and output is distinct from adding a
     # second delay. Never silently overwrite the boundary with its preimage.
@@ -160,7 +162,82 @@ def countdown(folder, cli):
             assert 'current_delay: 4, initial_delay: 4' in raw
 
 
+def package(folder, cli, unit, data):
+    os.environ['NMO_DATA_DIR'] = data
+    library = Path(__file__).resolve().parents[1] / 'library'
+    api = [cli, '--library', library]
+    old = folder / 'sealed.nmfp'
+    graph = folder / 'rebuilt.nms'
+    expected = graph.read_bytes()
+    invoke(*api, 'decompile', '--objects', '--lift', graph, '-o', old)
+    assert {p.name for p in old.iterdir()} == {'component.nmf', 'manifest.json'}
+    graph.unlink()
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        moved = old.rename(root / 'different.nmfp')
+        out = root / 'result.nms'
+        component = moved / 'component.nmf'
+        manifest = moved / 'manifest.json'
+        source = component.read_text()
+        canonical = manifest.read_text()
+        snapshot = json.loads(canonical)
+        assert snapshot['target'] == hashlib.sha256(expected).hexdigest()
+        assert snapshot['instances'] == [{'script': 'choices'}]
+        assert snapshot['host'] == 'native'
+        invoke(unit, 'check', '--library', library, '--profile', 'libnmo-message-v1', moved, success=False)
+        owner = snapshot['owners'][0]
+        assert [(e['current_delay'], e['initial_delay']) for e in owner['edges']] == [(1, 2), (4, 4), (0, 0)]
+        assert owner['edges'][0]['from'] == owner['inputs'][0]
+        assert owner['edges'][0]['to'] == snapshot['owners'][1]['inputs'][0]
+        for cmd in [[*api, 'check', moved], [unit, 'check', '--library', library, moved]]:
+            invoke(*cmd)
+        builds = [[*api, 'compile', moved, '-o', out],
+                  [unit, 'compile', '--library', library, '-o', out, moved]]
+        for cmd in builds:
+            invoke(*cmd)
+            assert out.read_bytes() == expected
+            out.unlink()
+
+        def reject(reason='E_FLOW_PACKAGE'):
+            for cmd in builds:
+                error = invoke(*cmd, success=False)
+                assert reason in error and not out.exists(), error
+
+        component.unlink()
+        reject('missing component')
+        component.write_text(source)
+        manifest.unlink()
+        reject('missing manifest')
+        for before, after in [('version":1', 'version":2'), ('exact-v1', 'exact-v2'),
+                              (snapshot['rules'], '0' * 64), (snapshot['effects'], '0' * 64),
+                              (next(iter(snapshot['catalog'].values())), '0' * 64),
+                              ('"current_delay":1', '"current_delay":0'),
+                              ('"inputs":[2]', '"inputs":[3]'),
+                              ('"id":7,', '"id":8,')]:
+            mutated = canonical.replace(before, after, 1)
+            assert mutated != canonical, before
+            manifest.write_text(mutated)
+            reject()
+        manifest.write_text(canonical)
+        for before, after in [('position: [80, 40]', 'position: [90, 40]'),
+                              ('current_delay: 1,', 'current_delay: 0,')]:
+            mutated = source.replace(before, after, 1)
+            assert mutated != source
+            component.write_text(mutated)
+            reject()
+        component.write_text(source)
+        for protected in (manifest, component):
+            invoke(*api, 'compile', moved, '-o', protected, success=False)
+        assert manifest.read_text() == canonical and component.read_text() == source
+        # Editing the module independently does not reuse the stale package seal.
+        renamed = root / 'fresh.nmf'
+        renamed.write_text(source.replace('timer', 'relay').replace('"relay"', '"timer"'))
+        invoke(unit, 'compile', '--library', library, '-o', out, renamed)
+        assert out.read_bytes() == expected
+
+
 if __name__ == '__main__':
     with TemporaryDirectory() as tmp:
         managed(Path(tmp), sys.argv[1])
         countdown(Path(tmp), sys.argv[1])
+        package(Path(tmp), *sys.argv[1:])

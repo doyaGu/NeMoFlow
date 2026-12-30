@@ -169,6 +169,14 @@ nmo_status_t nmf_libnmo_decompile_file(nmo_document_t *document, const char *bas
                                        const char *source_path, const nmf_libraries_t *libraries,
                                        const char *const *imports, size_t import_count,
                                        nmf_report_t *report);
+/** A relocated .nmfp directory contains an explicit module and a canonical
+    manifest. Check and compile both rebuild and verify the entire file. */
+bool nmf_package_path(const char *path);
+nmf_status_t nmf_package_export(nmo_context_t *, const char *graph, const char *package,
+                                const char *data_dir, const char *host, const char *const *libraries, size_t count,
+                                const nmf_libraries_t *, nmf_diagnostic_t *);
+nmf_status_t nmf_package_build(const char *package, const char *data_dir, const char *host, const char *const *libraries,
+                               size_t count, const char *output, nmf_diagnostic_t *);
 /** Verify managed artifacts (when present), load `graph_path`, and decompile
  * either to `output_path` (when non-NULL) or into `*out_source` (when
  * `output_path` is NULL; free with nmf_free()). */

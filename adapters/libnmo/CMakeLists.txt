@@ -30,6 +30,7 @@ add_library(nmf_libnmo STATIC
     operations.c
     oracle.c
     compile.c
+    package.c
     patch.c
     region.c
     region_ledger.c

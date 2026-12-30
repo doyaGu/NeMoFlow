@@ -77,6 +77,8 @@ static void usage(FILE *out)
           "Windows-1252, or as --encoding NAME says, such as GBK or Shift_JIS.\n"
           "decompile --objects --geometry DIR keeps each mesh's faces and vertices in DIR/NAME.bin\n"
           "beside the source, which reads them with bytes_file(\"DIR/NAME.bin\").\n"
+          "Use decompile --objects --lift -o DIR.nmfp for a sealed document package.\n"
+          "Use check DIR.nmfp or compile DIR.nmfp -o OUT to verify the complete rebuild.\n"
           "Use --inline-raw to include the exact records and anchors in the source.\n"
           "Explicit --library roots replace the bundled library. Each library ID\n"
           "must occur in exactly one root.\n", out);
@@ -214,7 +216,16 @@ int main(int argc, char **argv)
     bool writes = command == NMF_CLI_COMPILE || command == NMF_CLI_APPLY;
     bool decompile = command == NMF_CLI_DECOMPILE;
     bool recover = command == NMF_CLI_RECOVER;
-    bool one_input = decompile || recover || request.create_new;
+    bool package = count == 2 && nmf_package_path(pos[1]) &&
+                   (command == NMF_CLI_COMPILE || command == NMF_CLI_CHECK);
+    bool pack = decompile && nmf_package_path(request.output);
+    if ((pack && (!request.objects || !request.lift || request.names_from || request.restore_source ||
+                  request.geometry || request.bindings || request.compact || request.inline_raw || import_count)) ||
+        ((package || pack) && (request.json || request.options.managed ||
+         request.options.map_input_path || request.options.map_output_path || request.options.emit_patch_path ||
+         request.options.require_schedule_preserved || request.options.registered)))
+        goto invalid;
+    bool one_input = decompile || recover || request.create_new || package;
     if (count != (one_input ? 2 : 3) ||
         (writes && !request.options.dry_run && !request.output) ||
         (request.output && !writes && !decompile) ||
@@ -265,8 +276,28 @@ int main(int argc, char **argv)
         free(imports);
         return NMF_CLI_INTERNAL;
     }
-    free(directories);
     request.options.libraries = nmf_library_path_libraries(path);
+    if (pack || package) {
+        nmo_context_t *host = pack ? nmf_libnmo_create_profile_context(data_dir, profile) : NULL;
+        if (pack && !host)
+            status = NMF_HOST_FAILED;
+        else if (pack)
+            status = nmf_package_export(host, request.input, request.output, data_dir, profile, directories,
+                                        directory_count, request.options.libraries, &made);
+        else
+            status = nmf_package_build(request.input, data_dir, profile, directories, directory_count,
+                                       request.options.dry_run ? NULL : request.output, &made);
+        if (host)
+            nmo_context_release(host);
+        if (status != NMF_OK)
+            fprintf(stderr, "Error: %s\n", made.detail ? made.detail : nmf_status_name(status));
+        nmf_diagnostic_release(&made);
+        nmf_library_path_destroy(path);
+        free(directories);
+        free(imports);
+        return status == NMF_OK ? NMF_CLI_OK : NMF_CLI_IO;
+    }
+    free(directories);
     request.imports = imports;
     request.import_count = import_count;
     /* Told of no library, decompile imports those NeMoFlow comes with, so
