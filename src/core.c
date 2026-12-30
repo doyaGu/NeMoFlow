@@ -270,7 +270,8 @@ void nmf_behavior_describe(const nmf_behavior_t *b, nmf_behavior_info_t *out)
     for (size_t i = 0; i < b->output_count; i++)
         out->slots[NMF_SLOT_PULSE_OUT] += !b->outputs[i].node.size;
     for (size_t i = 0; i < b->parameter_count; i++)
-        out->slots[data_lane(&b->parameters[i])]++;
+        if (!b->parameters[i].source)
+            out->slots[data_lane(&b->parameters[i])]++;
     for (size_t i = 0; i < b->timer_count; i++)
         out->statements += statements(b->timers[i].body);
     for (size_t i = 0; i < b->reaction_count; i++) {
@@ -292,7 +293,7 @@ bool nmf_behavior_slot(const nmf_behavior_t *b, nmf_slot_kind_t kind, size_t ind
                                             [NMF_TYPE_TIME] = "time"};
         for (size_t i = 0; i < b->parameter_count; i++) {
             const nmf_parameter_t *p = &b->parameters[i];
-            if (data_lane(p) != kind || index--)
+            if (p->source || data_lane(p) != kind || index--)
                 continue;
             *out = (nmf_block_slot_t){.name = p->name.data,
                                       .type = words[p->type],

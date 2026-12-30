@@ -1069,7 +1069,7 @@ static nmf_ast_expr_t *behavior_value(elaboration_t *, symbols_t *, nmf_ast_expr
 
 static nmf_ast_arguments_t behavior_arguments(elaboration_t *e, symbols_t *syms, nmf_ast_arguments_t a)
 {
-    if (!a.count || !syms->prefix.size)
+    if (!a.count || (!syms->prefix.size && !e->frame))
         return a;
     nmf_ast_argument_t *copy = nmf_static_alloc(&e->st, a.count * sizeof(*copy));
     if (!copy)
@@ -1083,8 +1083,35 @@ static nmf_ast_arguments_t behavior_arguments(elaboration_t *e, symbols_t *syms,
 
 static nmf_ast_expr_t *behavior_value(elaboration_t *e, symbols_t *syms, nmf_ast_expr_t *v)
 {
-    if (!v || !syms->prefix.size || e->st.failed)
+    if (!v || !syms || e->st.failed)
         return v;
+    if (e->frame && v->kind == NMF_EXPR_PATH && !v->as.path.base && !v->value_expr &&
+        v->as.path.name.text.size && !callback_parameter(syms, v->as.path.name.text)) {
+        nmf_text_t name = v->as.path.name.text;
+        const nmf_ast_item_t *local = find_symbol(syms, name);
+        const nmf_ast_item_t *item = dependency_item(e->frame->items, name);
+        dependency_entry_t *entry = dependency_entry(e->frame, name);
+        bool alias = local && local->kind == NMF_ITEM_PORT && local->as.port.alias_owner.text.size;
+        bool member = v->as.path.count == 1 && v->as.path.postfix->kind == NMF_POSTFIX_MEMBER &&
+                      (v->as.path.script_site || (item && (item->kind == NMF_ITEM_GRAPH ||
+                                                          item->kind == NMF_ITEM_NODE)));
+        if (member || v->as.path.field || (!v->as.path.count && (alias || (entry && entry->value.slot) ||
+                                            (item && item->kind == NMF_ITEM_BINDING)))) {
+            dependency_value_t place = dependency_place(e, e->frame, v, false, 0);
+            if (e->st.failed)
+                return v;
+            if (!place.slot || place.role == NMF_DEP_WRITE) {
+                fail(e, v->span, "Cannot read through write-only '%s'", name.data);
+                return v;
+            }
+            nmf_ast_expr_t *read = nmf_static_alloc(&e->st, sizeof(*read));
+            if (!read)
+                return v;
+            *read = *v;
+            read->read_source = place.source;
+            return read;
+        }
+    }
     if (v->kind == NMF_EXPR_VALUE) {
         nmf_text_t text;
         if (nmf_static_string(v, &text))
@@ -1178,7 +1205,7 @@ static nmf_ast_stmt_t *rewrite_statement(elaboration_t *e, nmf_static_scope_t *e
     if (!out)
         return NULL;
     *out = *s;
-    if (!to && syms->prefix.size) {
+    if (!to && (syms->prefix.size || e->frame)) {
         switch (s->kind) {
         case NMF_STMT_ASSIGN:
             if (!callback_parameter(syms, s->as.assign.name.text))

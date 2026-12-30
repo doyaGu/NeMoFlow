@@ -1013,7 +1013,7 @@ bool nmf_native_scalar_graph(const nmf_behavior_t *b, const uint32_t *message_ta
         nmf_steps_destroy(steps);
         return false;
     }
-    nmf_native_t n = {.graph.arena = arena, .b = b, .steps = steps,
+    nmf_native_t n = {.graph = {.arena = arena, .behavior = b}, .b = b, .steps = steps,
                       .columns = bindings ? bindings->columns : NULL};
     nmf_graph_t *g = &n.graph;
     bool ok = prepare(&n);

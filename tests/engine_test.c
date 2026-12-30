@@ -267,7 +267,7 @@ static bool check_draws(nmo_context_t *ctx, const char *scratch)
         "node mod:Op(O.Modulo(Minus,Three)) writes R;"
         "node zero:Op(O.Modulo(Minus,Lo)) writes Z;"
         "node divide:Op(Minus / Lo) writes Q; node add:Op(Max + Three) writes Sum;"
-        "flow Go -> a -> b -> mod -> zero -> divide -> add -> Done; }";
+        "Go -> a -> b -> mod -> zero -> divide -> add -> Done; }";
     nmf_buffer_t source = {0}, graph = {0};
     nmf_printf(&source, "%s/draws.nmf", scratch);
     nmf_printf(&graph, "%s/draws.nms", scratch);
@@ -700,10 +700,9 @@ static bool check_wire_operand_fault(nmo_context_t *ctx, const char *scratch)
     static const char source[] =
         "script WireOperandFault {\n"
         "    in Run; local ChooseAnd: bool; local Gate: bool; local RightArgument: int;\n"
-        "    pin AndInput: bool; pin OrInput: bool; pout Result: bool;\n"
+        "    pin AndInput: bool from Both; pin OrInput: bool from Either; pout Result: bool;\n"
         "    wire Right: bool = RightArgument < 1;\n"
         "    wire Both: bool = Gate && Right; wire Either: bool = Gate || Right;\n"
-        "    link Both -> AndInput; link Either -> OrInput;\n"
         "    on Run as run { if ChooseAnd { Result = AndInput; } else { Result = OrInput; } }\n"
         "}\n";
     nmf_report_t report = {0};
@@ -5228,6 +5227,14 @@ static bool data_edges(nmo_context_t *ctx, const char *file)
 
 int main(int argc, char **argv)
 {
+    if (argc == 4 && !strcmp(argv[2], "--data-runtime")) {
+        nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
+        bool ok = ctx && check_draws(ctx, argv[3]) && check_wire_short_circuit(ctx, argv[3]) &&
+                  check_wire_operand_fault(ctx, argv[3]);
+        if (ctx)
+            nmo_context_release(ctx);
+        return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     if (argc == 4 && (!strcmp(argv[2], "--forward") || !strcmp(argv[2], "--data-edges"))) {
         nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
         bool ok = ctx && (!strcmp(argv[2], "--data-edges") ? data_edges(ctx, argv[3]) : check_forward(ctx, argv[3]));

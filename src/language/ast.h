@@ -249,6 +249,7 @@ static inline const char *nmf_arg_prefix(nmf_arg_mode_t mode)
 struct nmf_ast_expr {
     nmf_arg_mode_t mode; /* Only at argument and binding boundaries. */
     bool publishing; /* Resolved as a destination, never a read. */
+    nmf_ast_expr_t *read_source; /* Authorized handler read of the original position. */
     nmf_expr_kind_t kind;
     nmf_span_t span;
     bool saved_anchor;

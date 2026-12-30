@@ -175,6 +175,7 @@ typedef struct nmf_parameter {
     nmf_port_kind_t lane;
     int32_t initial;
     const char *literal; /* Its default as a NeMoFlow literal; NULL for none. */
+    const nmf_ast_expr_t *source; /* Read through an existing graph position, no owned slot. */
 } nmf_parameter_t;
 
 typedef struct nmf_publication {

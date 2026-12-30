@@ -413,7 +413,7 @@ static int find_register(const checker_t *c, nmf_text_t name)
 static int find_parameter(const checker_t *c, nmf_text_t name)
 {
     for (size_t i = 0; i < c->parameters.count; i++)
-        if (nmf_text_equal(c->parameters.items[i].name, name))
+        if (!c->parameters.items[i].source && nmf_text_equal(c->parameters.items[i].name, name))
             return (int)i;
     return -1;
 }
@@ -700,6 +700,41 @@ static nmf_value_t *expression_expected(checker_t *c, const nmf_ast_expr_t *e, u
     }
     if (c->definition && !operation_work(c, 1, e->span))
         return NULL;
+    if (e->read_source) {
+        const nmf_ast_item_t *slot = e->read_source->as.path.bound_slot;
+        nmf_type_t type = nmf_handler_port_type(slot);
+        if (type == NMF_TYPE_INVALID) {
+            fail(c, e->span, "No handler read protocol for slot '%s'", slot->as.port.name.text.data);
+            return NULL;
+        }
+        nmf_buffer_t text = {0};
+        nmf_ast_write_expr(&text, e);
+        nmf_text_t name = text.failed ? (nmf_text_t){0} : nmf_arena_text(c->arena, text.data, text.size);
+        free(text.data);
+        if (!name.data) {
+            out_of_memory(c);
+            return NULL;
+        }
+        if (c->sampling) {
+            fail(c, e->span, "rise, fall and change sample registers and constants only");
+            return NULL;
+        }
+        size_t i = 0;
+        for (; i < c->parameters.count; ++i) {
+            const nmf_parameter_t *p = &c->parameters.items[i];
+            if (p->source && p->source->as.path.bound_slot == slot && nmf_text_equal(p->name, name))
+                break;
+        }
+        if (i == c->parameters.count) {
+            nmf_parameter_t view = {.name = name, .span = e->span, .type = type, .lane = NMF_PORT_IN,
+                                    .source = e->read_source};
+            PUSH(c, c->parameters, view);
+        }
+        nmf_value_t *value = new_value(c, NMF_FORM_PARAMETER, type, e->span);
+        if (value)
+            value->index = (unsigned)i;
+        return finish(value);
+    }
     nmf_value_t *v;
     int32_t words[3] = {0};
     switch (e->kind) {
@@ -2083,7 +2118,7 @@ static void data_slot(checker_t *c, const nmf_ast_item_t *v)
             return;
         }
     }
-    nmf_parameter_t entry = {name.text, name.span, read, lane, initial, written};
+    nmf_parameter_t entry = {name.text, name.span, read, lane, initial, written, NULL};
     PUSH(c, c->parameters, entry);
     c->b->uses.written_data |= lane == NMF_PORT_OUT;
 }

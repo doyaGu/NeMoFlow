@@ -1,6 +1,7 @@
 """Component contracts. Inspect reloaded graph data independently of source summaries."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import os
 import sys
 
 from test_contracts import invoke
@@ -186,6 +187,26 @@ def contracts(directory, cli, unit, engine, data):
         node clear:Identity(0) writes [b,a,d,c];
     }"""))
     assert [r[2] for r in clear.values() if r[1] == "output"] == [list(ids(clear, "b", "a", "d", "c"))]
+
+    for name, text in (
+        ("member", """script Forward {in tick;out done;graph n { export local a:int=42;} on tick {let v=n.a; if v==42 && v>1 {emit done;}}}"""),
+        ("inout", """block B(inout n:int) {in tick; out done; on tick {let v=n; if v==42 {emit done;} } } script Forward {in tick; out done;local a:int=42;node b:B(n:inout a);tick -> b -> done;}"""),
+        ("read", """block B(read n:int) {in tick; out done; on tick {let v=n; if v==42 {emit done;} } } script Forward {in tick; out done;local a:int=42;node b:B(n:a);tick -> b -> done;}"""),
+    ):
+        for named in ("", " as check"):
+            graph = build(name + ("Named" if named else ""), text.replace("on tick", "on tick" + named))
+            rows = edges(graph)
+            source, = ids(rows, "a")
+            assert sum(k == "input" and src == [source] for _, k, src in rows.values()) == 1
+            invoke(engine, data, "--forward", graph)
+    alias = edges(build("alias", """script S {in tick;out done;local a:int=1;node n: Identity(a) as y; on tick {if y>0 {emit done;}}}"""))
+    original, = [i for i, (n, k, dest) in alias.items() if n == "pOut 0" and not dest]
+    assert any(k == "input" and src == [original] for _, k, src in alias.values())
+    build("timeOutput", """script S {in tick; graph n {pout wait:time=1ms;} on tick {let z=n.wait;}}""", "No handler read protocol")
+    build("exposedOnly", """script S {in tick; graph n {pout x:int=0;} expose n.pout[0] as pout y; on tick {let z=y;}}""", "is not a register")
+
+    os.environ["NMF_LIBRARY_DIR"] = str(Path(__file__).resolve().parents[1] / "library")
+    invoke(engine, data, "--data-runtime", directory)
 
 
 if __name__ == "__main__":

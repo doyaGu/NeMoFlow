@@ -240,7 +240,20 @@ void nmf_graph_link(nmf_graph_t *g, nmf_pin_t from, nmf_pin_t to)
     if (!to.name)
         return;
     nmf_ast_item_t *item = add(g, &g->items, NMF_ITEM_CONNECT);
-    item->as.connect.from = reference(g, from);
+    /* Native operands carry the parameter's interned name pointer up to
+     * this point. A borrowed read must not capture an unrelated graph slot
+     * with the same spelling or materialize a public proxy input. */
+    if (!from.lane && g->behavior)
+        for (size_t i = 0; i < g->behavior->parameter_count; ++i) {
+            const nmf_parameter_t *p = &g->behavior->parameters[i];
+            if (p->source && from.name == p->name.data) {
+                item->as.connect.from = (nmf_ast_expr_t *)p->source;
+                item->as.connect.remote_from = true;
+                break;
+            }
+        }
+    if (!item->as.connect.remote_from)
+        item->as.connect.from = reference(g, from);
     item->as.connect.to = reference(g, to);
 }
 

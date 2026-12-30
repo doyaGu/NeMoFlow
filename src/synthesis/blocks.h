@@ -18,6 +18,7 @@ typedef struct nmf_pin {
 } nmf_pin_t;
 
 typedef struct nmf_graph {
+    const nmf_behavior_t *behavior; /* Source of borrowed parameter operands. */
     nmf_arena_t *arena;    /* Owns the declarations. */
     nmf_ast_items_t items; /* The declarations of the graph, in order. */
     nmf_ast_item_t spare;  /* Written to in place of a declaration that could not be allocated. */
