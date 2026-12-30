@@ -139,6 +139,54 @@ def contracts(directory, cli, unit, engine, data):
     build("conflicting", generic.replace("node n", "local b:bool; node n").replace("writes v", "writes b"),
           "Conflicting evidence")
 
+    def reads(name):
+        out = invoke(unit, "effects", "--library", Path(__file__).resolve().parents[1] / "library",
+                     directory / (name + ".nmf"))
+        return [(r[1].split("#")[-1], r[3], r[5].split("#")[-1])
+                for r in (line.split("\t") for line in out.splitlines()[1:]) if r[2] == "read"]
+
+    # Check the effects against physical inputs, never against alias spellings alone.
+    score = edges(build("score", """script Score {local a:int=6; local b:int=7; local sink:int; local result:int;
+        node one: Identity(a) as selected;
+        node two: Identity(b) as hits writes sink;
+        node times: Op(selected * hits) writes result with { pout res:int; }
+        }"""))
+    assert reads("score")[-2:] == [("Score.times", "selected", "Score.one.pout[0]"),
+                                  ("Score.times", "hits", "Score.two.pout[0]")]
+    p1, p2, sink = ids(score, "p1", "p2", "sink")
+    first, second = [i for i in score if score[i][0] == "pOut 0"]
+    assert score[p1][2] == [first] and score[p2][2] == [second] and score[second][2] == [sink]
+
+    screen = edges(build("screen", """import operations as O; script Modes { local a:int=5; local b:int=6; local x:float; local y:float;
+        wire convertH:float = O.Convert(height);
+        wire convertW:float = O.Convert(width);
+        node h: Identity with {pin "pIn 0":int=a; pout "pOut 0":int as height;}
+        node w: Identity with {pin "pIn 0":int=b; pout "pOut 0":int as width;}
+        node hh: Identity(convertH) writes y;
+        node ww: Identity(convertW) writes x;
+        }"""))
+    assert reads("screen")[:2] == [("Modes.convertH", "height", 'Modes.h.pout["pOut 0"]'),
+                                   ("Modes.convertW", "width", 'Modes.w.pout["pOut 0"]')]
+    height, width, _, _ = [i for i in screen if screen[i][0] == "pOut 0"]
+    sources = [(screen[a][2], screen[b][2]) for _, k, (a, b, _) in
+               (row for row in screen.values() if row[1] == "operation")]
+    assert sources == [([height], ["0"]), ([width], ["0"])]
+
+    life = edges(build("life", """block Lose(write lives:int, inout xPos:int) {
+        local n:int=2;local offset:int=1;
+        node get:Identity(n) as result writes lives;
+        node test:Test(result >= 0);
+        node sub:Op(xPos - offset) writes xPos; }
+        script Main {local count:int;local x:int;node lose:Lose(lives: write count,xPos:inout x);}"""))
+    count, x, original, test, left, result = ids(life, "count", "x", "pOut 0", "A", "p1", "res")
+    assert life[original][2] == [count] and life[test][2] == [original]
+    assert life[left][2] == life[result][2] == [x]
+    clear = edges(build("clear", """script Scores {
+        local a:int; local b:int; local c:int; local d:int;
+        node clear:Identity(0) writes [b,a,d,c];
+    }"""))
+    assert [r[2] for r in clear.values() if r[1] == "output"] == [list(ids(clear, "b", "a", "d", "c"))]
+
 
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:

@@ -110,6 +110,7 @@ static effect_scope_t effect_child(const effect_scope_t *f, const nmf_ast_item_t
     } else if (v->kind == NMF_ITEM_GRAPH) {
         child.items = v->as.graph.items;
         child.inputs = v->as.graph.bindings;
+        child.args = v->as.graph.arguments;
     }
     return child;
 }
@@ -157,6 +158,36 @@ static const root_t *effect_identity(summary_t *s, nmf_text_t key)
     return NULL;
 }
 
+/* Native read aliases live in the surrounding graph. Resolve to the
+ * producer and selector, even when it is declared after the consumer.
+ * A publication destination does not become the producer of a read. */
+static effect_target_t effect_alias(const effect_scope_t *f, nmf_text_t key)
+{
+    summary_t *s = f->summary;
+    for (size_t i = 0; i < f->items.count; ++i) {
+        const nmf_ast_item_t *v = f->items.data[i];
+        if (v->kind != NMF_ITEM_NODE)
+            continue;
+        if (v->as.node.alias.text.size && nmf_text_equal(key, v->as.node.alias.text))
+            return (effect_target_t){"slot", effect_text(s, "%s.pout[0]",
+                effect_path(s, f->path, v->as.node.name.text))};
+        for (size_t j = 0; j < v->as.node.body.count; ++j) {
+            const nmf_ast_item_t *p = v->as.node.body.data[j];
+            if (p->kind != NMF_ITEM_PORT || !p->as.port.alias.text.size ||
+                !nmf_text_equal(key, p->as.port.alias.text))
+                continue;
+            const char *path = effect_path(s, f->path, v->as.node.name.text);
+            const expr_t *index = p->as.port.override_index;
+            if (index && index->kind == NMF_EXPR_VALUE && index->as.value->kind == NMF_VALUE_UNSIGNED)
+                return (effect_target_t){"slot", effect_text(s, "%s.pout[%llu]", path,
+                    (unsigned long long)index->as.value->as.unsigned_integer)};
+            return (effect_target_t){"slot", effect_text(s, "%s.pout[%s]", path,
+                effect_name(s, p->as.port.name.text))};
+        }
+    }
+    return (effect_target_t){0};
+}
+
 static effect_target_t effect_resolve(const effect_scope_t *f, const expr_t *x, nmf_text_t field, size_t depth)
 {
     effect_target_t unknown = {"dynamic", "*"};
@@ -181,6 +212,27 @@ static effect_target_t effect_resolve(const effect_scope_t *f, const expr_t *x, 
         --count;
     }
     const nmf_ast_item_t *v = named_item(f->items, key);
+    if (!v && !count) {
+        effect_target_t alias = effect_alias(f, key);
+        if (alias.role)
+            return alias;
+    }
+    if (v && v->kind == NMF_ITEM_EXPOSE)
+        return effect_resolve(f, v->as.expose.parameter, field, depth + 1);
+    if (v && count == 1 && x->as.path.postfix->kind == NMF_POSTFIX_PORT) {
+        const nmf_ast_postfix_t *port = x->as.path.postfix;
+        const expr_t *at = port->as.port.index;
+        nmf_text_t lane = port->as.port.lane.text;
+        if (at && at->kind == NMF_EXPR_VALUE && !nmf_text_is(lane, "in") && !nmf_text_is(lane, "out")) {
+            const char *owner = effect_path(s, f->path, key);
+            if (at->as.value->kind == NMF_VALUE_UNSIGNED)
+                return (effect_target_t){"slot", effect_text(s, "%s.%s[%llu]", owner, lane.data,
+                    (unsigned long long)at->as.value->as.unsigned_integer)};
+            if (at->as.value->kind == NMF_VALUE_STRING)
+                return (effect_target_t){"slot", effect_text(s, "%s.%s[%s]", owner, lane.data,
+                    effect_name(s, at->as.value->as.text))};
+        }
+    }
     if (!v && f->lexical)
         return effect_resolve(f->lexical, x, field, depth + 1);
     effect_scope_t child;
@@ -213,7 +265,7 @@ static effect_target_t effect_resolve(const effect_scope_t *f, const expr_t *x, 
         return (effect_target_t){0};
     if (d)
         return (effect_target_t){nmf_dep_word(d->kind), effect_path(s, effect_name(s, key), field)};
-    if (v && (v->kind == NMF_ITEM_REG || v->kind == NMF_ITEM_WIRE ||
+    if (v && (v->kind == NMF_ITEM_REG || v->kind == NMF_ITEM_WIRE || v->kind == NMF_ITEM_OPERATION ||
               (v->kind == NMF_ITEM_PORT && !v->as.port.pulse)))
         return (effect_target_t){"slot", effect_path(s, f->path, key)};
     return (effect_target_t){0};
@@ -278,7 +330,9 @@ static void effect_access(effect_use_t *use, const expr_t *x, const char *access
 static bool effect_read(const expr_t *x, void *user)
 {
     effect_use_t *use = user;
-    if (x != use->destination && !nmf_ast_callee(x).data && x->kind != NMF_EXPR_LIST)
+    bool call = x->kind == NMF_EXPR_PATH && x->as.path.count &&
+                x->as.path.postfix[x->as.path.count - 1].kind == NMF_POSTFIX_CALL;
+    if (x != use->destination && !call && x->kind != NMF_EXPR_LIST)
         effect_access(use, x, "read", false);
     return use->scope->summary->link->status != NMF_OK;
 }
@@ -352,6 +406,10 @@ static void effect_native(effect_use_t use, const nmf_ast_item_t *v, const root_
     bool target = false;
     for (size_t i = 0; i < v->as.node.arguments.count; ++i) {
         const expr_t *arg = v->as.node.arguments.items[i].value;
+        if (arg->mode == NMF_ARG_WRITES) {
+            effect_access(&use, arg, "publish", false);
+            continue;
+        }
         nmf_ast_search_expr(&walk, arg);
         if (unknown)
             effect_access(&use, arg, "unknown", true);
@@ -410,6 +468,15 @@ static void effect_walk(const effect_scope_t *f, size_t depth)
                 effect_native(use, v, child.block);
                 break;
             }
+            for (size_t j = 0; j < child.args.count; ++j) {
+                const nmf_ast_argument_t *arg = child.args.items + j;
+                size_t at;
+                if (nmf_component_port(child.items, arg->key, &at) != 1)
+                    continue;
+                effect_use_t port = use;
+                port.path = effect_path(s, use.path, nmf_ast_item_name(child.items.data[at])->text);
+                effect_access(&port, arg->value, arg->value->mode == NMF_ARG_WRITES ? "publish" : "read", false);
+            }
             const effect_scope_t *p = f;
             while (p && (!child.block || p->block != child.block))
                 p = p->parent;
@@ -419,6 +486,16 @@ static void effect_walk(const effect_scope_t *f, size_t depth)
                 effect_walk(&child, depth + 1);
             break;
         }
+        case NMF_ITEM_EXPOSE:
+            effect_access(&use, v->as.expose.binding, v->as.expose.output ? "publish" : "read", false);
+            break;
+        case NMF_ITEM_OPERATION:
+            for (size_t j = 0; j < v->as.operation.bindings.count; ++j) {
+                const nmf_ast_item_t *p = v->as.operation.bindings.data[j];
+                effect_access(&use, p->as.port.value, "read", false);
+                effect_access(&use, p->as.port.destination, "publish", false);
+            }
+            break;
         case NMF_ITEM_CONNECT:
             effect_access(&use, v->as.connect.from, "read", false);
             effect_access(&use, v->as.connect.to, "publish", false);
