@@ -10,11 +10,13 @@ Keep OUTPUT outside the checkouts. Repeat with another checkout and fresh output
 to compare index.json by key. Only the portable group digests belong in Git.
 """
 import argparse
+import gzip
 import json
 import os
 from pathlib import Path
 import shutil
 import sys
+from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / 'u0'))
@@ -66,6 +68,40 @@ def binaries(a):
     return {str(p): sha(p.read_bytes()) for p in paths}
 
 
+def vm_runs(a):
+    """Check traced and untraced VM execution against the ordinary path in each lane."""
+    import ballance_source as bs
+    from document_schedule import CASES, level_positions, paired_vm
+    dispatch = [a.files / 'tests/test_nmf_document_dispatch', a.data]
+    docs = [Path(name) for name in bs.game_files([])]
+    docs = [Path('base.cmo')] + sorted(p for p in docs if p.parts[0] == '3D Entities')
+    points = {}
+    for path in docs:
+        if path.stem in ('Level_02', 'Tutorial'):
+            src = Path(bs.source_of(str(path))).with_name('objects.nmf')
+            for name, point in level_positions(src.read_text()).items():
+                if path.stem == 'Level_02' or name.startswith('Tut_'):
+                    points[name] = point
+    with TemporaryDirectory() as tmp:
+        # paired_vm takes one project root. Give the maintenance replay only
+        # its own documents and the same host assets, never the original graphs.
+        rebuilt = Path(tmp)
+        for asset in ('Database.tdb', 'Textures', 'Sounds', 'Text'):
+            (rebuilt / asset).symlink_to(a.game / asset)
+        for rel in docs:
+            (rebuilt / rel).parent.mkdir(parents=True, exist_ok=True)
+            (rebuilt / rel).symlink_to(Path(bs.OUT) / 'game' / rel)
+        folder = a.output / 'vm'
+        folder.mkdir()
+        for i, (mode, case, _) in enumerate(CASES):
+            (folder / f'{i}.inputs').write_text(case.schedule(points))
+            for lane, root in [('original', a.game), ('game', rebuilt)]:
+                traces = paired_vm(dispatch, root, mode, [root / p for p in docs], points, case)
+                for path, trace in zip(('schedule', 'physical'), traces, strict=True):
+                    target = folder / f'{i}-{lane}-{path}.gz'
+                    target.write_bytes(gzip.compress(trace.encode(), compresslevel=1, mtime=0))
+
+
 def collect(a):
     import ballance_source as bs
     from project import replay
@@ -93,6 +129,7 @@ def collect(a):
         log = u0.run(a.project, sys.executable, '-B', 'tools/ballance_source.py', mode, **env)
         (a.output / f'source-{mode}.log').write_text(log)
     replay(a.cli, a.files / 'tests', a.data, a.output, int(a.jobs))
+    vm_runs(a)
 
 
 def main():

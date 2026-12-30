@@ -152,6 +152,58 @@ def runtime(a):
     return out
 
 
+def vm_index(a):
+    """Compare live key observations by structural path, keeping raw dispatch evidence per build."""
+    import ballance_source as bs
+    from behavior_graphs import Graphs
+    from document_schedule import CASES
+    from document_standalone import positions
+    docs = [Path('base.cmo')] + sorted(Path(name) for name in bs.game_files([]) if name.startswith('3D Entities/'))
+    folder = a.output / 'vm'
+    result, paths = {}, {}
+
+    def identity(lane, file, node):
+        if (lane, file) not in paths:
+            graph = a.output / 'graphs' / docs[int(file)] / ('src.nmf' if lane == 'original' else 'game.nmf')
+            paths[lane, file] = positions(Graphs(graph.read_text()))
+        return paths[lane, file][int(node)]
+
+    for i, (_, case, _) in enumerate(CASES):
+        inputs = folder / f'{i}.inputs'
+        result[inputs.name] = [case.title, case.frames, sha(inputs.read_bytes())]
+        for lane in ('original', 'game'):
+            samples, probes = [[], []], []
+            for path in ('schedule', 'physical'):
+                target = folder / f'{i}-{lane}-{path}.gz'
+                data = gzip.decompress(target.read_bytes())
+                result[target.name] = sha(data)
+                for line in re.findall(rb'^(?:key_sample|vm_code) .+$', data, re.M):
+                    kind, *fields = line.decode().split()
+                    if kind == 'key_sample':
+                        side, frame, file, node, rc, code, down, held, active, mask = fields
+                        samples[int(side)].append((frame, file, node, code, down, rc, held, active, mask))
+                    else:
+                        # document_original.c emits the pre-dispatch state here.
+                        frame, file, graph, node, op, *words = fields
+                        require(len(words) == 39 and words[19:23] == words[23:27], (target, line))
+                        code, before, down = words[-3:]
+                        probes.append((frame, file, node, code, down, graph, op, before))
+            require(samples[0] and samples[0] == samples[1], (case.title, lane, 'ordinary/VM'))
+            rows = []
+            for post, pre in zip(samples[0], probes, strict=True):
+                require(post[:5] == pre[:5], (case.title, lane, post, pre))
+                frame, file, node, *state = post
+                graph, op, before = pre[5:]
+                rows.append((frame, file, identity(lane, file, graph), identity(lane, file, node),
+                             op, before, *state))
+            if lane == 'original':
+                reference = rows
+            else:
+                require(rows == reference, (case.title, 'rebuilt key trace'))
+        result[f'{i}.keys'] = [len(reference), u0.digest(reference)]
+    return result
+
+
 def regressions(a):
     info = {}
     for label, reg in [('core', 'registered-core'), ('ctest', 'registered')]:
@@ -173,6 +225,7 @@ def regressions(a):
                 info['drivers'].update(u0.files(a.output, folder.glob('*.' + suffix)))
     info['runtime'] = cases
     info['handlers'] = u0.files(a.output, a.output.glob('doc-inventory-handlers*.tsv'))
+    info['vm'] = vm_index(a)
     info['project'], info['listeners'] = u0.scenarios(a.output / 'project.log')
     require((info['project'], info['listeners']) == u0.scenarios(a.output / 'retail.log'),
             'maintenance and detached replay differ')
