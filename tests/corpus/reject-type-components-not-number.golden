@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=4 column=68 detail=E_FLOW_STATIC 4:68: A value of type 'Color' is made of unnamed finite numbers
 [damage]
-cases=394 diagnostics sha256=d05450fc8a8804498357782c4e6ee42bd821656b80108c40c65c2ee69c9e4dca size=35815
+cases=394 diagnostics sha256=1db138e8c2c7872175eddf155856861e8e72cb32c85a4ae80dac23c422e50475 size=35839

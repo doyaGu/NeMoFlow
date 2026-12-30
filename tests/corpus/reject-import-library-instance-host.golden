@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=4 column=53 detail=E_FLOW_STATIC 4:53: The body of 'h' lists the slots of block 'Hold' in their order, kinds, names and types
 [damage]
-cases=498 diagnostics sha256=59c73b68920e3a3021f897ab12a0fa13a94fa074c48dd10526f626521d2cb80b size=44650
+cases=498 diagnostics sha256=0de7283a596b0e86dcd4f4e4eec50103df4a31ba7b8800f483bbf131d6b53e25 size=44606

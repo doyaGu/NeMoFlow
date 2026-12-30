@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=46 detail=E_FLOW_STATIC 1:46: Block 'A' has a target, whose type is its compatible class; 'compatible_class' is not written
 [damage]
-cases=264 diagnostics sha256=5dc073efe1c0375b5867490ed3f845b81bc57d1772c2118e0ef639951a383db2 size=24355
+cases=264 diagnostics sha256=f17dd5e853423e4ffb46d8a0845fb0a7e65b0db9f51e59a7ff83132b7c329a55 size=24371

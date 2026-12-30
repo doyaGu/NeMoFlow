@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=18 detail=E_FLOW_STATIC 2:18: A constant has no members and cannot be called
 [damage]
-cases=72 diagnostics sha256=871f66d329f188e6e73dab6eb42138f52683ae77d545af5628b9263270c66430 size=6746
+cases=72 diagnostics sha256=ad919851933b304f101ab116b03d7cb95f2710fa16d80dbb69a9881d2fa7a0bc size=6702

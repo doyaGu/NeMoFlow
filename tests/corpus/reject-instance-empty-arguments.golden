@@ -5,4 +5,4 @@ status=3 line=2 column=32 detail=E_FLOW_SYNTAX 2:32: An instance without argumen
 [analyze]
 status=3 line=2 column=32 detail=E_FLOW_SYNTAX 2:32: An instance without arguments is written without parentheses
 [damage]
-cases=110 diagnostics sha256=8a5272525d20ca959befd122d589788963de4fb4582f629f667887383fd7880d size=11348
+cases=110 diagnostics sha256=3554bb81d5bc08b6b4849172256e0b999beee67857b7dc4ad80e8740ab6a60d4 size=11298

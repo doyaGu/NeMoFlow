@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=20 detail=E_FLOW_NAME: unknown module alias 'templates'
 [damage]
-cases=104 diagnostics sha256=9fa4d0a36b61a62b388219f7948410d49006244d0d853fe81ff402de6b3ab965 size=9892
+cases=104 diagnostics sha256=044c5438b09fc387df4bd3638b49b0ae2d3333e8dadcace3afd3babe4ba18b07 size=9857

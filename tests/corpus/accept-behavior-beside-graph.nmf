@@ -2,8 +2,8 @@ script S {
     in Start; in Stop; in Go; out Done;
     lifecycle(start: Start, stop: Stop);
     reg lit: bool = false;
-    graph inner { in A; out B; link A -> B; }
-    link Go -> inner.in[0];
+    graph inner { in A; out B; A -> B; }
+    Go -> inner.in[0];
     on inner.out[0] as passed { lit = !lit; emit Done; }
     on Go as again { emit inner.in[0]; }
 }

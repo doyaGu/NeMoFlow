@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=32 detail=E_FLOW_STATIC 1:32: A block's target has no default; what it targets is set where a node is made
 [damage]
-cases=184 diagnostics sha256=f5c420b82ba2f5722a9ceb43816a1822b482bf38cca0d08b4d1d78af8152683c size=17105
+cases=184 diagnostics sha256=eac4ee463adbbaf414c9375f87028146ccf9a790bdddc204185e67c6ab904637 size=16996

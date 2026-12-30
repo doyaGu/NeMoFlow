@@ -1,8 +1,8 @@
 [parse]
-status=3 line=6 column=8 detail=E_FLOW_SYNTAX 6:8: Expected a pulse or event in 'on event as name'
+status=3 line=6 column=8 detail=E_FLOW_SYNTAX 6:8: Expected a pulse or event after 'on'
 [format]
-status=3 line=6 column=8 detail=E_FLOW_SYNTAX 6:8: Expected a pulse or event in 'on event as name'
+status=3 line=6 column=8 detail=E_FLOW_SYNTAX 6:8: Expected a pulse or event after 'on'
 [analyze]
-status=3 line=6 column=8 detail=E_FLOW_SYNTAX 6:8: Expected a pulse or event in 'on event as name'
+status=3 line=6 column=8 detail=E_FLOW_SYNTAX 6:8: Expected a pulse or event after 'on'
 [damage]
-cases=376 diagnostics sha256=8367bdd3f3479f6469589ae13395854de8e5e7be9abf4b017e9f559ec0955dc3 size=38832
+cases=376 diagnostics sha256=544548d24915497cd601f5f8cd3e5f0f806adaa8356c7ef64d667c53a0715180 size=37344

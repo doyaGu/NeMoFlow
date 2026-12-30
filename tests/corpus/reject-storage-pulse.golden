@@ -5,4 +5,4 @@ status=3 line=2 column=11 detail=E_FLOW_SYNTAX 2:11: A reserved word must be quo
 [analyze]
 status=3 line=2 column=11 detail=E_FLOW_SYNTAX 2:11: A reserved word must be quoted in a type name
 [damage]
-cases=60 diagnostics sha256=1a1ed98ffb282fa6b214d25cce4b225bfd4cff5be57af777144b7c7e3f66a147 size=5837
+cases=60 diagnostics sha256=937229fbee774ed77b6cf9dce7ec9ec506409050c74cdfa7addcb2478149ec1b size=5793

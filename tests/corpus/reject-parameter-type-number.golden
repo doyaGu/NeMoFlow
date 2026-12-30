@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=4 column=61 detail=E_FLOW_STATIC 4:61: A value of type 'Registered Parameter' is a parameter type, written by its name
 [damage]
-cases=356 diagnostics sha256=975f2374b4c77e5ec9b0f077860f7447ca71c07fe88f470f1d57ae1fd2222b8e size=30056
+cases=356 diagnostics sha256=6b37488af7769d48bfc123ba9950ec4d678d51e5309822ecd39413a05cb5d5c9 size=30008

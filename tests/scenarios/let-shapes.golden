@@ -17,4 +17,4 @@ behavior LetShapes graph sha256=22c0c5d002f362f86991a050a94ba3ca4333ff25d1dc91b3
 [build]
 behavior LetShapes roles=1212 wires=349 objects=1212 calls sha256=d9ee6b6dc7e14729685f4f62b8dd5800be8f3211214bda9f80dd686dfd315cb4 size=69602
 [damage]
-cases=470 diagnostics sha256=ee3d1a64fa55b6f68c0c3b8db7c32dc3f5985cb9fa28283dbb36a9b79fc7fd94 size=44349
+cases=470 diagnostics sha256=b60a322c0f1511221e2b4a863fe59c5711b26c1663b7544d0feeafb60e1f1386 size=44351

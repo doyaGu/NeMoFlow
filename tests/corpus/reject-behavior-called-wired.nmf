@@ -3,6 +3,6 @@ script S {
     lifecycle(start: Start, stop: Stop);
         extern array Energy = object("Energy") { column Points: int; }
     node relay: Nop;
-    link Go -> relay.in[0];
+    Go -> relay.in[0];
     on Go as run { if let Ok(p) = read(Energy[0].Points) { call relay(); } }
 }

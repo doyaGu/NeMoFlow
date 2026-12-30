@@ -5,4 +5,4 @@ status=3 line=2 column=19 detail=E_FLOW_SYNTAX 2:19: Invalid finite real literal
 [analyze]
 status=3 line=2 column=19 detail=E_FLOW_SYNTAX 2:19: Invalid finite real literal
 [damage]
-cases=76 diagnostics sha256=2f9ab82e5593a160766a452901b5c424fe4c49061f31ead0ead74316867c3827 size=7146
+cases=76 diagnostics sha256=a0e3e50d531830e78aa950dd500d2bfee94917b8ffe2b7a5fce79fae1e303759 size=7102

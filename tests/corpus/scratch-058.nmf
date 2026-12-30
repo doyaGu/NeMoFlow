@@ -20,12 +20,12 @@ block WorkUnit {
 }
 overlay NativeEdit for script("Script") {
  ref delay: node<Nop> = path("Source2"); ref life: graph = path("Target2");
- ref old: link = edge(delay.out[0], life.in[0], initial_delay: 0, current_delay: 0);
+ ref old: edge = edge(delay.out[0], life.in[0], initial_delay: 0, current_delay: 0);
  delete old;
  graph queuedRegion {
    in Activate; out Done;
    node worker: WorkUnit;
-   link Activate -> worker.in["Start"]; link worker.out["Done"] -> Done;
+   Activate -> worker.in["Start"]; worker.out["Done"] -> Done;
  }
- link delay.out[0] -> queuedRegion.in[0]; link queuedRegion.out[0] -> life.in[0];
+ delay.out[0] -> queuedRegion.in[0]; queuedRegion.out[0] -> life.in[0];
 }

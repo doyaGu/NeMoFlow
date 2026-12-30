@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=7b4d8b57cb366aeba2d769bd650918000fcb16b080031abf13237ec20faf7f9c size=571
+tree sha256=2568bafa87ebd1faf2172edece957b24f5683908d05b5bf983a4306513c4ef29 size=610
 [format]
 status=0
-text sha256=b90965a4775b5847e904fd6e81b3f6b8c825b4c22d713567b32df388aeef5021 size=237
+text sha256=e0fa2b5821098d3f0f56b06008553e8f6e337664cd65bdb007d743219227417c size=246
 stable=1
 faithful=1
 [analyze]
-status=3 line=6 column=26 detail=E_FLOW_RTL 6:26: Only the handlers write register 'lit'
+status=3 line=6 column=40 detail=E_FLOW_STATIC 6:40: Only the handlers write register 'lit'; a local is written by nodes and handlers
 [damage]
-cases=426 diagnostics sha256=b3020509ba8f4cb43d3d960b6bf7e22c4064682bcc691a5c6917b5dd742082e9 size=40122
+cases=444 diagnostics sha256=2b4c6d70a9ba83ef5e017e15510c3071a2c006eab9eb8012225fed980a684d43 size=42892

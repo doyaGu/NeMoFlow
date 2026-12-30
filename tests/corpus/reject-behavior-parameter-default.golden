@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=4 column=5 detail=E_FLOW_RTL 4:5: The default of 'Count' is a literal of its type
 [damage]
-cases=476 diagnostics sha256=b04b38b3705d802dcc2e00bcae0bbb76ee47134850d7710a6e4790ba829169e1 size=42329
+cases=476 diagnostics sha256=9da55bd21cff49d51a7fcdb81b4ae2d86169b3cc3c7a620bb55be83b23028701 size=42466

@@ -8,7 +8,7 @@ block M(a: int, b: Entity3D = object("x"), c: time = 1.5s) {
  node "my node": "Stop & Go" { in In; out "Out 1"; }
  node empty: Nop { }
  graph "my graph" { in A; graph inner { } }
- link Start -> plain.in[0]; link plain.out["Out"] -> "my graph".in[0];
+ Start -> plain.in[0]; plain.out["Out"] -> "my graph".in[0];
  generate bank for i in 0..N step 2 { node b: Nop; }
  generate more for k in -1..=1 { }
  extern object trap: Entity3D = object("Trap_01");
@@ -27,7 +27,7 @@ overlay Edit for script("Gameplay_Energy") {
  ref delay: node<Delayer> = path("Delayer");
  ref wait:node<virtools."Wait Message">=path(["Inner", { name: "Wait", occurrence: 1 }]);
  ref life: graph = path("sub Life");
- ref old: link = edge(delay.out["Out"], life.in[0], initial_delay: 0, current_delay: 0);
+ ref old: edge = edge(delay.out["Out"], life.in[0], initial_delay: 0, current_delay: 0);
  ref "odd name": graph = path(file_id: 9);
  ref thing: object<Entity3D> = object("x");
  delete old; delete "odd name"; delete region "bank[2].bridge";

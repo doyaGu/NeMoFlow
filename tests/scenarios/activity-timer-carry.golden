@@ -17,4 +17,4 @@ behavior Carry graph sha256=a196f661f35a821da148caf9e4296be311c7c4a93428e4d7c702
 [build]
 behavior Carry roles=1173 wires=361 objects=1173 calls sha256=2e1e553c410c2e116e550d5065d901c128c8d7821db367dd6c85a64e772b9f97 size=69332
 [damage]
-cases=324 diagnostics sha256=f5fb7afa21d290d8adb5bb558f04294794b9c71d80061ab01d675e900b7c5d69 size=30318
+cases=324 diagnostics sha256=81fd5d2cbad9cd94d9a888ba6579930d54f6bb0aa534fe98b49f1ac469583888 size=30326

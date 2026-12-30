@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=854175327a3b38c638c3c34b5e9d1ce6beea3b1e6933da595f0ec772246e38c1 size=705
+tree sha256=1806027f79b1c5371872bc99a99681fc78c8a3f4b2b6e3357faa5a0187781c9a size=739
 [format]
 status=0
-text sha256=cdb121edee153eb4b9719f08bd5664f33a97d9a981632bbd5d9109d5b34e03fb size=395
+text sha256=1fd2c3b98d1a40ff4c1ec500f5927c5f9672c7607a46179e2c963d095a340f46 size=369
 stable=1
 faithful=1
 [analyze]
-status=3 line=9 column=5 detail=E_FLOW_STATIC 9:5: parameter has multiple producers or a value plus an explicit source
+status=3 line=7 column=42 detail=E_FLOW_STATIC 7:42: Duplicate binding of port 'Condition' in arguments and with
 [damage]
-cases=356 diagnostics sha256=0ba467def2e67438de2b443179f3a00d1dce04056246e729787894ecd0020274 size=32131
+cases=330 diagnostics sha256=a407f14cce912663a51c1a72197e146c8ce835334df03cc7b55266711d93a791 size=29713

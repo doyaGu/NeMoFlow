@@ -5,4 +5,4 @@ status=3 line=3 column=1 detail=E_FLOW_SYNTAX 3:1: A constant cannot have attrib
 [analyze]
 status=3 line=3 column=1 detail=E_FLOW_SYNTAX 3:1: A constant cannot have attributes
 [damage]
-cases=262 diagnostics sha256=da1c36424e7a9e3b8531a6def677ab3157dc72424cd3e603d23ee69ada1231bb size=24706
+cases=262 diagnostics sha256=0ac7f0ce09b6f651137c790bbda3aa59535058dccf04d30e6dfd68d87a94b055 size=24687

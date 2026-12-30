@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=92110817d21d73e46a9e608a43c8e4895390f43b210ca7414d7feddb8a3662e6 size=566
+tree sha256=8b0c466a8574bda917af20b8a334b50a50fd7b39b0ac3776f7c179bec9eda98c size=584
 [format]
 status=0
-text sha256=effe1662b2b5b6f118e740ea0ca3f7ef6deb82a4ffb5c959aaa020e2098d718d size=232
+text sha256=7b88cf12b61ad0fac1979041b8edb2aa95b146a07ccd74c6893780a0ae4e4f5f size=227
 stable=1
 faithful=1
 [analyze]
-status=3 line=6 column=5 detail=E_FLOW_STATIC 6:5: unbound/ambiguous data endpoint or wrong pulse direction
+status=3 line=6 column=5 detail=E_FLOW_STATIC 6:5: Expected a graph pulse or direct child. Bind data with named arguments
 [damage]
-cases=416 diagnostics sha256=8b106aaa2e0ff7930fabd2e98c3f6fb1bb90e609add4181c9ea2c2ce269f6794 size=39160
+cases=406 diagnostics sha256=bf5d09bbc66d5639a7c57dc28c90b69dc2658bb2bb7c0386d2948a804539b04d size=38474

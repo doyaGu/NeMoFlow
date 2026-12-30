@@ -9,15 +9,15 @@ block SwapDemo {
 overlay AddBridge for script("Script") {
     ref delay: node<Nop> = path("Source");
     ref life: graph = path("Target");
-    ref old: link = edge(delay.out[0], life.in[0], initial_delay: 0, current_delay: 0);
+    ref old: edge = edge(delay.out[0], life.in[0], initial_delay: 0, current_delay: 0);
     delete old;
     graph bridge {
 in Activate; out Done;
 node worker: SwapDemo;
-link Activate -> worker.in["Start"];
-link Activate -> worker.in["Tick"];
-link worker.out["Done"] -> Done;
+Activate -> worker.in["Start"];
+Activate -> worker.in["Tick"];
+worker.out["Done"] -> Done;
     }
-    link delay.out[0] -> bridge.in[0];
-    link bridge.out[0] -> life.in[0];
+    delay.out[0] -> bridge.in[0];
+    bridge.out[0] -> life.in[0];
 }

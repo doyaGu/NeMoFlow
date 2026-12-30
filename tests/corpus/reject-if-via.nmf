@@ -4,6 +4,6 @@ script S {
     lifecycle(start: Start, stop: Stop);
     local lit: bool = false;
     node relay: Nop(lit);
-    flow Go -> relay;
-    flow relay.out[0] -> Done;
+    Go -> relay;
+    relay.out[0] -> Done;
 }

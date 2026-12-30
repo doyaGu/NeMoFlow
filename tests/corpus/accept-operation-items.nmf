@@ -16,26 +16,29 @@ extern operation Addition {
 block Twice {
     pin x: int;
     pout y: int;
-    operation double: Addition(int, int) -> int;
-    link x -> double.pin[0];
-    link x -> double.pin[1];
-    link double.pout[0] -> y;
+    operation double: Addition(int, int) -> int with {
+        pin[0] = x;
+        pin[1] = x;
+        pout[0] writes y;
+    }
 }
 script S {
     local a: float = 1.5;
     local b: Share = 2.0;
     local n: int = 3;
     pout total: float;
-    operation sum: Addition(float, Share) -> Share;
-    operation negative: Opposite(float) -> float;
+    operation sum: Addition(float, Share) -> Share with {
+        pin[0] = a;
+        pin["Pin 1"] = b;
+    }
+    operation negative: Opposite(float) -> float with {
+        pin[0] = a;
+        pout[0] writes total;
+    }
     operation pick: Random() -> float;
-    operation scaled: Scale(float, int) -> float;
-    node twice: Twice;
-    link a -> sum.pin[0];
-    link b -> sum.pin["Pin 1"];
-    link a -> negative.pin[0];
-    link negative.pout[0] -> total;
-    link a -> scaled.pin[0];
-    link n -> scaled.pin[1];
-    link n -> twice.pin[0];
+    operation scaled: Scale(float, int) -> float with {
+        pin[0] = a;
+        pin[1] = n;
+    }
+    node twice: Twice(pin[0]: n);
 }

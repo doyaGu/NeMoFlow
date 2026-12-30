@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=43 detail=E_FLOW_STATIC 1:43: The attribute 'version' is an unsigned 32-bit integer
 [damage]
-cases=148 diagnostics sha256=61dfe7e76edcde1da53d3ba0ce98001d73ddc03b63195772dba6fa466e5cff38 size=14114
+cases=148 diagnostics sha256=ee361edde1bbfe8bd847f35cf4dfd129394bd041f925b3a2d3f4c1737175b21a size=14127

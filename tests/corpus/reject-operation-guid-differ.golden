@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=5 column=13 detail=E_FLOW_STATIC 5:13: Operations 'Addition' and 'Sum' have the same guid but differ in their names
 [damage]
-cases=440 diagnostics sha256=1e5bf20d39bd2040a6a34f7024ad6fea4dec53d5218a5eff839f036d0b5ee1bd size=42927
+cases=440 diagnostics sha256=85fbe681522bc99ac8c58ac4c790de3364684ae96f7ef450441e61c45881e22c size=42905

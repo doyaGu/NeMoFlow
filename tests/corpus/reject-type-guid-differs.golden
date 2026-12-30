@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=30 detail=E_FLOW_STATIC 2:30: Types 'X' and 'Y' have the same guid but differ in their names
 [damage]
-cases=278 diagnostics sha256=0d5ac13accf76b7b8ba374b107586ee5af5501c335c6a378e3ba7af33d0edbbd size=28222
+cases=278 diagnostics sha256=1ccbd7991d8d1c20066e00bec161608c448b70bc3a228c3899f0dcc8032e6e92 size=28168

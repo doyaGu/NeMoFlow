@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=6 column=8 detail=E_FLOW_RTL 6:8: A handler waits on an output pulse of a node beside it, written n.out[k]
 [damage]
-cases=374 diagnostics sha256=02b3665d4880fa1d97397a2953a59fb560f4a222466a3a5705705049efdfcb07 size=35265
+cases=374 diagnostics sha256=95b324a7ef8b2f413059a2ec092c9896118283166c74a3acbd1dab098ba7a7c0 size=35325

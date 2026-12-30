@@ -3,6 +3,6 @@ import "../shared/chain parts.nmf" as inner;
 export block Chain {
     in Activate; out Done;
     node nested: inner.Chain;
-    link Activate -> nested.in[0];
-    link nested.out[0] -> Done;
+    Activate -> nested.in[0];
+    nested.out[0] -> Done;
 }

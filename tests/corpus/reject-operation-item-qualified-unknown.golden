@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=3 column=20 detail=E_FLOW_NAME: no declaration of the required kind in this module for 'Nothing'
 [damage]
-cases=162 diagnostics sha256=8be51bec063d3ba3e0930ddf593f18dad6f1384db9a10d1e598d95016299fef4 size=16202
+cases=162 diagnostics sha256=9eb428fc93ab5bbaf36802e5e1428dcc0ab3dce1a0d16bdd4f48a7fb0c7d20da size=16112

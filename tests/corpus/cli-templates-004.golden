@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=eb53e19ef6ceea1971b30849e0898a556708c009396e9bfbbe926a7165bc9cd5 size=376
+tree sha256=9bb6b1789e96b060fd84cf2c58bd4954d22c456460e610666672a789446923dc size=412
 [format]
 status=0
-text sha256=99676b9d24e9bafd6580115eb7e8789b7badf2e69bb71e94bd5b27e8b015786d size=140
+text sha256=89e5bfc9a9ce8978e48bc9ef2c5af34284c4c67b78577a653e0af7b634092d4e size=130
 stable=1
 faithful=1
 [analyze]
-status=3 line=2 column=7 detail=E_FLOW_STATIC 2:7: 'delay' is not declared in this graph
+status=3 line=2 column=2 detail=E_FLOW_STATIC 2:2: 'delay' is not declared in this graph
 [damage]
-cases=234 diagnostics sha256=a7ca5ea3f73d0c79ab9347812ef355828b3f79dd725d21bb553d37f5085bd446 size=21891
+cases=214 diagnostics sha256=f90370ec35f06e6a02d8a2a372c0efdc6cfca2bf6631e8e42b97e76ba7410e51 size=20486

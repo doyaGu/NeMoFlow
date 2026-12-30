@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=16 detail=E_FLOW_SYNTAX 1:16: Expected ';' but found ':'
+status=3 line=1 column=18 detail=E_FLOW_SYNTAX 1:18: A reserved word must be quoted in a type name
 [format]
-status=3 line=1 column=16 detail=E_FLOW_SYNTAX 1:16: Expected ';' but found ':'
+status=3 line=1 column=18 detail=E_FLOW_SYNTAX 1:18: A reserved word must be quoted in a type name
 [analyze]
-status=3 line=1 column=16 detail=E_FLOW_SYNTAX 1:16: Expected ';' but found ':'
+status=3 line=1 column=18 detail=E_FLOW_SYNTAX 1:18: A reserved word must be quoted in a type name
 [damage]
-cases=52 diagnostics sha256=fb35147006ba7ade16f4df26c1399f98de0b425f592efc9abb307afeb9fc3347 size=4780
+cases=52 diagnostics sha256=ad625dfac4f0ae0eb83976589661e67f441ae4b46e680ce43ea902940bd5c7b7 size=5033

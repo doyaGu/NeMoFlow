@@ -17,4 +17,4 @@ behavior LinkedPin graph sha256=4d46a9b32b2e98b4ef039ad8ef15b3b42408dbc188f97f13
 [build]
 behavior LinkedPin roles=191 wires=45 objects=191 calls sha256=6115d5efd7427c63d7e4c9dba96f24ac21498473e2dd676d0752cb1f992f9961 size=9564
 [damage]
-cases=488 diagnostics sha256=29d178c4e0d3d247d999dad24796270b0df5c0264d116a297c12978317dfbbf2 size=42194
+cases=488 diagnostics sha256=6fe7aae5727451c67af9b5a5efd469c8c8ecdd52e043018180d1be4a19f7fea6 size=42263

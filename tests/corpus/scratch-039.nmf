@@ -18,15 +18,15 @@ block EdgeDemo {
 overlay AddBridge for script("Script") {
     ref src: node<Nop> = path("Source");
     ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);
+    ref old: edge = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);
     delete old;
     graph bridge {
         in Activate;
         out Done;
         node worker: EdgeDemo;
-        link Activate -> worker.in["Start"];
-            link worker.out["Done"] -> Done;
+        Activate -> worker.in["Start"];
+            worker.out["Done"] -> Done;
     }
-    link src.out[0] -> bridge.in[0];
-    link bridge.out[0] -> dst.in[0];
+    src.out[0] -> bridge.in[0];
+    bridge.out[0] -> dst.in[0];
 }

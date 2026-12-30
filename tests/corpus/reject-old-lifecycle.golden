@@ -5,4 +5,4 @@ status=3 line=1 column=34 detail=E_FLOW_SYNTAX 1:34: Expected '(' but found '{'
 [analyze]
 status=3 line=1 column=34 detail=E_FLOW_SYNTAX 1:34: Expected '(' but found '{'
 [damage]
-cases=116 diagnostics sha256=6c8182d07fd7a7a666b21bf4df94d1f745c44999b4828a2f090f229a7facd3a9 size=10775
+cases=116 diagnostics sha256=0bdfb11456c1fc417e8766a743a285f312a8a71be8b8f770bed4bf295acc25ec size=10635

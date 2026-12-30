@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=9 detail=E_FLOW_STATIC 2:9: Blocks 'A' and 'B' have the same guid but differ in their names
 [damage]
-cases=348 diagnostics sha256=60264db6f165025138be53192540237fa50ccf538b8728170d7b4007300a655f size=33438
+cases=348 diagnostics sha256=907e9fb895a8904d2b002c236e9adf2aaba00b552422141dcc8e5eff819bc2ea size=33492

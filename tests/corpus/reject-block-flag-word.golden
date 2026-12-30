@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=63 detail=E_FLOW_STATIC 1:63: The attribute 'variable' takes "in", "out", "pin" and "pout"
 [damage]
-cases=198 diagnostics sha256=c80445812e6f93c9302d4545f0fa16e7d1225d4d7a329d16f7c7fdf47a294787 size=18486
+cases=198 diagnostics sha256=2cf4c69a25bfa5bbec19dad89222f0e4282b3a22ba98f8161a64c313aa7716bb size=18499

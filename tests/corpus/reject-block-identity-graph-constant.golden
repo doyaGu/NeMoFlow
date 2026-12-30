@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=133 detail=E_FLOW_STATIC 1:133: A block with identity cannot use 'K', a compile-time value of the place it is defined in
 [damage]
-cases=282 diagnostics sha256=04d086f9cc9d487409797ec6eb6b05164839cb285f6c670d32c93c646f904775 size=27989
+cases=282 diagnostics sha256=eabb31efa99d43e6925ebc9e55e9ffe22c1a8313b7219aa364a70e637e608abe size=27792

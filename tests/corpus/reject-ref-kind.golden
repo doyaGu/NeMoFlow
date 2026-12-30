@@ -1,8 +1,8 @@
 [parse]
-status=3 line=1 column=38 detail=E_FLOW_SYNTAX 1:38: Expected node, graph, link, parameter or object but found 'Nop'
+status=3 line=1 column=38 detail=E_FLOW_SYNTAX 1:38: Expected node, graph, edge, parameter or object but found 'Nop'
 [format]
-status=3 line=1 column=38 detail=E_FLOW_SYNTAX 1:38: Expected node, graph, link, parameter or object but found 'Nop'
+status=3 line=1 column=38 detail=E_FLOW_SYNTAX 1:38: Expected node, graph, edge, parameter or object but found 'Nop'
 [analyze]
-status=3 line=1 column=38 detail=E_FLOW_SYNTAX 1:38: Expected node, graph, link, parameter or object but found 'Nop'
+status=3 line=1 column=38 detail=E_FLOW_SYNTAX 1:38: Expected node, graph, edge, parameter or object but found 'Nop'
 [damage]
-cases=110 diagnostics sha256=a0451432693ba9660abf6ef603e42a5686842129ffe20d1bbb6e7fa325491dda size=12030
+cases=110 diagnostics sha256=0c509a7a376f6c5acc530ac0f1e85d8034eaef392a720e5de0b083673cf41ba9 size=12009

@@ -17,4 +17,4 @@ behavior EdgeWitness graph sha256=ac2dcb65208a33eaddf067f629360a7b844a4e0544aee8
 [build]
 behavior EdgeWitness roles=480 wires=114 objects=480 calls sha256=ee5ce5ebc2b6716f7b167086360a443db50cf9384cacb98d61dcfb4002472c29 size=24465
 [damage]
-cases=364 diagnostics sha256=dc96017c36d8b8c326894d79224565d616810b43299c9c983e97181897d38afa size=34750
+cases=364 diagnostics sha256=0cac791942870a4a58a7226f268e33932f5956852962bd28589d873d51f6dcc5 size=34805

@@ -11,10 +11,10 @@ block CountRegion(count: int = 4) {
         in "Loop In";
         out Out;
         out "Loop Out";
-        pin Count: int;
+        pin Count: int from limit;
         pin "Start Index": int = 1;
         pin Step: int = 1;
-        pout Value: int = 0;
+        pout Value: int = 0 writes [latest, result];
     }
     node keeper: "Keep Active" {
         in Reset;
@@ -24,19 +24,16 @@ block CountRegion(count: int = 4) {
         setting "One at a time ?": bool = false;
         local "": int = 0;
     }
-    link Activate -> counter.in[0];
-    link counter.out[0] -> Done;
-    link limit -> counter.pin["Count"];
-    link counter.pout[0] -> latest;
-    link counter.pout["Value"] -> result;
+    Activate -> counter.in[0];
+    counter.out[0] -> Done;
 }
 
 overlay CountRoute for script("Script") {
     ref src: node<Nop> = path("Source");
     ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);
+    ref old: edge = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);
     delete old;
     node bridge: CountRegion(count: 4);
-    link src.out[0] -> bridge.in[0];
-    link bridge.out[0] -> dst.in[0];
+    src.out[0] -> bridge.in[0];
+    bridge.out[0] -> dst.in[0];
 }

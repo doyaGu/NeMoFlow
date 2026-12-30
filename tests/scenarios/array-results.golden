@@ -17,4 +17,4 @@ behavior Penalty has no native graph
 [build]
 behavior Penalty is not built: status=4 detail=E_FLOW_CAPABILITY: checked arrays require libnmo-sync-v3
 [damage]
-cases=440 diagnostics sha256=992c4fbea66af8f0d063215991239937956844da6563fdc5792e0e44938e8ab3 size=41398
+cases=440 diagnostics sha256=9c495c18eedf4dae2c81ed3d541a40fa489681649e763a5cbd2e89e5e7358c22 size=41367

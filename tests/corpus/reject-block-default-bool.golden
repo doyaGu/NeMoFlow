@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=85 detail=E_FLOW_STATIC 1:85: A default of type bool is true or false
 [damage]
-cases=178 diagnostics sha256=3a35501a25757908d64bd481206d2f6f2adc04d2d702fa4b0af1b6d7945607f6 size=16895
+cases=178 diagnostics sha256=9a9ba3380f6eaa91b6994b64b4f3d744f1570d9343ccecb87a1867e52013ff0d size=16921

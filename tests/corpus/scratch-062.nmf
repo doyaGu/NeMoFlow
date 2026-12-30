@@ -3,8 +3,8 @@ script SequenceWitness {
     node groups: virtools."Group Iterator";
     node work: virtools.Nop;
     node done: virtools.Nop;
-    link Start -> groups.in[0];
-    link groups.out[1] -> work.in[0];
-    link work.out[0] -> groups.in[1];
-    link groups.out[0] -> done.in[0];
+    Start -> groups.in[0];
+    groups.out[1] -> work.in[0];
+    work.out[0] -> groups.in[1];
+    groups.out[0] -> done.in[0];
 }

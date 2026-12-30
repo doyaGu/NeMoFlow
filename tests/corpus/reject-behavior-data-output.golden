@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=6 column=19 detail=E_FLOW_RTL 6:19: 'Level' is not a register that can be assigned
 [damage]
-cases=430 diagnostics sha256=7c5133088190a0b50e33967a26f2bff1c8a4dac376233139c074066ae0478f73 size=38414
+cases=430 diagnostics sha256=a0747993bc7800a2b2fa0dba5a63a8a9b81f3be15f478e9cc3464ec766b3657b size=38536

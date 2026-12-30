@@ -1,16 +1,16 @@
 block Pair(count: int = 2) {
  in Activate; out Done;
  generate bank for i in 0..count { node relay:Nop; }
- link Activate -> bank[0].relay.in[0];
- generate chain for i in 0..(count-1) { link bank[i].relay.out[0] -> bank[i+1].relay.in[0]; }
- link bank[count-1].relay.out[0] -> Done;
+ Activate -> bank[0].relay.in[0];
+ generate chain for i in 0..(count-1) { bank[i].relay.out[0] -> bank[i+1].relay.in[0]; }
+ bank[count-1].relay.out[0] -> Done;
 }
 overlay AddBridge for script("Script") {
     ref delay: node<Nop> = path("Source");
     ref life: graph = path("Target");
-    ref old: link = edge(delay.out[0], life.in[0], initial_delay: 0, current_delay: 0);
+    ref old: edge = edge(delay.out[0], life.in[0], initial_delay: 0, current_delay: 0);
     delete old;
     node bridge: Pair(count: 2);
-    link delay.out[0] -> bridge.in[0];
-    link bridge.out[0] -> life.in[0];
+    delay.out[0] -> bridge.in[0];
+    bridge.out[0] -> life.in[0];
 }

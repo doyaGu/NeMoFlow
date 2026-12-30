@@ -17,4 +17,4 @@ behavior Order graph sha256=417522e80caabcc61b8ad8f7eed2b1e1bac3ca249acb9dd3f658
 [build]
 behavior Order roles=766 wires=207 objects=766 calls sha256=bf10501f48063446bc0e31ba0a0bae2c188f92c13de8b9147b20eabcd569ab17 size=39546
 [damage]
-cases=390 diagnostics sha256=d38e3332690e7ae76c589c976317adb5906dcd694b9d7282d86747cdf464f9c7 size=37519
+cases=390 diagnostics sha256=b24190cf6d47d760d6016331ae94032fd228759a8882a3d64e17b12196c18ecd size=37487

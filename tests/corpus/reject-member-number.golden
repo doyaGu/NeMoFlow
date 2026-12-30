@@ -1,8 +1,8 @@
 [parse]
-status=3 line=2 column=9 detail=E_FLOW_SYNTAX 2:9: Expected a member name but found '5'
+status=3 line=2 column=4 detail=E_FLOW_SYNTAX 2:4: Expected a member name but found '5'
 [format]
-status=3 line=2 column=9 detail=E_FLOW_SYNTAX 2:9: Expected a member name but found '5'
+status=3 line=2 column=4 detail=E_FLOW_SYNTAX 2:4: Expected a member name but found '5'
 [analyze]
-status=3 line=2 column=9 detail=E_FLOW_SYNTAX 2:9: Expected a member name but found '5'
+status=3 line=2 column=4 detail=E_FLOW_SYNTAX 2:4: Expected a member name but found '5'
 [damage]
-cases=58 diagnostics sha256=79b5838defe4fe91b131b62426a55a132efbe46892510c3b141c1b6d2aec45ab size=5558
+cases=48 diagnostics sha256=428fb9dd99bd38dee622ccb4fc3d2e637fcf9fee9e46831f5089d379d115736c size=4567

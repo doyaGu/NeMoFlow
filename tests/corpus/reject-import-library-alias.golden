@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=21 detail=E_FLOW_NAME: unknown module alias 'Q'
 [damage]
-cases=84 diagnostics sha256=bdd86836b000eba1ead81c3b2315230062b7552f53d780925a03e727100343bb size=7885
+cases=84 diagnostics sha256=e18f351df1b736b39b75c2d0a9e5fb2eef6fc3801449c6cf5f61bdf86faf99ba size=7841

@@ -1,29 +1,29 @@
 overlay EditRoutes for script("Script") {
     ref src: node<Nop> = path("Source");
     ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);
+    ref old: edge = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);
     delete old;
     graph first {
         in Activate;
         out Done;
         node relay: Nop { in Activate; out Done; }
-        link Activate -> relay.in[0];
-        link relay.out[0] -> Done;
+        Activate -> relay.in[0];
+        relay.out[0] -> Done;
     }
-    link src.out[0] -> first.in[0];
-    link first.out[0] -> dst.in[0];
+    src.out[0] -> first.in[0];
+    first.out[0] -> dst.in[0];
 
     ref src2: node<Nop> = path("Source2");
     ref dst2: graph = path("Target2");
-    ref old2: link = edge(src2.out[0], dst2.in[0], initial_delay: 0, current_delay: 0);
+    ref old2: edge = edge(src2.out[0], dst2.in[0], initial_delay: 0, current_delay: 0);
     delete old2;
     graph second {
         in Activate;
         out Done;
         node relay: Nop { in Activate; out Done; }
-        link Activate -> relay.in[0];
-        link relay.out[0] -> Done;
+        Activate -> relay.in[0];
+        relay.out[0] -> Done;
     }
-    link src2.out[0] -> second.in[0];
-    link second.out[0] -> dst2.in[0];
+    src2.out[0] -> second.in[0];
+    second.out[0] -> dst2.in[0];
 }

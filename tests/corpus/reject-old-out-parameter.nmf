@@ -1,1 +1,1 @@
-script S { out V: int; }
+script S { out V: int = 0; }

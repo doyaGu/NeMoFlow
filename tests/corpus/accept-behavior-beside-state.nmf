@@ -3,7 +3,7 @@ script S {
     lifecycle(start: Start, stop: Stop);
     reg lit: bool = false;
     node relay: Nop;
-    link Go -> relay.in[0];
+    Go -> relay.in[0];
     fsm Mode(initial: Off) {
         state Off { on relay.out[0] as up { goto On; } }
         state On { enter { lit = true; emit relay.in[0]; } on Go as down { goto Off; } }

@@ -5,4 +5,4 @@ status=3 line=2 column=8 detail=E_FLOW_SYNTAX 2:8: Expected field 'initial'
 [analyze]
 status=3 line=2 column=8 detail=E_FLOW_SYNTAX 2:8: Expected field 'initial'
 [damage]
-cases=68 diagnostics sha256=f1461666cc70047adec0c878fa544b671918ae2e2808613a6769c3186122d174 size=6066
+cases=68 diagnostics sha256=cb0cf4dc7c9526e4936ae40be6ff1a1f0657aecc5cbc925e436df3a3f39fa06b size=6078

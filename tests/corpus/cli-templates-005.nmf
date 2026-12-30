@@ -3,8 +3,8 @@ block MultiPort {
  graph inner {
   in X;in Y;out P;out Q;
   node left:Nop;node right:Nop;
-  link X -> left.in[0];link Y -> right.in[0];
-  link left.out[0] -> P;link right.out[0] -> Q;
+  X -> left.in[0];Y -> right.in[0];
+  left.out[0] -> P;right.out[0] -> Q;
  }
- link Activate -> inner.in["X"];link inner.out["P"] -> Done;
+ Activate -> inner.in["X"];inner.out["P"] -> Done;
 }

@@ -17,4 +17,4 @@ behavior FrameOnce graph sha256=506aa55be4a9dec13ee5a5ddc753569be7498bd325809bce
 [build]
 behavior FrameOnce roles=714 wires=170 objects=714 calls sha256=332e36d1ae19c1eb59dc0fae5ad66d61fe7a26072a1b6c3a1a2dc4bb2f30c777 size=37555
 [damage]
-cases=346 diagnostics sha256=f7b1f5966824cdb0e8ba0c95b58953715febe3d9967e31f1ec49302887b31406 size=32479
+cases=346 diagnostics sha256=c197b169aa6609eea57ae027d2d1c9ddd3e9cb94e5166e77051260f5b9717939 size=32529

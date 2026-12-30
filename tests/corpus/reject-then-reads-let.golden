@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=8 column=50 detail=E_FLOW_STATIC 8:50: A then body runs after its handler ends and cannot read its 'step'
 [damage]
-cases=312 diagnostics sha256=81b5c0eb8363bba2012e924aec629972d987bc536fd0e5ad3ceeb8bb39105c57 size=27597
+cases=312 diagnostics sha256=8e8314d6cd5ca8c3b73a4e08252552218283158de5b89bc04f9942f45b59c5a0 size=27643

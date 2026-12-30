@@ -14,14 +14,14 @@ block TimedDemo {
 overlay AddBridge for script("Script") {
     ref source: node<Nop> = path("Source");
     ref dest: graph = path("Target");
-    ref old: link = edge(source.out[0], dest.in[0], initial_delay: 0, current_delay: 0);
+    ref old: edge = edge(source.out[0], dest.in[0], initial_delay: 0, current_delay: 0);
     delete old;
     graph bridge {
         in Activate; out Done;
         node worker: TimedDemo;
-        link Activate -> worker.in["Start"];
-        link worker.out["Done"] -> Done;
+        Activate -> worker.in["Start"];
+        worker.out["Done"] -> Done;
     }
-    link source.out[0] -> bridge.in[0];
-    link bridge.out[0] -> dest.in[0];
+    source.out[0] -> bridge.in[0];
+    bridge.out[0] -> dest.in[0];
 }

@@ -112,7 +112,7 @@ cli-templates-006	open	no-model	not-driven	structure	Supply Chain from cli-templ
 cli-templates-007	open	E_FLOW_NAME	not-driven	reject	duplicate block parameter 'x'
 cli-templates-008	open	E_FLOW_STATIC	not-driven	reject	Block 'Loop' instantiates itself
 cli-templates-009	open	E_FLOW_STATIC	not-driven	reject	Block 'A' instantiates itself through 'B'
-cli-templates-010	open	E_FLOW_STATIC	not-driven	reject	A block parameter is int, bool, str or time, or Entity3D for a block with registers or handlers
+cli-templates-010	open	E_FLOW_STATIC	not-driven	reject	A block parameter is int, bool, string or time, or Entity3D for a block with registers or handlers
 cli-templates-011	open	E_FLOW_SYNTAX	not-driven	reject	Expected '..' or '..=' but found '{'
 design-000	run	agreed	agreed	fixed	Saved DataArray, present and absent rows, checked cell updates
 design-001	run	agreed	agreed	existing	Direct behavior
@@ -183,11 +183,11 @@ reject-attribute-value	open	E_FLOW_SYNTAX	not-driven	reject	Expected a literal v
 reject-behavior-beside-any-undeclared	open	E_FLOW_STATIC	not-driven	reject	'nowhere' is not declared in this graph
 reject-behavior-beside-emit-output	open	E_FLOW_SYNTAX	not-driven	reject	Expected a pulse output after emit
 reject-behavior-beside-emit-undeclared	open	E_FLOW_STATIC	not-driven	reject	'nowhere' is not declared in this graph
-reject-behavior-beside-event-input	open	E_FLOW_SYNTAX	not-driven	reject	Expected a pulse or event in 'on event as name'
+reject-behavior-beside-event-input	open	E_FLOW_SYNTAX	not-driven	reject	Expected a pulse or event after 'on'
 reject-behavior-beside-not-node	open	E_FLOW_RTL	not-driven	reject	A handler waits on an output pulse of a node beside it, written n.out[k]
 reject-behavior-beside-quoted-name	open	E_FLOW_STATIC	not-driven	reject	Unknown quoted pulse 'back.in[0]' (generated paths are written without quotes)
-reject-behavior-beside-register-port	open	E_FLOW_STATIC	not-driven	reject	unbound/ambiguous data endpoint or wrong pulse direction
-reject-behavior-beside-register-written	open	E_FLOW_RTL	not-driven	reject	Only the handlers write register 'lit'
+reject-behavior-beside-register-port	open	E_FLOW_STATIC	not-driven	reject	Expected a graph pulse or direct child
+reject-behavior-beside-register-written	open	E_FLOW_STATIC	not-driven	reject	Only the handlers write register 'lit'
 reject-behavior-beside-taken	open	E_FLOW_RTL	not-driven	reject	Another handler already takes the event of 'two'
 reject-behavior-beside-twice	open	E_FLOW_STATIC	not-driven	reject	'lit' is declared twice in this graph
 reject-behavior-beside-undeclared	open	E_FLOW_STATIC	not-driven	reject	'nowhere' is not declared in this graph
@@ -277,7 +277,7 @@ reject-call-repeated	open	E_FLOW_SYNTAX	not-driven	reject	A path can contain onl
 reject-comment-open-first	open	E_FLOW_SYNTAX	not-driven	reject	Unterminated comment
 reject-comment-open	open	E_FLOW_SYNTAX	not-driven	reject	Unterminated comment
 reject-complete-word	open	E_FLOW_SYNTAX	not-driven	reject	Expected a declaration but found 'complete'
-reject-compound-via	open	E_FLOW_SYNTAX	not-driven	reject	Unexpected via. Declare a node and activate it with flow or emit
+reject-compound-via	open	E_FLOW_SYNTAX	not-driven	reject	Unexpected via. Declare a node and activate it with a pulse connection or emit
 reject-const-attributes	open	E_FLOW_SYNTAX	not-driven	reject	A constant cannot have attributes
 reject-const-item-type	open	E_FLOW_SYNTAX	not-driven	reject	Expected a type name but found '5'
 reject-const-type	open	E_FLOW_SYNTAX	not-driven	reject	Expected a type name but found '5'
@@ -348,11 +348,11 @@ reject-old-complete	open	E_FLOW_SYNTAX	not-driven	reject	Expected a declaration 
 reject-old-exact	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' or a body but found 'exact'
 reject-old-extern-array	open	E_FLOW_SYNTAX	not-driven	reject	Expected '=' but found '{'
 reject-old-get-position	open	E_FLOW_RTL	not-driven	reject	Unknown operation 'GetPosition'
-reject-old-in-parameter	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' but found ':'
+reject-old-in-parameter	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' but found '='
 reject-old-lifecycle	open	E_FLOW_SYNTAX	not-driven	reject	Expected '(' but found '{'
 reject-old-module	open	E_FLOW_SYNTAX	not-driven	reject	Expected a declaration but found 'module'
-reject-old-out-parameter	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' but found ':'
-reject-old-pulse-type	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' but found ':'
+reject-old-out-parameter	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' but found '='
+reject-old-pulse-type	open	E_FLOW_SYNTAX	not-driven	reject	A reserved word must be quoted in a type name
 reject-old-templates	open	E_FLOW_NAME	not-driven	reject	unknown module alias 'templates'
 reject-operation-attribute	open	E_FLOW_SYNTAX	not-driven	reject	An operation cannot have the attribute 'version'
 reject-operation-function-twice	open	E_FLOW_STATIC	not-driven	reject	Operation 'Addition' lists this function twice
@@ -384,8 +384,8 @@ reject-parameter-pulse	open	E_FLOW_SYNTAX	not-driven	reject	A reserved word must
 reject-parameter-type-elsewhere	open	E_FLOW_STATIC	not-driven	reject	Type 'Floor' is a value only of a type whose values are parameter types, not of 'int'
 reject-parameter-type-number	open	E_FLOW_STATIC	not-driven	reject	A value of type 'Registered Parameter' is a parameter type, written by its name
 reject-parameter-type	open	E_FLOW_SYNTAX	not-driven	reject	Expected a type name but found '5'
-reject-pin-link-given	open	E_FLOW_STATIC	not-driven	reject	parameter has multiple producers or a value plus an explicit source
-reject-pout-value-names-parameter	open	E_FLOW_STATIC	not-driven	reject	An output names the parameter it writes after writes, as in pout x: T writes p
+reject-pin-link-given	open	E_FLOW_STATIC	not-driven	reject	Duplicate binding of port 'Condition' in arguments and with
+reject-pout-value-names-parameter	open	E_FLOW_STATIC	not-driven	reject	'seen' is not a constant
 reject-prototype-guid	open	E_FLOW_SYNTAX	not-driven	reject	A prototype GUID cannot be zero
 reject-range-expression	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';' but found '..'
 reject-range-three-dots	open	E_FLOW_SYNTAX	not-driven	reject	Expected an expression but found '.'
@@ -406,7 +406,7 @@ reject-record-missing-semicolon	open	E_FLOW_SYNTAX	not-driven	reject	Expected ';
 reject-record-negative-word	open	E_FLOW_STATIC	not-driven	reject	'x' is not a constant
 reject-record-not-literal	open	E_FLOW_SYNTAX	not-driven	reject	Expected a record but found '5'
 reject-record-nul-key	open	E_FLOW_SYNTAX	not-driven	reject	A record key cannot be empty, start with '$' or contain NUL
-reject-ref-kind	open	E_FLOW_SYNTAX	not-driven	reject	Expected node, graph, link, parameter or object but found 'Nop'
+reject-ref-kind	open	E_FLOW_SYNTAX	not-driven	reject	Expected node, graph, edge, parameter or object but found 'Nop'
 reject-ref-old-form	open	E_FLOW_SYNTAX	not-driven	reject	'node' is a reserved word and cannot name a declaration
 reject-ref-reserved-name	open	E_FLOW_SYNTAX	not-driven	reject	'self' is a reserved word and cannot name a declaration
 reject-script-block-attribute	open	E_FLOW_SYNTAX	not-driven	reject	A script cannot have the attribute 'guid'
@@ -473,11 +473,11 @@ reject-type-struct-member	open	E_FLOW_STATIC	not-driven	reject	Member 'Floor Geo
 reject-type-struct-plain	open	E_FLOW_STATIC	not-driven	reject	A value of type 'Floor' is written 'Floor(...)' with its 5 members
 reject-type-target-value	open	E_FLOW_STATIC	not-driven	reject	A target refers to an object; 'str' is a value type
 reject-type-zero-guid	open	E_FLOW_STATIC	not-driven	reject	The attribute 'guid' cannot be zero
-reject-unnamed-handler-behavior	open	E_FLOW_STATIC	not-driven	reject	Expected a graph pulse or direct child in flow; use link for an internal pulse
+reject-unnamed-handler-behavior	open	E_FLOW_STATIC	not-driven	reject	Expected a graph pulse or direct child
 reject-unnamed-handler-event	open	E_FLOW_STATIC	not-driven	reject	'all' is not declared in this graph
 reject-unnamed-handler-name	open	E_FLOW_SYNTAX	not-driven	reject	Expected '->' but found 'as'
 reject-unnamed-handler-order	open	E_FLOW_RTL	not-driven	reject	Unknown handler or timer 'A' in order
-reject-unnamed-handler-state	open	E_FLOW_SYNTAX	not-driven	reject	A state holds no links; use a named 'on' handler inside a state
+reject-unnamed-handler-state	open	E_FLOW_SYNTAX	not-driven	reject	Pulse connections belong in a graph body
 reject-with-pulse	open	E_FLOW_STATIC	not-driven	reject	The block has a fixed number of these pulses; with adds no 'Begin'
 schedule-000	open	no-model	not-driven	structure	Managed relay on saved Script
 schedule-001	open	no-model	not-driven	structure	Managed relay on saved Script

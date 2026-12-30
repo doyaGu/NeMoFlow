@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=54 detail=E_FLOW_STATIC 2:54: The attribute 'active' is written 'active: true'; leaving it out is false
 [damage]
-cases=292 diagnostics sha256=379e4782e9293055a97af739f0dc9ac295aa7a3bed2de50baa8218bb6266ad52 size=25489
+cases=292 diagnostics sha256=d601ae34ceb5abe7f0ff423875dad6995a60c30d3a84eecb08fc015c984a87b2 size=25502

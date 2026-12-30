@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=7 column=22 detail=E_FLOW_RTL 7:22: 'Label' is a slot of a type a behavior does not read; it reads int, bool and time slots
 [damage]
-cases=270 diagnostics sha256=a1b007c2733766ec1d4070c990f7a0716b586cbfcaff0da2ef43df471de17166 size=23604
+cases=270 diagnostics sha256=27202f9432d0cdb60b3a3ff394673a9d14c83723760a218da8cd2cf42cd65bcd size=23703

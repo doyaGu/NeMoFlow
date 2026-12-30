@@ -5,4 +5,4 @@ status=3 line=1 column=46 detail=E_FLOW_SYNTAX 1:46: A type name cannot contain 
 [analyze]
 status=3 line=1 column=46 detail=E_FLOW_SYNTAX 1:46: A type name cannot contain NUL
 [damage]
-cases=134 diagnostics sha256=72a1f8de323a9a54f0323effa538f3c2c4ca9bf599d40a0171f2a92dd22976f0 size=12352
+cases=134 diagnostics sha256=4f4ea47e6ae743945569ffc130aacd4b4d8e19cb05c723562196ff4a5e918be0 size=12319

@@ -3,6 +3,6 @@ script Relay {
     out Done;
     local hops: int = 3;
     node relay: Nop;
-    link Start -> relay.in[0];
-    link relay.out[0] -> Done;
+    Start -> relay.in[0];
+    relay.out[0] -> Done;
 }

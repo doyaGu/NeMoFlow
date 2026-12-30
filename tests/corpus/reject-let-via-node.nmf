@@ -3,5 +3,5 @@ script S {
     in Go; out Done;
     node first: Nop(1) as x;
     node second: Identity(x) as y;
-    flow Go -> first -> second -> Done;
+    Go -> first -> second -> Done;
 }

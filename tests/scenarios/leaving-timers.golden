@@ -17,4 +17,4 @@ behavior LeavingTimers graph sha256=5f830a1172ee9ce4ca33e18fac4b350e3c9763f50d4a
 [build]
 behavior LeavingTimers roles=744 wires=183 objects=744 calls sha256=1bf126f93ea87b4adc28a9a3cafbe6495a0bce86c50f8daa0e5ca11e8ece4c41 size=39736
 [damage]
-cases=358 diagnostics sha256=4b04f02f3e3bcb04bd539b3d17633c949c0f214782589261d540ad24412b5c57 size=33807
+cases=358 diagnostics sha256=7ff9bedf891396b232f1c53e9d649995291bbc101974cd213021335b577601ad size=33825

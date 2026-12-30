@@ -5,4 +5,4 @@ status=3 line=2 column=11 detail=E_FLOW_SYNTAX 2:11: Expected a type name but fo
 [analyze]
 status=3 line=2 column=11 detail=E_FLOW_SYNTAX 2:11: Expected a type name but found '5'
 [damage]
-cases=60 diagnostics sha256=4b7ce4737aa1fc5f2762efc56c5711662268e7339ec1d60e5aa4a33eb5553329 size=5761
+cases=60 diagnostics sha256=51b722e37c0449bb3e34a3fef55f71fe337a7608d7824e9c6e10dcf1a06c9bfb size=5717

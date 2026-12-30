@@ -9,24 +9,22 @@ block StoredListener(event: str = "Custom Ping") {
     local scratch: Buffer = bytes"0001020304";
     local curve: "2D Curve" = saved_value(file_id: CurveValueId);
     node listener: "Wait Message" {
-        target Target: "Behavioral Object";
+        target Target: "Behavioral Object" = actor;
         in In;
         in Stop;
         out Out;
-        pin Message: Message;
+        pin Message: Message from ping;
     }
-    link actor -> listener.target[0];
-    link ping -> listener.pin["Message"];
-    link Activate -> listener.in[0];
-    link listener.out[0] -> Done;
+    Activate -> listener.in[0];
+    listener.out[0] -> Done;
 }
 
 overlay StoredRoute for script("Script") {
     ref src: node<Nop> = path("Source");
     ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);
+    ref old: edge = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);
     delete old;
     node bridge: StoredListener;
-    link src.out[0] -> bridge.in[0];
-    link bridge.out[0] -> dst.in[0];
+    src.out[0] -> bridge.in[0];
+    bridge.out[0] -> dst.in[0];
 }

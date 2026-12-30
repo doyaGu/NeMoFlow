@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=52 detail=E_FLOW_STATIC 2:52: The attribute 'name' is the host's name for the block, a string
 [damage]
-cases=236 diagnostics sha256=f77c7da92f6555b6c21b7fdf89ad5979cea76c1532f96ca17e475b6ab5c2eda1 size=21019
+cases=236 diagnostics sha256=e61edf74196b022cd2224c9a04eb1785a60c84739173bea93791cac8cb9a4706 size=21032

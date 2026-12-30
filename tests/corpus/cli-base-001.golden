@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=45 detail=E_FLOW_STATIC 1:45: A saved node reference requires an asserted type
 [damage]
-cases=140 diagnostics sha256=7b1a54e7d0552401f683c99a7daca8ffd14bbf8c70e9b1efe9432fde59b3114a size=12845
+cases=140 diagnostics sha256=c25809af73f57eb7c6e4f02d2f94f0c2158b30ea8a1705eae1691d8103665e4d size=12820

@@ -1,6 +1,6 @@
 export block Wrapper(count: int = 2) {
     in Activate; out Done;
     node relay: Chain(count: count);
-    link Activate -> relay.in[0];
-    link relay.out[0] -> Done;
+    Activate -> relay.in[0];
+    relay.out[0] -> Done;
 }

@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=3ea5ed832d90b92ee55b04ff6e43d523fc0befd2508a595067e42ecaa0b1dd4f size=438
+tree sha256=9eb519df75bfc0b2f3c430a7ffb8ee1815072840fbb143cbfa64e08c21138848 size=439
 [format]
 status=0
-text sha256=bb1c1306acab15638797f6f3a0793d8f49ce470fa4b4cf9c69ad2516c2c9260b size=205
+text sha256=17841e7877d3e2c33f519d566e4d3bc1c1437754025ef145c1c2fbc2448605d3 size=200
 stable=1
 faithful=1
 [analyze]
 status=3 line=4 column=5 detail=E_FLOW_STATIC 4:5: Compact native inputs require a supported prototype, version and slot shape
 [damage]
-cases=402 diagnostics sha256=7df319c23881ab1e39267c9501cee29b057dcbb23dbcecfe73f71f72fef17715 size=35900
+cases=392 diagnostics sha256=982a5c8e428f7cb001c62de51aca13d8d10b8ba1c123f0efa471b287e6a32504 size=34809

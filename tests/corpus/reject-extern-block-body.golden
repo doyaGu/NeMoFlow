@@ -5,4 +5,4 @@ status=3 line=1 column=24 detail=E_FLOW_SYNTAX 1:24: An extern block declares on
 [analyze]
 status=3 line=1 column=24 detail=E_FLOW_SYNTAX 1:24: An extern block declares only slots: in, out, pin, pout, local, setting and target
 [damage]
-cases=82 diagnostics sha256=7a780ccfcfc3464c136de5e440d9dcfb26524a0e6a55f2a15769696a2af6a948 size=8555
+cases=82 diagnostics sha256=6f5aec554001e96a61e95450b1ec0fda235279941b545d24e0197a2c0d745df3 size=8586

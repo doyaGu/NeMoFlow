@@ -7,7 +7,7 @@ script S {
     graph g {
         in Go;
         node a: Identity { in In; out Out; pin "pIn 0": int = n; pout "pOut 0": int; }
-        link Go -> a.in[0];
+        Go -> a.in[0];
     }
-    link Up -> g.in[0];
+    Up -> g.in[0];
 }

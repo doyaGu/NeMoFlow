@@ -5,6 +5,6 @@ script S {
     lifecycle(start: Start, stop: Stop);
     reg lit: bool = false;
     node copy: Identity { in In; out Out; pin "pIn 0": int; pout "pOut 0": int; }
-    link Go -> copy.in[0];
+    Go -> copy.in[0];
     on copy.out[0] as toggled { lit = !lit; }
 }

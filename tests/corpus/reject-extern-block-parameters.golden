@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=61 detail=E_FLOW_STATIC 1:61: An extern block takes no compile-time parameters
 [damage]
-cases=166 diagnostics sha256=845ad10329329e55fe4cc246e1250a7b04d95be870326fc107b7424585419b35 size=15728
+cases=166 diagnostics sha256=c2723be338ede363df3dc4ccb2fd370dc8470c1dfb4f322c7f71f54b0827c937 size=15741

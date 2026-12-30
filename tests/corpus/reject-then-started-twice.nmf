@@ -10,5 +10,5 @@ script S {
     in Go; in Alt; out Done;
     node relay: Nop;
     on Go as go { emit relay.in[0] then out[0] { emit Done; } }
-    flow Alt -> relay.in[0];
+    Alt -> relay.in[0];
 }

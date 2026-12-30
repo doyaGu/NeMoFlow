@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=6 column=29 detail=E_FLOW_STATIC 6:29: then follows a statement that starts a child node
 [damage]
-cases=290 diagnostics sha256=c85739cfce3c54fd7414d888114c1ce56ec299b37c66b97803faa2421c26fc96 size=25150
+cases=290 diagnostics sha256=5403a29c86b2ed9cb0efaa798b41c13162b816dbbb142153472f97af48a01e53 size=25182

@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=58260633154cea933bbecc0a420b77a383432bb072bd63c14c7e4c6d3d1a3096 size=681
+tree sha256=56ac460ee8ce05431d3bb1d325413d7c1393a5c684c5bdd9fc62ae66b67a777c size=735
 [format]
 status=0
-text sha256=aa96290046a729f3de074bb6c210b80cbab7331a7b2aeca204f914c7e6539ae2 size=363
+text sha256=4f6e184650e99619caceb5542673d049011328fb2b7d9ba0e6d1314d1ad08539 size=348
 stable=1
 faithful=1
 [analyze]
-status=3 line=7 column=29 detail=E_FLOW_STATIC 7:29: An output names the parameter it writes after writes, as in pout x: T writes p
+status=3 line=4 column=11 detail=E_FLOW_STATIC 4:11: 'seen' is not a constant
 [damage]
-cases=352 diagnostics sha256=bf981859009145bcf50bf870e49620567632e9a0eeda20b47f07a70709aa0cdb size=31623
+cases=336 diagnostics sha256=895684281ce9aaaa28840e5faa306d72f11f5cf9ed357351cebdc8b8911fe401 size=30421

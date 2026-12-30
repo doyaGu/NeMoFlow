@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=7 column=19 detail=E_FLOW_RTL_CONFLICT 7:19: go and up access local n without ordering
 [damage]
-cases=476 diagnostics sha256=dc485e97b513da0c26b444af2bde90c7034170ea75bf413322cfc3dd220f5d4d size=42398
+cases=476 diagnostics sha256=a5719112da43a0090845b36bc98e20fabc43801100388f58ece9a160158a0741 size=42488

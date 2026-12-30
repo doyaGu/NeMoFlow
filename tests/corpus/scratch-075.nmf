@@ -7,16 +7,16 @@ block Worker {
 overlay EnergyPenalty for script("Gameplay_Energy") {
     ref delay: node<Delayer> = path("Delayer");
     ref life: graph = path("sub Life");
-    ref old: link = edge(delay.out["Out"], life.in[0],
+    ref old: edge = edge(delay.out["Out"], life.in[0],
                         initial_delay: 0, current_delay: 0);
 
     delete old;
     graph deduct_points {
       in Activate; out Done;
       node worker: Worker;
-      link Activate -> worker.in[0];
-      link worker.out[0] -> Done;
+      Activate -> worker.in[0];
+      worker.out[0] -> Done;
     }
-    link delay.out["Out"] -> deduct_points.in[0];
-    link deduct_points.out[0] -> life.in[0];
+    delay.out["Out"] -> deduct_points.in[0];
+    deduct_points.out[0] -> life.in[0];
 }

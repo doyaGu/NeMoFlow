@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=7 detail=E_FLOW_STATIC 1:7: Block 'A' instantiates itself through 'B'
 [damage]
-cases=84 diagnostics sha256=1d2b29d8e2b564ce2b5a488bee7b77998269938acd814a46cd3a15369cba993c size=8097
+cases=84 diagnostics sha256=fa10c2bd539a553eed101dbe55139816a1eadc358cfc608324e4fd165d08c6fc size=8031

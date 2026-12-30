@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=5 column=23 detail=E_FLOW_STATIC 5:23: Blocks 'Gauge' and 'Gauge' have the same guid but differ in their pin slots
 [damage]
-cases=338 diagnostics sha256=10ba5d4e6834391038c3057b914ec395a1f35e8611123c8cdf5f1d2af77a9554 size=33050
+cases=338 diagnostics sha256=9460e7212430d041ad081813b0f76c1d771a4aa4602d0a89828b6b53285602cb size=33016

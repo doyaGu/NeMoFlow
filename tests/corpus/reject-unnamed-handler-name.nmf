@@ -2,6 +2,6 @@
 script S {
     in Start; in Stop; in A; in B; out Done;
     lifecycle(start: Start, stop: Stop);
-    flow A as "flow@1" -> Done;
+    A as "flow@1" -> Done;
     on B as "flow@1" { emit Done; }
 }

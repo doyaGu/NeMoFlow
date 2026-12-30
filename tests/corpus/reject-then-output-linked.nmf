@@ -3,5 +3,5 @@ script S {
     in Go; out Done; out Other;
     node relay: Nop;
     on Go as go { emit relay.in[0] then out[0] { emit Done; } }
-    link relay.out[0] -> Other;
+    relay.out[0] -> Other;
 }

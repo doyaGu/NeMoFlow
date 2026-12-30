@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=18 detail=E_FLOW_STATIC 2:18: A block with identity is closed: it cannot declare an extern object
 [damage]
-cases=210 diagnostics sha256=4b2f058ed28b56b375b3df05ecc821bb3b68cc58641c9ea68f2715fd6626d771 size=19715
+cases=210 diagnostics sha256=9b40edf755e87ebb022dc796dfe45982b17e33cf9dc1d4c75e5b68f2c92713be size=19663

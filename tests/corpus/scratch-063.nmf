@@ -1,19 +1,17 @@
+import Logics as L;
 script SequenceWitness {
     in Start;
     local First: int = 0;
     local Last: int = -1;
     local Reverse: bool = true;
-    node rows: virtools.Iterator;
+    node rows: L.Iterator(pin[0]: First, pin[1]: Last, pin[2]: Reverse);
     node groups: virtools."Group Iterator";
     node work: virtools.Nop;
     node done: virtools.Nop;
-    link Start -> rows.in[0];
-    link rows.out[1] -> groups.in[0];
-    link groups.out[1] -> work.in[0];
-    link work.out[0] -> groups.in[1];
-    link groups.out[0] -> rows.in[1];
-    link rows.out[0] -> done.in[0];
-    link First -> rows.pin[0];
-    link Last -> rows.pin[1];
-    link Reverse -> rows.pin[2];
+    Start -> rows.in[0];
+    rows.out[1] -> groups.in[0];
+    groups.out[1] -> work.in[0];
+    work.out[0] -> groups.in[1];
+    groups.out[0] -> rows.in[1];
+    rows.out[0] -> done.in[0];
 }

@@ -1,7 +1,7 @@
 overlay AddBridge for script("Gameplay_Energy") {
     ref delay: node<Delayer> = path("Delayer");
     ref life: graph = path("sub Life");
-    ref old: link = edge(delay.out["Out"], life.in[0],
+    ref old: edge = edge(delay.out["Out"], life.in[0],
                         initial_delay: 0, current_delay: 0);
     delete old;
 
@@ -12,9 +12,9 @@ overlay AddBridge for script("Gameplay_Energy") {
             in Activate;
             out Done;
         }
-        link Activate -> relay.in[0];
-        link relay.out[0] -> Done;
+        Activate -> relay.in[0];
+        relay.out[0] -> Done;
     }
-    link delay.out["Out"] -> bridge.in[0];
-    link bridge.out[0] -> life.in[0];
+    delay.out["Out"] -> bridge.in[0];
+    bridge.out[0] -> life.in[0];
 }

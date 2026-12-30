@@ -1,8 +1,8 @@
+import Logics as L;
 script S {
     in Start; in Stop; in Go; out Done;
     lifecycle(start: Start, stop: Stop);
     reg lit: bool = false;
-    node copy: Identity;
-    link copy.pout[0] -> lit;
+    node copy: L.Identity(true) writes lit;
     on Go as toggled { lit = !lit; }
 }

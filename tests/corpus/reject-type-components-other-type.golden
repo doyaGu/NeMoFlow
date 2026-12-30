@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=4 column=51 detail=E_FLOW_STATIC 4:51: A value of type 'Rectangle' is not one of type 'Color'
 [damage]
-cases=408 diagnostics sha256=335c335565caff5e87f7c5db4bbbbf69358e946fac156e6c2947d3b574a4ed3e size=36892
+cases=408 diagnostics sha256=2b12e835ff0ff4f003c7fdb70f43f413aa37e1187e92910bac377597033802a4 size=36916

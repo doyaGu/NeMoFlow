@@ -1,8 +1,8 @@
 [parse]
-status=3 line=7 column=18 detail=E_FLOW_SYNTAX 7:18: A state holds no links; use a named 'on' handler inside a state
+status=3 line=7 column=13 detail=E_FLOW_SYNTAX 7:13: Pulse connections belong in a graph body
 [format]
-status=3 line=7 column=18 detail=E_FLOW_SYNTAX 7:18: A state holds no links; use a named 'on' handler inside a state
+status=3 line=7 column=13 detail=E_FLOW_SYNTAX 7:13: Pulse connections belong in a graph body
 [analyze]
-status=3 line=7 column=18 detail=E_FLOW_SYNTAX 7:18: A state holds no links; use a named 'on' handler inside a state
+status=3 line=7 column=13 detail=E_FLOW_SYNTAX 7:13: Pulse connections belong in a graph body
 [damage]
-cases=502 diagnostics sha256=98b2db8d6b8a421b5e22fdd8048b3fb2457decd8aba805cde48f35feecda99bf size=53391
+cases=492 diagnostics sha256=4baafd478f894bc6fa74f1d853b5f53a5b35296208820f929b828dcbfea61e54 size=47939

@@ -4,12 +4,12 @@ block WorkUnit { in Start; in Stop; in Run; in Abort;  out Tick; out Done; lifec
 }
 overlay NativeEdit for script("Script") {
  ref delay: node<Nop> = path("Source"); ref life: graph = path("Target");
- ref old: link = edge(delay.out[0], life.in[0], initial_delay: 0, current_delay: 0);
+ ref old: edge = edge(delay.out[0], life.in[0], initial_delay: 0, current_delay: 0);
  delete old;
  graph nativeRegion {
    in Activate; out Done;
    node worker: WorkUnit;
-   link Activate -> worker.in["Start"]; link worker.out["Done"] -> Done;
+   Activate -> worker.in["Start"]; worker.out["Done"] -> Done;
  }
- link delay.out[0] -> nativeRegion.in[0]; link nativeRegion.out[0] -> life.in[0];
+ delay.out[0] -> nativeRegion.in[0]; nativeRegion.out[0] -> life.in[0];
 }

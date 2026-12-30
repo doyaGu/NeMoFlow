@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=6 column=19 detail=E_FLOW_RTL 6:19: 'Open' is an input or setting of the graph, which a behavior reads and does not write
 [damage]
-cases=468 diagnostics sha256=1f1bf74842b9a4f2a63ee13e7071883e0a07d5905a5144517cfa4c0a897e89ce size=41465
+cases=468 diagnostics sha256=94e8f5c306e81abec99b78cd0c0a0cd52c0e9b21e8ec72a7a6a9b774aa32f0bc size=41601

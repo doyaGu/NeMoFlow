@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=46 detail=E_FLOW_STATIC 1:46: A block definition has no dialog of native code; 'editor' is written only on an extern block
 [damage]
-cases=172 diagnostics sha256=17a8259ef075dc16d597785385dbd851fd2a73f0899adbc50929dec647ad1b6a size=15921
+cases=172 diagnostics sha256=076c09f7d05463cba2e9d3dd185dbfe5db18d8abec55fa68aea4098b1b9e21b2 size=15902

@@ -6,12 +6,12 @@ script S {
     in Start; out Done;
     local flag: bool = true;
     local seen: bool = false;
-    graph inner(read source: bool = flag, inout destination: bool = seen) {
+    graph inner with (pin[0]: flag, pout[0]: writes seen) {
         in Go; out Finished;
-        pin Open: bool = source;
-        pout Result: bool writes destination;
-        link Go -> Finished;
+        pin Open: bool;
+        pout Result: bool;
+        Go -> Finished;
     }
-    link Start -> inner.in[0];
-    link inner.out[0] -> Done;
+    Start -> inner.in[0];
+    inner.out[0] -> Done;
 }

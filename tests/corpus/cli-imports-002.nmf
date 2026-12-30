@@ -8,6 +8,6 @@ export block Listener {
         in In; in Stop; out Out;
         pin Message: Message = message(Event);
     }
-    link Activate -> listener.in[0];
-    link listener.out[0] -> Done;
+    Activate -> listener.in[0];
+    listener.out[0] -> Done;
 }

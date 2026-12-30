@@ -11,7 +11,7 @@ script LocalPulseChain {
     pulse Delivery;
     pulse Reply;
     pulse Unused;
-    link Go -> Delivery;
+    Go -> Delivery;
     on Delivery as forward { emit Reply; }
     on any("Reply", Extra) as received { lit = !lit; emit Done; }
     on all(Reply, Ready) as joined { emit Joined; }

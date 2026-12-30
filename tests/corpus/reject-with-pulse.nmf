@@ -5,5 +5,5 @@ extern block Relay { in In; out Out; }
 script S {
     in Start;
     node n: Relay with { add in Begin; }
-    link Start -> n.in[0];
+    Start -> n.in[0];
 }

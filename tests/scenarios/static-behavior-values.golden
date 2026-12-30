@@ -17,4 +17,4 @@ behavior StaticValues graph sha256=71a4ea3945ec09e48b4ea09fd625fb78b84942a7f9703
 [build]
 behavior StaticValues roles=439 wires=111 objects=439 calls sha256=ae90f2d2bced8d00c975160b8c486d46066ca091942a22eb4322c74136811dde size=22022
 [damage]
-cases=502 diagnostics sha256=9eb8c818a75c275e188483cd33c4c09f58298089120b4594f83ee12d0cd7d678 size=47491
+cases=502 diagnostics sha256=492ff6bcd4c7bc2c696cc9948cc9d979a301e8922fa3d0b1717ad0c64eb17648 size=47406

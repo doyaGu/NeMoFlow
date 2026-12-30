@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=12 detail=E_FLOW_STATIC 2:12: 'lifecycle' is not a constant
 [damage]
-cases=112 diagnostics sha256=20f6e57aad85901436aa67b849cfb07c5b0d2701fe8d961be1fed4ad4275d941 size=10451
+cases=112 diagnostics sha256=7ab533dff0dc34c5cc913cb250d41d4499e4504cd7946f5cd07e9530f669f602 size=10407

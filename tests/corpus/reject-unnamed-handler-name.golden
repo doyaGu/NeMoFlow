@@ -1,8 +1,8 @@
 [parse]
-status=3 line=5 column=12 detail=E_FLOW_SYNTAX 5:12: Expected '->' but found 'as'
+status=3 line=5 column=7 detail=E_FLOW_SYNTAX 5:7: Expected '->' but found 'as'
 [format]
-status=3 line=5 column=12 detail=E_FLOW_SYNTAX 5:12: Expected '->' but found 'as'
+status=3 line=5 column=7 detail=E_FLOW_SYNTAX 5:7: Expected '->' but found 'as'
 [analyze]
-status=3 line=5 column=12 detail=E_FLOW_SYNTAX 5:12: Expected '->' but found 'as'
+status=3 line=5 column=7 detail=E_FLOW_SYNTAX 5:7: Expected '->' but found 'as'
 [damage]
-cases=484 diagnostics sha256=f6af130c9b1d29460ba1759b2e48fa03d2eafe488e9a64349c42502e40775b7e size=43960
+cases=474 diagnostics sha256=22a8225692df5c6ab4ebc8049f35ef4e8c7a92701aeb985caced9d2ee8c2c91e size=42629

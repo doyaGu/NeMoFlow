@@ -17,4 +17,4 @@ behavior MachineShapes graph sha256=ea672821694c3216beb795888e0ba7cdb192e52d3257
 [build]
 behavior MachineShapes roles=1556 wires=434 objects=1556 calls sha256=7039142aedcdf98d9fdefd6873f46fd793504451aa13e6289ac3941c2ce41cf9 size=89032
 [damage]
-cases=436 diagnostics sha256=eaee1ec7040e47a987dd930f90652f04c75baf5ec3a9112258f89fa85a4eab84 size=40993
+cases=436 diagnostics sha256=3c7cdf453b6f524f8c4dd48ff3f561f755b55b44855e8f1cd18ae1097fd49f3b size=41092

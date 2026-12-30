@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=29 detail=E_FLOW_STATIC 1:29: This declaration is not allowed at the overlay edit level
 [damage]
-cases=96 diagnostics sha256=5830c9888a74287f38f8acf40cbcc5b1947c3b03f31ec5df0b09a8e81a46ff3b size=9106
+cases=96 diagnostics sha256=4a891b725ef6ae24d06e729fdd04a3135fb02d2dd4f11c787fedfe889b39b4c5 size=9042

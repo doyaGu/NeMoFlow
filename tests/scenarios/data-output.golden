@@ -17,4 +17,4 @@ behavior Publish graph sha256=38ad2a6a4a414a18b67febd0be6d1fffd2185803f2701f5d41
 [build]
 behavior Publish roles=874 wires=242 objects=874 calls sha256=066acd0cc3a3b0ee69ed107799856c8e9e638e296ee5a424379205c43207b165 size=43958
 [damage]
-cases=508 diagnostics sha256=0cb11ca685cc87f46655a8af711664b85afd003485b4549b65fbbae9386cd0cd size=47748
+cases=508 diagnostics sha256=816910f38689e65981c063b6e47361f5c5b82a70ec6fe192335a179737910584 size=47779

@@ -1,5 +1,5 @@
 script Standalone {
     in Run;
     out Done;
-    link Run -> Done;
+    Run -> Done;
 }

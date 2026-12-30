@@ -5,12 +5,10 @@ import Logics as L;
 script S {
     in In; out Yes; out No;
     local lit: bool = false;
-    node first: L."Binary Switch";
-    node second: L."Binary Switch";
-    link In -> first.in[0];
-    link lit -> first.pin[0];
-    link first.out[0] -> second.in[0];
-    link lit -> second.pin["Condition"];
-    link second.out[0] -> Yes;
-    link second.out[1] -> No;
+    node first: L."Binary Switch"(pin[0]: lit);
+    node second: L."Binary Switch"(pin["Condition"]: lit);
+    In -> first.in[0];
+    first.out[0] -> second.in[0];
+    second.out[0] -> Yes;
+    second.out[1] -> No;
 }

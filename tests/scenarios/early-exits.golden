@@ -17,4 +17,4 @@ behavior Exits has no native graph
 [build]
 behavior Exits is not built: status=4 detail=E_FLOW_CAPABILITY: checked arrays require libnmo-sync-v3
 [damage]
-cases=448 diagnostics sha256=b2ade53d2013a32f97edbb5bf04b37a0962bd3a2a5dd8ab3467f842d9d9ca9d8 size=42980
+cases=448 diagnostics sha256=1dc6ca0e332d7631fe65d548fe6154020cc83539cd6006b94d39f9eb19f7f7c8 size=42981

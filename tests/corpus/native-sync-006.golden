@@ -17,4 +17,4 @@ behavior StateWitness graph sha256=68d51be8a34ace4e2ffbb8e9f098f154ba582d821071d
 [build]
 behavior StateWitness roles=253 wires=60 objects=253 calls sha256=829fb88b36db2b6558ee5a52337937c05e009f1706b16a31f150b0bd0cd392cc size=13019
 [damage]
-cases=326 diagnostics sha256=27ada40b26a2ddeec6913d3a7661d8fb2444fa33f1e8cb8eda58cf6db4fcebfe size=30726
+cases=326 diagnostics sha256=d8cdd39ac11db2fd9fef9a72af410fad3da97ab0a9279a79fa7ba447c144d7a9 size=30906

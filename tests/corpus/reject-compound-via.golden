@@ -1,8 +1,8 @@
 [parse]
-status=3 line=7 column=26 detail=E_FLOW_SYNTAX 7:26: Unexpected via. Declare a node and activate it with flow or emit
+status=3 line=7 column=26 detail=E_FLOW_SYNTAX 7:26: Unexpected via. Declare a node and activate it with a pulse connection or emit
 [format]
-status=3 line=7 column=26 detail=E_FLOW_SYNTAX 7:26: Unexpected via. Declare a node and activate it with flow or emit
+status=3 line=7 column=26 detail=E_FLOW_SYNTAX 7:26: Unexpected via. Declare a node and activate it with a pulse connection or emit
 [analyze]
-status=3 line=7 column=26 detail=E_FLOW_SYNTAX 7:26: Unexpected via. Declare a node and activate it with flow or emit
+status=3 line=7 column=26 detail=E_FLOW_SYNTAX 7:26: Unexpected via. Declare a node and activate it with a pulse connection or emit
 [damage]
-cases=446 diagnostics sha256=a36adfd4b990b7c76dfbe0b1274de0d46d3074e1a02e169145677156996cfc35 size=47023
+cases=446 diagnostics sha256=bc1524a8358759201915a1e3fd269432ed1c7e35c11e3f5af45df07be9ee5722 size=49272

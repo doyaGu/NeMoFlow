@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=34 detail=E_FLOW_STATIC 2:34: integer storage requires an int32 value for 'p'
 [damage]
-cases=244 diagnostics sha256=1d115cd9a0957a64fc10cc330e331e50737b763ef5780f483754b6d65714382e size=22865
+cases=244 diagnostics sha256=b6ac318c8e60e8551ed6521aaaa179adf60c6c92aa456cdae905d87c7721e26a size=22821

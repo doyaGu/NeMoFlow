@@ -2,5 +2,5 @@
 script S {
     in Start; in Stop; in A; in B; out Done;
     lifecycle(start: Start, stop: Stop);
-    flow all -> Done;
+    all -> Done;
 }

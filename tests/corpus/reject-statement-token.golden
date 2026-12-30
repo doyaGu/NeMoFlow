@@ -5,4 +5,4 @@ status=3 line=4 column=1 detail=E_FLOW_SYNTAX 4:1: Expected a name but found ';'
 [analyze]
 status=3 line=4 column=1 detail=E_FLOW_SYNTAX 4:1: Expected a name but found ';'
 [damage]
-cases=122 diagnostics sha256=fcdf9f823b61c4860712f1ff4e3dade12ab376382fa0d4e3a01613514c440d24 size=11703
+cases=122 diagnostics sha256=765a9061a6e5a49f6c8a38cd244e2a15c8b0c83771908b7f7f0677595d3d724a size=11606

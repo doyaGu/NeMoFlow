@@ -17,4 +17,4 @@ behavior NativeScript graph sha256=f2aba1379e2239e18f60b5cb7ad84af6d15717c7357cd
 [build]
 behavior NativeScript roles=338 wires=85 objects=338 calls sha256=7610ae1437d18da4e99c4d1694c12e2594edbe31fe11c3f30c6dc95105c481df size=17261
 [damage]
-cases=364 diagnostics sha256=fda29c94f3aa06d7c260af22cfd240a39e409ca8d38ab521af6cd30444bb3abd size=34387
+cases=364 diagnostics sha256=25c48ff7e873c9310f8dfd89a03f1c0dc18f57498c1e7fc421976dda8fc7c7e2 size=34466

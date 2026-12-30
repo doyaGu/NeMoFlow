@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=99 detail=E_FLOW_STATIC 2:99: A block with identity is closed: it cannot use 'trap', an extern object of its file
 [damage]
-cases=358 diagnostics sha256=8c14b55488b4c169abd1c1ee400d77203132329e1b6fdaf532632c1a89859f9b size=33594
+cases=358 diagnostics sha256=71a83a965575932b9bc5bf9a51dbdef7c450db8610b7eb7e2c7738269a6393ec size=33486

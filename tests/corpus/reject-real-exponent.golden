@@ -5,4 +5,4 @@ status=3 line=2 column=20 detail=E_FLOW_SYNTAX 2:20: Expected ';' but found 'e'
 [analyze]
 status=3 line=2 column=20 detail=E_FLOW_SYNTAX 2:20: Expected ';' but found 'e'
 [damage]
-cases=70 diagnostics sha256=65f5734ecd189a44647570234a1562ed15e887b8aa8e38c621513365e23e2fdd size=6610
+cases=70 diagnostics sha256=bb5a3a9e42c4762e74c24ef49a94663c70bfd088f9c9bb82740f9b7410da9cd9 size=6566

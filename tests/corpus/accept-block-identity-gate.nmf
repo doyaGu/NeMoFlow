@@ -14,9 +14,9 @@ block Gate {
 script Demo {
     in Start; in Stop; in Go; out Finished; out Missed;
     node g: Gate;
-    link Start -> g.in[0];
-    link Stop -> g.in[1];
-    link Go -> g.in[2];
-    link g.out[0] -> Finished;
-    link g.out[1] -> Missed;
+    Start -> g.in[0];
+    Stop -> g.in[1];
+    Go -> g.in[2];
+    g.out[0] -> Finished;
+    g.out[1] -> Missed;
 }

@@ -5,8 +5,8 @@ script S {
     graph inner(read previous: bool = seen) {
         in Go; out Finished;
         pout Result: bool = previous;
-        link Go -> Finished;
+        Go -> Finished;
     }
-    link Start -> inner.in[0];
-    link inner.out[0] -> Done;
+    Start -> inner.in[0];
+    inner.out[0] -> Done;
 }

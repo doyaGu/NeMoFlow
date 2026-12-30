@@ -4,8 +4,7 @@ import Logics as L;
 script S {
     in In; out Yes;
     local lit: bool = true;
-    node gate: L."Binary Switch" { in In; out True; out False; pin Condition: bool = false; }
-    link In -> gate.in[0];
-    link lit -> gate.pin[0];
-    link gate.out[0] -> Yes;
+    node gate: L."Binary Switch"(pin[0]: lit) { in In; out True; out False; pin Condition: bool = false; }
+    In -> gate.in[0];
+    gate.out[0] -> Yes;
 }

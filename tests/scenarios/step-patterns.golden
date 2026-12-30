@@ -17,4 +17,4 @@ behavior StepPatterns graph sha256=1ccbf06e4c8e791a63a0fc7458aa5b75c9c7c3ef7b81e
 [build]
 behavior StepPatterns roles=938 wires=230 objects=938 calls sha256=38ddb766607024291ee64f4ff15c075c98091568a34e6644b702d8d26824b442 size=49096
 [damage]
-cases=510 diagnostics sha256=8205208340c27b1f16a8e47ece70d4e096e8106dfab978cd7362340c882cb2e0 size=48727
+cases=510 diagnostics sha256=717bd7138052a3f0a449e162c8a5e65adcac8f0283e77f808f8818170a975044 size=48605

@@ -17,4 +17,4 @@ behavior Demo graph sha256=e43d20967a3ca7a87a3e7cebb731dcfc9533a856d0be803d6eaa2
 [build]
 behavior Demo roles=191 wires=44 objects=191 calls sha256=aad9f65831b725c5cfabec184cb1ac0678d6708d5d674237d9a506beff2d8485 size=9563
 [damage]
-cases=470 diagnostics sha256=352e769d04f881a8982d50a6ff0148830b7f6f55fecc48be15ddc28106a956d6 size=42585
+cases=470 diagnostics sha256=71ea522ac93897a958642fabe0e2c5a40fdbf8a15f6b4887f84ff0b5c9893792 size=42626

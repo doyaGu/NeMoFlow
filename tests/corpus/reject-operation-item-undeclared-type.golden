@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=3 column=34 detail=E_FLOW_STATIC 3:34: Operation 'Square Root' names 'Mystery', which is not a declared type; an operation's functions name their types by their declarations
 [damage]
-cases=178 diagnostics sha256=d41135d8e0578f6aabeb63c6e0b7c08642d921273e8078c72326b8731f2932de size=17368
+cases=178 diagnostics sha256=301c9a11e33c983462f199fe09cff5abec16fd2c46c517067d92aac8e48d3709 size=17278

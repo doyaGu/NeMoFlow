@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=49 detail=E_FLOW_STATIC 2:49: Block 'A' has more than one target
 [damage]
-cases=238 diagnostics sha256=2bbbe2da4f5bb66d3b05e44dd02af6586f278ffc0a3e3cfd8e5ec11b8a8ae60c size=22059
+cases=238 diagnostics sha256=517f7f40efa6b248a944bb1a90b9f47668aba3d33ab1172285674e62e7adf5cb size=22088

@@ -22,6 +22,6 @@ script Demo {
  in Start; out Done;
  node wait: "Wait Message";
  node pick: file.Picker;
- link Start -> wait.in[0];
- link wait.out[0] -> Done;
+ Start -> wait.in[0];
+ wait.out[0] -> Done;
 }

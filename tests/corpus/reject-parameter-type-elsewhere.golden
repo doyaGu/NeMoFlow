@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=3 column=41 detail=E_FLOW_STATIC 3:41: Type 'Floor' is a value only of a type whose values are parameter types, not of 'int'
 [damage]
-cases=260 diagnostics sha256=811b7766ac387411f6b3fc90082f477d406e421630d71d2c8ee8e975c70ed020 size=22860
+cases=260 diagnostics sha256=224e2f70eb1a9f4d7e17cc9c31269dbc83c04fbece61fc2761559041183c53bc size=22816

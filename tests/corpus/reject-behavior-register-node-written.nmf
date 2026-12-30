@@ -5,5 +5,5 @@ script S {
     lifecycle(start: Start, stop: Stop);
     on Go as go { n = 1; }
     node a: Identity { in In; out Out; pin "pIn 0": int; pout "pOut 0": int writes n; }
-    link Up -> a.in[0];
+    Up -> a.in[0];
 }

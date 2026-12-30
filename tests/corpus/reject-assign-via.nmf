@@ -4,5 +4,5 @@ script S {
     lifecycle(start: Start, stop: Stop);
     local lit: bool = false;
     node relay: Nop(true) writes lit;
-    flow Go -> relay -> Done;
+    Go -> relay -> Done;
 }

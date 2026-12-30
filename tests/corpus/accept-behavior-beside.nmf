@@ -4,10 +4,9 @@ script S {
     reg lit: bool = false;
     node relay: Nop;
     node back: Nop;
-    node gate: "Binary Switch" { in In; out True; out False; pin Condition: bool; }
-    link Go -> relay.in[0];
-    link back.out[0] -> gate.in[0];
-    link lit -> gate.pin[0];
-    link gate.out[0] -> Done;
+    node gate: "Binary Switch" { in In; out True; out False; pin Condition: bool from lit; }
+    Go -> relay.in[0];
+    back.out[0] -> gate.in[0];
+    gate.out[0] -> Done;
     on relay.out[0] as toggled { lit = !lit; emit back.in[0]; }
 }

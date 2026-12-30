@@ -4,8 +4,8 @@ script Bare {
     graph Relay {
         in In;
         out Out;
-        link In -> Out;
+        In -> Out;
     }
-    link Ping -> Relay.in[0];
-    link Relay.out[0] -> Pong;
+    Ping -> Relay.in[0];
+    Relay.out[0] -> Pong;
 }

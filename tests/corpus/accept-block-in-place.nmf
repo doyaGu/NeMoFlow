@@ -23,6 +23,6 @@ script Demo {
   }
  }
  node row: Row(count: Width);
- link Start -> first.in[0];
- link first.out[0] -> Done;
+ Start -> first.in[0];
+ first.out[0] -> Done;
 }

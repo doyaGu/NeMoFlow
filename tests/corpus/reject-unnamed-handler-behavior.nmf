@@ -3,5 +3,5 @@ script S {
     in Start; in Stop; in Go; out Done;
     lifecycle(start: Start, stop: Stop);
     reg lit: bool = false;
-    flow Go -> lit;
+    Go -> lit;
 }

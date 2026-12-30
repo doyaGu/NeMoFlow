@@ -1,12 +1,12 @@
 [parse]
 status=0
-tree sha256=0ed93d4b03f936da9853f42f46ed43656025833a951d7e23a147ec39488e8aeb size=1689
+tree sha256=737bc982e642c18f6728fa3669b02a20601eedc617fbc3ace6ea2466ac7f84c9 size=1761
 [format]
 status=0
-text sha256=941af6553ac1b10aa44dc5a07e392d2dadd0ac61d6f33d27829f8c4ee4ed3c84 size=752
+text sha256=44b6bb9794600df4663b3bfb79c3855f75a1317d1dc44643b08b7f656ff4d516 size=732
 stable=1
 faithful=1
 [analyze]
 status=3 line=4 column=5 detail=E_FLOW_RTL 4:5: A node the behavior calls is a Nop, Translate, "Set Position" or "NeMoFlow Check Int v1" node declared once, without a body or arguments
 [damage]
-cases=486 diagnostics sha256=21eed725ea27ef75f1bf407a58db41fbbaac50121f62c28ff19d277c7c3acea0 size=46469
+cases=474 diagnostics sha256=7129dea911d190bb6b204971cf27618d5a828455700bd1dbfa2968502a14ebed size=45383

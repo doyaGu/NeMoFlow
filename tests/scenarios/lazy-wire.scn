@@ -1,5 +1,11 @@
 # The reference pins model the values supplied by the native wires at each read.
 # The two signs of 16777217 give remainders 2 and -2 with either sign of 3.
+input After 1
+input Arithmetic 1
+input NegativeDividend 1
+input NegativeDivisor 1
+input BothNegative 1
+input MinDivisor 1
 visit 1 0 Start
 expect emits Initially
 expect fault no

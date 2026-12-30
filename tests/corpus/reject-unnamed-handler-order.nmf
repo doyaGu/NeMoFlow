@@ -2,7 +2,7 @@
 script S {
     in Start; in Stop; in A; in B; out Done;
     lifecycle(start: Start, stop: Stop);
-    flow A -> Done;
+    A -> Done;
     on B as h { emit Done; }
     order A < h;
 }

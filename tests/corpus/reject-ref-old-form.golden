@@ -5,4 +5,4 @@ status=3 line=1 column=33 detail=E_FLOW_SYNTAX 1:33: 'node' is a reserved word a
 [analyze]
 status=3 line=1 column=33 detail=E_FLOW_SYNTAX 1:33: 'node' is a reserved word and cannot name a declaration
 [damage]
-cases=120 diagnostics sha256=c215021bc405593564aa09c40890822d85a1dd7de603e6c2f7fbbbbc56a9605f size=12637
+cases=120 diagnostics sha256=bcc74b7883336c9d3182fa933043e4e3135865cf7675824c40b7bc9103d82f88 size=12655

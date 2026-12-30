@@ -9,5 +9,5 @@ script S {
     in Go; in Alt; out Done;
     node first: Nop;
     node second: Nop;
-    flow [Go, Alt] -> first -> second -> Done;
+    [Go, Alt] -> first -> second -> Done;
 }

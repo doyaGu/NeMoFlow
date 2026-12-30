@@ -1,15 +1,15 @@
 [parse]
 status=0
-tree sha256=5640c44826cd7196a39ecc8ff5143eba20ce3a359e80c34e39367805efc9c023 size=3685
+tree sha256=38b9b553e7fa4201ffe2618c76513b65907239fc9e8cc3a130db0014f02d66df size=3757
 [format]
 status=0
-text sha256=1a5eebb51ed2c69d7b9dd0bea0c0159a69618a2d96f262e7da790fa33f57bc07 size=1960
+text sha256=caac9e91fe6f8ad95332721a0ca711b12370d7f72de76431aafb2fe0d217ac60 size=1940
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior worker inputs=2 outputs=1 registers=2 handlers=3 statements=15
-expanded sha256=f1a3be8fe36ef39a1028c3af6dc8c099e2fff97d98e58d83c3c3ff7e081da275 size=2291
+expanded sha256=7bb65d0b20588c4bdc93bea71ce43430345e3ed8deaa2455a714905d06359721 size=2257
 [run]
 behavior worker visits=10 faults=0 pulses=0 trace sha256=66b9c601e222c00ad72cc4fc91f4dc06864683fe7d0d4b9b58ea4be140049b28 size=857
 [lower]
@@ -17,4 +17,4 @@ behavior worker has no native graph
 [build]
 behavior worker is not built: status=4 detail=E_FLOW_CAPABILITY: entity operations require the libnmo-entity-v1 profile
 [damage]
-cases=494 diagnostics sha256=529c6e5d462c2aa85b9ec33575b90f826dc4283f012ffecbeb77597e9e6954af size=46989
+cases=488 diagnostics sha256=7829a87324c97fe79188411e582845b3542f7ab8bf0f8b55e5f79c660b455339 size=46389

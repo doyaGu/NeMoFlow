@@ -17,4 +17,4 @@ behavior Clock graph sha256=f109fc86637a99eecaf6d9e79501e3940a4a3c0bc003682e1cdf
 [build]
 behavior Clock roles=466 wires=112 objects=466 calls sha256=dcae9519b3d0f909884061e80302cf62a200922d8c0a955d939aa87e111aef4e size=24304
 [damage]
-cases=286 diagnostics sha256=0e1e442382b5ae0e784a8916bd39f3231ac6ddd094357e15ec4d2847b28c4328 size=27232
+cases=286 diagnostics sha256=41dfff630ce1551b7de9e02822169787b774fc3f3873d7bf29ee52264711cfe8 size=27230

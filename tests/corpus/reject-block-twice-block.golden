@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=2 column=59 detail=E_FLOW_NAME: duplicate declaration 'A'
 [damage]
-cases=284 diagnostics sha256=bdb72abb508fb41f8edcea8319b49899dc3493f6bbc2395ae48f8c9857e908d4 size=27200
+cases=284 diagnostics sha256=c71633cb7f51e8587f470ad92e008aa7f1da7c5d3d36c05e26efcb93597946e5 size=27226

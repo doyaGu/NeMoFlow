@@ -5,4 +5,4 @@ status=3 line=2 column=25 detail=E_FLOW_SYNTAX 2:25: A quoted type name must be 
 [analyze]
 status=3 line=2 column=25 detail=E_FLOW_SYNTAX 2:25: A quoted type name must be the final segment
 [damage]
-cases=80 diagnostics sha256=9ef9610b845289d15c867e10d8f35b0816a16d92fb0a66155f1b91628e333085 size=7708
+cases=80 diagnostics sha256=e79850d1dd06a21f12cae07f01e7c1d538654a15ad374b305bda30e715b0d92c size=7675

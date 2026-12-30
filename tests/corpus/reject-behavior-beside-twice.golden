@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=5 column=10 detail=E_FLOW_STATIC 5:10: 'lit' is declared twice in this graph
 [damage]
-cases=354 diagnostics sha256=1b7c73ea6dfe8c3c014a735863f6ef18b63f9187d556014325655ab1e876babe size=33284
+cases=354 diagnostics sha256=6e65ad022c8b9c2ed0d8f30998082632067c1b914ecc70bfe570f0a335a944b6 size=33386

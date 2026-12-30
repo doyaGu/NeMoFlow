@@ -9,4 +9,4 @@ faithful=1
 [analyze]
 status=3 line=1 column=9 detail=E_FLOW_STATIC 1:9: The attribute 'guid' is written guid"XXXXXXXX-XXXXXXXX"
 [damage]
-cases=134 diagnostics sha256=f601d2a106a723ed70f382dc79548c3aa3ccf10734a2e8842582989c8a1f1a6c size=11957
+cases=134 diagnostics sha256=b531deb658e8b91c6906d4e861058c67b3e47e1b72ef60d6d504e6fe4324b4fc size=11970

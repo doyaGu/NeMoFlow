@@ -17,4 +17,4 @@ behavior EdgeBatchTransition graph sha256=ca3c1efdee6f7207ad453c3b3ba9fa10112507
 [build]
 behavior EdgeBatchTransition roles=729 wires=167 objects=729 calls sha256=e6531b126034c90bab1eb8ea66bd8bfadac38964855fa1a851a0020ff7162cd0 size=37938
 [damage]
-cases=354 diagnostics sha256=9f0ddab15614b8c2a4b46da9cc6663dbed18dc16e48c649e0bf5ca6bcf4d94e7 size=33405
+cases=354 diagnostics sha256=d11740c453716aad5a20ff4b71e25a5e6d695a8711bb3358c6656c5fd73a40d3 size=33361
