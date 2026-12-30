@@ -16,7 +16,7 @@ The libnmo file adapter can also build a document from native object
 declarations, shared resources, scene memberships and hosted scripts.
 See [the two-scene example](examples/document.nmf) and
 [the object model tests](tests/file_document_model.cmake).
-The parser, formatter and decompiler use [syntax 0.2](docs/syntax-proposal/README.md).
+See the [behavior and resource syntax](docs/syntax-proposal/handwritten/README.md).
 Use `block` for reusable graphs, `script Name { … }` for a standalone root and
 `script Name for &host { … }` to attach it to an object. Apply edits with
 `overlay Name for …`. Keep each source set with the compiler, declarations,
@@ -291,9 +291,6 @@ the file keeps under that pin's role:
 node Hide: Visuals.Hide with { pin Hierarchy = true; }
 ```
 
-Check accepts the older form, a `local` line and a `link` to the pin, for
-the same value.
-
 Detached source uses names derived from saved display names. For example,
 two materials called `Coating` become `coatingMaterial` and
 `coatingMaterial2`. The `name` fields keep the original strings. Matrices
@@ -447,28 +444,22 @@ the system cannot convert, is refused.
 
 #### Dispatch one pulse to several native inputs
 
-In a structural script, use an explicit activation queue when the targets
-share state. Each instruction creates an immediate edge at its own position.
+A graph arrow connects pulse ports. A child name selects the only output
+on the left or the only input on the right. Select a port explicitly when
+that direction has several ports.
 
 ```nmf
-enqueue start -> copy;
-dispatch start -> inspect;
+start -> copy;
+start -> inspect;
+activation start: copy < inspect;
 ```
 
-In `flow`, `link`, `enqueue` and `dispatch`, a child name selects its only
-output on the left or its only input on the right. Multiple ports in that
-direction require an explicit choice, even if one of them is numbered zero.
-
-This queues both inputs before the graph resumes. At graph entry the
-engine builds the initial stack from active children. At a child output it
-pushes newly active children in priority order, last push first at equal
-priority. A pending child gets another active input without a second stack
-entry. Use a success outlet and `flow` when an action must finish first.
-
-Each resolved source needs at least one `enqueue` and exactly one final
-`dispatch`. Other sources may interleave. Ordinary immediate links and
-handlers cannot join the queue. A named link with both delays positive runs
-separately. Enclosing forks still see all reads and writes of the queue.
+The activation declaration specifies the submission order of the immediate
+destinations of one source. Their edges can be interleaved with other edges.
+Priorities, the active stack and pending inputs determine when each child
+runs. Use `copy.Done -> inspect;` when inspection requires a completed copy.
+Delayed paths have their own countdown. Outer forks still see accesses
+from all branches.
 
 ### Editing objects in an existing document
 
@@ -608,11 +599,10 @@ mkdir -p standalone
 
 Hosted `script` declarations contain nested `graph` and native `node`
 declarations. The exporter resolves unique prototype names through the host
-catalog. A `flow` connects existing pulse ports. A `link` can give an edge
-a name and keep both delay values. A `node` owns a native computation and
-`writes` publishes its output. A `wire` pulls a value on demand. Inside an
-`on` handler, `let` captures one value and `emit` sends a pulse. A final
-`emit` can attach a successor with `then out[0] { … }`.
+catalog. Use arrows for pulses and named arguments for data dependencies.
+A `node` owns a native computation and `writes` publishes its output. A `wire`
+pulls a value on demand. Inside an `on` handler, `let` captures one value
+and `emit` sends a pulse.
 
 When declaration order reproduces the original document, the exporter can
 put each file ID on its declaration. For example, these fragments come
@@ -708,16 +698,17 @@ default, readable output of the lift as input to the converter.
 ```sh
 "$cli" decompile --objects --lift Menu.nmo -o lifted.nmf
 python3 tools/nmf_unbind.py lifted.nmf -o Menu.nmf
-"$cli" compile --new Menu.nmf -o rebuilt.nmo
+nemoflow-unit compile --root . --library library --native-order "$verified_order" -o rebuilt.nmo Menu.nmf
 ```
 
-Only `Menu.nmf`, the library and the host catalog are needed for the last
-step. The converter reads the canonical export before any hand edits.
-It removes saved interfaces, file order, editor layout and unused
-parameters. It spells out immediate forks with `enqueue` and
-`dispatch` in physical link order, keeps delayed links, and declares
-shared storage in the owning graph. Public names such as
-`@[name: "Gameplay_Init"] script gameplayInit for allGameplay` survive
+The converter reads the canonical export before hand edits. It removes file
+order, editor layout and unused parameters, declares immediate forks with
+`activation` in physical submission order, keeps visit delays, and declares
+shared storage in the owning graph. When a graph depends on native scheduling,
+`verified_order` must come from an independently verified portable build
+of that graph using the same catalog. The compiler checks it before publishing.
+Changes to topology require new evidence. Public names such as
+`@[name: "Gameplay_Init"] script gameplayInit for &allGameplay` survive
 source renaming. Particle emitters also use their public names for seeds.
 
 This mode targets execution equivalence. New scripts receive fresh IDs.
@@ -736,7 +727,7 @@ graph inner {
 
     node notify: virtools."Bezier Progression" { in trigger; }
 
-    flow enter_ -> notify.in["trigger"];
+    enter_ -> notify.in["trigger"];
 }
 ```
 
@@ -750,7 +741,7 @@ from the main menu, row zero activates the first button. An unmatched
 value reaches the unconnected default output.
 
 ```nmf
-flow switchOnParameterActiveRow {
+switchOnParameterActiveRow -> {
     case 0 -> button1Pressed;
     case 1 -> button2Pressed;
     case 2 -> button3Pressed;
@@ -805,10 +796,8 @@ For the retail Ballance corpus, add `--retail` to require the specific
 diagnostics when the native tables are simply dropped. Add `--project`
 to replay menu settings and gameplay with all documents rebuilt. It
 compares activation, execution, immediate and delayed links in sequence,
-messages and player data across the two builds. Run
-[the cutover check](tests/syntax_cutover.py) with the frozen M0 toolchain
-directory, M0 build, current build and libnmo data directory after both
-file test suites. It checks both sets of managed publications in isolation.
+messages and player data across the two builds. The test checks the precise
+conflict diagnostic before rebuilding with each verified schedule.
 
 Run the [document audit](tests/document_inventory.py) with a local corpus to
 verify independent object, script and record exports and check manager updates.
@@ -966,14 +955,13 @@ The export keeps the original graph as raw provenance and leaves one-shot
 recognizes multiple subscriptions and message-driven state machines, as
 described below.
 
-Standalone scripts can link compatible object parameters to native block
-targets through `node.target[0]`.
-Named pulse links in standalone scripts and managed graphs can share endpoints
-and record both delays, as in `link queued = Start -> Done { current_delay: 0, initial_delay: 2 };`.
-In a managed graph, each link name has its own saved identity. Editing the
-delays keeps that identity, and replay restores both fields independently.
-Inside a standalone graph or a managed region, `pulse Relay;` declares a local endpoint for `link`.
-The compiler creates a relay when a link or handler uses the pulse and preserves each link's delay.
+Bind a native target through a named argument. To delay a pulse, name the
+path when it needs an independent identity, for example
+`Start -> Done delay visits(2) as queued;`. Each parallel path has its
+own identity. The exact saved form preserves current and initial delay
+separately, including a partially elapsed countdown. In standalone scripts
+and managed regions `pulse Relay;` declares a local endpoint.
+
 Handlers can send to it with `emit Relay;` and receive it with `on Relay as Received`.
 Local pulses also work in `any(...)` and `all(...)` events.
 Use `expose child.pin[0] as pin Input;` or `expose child.pout[0] as pout Result;`
@@ -1000,7 +988,7 @@ An `update` block can mix plain assignments to registers and data outputs. It sa
 all selected right-hand sides before committing the last assignment to each destination,
 in execution order. A sampling error leaves all destinations in the block unchanged.
 Declare a lazy data source with `wire Ready: bool = Count >= 3;` and connect it
-to an input with `link Ready -> child.pin[0];`. Wires in standalone and managed graphs accept
+to a declared input with `pin ready: bool from Ready;`. Wires in standalone and managed graphs accept
 `int` and `bool` literals and data sources, comparisons, and boolean operators `!`, `&&`, and `||`.
 Each input read evaluates its dependency chain with the current values.
 Integer `+`, `-`, `*`, `/`, `%` and unary negation are available when their input
@@ -1019,16 +1007,11 @@ branches must share type `int` or `bool`. Each evaluation reads the condition
 once and pulls only the selected branch. This profile requires libnmo's lazy
 selection operations.
 
-### Write a native pulse path as actions
+### Connect pulses and handle events
 
-In a structural flow, read the left side as an event and the right side as
-an action. For example, `flow lookup.Found -> panel.open;` connects the
-output named `Found` to the input named `open`. Quote a label containing spaces,
-as in `flow button."Mouse Down" -> panel.open;`. The same notation works in
-`flow on`, its `emit` statements, explicit queues and named delayed links.
-Use a numeric port if labels repeat. Plain `link` also connects data, so it
-keeps explicit lanes for named ports. A value like `hud.score` in an
-assignment still refers to data.
+`lookup.Found -> panel.open;` connects existing ports. A chain shares its
+intermediate nodes. Use explicit labels such as `button."Mouse Down"` or
+a numeric port if labels repeat.
 
 For a child with several numbered ports, give them names in its `with`
 block. These aliases are local to one direction on that child. They
@@ -1040,44 +1023,33 @@ node steering: "Binary Memory" with {
     in "In 1" as disable;
     out "Out 0" as enabled;
 }
-flow landed -> steering.enable;
-flow steering.enabled -> readKeys;
+landed -> steering.enable;
+steering.enabled -> readKeys;
 ```
 
-Use `flow on` when a pulse should run an existing sequence of native
-operations. This example adds a bonus and signals when the new total
-reaches a threshold.
+Use `on` for a handler. The optional `as` name lets other declarations
+refer to the handler, for example in an `order` constraint.
 
 ```nmf
 script Score {
+    in Start;
+    in Stop;
     in Award;
     out Reached;
-    local lives: int = 2;
-    local score: int = 0;
+    lifecycle(start: Start, stop: Stop);
+    reg lives: int = 2;
+    reg score: int = 0;
 
-    flow on Award as tally {
+    on Award {
         let bonus = lives * 100;
-        score = score + bonus;
-        if score >= 1000 {
-            emit Reached;
-        }
+        score += bonus;
+        if score >= 1000 { emit Reached; }
     }
 }
 ```
 
-The example builds two `Op` nodes and a `Test`. The name after `as` identifies
-the first node. Each subsequent action runs from the preceding node's
-completion pulse. Assignments publish through the usual `writes` checks,
-including for qualified targets such as `hud.total`. Simple copies use
-`Identity`. A `let` captures a node output within its path. When only the
-next test reads a single slot once, its input already captures that value.
-
-A terminal `if` uses a `Binary Switch` or a native comparison. Each arm
-ends independently. Consecutive terminal `emit` statements form a fork
-in `flow` order. Use plain `flow` for forwarding and explicit links for
-delays. All operations keep their native numeric and failure rules.
-Use ordinary `on` for checked behavior arithmetic, lifecycle gating, event
-coalescing, state machines or timers.
+Handlers follow lifecycle, batching and checked arithmetic rules. Direct
+paths propagate pulses without entering a handler.
 
 ### Receive several messages
 
