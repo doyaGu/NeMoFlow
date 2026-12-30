@@ -37,7 +37,7 @@ typedef struct out {
     const nmf_source_t *source; /* Set only when keeping original token anchors. */
     nmf_ast_call_name_fn call_name;
     void *user;
-    bool object_data, format_source, physical_routes;
+    bool object_data, format_source, physical_routes, lifted_region;
     const nmf_set_t *identifiers;
     const nmf_ast_root_t *script; /* The anchored script being written. */
 } out_t;
@@ -1235,8 +1235,11 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         }
         if (record && !record->region_lift)
             records(b, v->as.graph.records, v->as.graph.record_count, depth + 1);
-        else
-            items(b, v->as.graph.items, depth + 1);
+        else {
+            out_t scope = *b;
+            scope.lifted_region |= record && record->region_lift;
+            items(&scope, v->as.graph.items, depth + 1);
+        }
         return;
     case NMF_ITEM_DECLARATION:
         definition(b, v->as.definition, depth);
@@ -1517,6 +1520,46 @@ static bool identifiers(nmf_ast_items_t list, nmf_set_t *aliases)
 static void items(out_t *b, nmf_ast_items_t list, unsigned depth)
 {
     nmf_arena_t arena = {0};
+    if (!b->physical_routes && !b->layout && !nmf_restore_inputs(&list, &arena))
+        b->text->failed = true;
+    /* A saved region lists individual paths in native submission order.
+     * Invert the author's immediate fan-out, retaining the interleaved
+     * slots of other sources and the positions of timed paths. */
+    if (b->lifted_region && !b->physical_routes && !b->layout && !b->text->failed) {
+        size_t *group = nmf_arena_alloc(&arena, list.count * sizeof(*group));
+        bool *seen = nmf_arena_alloc(&arena, list.count * sizeof(*seen));
+        if (arena.failed)
+            b->text->failed = true;
+        for (size_t i = 0; !arena.failed && i < list.count; ++i) {
+            const nmf_ast_item_t *first = list.data[i];
+            if (seen[i] || first->kind != NMF_ITEM_CONNECT || !first->as.connect.pulse)
+                continue;
+            size_t n = 0;
+            for (size_t j = i; j < list.count; ++j) {
+                nmf_ast_item_t *v = list.data[j];
+                if (v->kind != NMF_ITEM_CONNECT || !v->as.connect.pulse ||
+                    !nmf_ast_expr_equal(first->as.connect.from, v->as.connect.from))
+                    continue;
+                nmf_ast_item_t *edge = nmf_arena_alloc(&arena, sizeof(*edge));
+                if (!edge)
+                    break;
+                *edge = *v;
+                edge->as.connect.written = edge;
+                list.data[j] = edge;
+                seen[j] = true;
+                if (!edge->as.connect.visits)
+                    group[n++] = j;
+            }
+            for (size_t j = 0; j < n / 2; ++j) {
+                size_t left = group[j], right = group[n - j - 1];
+                nmf_ast_item_t *v = list.data[left];
+                list.data[left] = list.data[right];
+                list.data[right] = v;
+            }
+        }
+        if (arena.failed)
+            b->text->failed = true;
+    }
     nmf_set_t aliases = {.arena = &arena, .same = nmf_set_same_text};
     const nmf_set_t *outer = b->identifiers;
     for (size_t i = 0; i < list.count; ++i)

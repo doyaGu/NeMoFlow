@@ -53,6 +53,8 @@ static bool ordinary_parameter(const events_t *e, nmf_arena_t *a, const nmo_scri
         if (!p->source_id)
             return true;
         slot->as.port.value = ordinary_source(e, a, p->source_id);
+        if (slot->as.port.value)
+            slot->as.port.value->mode = NMF_ARG_FROM;
     } else if (p->role == NMO_SCRIPT_PARAM_OUTPUT) {
         const nmo_object_t *obj = event_object(e, p->id, NMO_CID_PARAMETEROUT);
         const nmo_parameterout_state_t *out = obj ? obj->state : NULL;

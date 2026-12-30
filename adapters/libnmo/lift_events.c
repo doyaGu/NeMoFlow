@@ -10,6 +10,7 @@
 #include "internal.h"
 #include "structure.h"
 #include "expand.h"
+#include "src/regions/control.h"
 #include "src/language/frontend.h"
 #include "src/language/readable.h"
 #include "src/language/block.h"
@@ -2374,6 +2375,60 @@ static bool records_match(const nmf_libnmo_snapshot_t *original, nmf_libnmo_snap
 
 #include "lift_templates.inc"
 
+/* Invert nmf_build_mixed_stack.  CK sorts equal priorities unstably:
+ * filtering the sorted native stack gives the observable public stack,
+ * not the declaration sequence that produces it. Keep all non-child
+ * declarations in place. The snapshot must still agree record for record. */
+static bool restore_child_order(const events_t *e, nmf_ast_items_t items, nmf_arena_t *arena)
+{
+    size_t n = e->graph->sub_behaviors.count;
+    if (n < 2 || n > INT_MAX)
+        return false;
+    nmf_control_child_order_t *all = nmf_arena_alloc(arena, n * sizeof(*all));
+    nmf_control_child_order_t *public = nmf_arena_alloc(arena, n * sizeof(*public));
+    nmf_ast_item_t **child = nmf_arena_alloc(arena, n * sizeof(*child));
+    if (!all || !public || !child)
+        return false;
+    size_t m = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const nmo_object_t *o = event_child(e, i);
+        const nmo_behavior_state_t *s = o ? o->state : NULL;
+        if (!s)
+            return false;
+        all[i] = (nmf_control_child_order_t){(int)i, s->priority, i};
+        child[i] = NULL;
+        if (!identifier(o->name))
+            continue;
+        for (size_t j = 0; j < items.count; ++j) {
+            nmf_ast_item_t *v = items.data[j];
+            if (v->kind != NMF_ITEM_NODE && v->kind != NMF_ITEM_PULSE)
+                continue;
+            if (!nmf_text_is(nmf_ast_item_name(v)->text, o->name))
+                continue;
+            if (m && public[m - 1].ordinal >= j)
+                return false;
+            child[i] = v;
+            public[m++] = (nmf_control_child_order_t){(int)i, s->priority, j};
+            break;
+        }
+    }
+    if (m < 2 || m == n)
+        return false;
+    nmf_control_sort_children(all, n);
+    nmf_control_sort_children(public, m);
+    size_t k = 0;
+    bool changed = false;
+    for (size_t i = 0; i < n; ++i) {
+        nmf_ast_item_t *v = child[all[i].index];
+        if (!v)
+            continue;
+        size_t position = public[k++].ordinal;
+        changed |= items.data[position] != v;
+        items.data[position] = v;
+    }
+    return changed;
+}
+
 static bool verify_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate, nmf_ast_item_t *lifecycle,
                              const nmf_libraries_t *libraries, const nmf_libnmo_snapshot_t *original,
                              const events_t *e, nmf_arena_t *arena)
@@ -2469,6 +2524,8 @@ static nmo_status_t event_items(const events_t *e, nmf_arena_t *arena, nmf_ast_i
     }
     if (e->ordinary)
         ordinary_order(e, items);
+    else if (e->protocol && !e->detached_ids)
+        restore_child_order(e, (nmf_ast_items_t){items, at}, arena);
     *lifecycle = life;
     *has_order = try_order;
     *result = (nmf_ast_items_t){items, at + e->frame_first};

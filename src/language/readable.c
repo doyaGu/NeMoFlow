@@ -48,6 +48,152 @@ static bool reserve_item(const nmf_ast_item_t *item, void *user)
     return false;
 }
 
+/* Rebuild the binding at its declaration when printing resolved data
+ * edges. Work on copies: a failed lift still needs the physical records. */
+static bool bind_port(nmf_arena_t *a, nmf_ast_items_t *items, const nmf_ast_item_t *arc, bool publish)
+{
+    const nmf_ast_expr_t *to = publish ? arc->as.connect.from : arc->as.connect.to;
+    const nmf_ast_expr_t *other = publish ? arc->as.connect.to : arc->as.connect.from;
+    const nmf_port_kind_t lane = publish ? NMF_PORT_OUT : NMF_PORT_IN;
+    if (to->kind != NMF_EXPR_PATH || to->as.path.count > 1)
+        return false;
+    const nmf_ast_postfix_t *slot = to->as.path.postfix;
+    bool child = to->as.path.count != 0;
+    if (child && (slot->kind != NMF_POSTFIX_PORT || !nmf_text_is(slot->as.port.lane.text, publish ? "pout" : "pin")))
+        return false;
+    for (size_t i = 0; i < items->count; ++i) {
+        const nmf_ast_item_t *owner = items->data[i];
+        const nmf_ast_name_t *name = nmf_ast_item_name(owner);
+        if (!name || !nmf_text_equal(name->text, to->as.path.name.text))
+            continue;
+        nmf_ast_item_t *copy = nmf_arena_alloc(a, sizeof(*copy));
+        nmf_ast_expr_t *value = nmf_arena_alloc(a, sizeof(*value));
+        if (!copy || !value)
+            return false;
+        *copy = *owner;
+        *value = *other;
+        value->mode = publish ? NMF_ARG_VALUE : NMF_ARG_FROM;
+        nmf_ast_item_t *pin = copy;
+        if (child && (owner->kind == NMF_ITEM_GRAPH ||
+                      (owner->kind == NMF_ITEM_NODE && !owner->as.node.exact))) {
+            nmf_ast_arguments_t *args = owner->kind == NMF_ITEM_GRAPH ?
+                &copy->as.graph.arguments : &copy->as.node.arguments;
+            nmf_ast_argument_t *all = nmf_arena_alloc(a, (args->count + 1) * sizeof(*all));
+            nmf_ast_expr_t *key = nmf_arena_alloc(a, sizeof(*key));
+            nmf_ast_postfix_t *index = nmf_arena_alloc(a, sizeof(*index));
+            if (!all || !key || !index)
+                return false;
+            if (args->count)
+                memcpy(all, args->items, args->count * sizeof(*all));
+            *index = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_INDEX, .as.index = slot->as.port.index};
+            key->kind = NMF_EXPR_PATH;
+            key->as.path.name = slot->as.port.lane;
+            key->as.path.count = 1;
+            key->as.path.postfix = index;
+            if (owner->kind == NMF_ITEM_NODE)
+                copy->as.node.has_arguments = true;
+            value->mode = publish ? NMF_ARG_WRITES : NMF_ARG_FROM;
+            all[args->count++] = (nmf_ast_argument_t){key, value};
+            args->items = all;
+            items->data[i] = copy;
+            return true;
+        }
+        if (child && owner->kind == NMF_ITEM_OPERATION) {
+            nmf_ast_items_t old = owner->as.operation.bindings;
+            nmf_ast_item_t **ports = nmf_arena_alloc(a, (old.count + 1) * sizeof(*ports));
+            pin = nmf_arena_alloc(a, sizeof(*pin));
+            if (!pin || !ports)
+                return false;
+            if (old.count)
+                memcpy(ports, old.data, old.count * sizeof(*ports));
+            ports[old.count] = pin;
+            copy->as.operation.bindings = (nmf_ast_items_t){ports, old.count + 1};
+            *pin = (nmf_ast_item_t){.kind = NMF_ITEM_PORT, .as.port.lane = lane,
+                                    .as.port.override_index = slot->as.port.index};
+            value->mode = NMF_ARG_VALUE;
+        } else if (child && owner->kind == NMF_ITEM_NODE && owner->as.node.exact) {
+            nmf_ast_items_t body = owner->as.node.body;
+            const nmf_ast_expr_t *index = slot->as.port.index;
+            if (!index || index->kind != NMF_EXPR_VALUE)
+                return false;
+            const nmf_ast_value_t *key = index->as.value;
+            size_t found = SIZE_MAX, ordinal = 0;
+            for (size_t j = 0; j < body.count; ++j) {
+                const nmf_ast_item_t *p = body.data[j];
+                if (p->kind != NMF_ITEM_PORT || p->as.port.pulse || p->as.port.lane != lane)
+                    continue;
+                if ((key->kind == NMF_VALUE_UNSIGNED && key->as.unsigned_integer == ordinal) ||
+                    (key->kind == NMF_VALUE_STRING && nmf_text_equal(key->as.text, p->as.port.name.text))) {
+                    if (found != SIZE_MAX)
+                        return false;
+                    found = j;
+                }
+                ++ordinal;
+            }
+            if (found == SIZE_MAX)
+                return false;
+            nmf_ast_item_t **ports = nmf_arena_alloc(a, body.count * sizeof(*ports));
+            pin = nmf_arena_alloc(a, sizeof(*pin));
+            if (!pin || !ports)
+                return false;
+            memcpy(ports, body.data, body.count * sizeof(*ports));
+            *pin = *ports[found];
+            ports[found] = pin;
+            copy->as.node.body.data = ports;
+        } else if (child || pin->kind != NMF_ITEM_PORT || pin->as.port.pulse || pin->as.port.lane != lane) {
+            continue;
+        }
+        if (publish) {
+            nmf_ast_expr_t *previous = pin->as.port.destination;
+            if (previous) {
+                bool list = previous->kind == NMF_EXPR_LIST;
+                size_t n = list ? previous->as.list.count : 1;
+                nmf_ast_expr_t **sinks = nmf_arena_alloc(a, (n + 1) * sizeof(*sinks));
+                nmf_ast_expr_t *all = nmf_arena_alloc(a, sizeof(*all));
+                if (!sinks || !all)
+                    return false;
+                if (list)
+                    memcpy(sinks, previous->as.list.items, n * sizeof(*sinks));
+                else
+                    sinks[0] = previous;
+                sinks[n] = value;
+                *all = (nmf_ast_expr_t){.kind = NMF_EXPR_LIST, .as.list = {sinks, n + 1}};
+                value = all;
+            }
+            pin->as.port.destination = value;
+        } else {
+            if (pin->as.port.value)
+                return false;
+            pin->as.port.value = value;
+        }
+        items->data[i] = copy;
+        return true;
+    }
+    return false;
+}
+
+bool nmf_restore_inputs(nmf_ast_items_t *items, nmf_arena_t *arena)
+{
+    nmf_ast_item_t **out = nmf_arena_alloc(arena, (items->count + 1) * sizeof(*out));
+    if (!out)
+        return false;
+    size_t n = 0;
+    for (size_t i = 0; i < items->count; ++i) {
+        nmf_ast_item_t *v = items->data[i];
+        if (v->kind != NMF_ITEM_CONNECT || v->as.connect.pulse)
+            out[n++] = v;
+    }
+    nmf_ast_items_t body = {out, n};
+    for (size_t i = 0; i < items->count; ++i) {
+        nmf_ast_item_t *v = items->data[i];
+        if (v->kind == NMF_ITEM_CONNECT && !v->as.connect.pulse &&
+            !bind_port(arena, &body, v, false) && !bind_port(arena, &body, v, true))
+            out[body.count++] = v;
+    }
+    *items = body;
+    return !arena->failed;
+}
+
 /* A native script can have the same saved name as one of its members.
  * Pick a fresh root identifier without changing the graph or its API. */
 void nmf_readable_standalone(nmf_buffer_t *out, nmf_arena_t *arena, const nmf_ast_root_t *root)
