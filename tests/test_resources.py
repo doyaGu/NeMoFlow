@@ -40,6 +40,20 @@ block C(read t:S){}
 script G {local v:CKDataArray=none; export view read a:S=v; node b:C(t:a);}"""
     build("live", live)
     build("wrongRaw", live.replace("t:a", "t:v"), "same resource schema")
+    forwarded = """schema Table for DataArray {n:int at 0;}
+script G {
+    local v:CKDataArray=none;
+    export view read t:Table=v;
+    graph sub(read src:Table=t) {export read w:Table=src;}
+    export read bare:Table=sub.w;
+}"""
+    build("forward", forwarded)
+    raw_child = forwarded.replace("read src:Table=t", "read src:CKDataArray=v").replace(
+        "w:Table=src", "w:CKDataArray=src")
+    build("rawChild", raw_child.replace("bare:Table", "bare:CKDataArray"), "Cannot export raw storage")
+    build("rawPack", "bundle Pack {read table:CKDataArray;} " + raw_child.replace(
+        "export read w:CKDataArray=src;", "export bundle p:Pack={table:src};").replace(
+        "export read bare:Table=sub.w;", ""), "raw storage through bundle")
     build("leak", live.replace("local v:", "export local v:"), "raw storage")
     build("alias", live.replace("a:S=v", "a:S=a"), "owned CKDataArray")
     build("wrongRole", fixed("", "action A(inout t:Table){}"), "object or read")

@@ -8,6 +8,7 @@ typedef struct dependency_value {
     size_t scope;
     const nmf_ast_item_t *slot;
     const nmf_ast_root_t *schema;
+    bool sealed; /* An exported nominal view owns this raw reference. */
 } dependency_value_t;
 
 typedef struct dependency_entry {
@@ -260,8 +261,22 @@ static dependency_value_t dependency_slot(elaboration_t *e, dependency_frame_t *
             x->as.path.postfix[i] = (nmf_ast_postfix_t){.kind = NMF_POSTFIX_MEMBER,
                                                        .as.member = reverse[n - i - 1]};
     }
+    bool sealed = false;
+    if (local && nmf_text_is(slot->as.port.type.name.text, "CKDataArray")) {
+        for (size_t i = 0; i < owner->items.count; ++i) {
+            const nmf_ast_item_t *item = owner->items.data[i];
+            if (!item->exported || item->kind != NMF_ITEM_BINDING)
+                continue;
+            const nmf_dependency_t *d = &item->as.binding.declaration;
+            if (d->establishes_view && d->kind == NMF_DEP_READ &&
+                nmf_text_equal(d->argument->as.path.name.text, slot->as.port.name.text)) {
+                sealed = true;
+                break;
+            }
+        }
+    }
     return (dependency_value_t){.role = write ? NMF_DEP_INOUT : NMF_DEP_READ, .source = x,
-                                .slot = slot, .scope = owner->scope};
+                                .slot = slot, .scope = owner->scope, .sealed = sealed};
 }
 
 static dependency_value_t dependency_place(elaboration_t *, dependency_frame_t *, const nmf_ast_expr_t *,
@@ -337,6 +352,8 @@ static dependency_value_t dependency_member(elaboration_t *e, dependency_frame_t
     if (place.slot && dependency_type(e, place, owner->scope, d, site)) {
         dependency_view(e, &place, d);
         place.schema = d->schema;
+        if (v->exported && place.sealed && !place.schema)
+            fail(e, site, "Cannot export raw storage through '%s'", name.text.data);
     }
     return place;
 }

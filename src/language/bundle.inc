@@ -123,14 +123,23 @@ static dependency_value_t follow_field(elaboration_t *e, dependency_frame_t *f,
              key.text.data);
         return none;
     }
+    dependency_value_t result = {0};
     if (argument)
-        return project_field(e, item ? f : f->parent, argument, d->schema, field);
-    nmf_dependencies_t fields = item ? item->as.binding.fields : (nmf_dependencies_t){0};
-    for (size_t i = 0; i < fields.count; ++i)
-        if (nmf_text_equal(field->name.text, fields.items[i].name.text))
-            return field_source(e, f, fields.items[i].argument, field);
-    fail(e, x->span, "Missing bundle member '%s'", field->name.text.data);
-    return none;
+        result = project_field(e, item ? f : f->parent, argument, d->schema, field);
+    else {
+        nmf_dependencies_t fields = item ? item->as.binding.fields : (nmf_dependencies_t){0};
+        size_t i = 0;
+        while (i < fields.count && !nmf_text_equal(field->name.text, fields.items[i].name.text))
+            ++i;
+        if (i == fields.count) {
+            fail(e, x->span, "Missing bundle member '%s'", field->name.text.data);
+            return none;
+        }
+        result = field_source(e, f, fields.items[i].argument, field);
+    }
+    if (item && item->exported && result.sealed && !result.schema)
+        fail(e, x->span, "Cannot export raw storage through bundle member '%s'", field->name.text.data);
+    return result;
 }
 
 static dependency_value_t project_field(elaboration_t *e, dependency_frame_t *f,
