@@ -1,4 +1,4 @@
-"""No-value pulse contracts. Compare files, physical edges and per-visit engine traces."""
+"""Pulse and event contracts. Compare files, physical edges and per-visit engine traces."""
 from pathlib import Path
 import re
 import sys
@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from test_contracts import invoke
 
 
-def pulses(folder, cli, engine, data, runtime):
+def pulses(folder, cli, engine, data, runtime, events):
     library = Path(__file__).resolve().parents[1] / "library"
 
     def build(name, body, error=None, prelude=""):
@@ -80,7 +80,11 @@ def pulses(folder, cli, engine, data, runtime):
     lesson += " order choose < display;"
     for name, text, ok in [("lesson", lesson, True),
                            ("captureFault", lesson.replace("chapter:chapter", "chapter:chapter/0"), False)]:
-        frames = visits(build(name, text, prelude=decl), "", "0", require_vm=True)
+        graph = build(name, text, prelude=decl)
+        observations = invoke(events, graph.with_suffix(".nmf").read_text()).splitlines()
+        assert observations == (["write 3", "read 3", "emit 2", "write 7", "read 7", "emit 0"]
+                                if ok else ["write 3", "read 3", "fault /"]), observations
+        frames = visits(graph, "", "0", require_vm=True)
         for frame in frames:
             assert runs(frame).count("p") == int(ok), frame
             assert sent(frame, "good", "bad") == (["good"] if ok else []), frame

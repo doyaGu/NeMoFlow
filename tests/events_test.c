@@ -1,6 +1,7 @@
 /* The same protocol through the model evaluator and the registered step engine. */
 #include "nmf/runtime.h"
 #include "nmf/interpreter.h"
+#include "nmf/effects.h"
 #include "libraries.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -488,8 +489,68 @@ static void protocol(bool rt)
     nmf_program_destroy(p);
 }
 
-int main(void)
+typedef struct trace {
+    size_t count;
+    nmf_effect_t events[256];
+} trace_t;
+
+static void observe(void *user, const nmf_effect_t *event)
 {
+    trace_t *trace = user;
+    CHECK(trace->count < sizeof(trace->events) / sizeof(trace->events[0]));
+    trace->events[trace->count++] = *event;
+}
+
+/* Execute exactly the source sent to the file compiler. Compare the
+ * model and registered engines before projecting the host observations. */
+static void compare(const char *source)
+{
+    nmf_program_t *p = analyze(source, NULL);
+    trace_t traces[2] = {0};
+    for (unsigned i = 0; i < 2; i++) {
+        fixture_t f = create(p, 0, i);
+        nmf_observer_t observer = {.user = traces + i, .record = observe};
+        if (i)
+            nmf_runtime_observe(f.instance, &observer);
+        else
+            nmf_interpreter_observe(f.model, &observer);
+        unsigned bits = 1, visits = 0;
+        do {
+            CHECK(++visits <= 16);
+            visit(f, bits);
+            bits = 0;
+        } while (nmf_events_ready(f.q));
+        CHECK(nmf_events_save_boundary(f.q, NULL) == NMF_OK);
+        destroy(f);
+    }
+    nmf_effect_bounds_t bounds = nmf_behavior_effect_bounds(nmf_program_behavior(p, 0));
+    nmf_diagnostic_t d = {0};
+    nmf_status_t status =
+        nmf_effects_verify(bounds, traces[0].events, traces[0].count, traces[1].events, traces[1].count, &d);
+    if (status != NMF_OK)
+        fprintf(stderr, "%s\n", d.detail);
+    nmf_diagnostic_release(&d);
+    CHECK(status == NMF_OK);
+    for (size_t i = 0; i < traces[0].count; ++i) {
+        nmf_effect_t *e = traces[0].events + i;
+        if (e->kind == NMF_FX_PARAMETER)
+            printf("read %d\n", e->words[0]);
+        if (e->kind == NMF_FX_WRITE)
+            printf("write %d\n", e->words[0]);
+        if (e->kind == NMF_FX_EMIT)
+            printf("emit %u\n", e->index);
+        if (e->kind == NMF_FX_FAULT)
+            printf("fault %c\n", e->arithmetic ? e->arithmetic : '?');
+    }
+    nmf_program_destroy(p);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 2) {
+        compare(argv[1]);
+        return 0;
+    }
     nmf_program_t *declaration = analyze("script S {out V:int;}", NULL);
     CHECK(nmf_program_behavior_count(declaration) == 0);
     nmf_program_destroy(declaration);

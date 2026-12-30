@@ -825,7 +825,8 @@ if(Python3_Interpreter_FOUND)
     if(TARGET test_nmf_engine AND TARGET nmf_cli AND TARGET nmf_unit)
         add_test(NAME nmf_pulses COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/test_pulses.py" "$<TARGET_FILE:nmf_cli>"
-            "$<TARGET_FILE:test_nmf_engine>" "${libnmo_DATA_DIR}" "$<TARGET_FILE:test_nmf_libnmo_runtime>")
+            "$<TARGET_FILE:test_nmf_engine>" "${libnmo_DATA_DIR}" "$<TARGET_FILE:test_nmf_libnmo_runtime>"
+            "$<TARGET_FILE:test_nmf_events>")
         add_test(NAME nmf_resources COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/test_resources.py" "$<TARGET_FILE:nmf_cli>"
             "$<TARGET_FILE:test_nmf_engine>" "${libnmo_DATA_DIR}" ${nmf_video_reference})
