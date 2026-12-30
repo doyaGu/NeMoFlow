@@ -1316,7 +1316,12 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         }
         endpoint(b, v->as.connect.from, record);
         text(b, " -> ");
-        endpoint(b, v->as.connect.to, record);
+        if (!record && v->as.connect.written_to) {
+            endpoint(b, v->as.connect.written_to, NULL);
+            if (v->as.connect.written_loops)
+                text(b, " loops");
+        } else
+            endpoint(b, v->as.connect.to, record);
         if (v->as.connect.delays) {
             const nmf_ast_value_t *delays = v->as.connect.delays;
             text(b, " { ");

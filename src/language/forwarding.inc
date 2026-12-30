@@ -253,6 +253,7 @@ static void segment(forwarding_t *f, flow_ends_t from, flow_ends_t to, bool loop
                 return;
             link->as.connect.from = x;
             link->as.connect.to = to.ends[j];
+            link->as.connect.pulse = true;
             link->as.connect.loops = loops;
             *edge = (flow_edge_t){f->result.count, link, NULL, source->last};
             if (source->last)
@@ -455,8 +456,12 @@ static void forwarding_links(elaboration_t *e, item_list_t *output)
         if (!group)
             continue;
         flow_edge_t *back = group->last;
-        for (flow_edge_t *p = group->first; p; p = p->next, back = back->previous)
+        for (flow_edge_t *p = group->first; p; p = p->next, back = back->previous) {
+            /* Reprinting the expanded graph must not reverse a fan-out twice. */
+            back->link->as.connect.written_to = p->link->as.connect.to;
+            back->link->as.connect.written_loops = p->link->as.connect.loops;
             f.result.items[p->position] = back->link;
+        }
     }
     *output = f.result;
 }

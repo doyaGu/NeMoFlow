@@ -689,7 +689,10 @@ struct nmf_ast_item {
              * or `script.graph.local`, to a slot of another graph: the end
              * `from` or `to` names it, and the builder resolves it. */
             bool remote_from, remote_to;
-            bool pulse; /* Proven control edge from the native graph. */
+            bool pulse; /* Expanded or recovered control edge. */
+            /* Expanded routes are stored in activation-stack order. */
+            nmf_ast_expr_t *written_to;
+            bool written_loops;
             /* Explicit operations on one source's native activation queue. */
             enum { NMF_LINK, NMF_ENQUEUE, NMF_DISPATCH } delivery;
             bool loops; /* The link closes a loop on purpose: an emit's mark. */

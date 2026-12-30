@@ -21,6 +21,7 @@ def syntax(directory, corpus):
         assert "stable=1\nfaithful=1" in out[0], (source, out[0][:1400])
         if stage:
             assert f"requires H{stage} " in out[1].splitlines()[1], out[1][:500]
+        return out[1].split("[damage]", 1)[0]
 
     def reject(source, message, location=None):
         file.write_text(source)
@@ -28,6 +29,9 @@ def syntax(directory, corpus):
         assert "line=" in out and "column=" in out and message in out, (source, out[:600])
         if location:
             assert f"E_FLOW_SYNTAX {location}:" in out, out[:600]
+
+    expanded = check("script Fan { in start; out x; out y; start -> [x, y]; }")
+    assert "link " not in expanded and expanded.index("start -> x;") < expanded.index("start -> y;"), expanded[:500]
 
     # Exercise complete author examples without maintaining parallel copies.
     docs = Path(__file__).resolve().parents[1] / "docs/syntax-proposal/handwritten"
