@@ -8,6 +8,7 @@ import re
 
 import behavior_graphs
 import document_standalone as standalone
+from nmf_unbind import standalone as unbind
 from document_replay import level_positions
 from document_listeners import listener_routes
 
@@ -38,8 +39,42 @@ def rebuild(options, directory, path):
         call(*cli, 'decompile', '--objects', '--lift', target, '-o', 'again.nmf', cwd=work)
         if (work / 'again.nmf').read_text() != text:
             raise ValueError(f'{path}: noncanonical second lift')
+        if options.packages:
+            package = work / 'graph.nmfp'
+            call(*cli, 'decompile', '--objects', '--lift', target, '-o', package, cwd=work)
+            with TemporaryDirectory() as other:
+                moved = Path(other) / 'moved.nmfp'
+                package.rename(moved)
+                call(*cli, 'check', moved, cwd=other)
+                actual = Path(other) / 'first.nmo'
+                call(options.unit, 'compile', '--library', options.library, '-o', actual, moved, cwd=other)
+                if target.read_bytes() != actual.read_bytes():
+                    raise ValueError(f'{path}: relocated package changed bytes')
         if not scripts:
             return path, target, level_positions(text), None, []
+        if options.unbind:
+            view = work / 'plain.nmf'
+            view.write_text(unbind(text))
+            plain = work / 'plain.nmo'
+            result = run([*cli, 'compile', '--new', view, '-o', plain], cwd=work,
+                         capture_output=True, text=True, timeout=300)
+            if result.returncode:
+                first = result.stderr.partition('\n')[0]
+                # Only the two audited reasons for retaining physical order
+                # may prevent a plain build. Do not mask a new diagnostic.
+                conflict = re.match(r"Error: E_FLOW_STATIC \d+:\d+: Pulse conflict on "
+                                    r"(?:delayed .+|.+ access 'unknown host resource') without ordering ", first)
+                if result.returncode != 2 or plain.exists() or not conflict:
+                    raise ValueError(f'{path}: {result.stderr[:300]}')
+                print(f'{path.name}: exact dependency: {first}', flush=True)
+            else:
+                a = [options.dispatch, options.data]
+                call(*cli, 'decompile', '--objects', plain, '-o', 'plain-graph.nmf', cwd=work)
+                call(*cli, 'decompile', '--objects', target, '-o', 'original-graph.nmf', cwd=work)
+                if standalone.execution(a, plain, (work / 'plain-graph.nmf').read_text()) != \
+                        standalone.execution(a, target, (work / 'original-graph.nmf').read_text()):
+                    raise ValueError(f'{path}: unbound execution differs')
+                print(f'{path.name}: unbound execution matched', flush=True)
         trace = []
         maps = []
         watchers = []
@@ -61,6 +96,8 @@ def main():
     for arg in ('cli', 'unit', 'dispatch', 'data', 'root', 'library'):
         parser.add_argument('--' + arg, type=lambda p: Path(p).resolve(), required=True)
     parser.add_argument('--jobs', type=int, default=3)
+    parser.add_argument('--packages', action='store_true')
+    parser.add_argument('--unbind', action='store_true')
     options = parser.parse_args()
     docs = sorted(p for p in options.root.rglob('*') if p.suffix.lower() in ('.nmo', '.cmo'))
     rebuilt, paths, points, listeners = {}, {}, {}, []

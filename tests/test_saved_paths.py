@@ -9,6 +9,42 @@ from tempfile import TemporaryDirectory
 
 from test_contracts import invoke
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+from nmf_unbind import standalone  # noqa: E402
+
+
+def activation_order():
+    # The generated activation contract must not reorder source lines or
+    # fold a path that is delayed into an immediate fan-out.
+    text = """script Example for &level {
+    in start;
+    in other;
+    out done;
+    start -> a.in["Enable"] -> done;
+    other -> x;
+    start -> y delay visits(2);
+    start -> b.in[0] as last;
+}
+document {
+    script_bindings: [
+    ];
+}
+"""
+    view = standalone(text)
+    assert view.splitlines()[:8] == text.splitlines()[:8]
+    assert view.count('activation ') == 1
+    assert 'activation start: a.in["Enable"] < b.in[0];' in view
+    for bad, reason in [
+            (text.replace('b.in[0]', 'a.in["Enable"]'), 'repeated activation target'),
+            (text.replace('script_bindings: [', 'script_bindings: [{current_delay: -1, initial_delay: 2},'),
+             'saved countdown')]:
+        try:
+            standalone(bad)
+        except ValueError as exc:
+            assert reason in str(exc), exc
+        else:
+            raise AssertionError('lost a physical edge dependency')
+
 
 def managed(folder, cli):
     def run(*args, **kw):
@@ -237,6 +273,7 @@ def package(folder, cli, unit, data):
 
 
 if __name__ == '__main__':
+    activation_order()
     with TemporaryDirectory() as tmp:
         managed(Path(tmp), sys.argv[1])
         countdown(Path(tmp), sys.argv[1])

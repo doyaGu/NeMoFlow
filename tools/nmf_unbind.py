@@ -490,6 +490,12 @@ def unbound(text):
     return positions(strip_tables(text), text)
 
 
+# Canonical pulse endpoints may select a repeated or quoted port. A chain
+# contributes its first target to the fork. Interior nodes have one successor.
+END = r'\w+(?:\.(?:in|out)\[(?:\d+|"(?:[^"\\]|\\.)*")\])?'
+IMMEDIATE = re.compile(rf'({END}) -> ({END})(?: -> {END})*(?: loops)?(?: as \w+)?;')
+
+
 def standalone(text):
     """Read semantic names and data sources before discarding native bindings."""
     if not re.search(r'^script ', text, re.M):
@@ -497,6 +503,13 @@ def standalone(text):
     _, marker, bindings = text.partition('\n    script_bindings: [')
     if not (marker or PERSIST.search(text)) or not re.search(r'^script \w+ for &\w+ \{', text, re.M):
         raise ValueError('expected a canonical lifted document with script bindings')
+    # These fields are adjacent in the canonical writer. A visit count
+    # cannot encode a partially elapsed or negative native period.
+    records = [bindings] if marker else (m[2] for m in PERSIST.finditer(text))
+    for record in records:
+        for current, initial in re.findall(r'\bcurrent_delay: (-?\d+),\s+initial_delay: (-?\d+)', record):
+            if int(current) != int(initial) or int(initial) < 0:
+                raise ValueError('saved countdown needs the exact edge binding')
     names = {path: literal for literal, path in re.findall(
         r'^            name: ("(?:[^"\\]|\\.)*"),\n            instance: &([\w.]+),', bindings, re.M)}
     ranks = bindings
@@ -538,19 +551,25 @@ def standalone(text):
             if 'particle' in proto.lower() and 'system' in proto.lower():
                 public = names.get(path, f'"{proto}"')
                 lines[i] = ' ' * indent + f'@[name: {public}] ' + s
-        link = re.match(r'link (.+?) -> ', s)
-        if link and ' = ' not in link[1] and 'current_delay:' not in s:
-            forks[scope, link[1]].append(i)
+        # A lift lists immediate edges in physical submission order.
+        link = IMMEDIATE.fullmatch(s)
+        if link:
+            forks[scope, link[1]].append((i, link[2]))
         slot = re.fullmatch(r'(pin|pout|local) (\w+): (\w+) = (&?[\w.]+);', s)
         if slot:
             slots[scope + '.' + slot[2]] = (i, scope, slot[1], slot[3], slot[4])
 
     # A physical fork may be interleaved with other sources. Never move
-    # a link or turn a delayed edge into immediate work.
-    for indices in forks.values():
-        if len(indices) > 1:
-            for i in indices:
-                lines[i] = lines[i].replace('link ', 'dispatch ' if i == indices[-1] else 'enqueue ', 1)
+    # path or turn a delayed edge into immediate work.
+    for (_, source), members in forks.items():
+        if len(members) > 1:
+            i = members[-1][0]
+            prefix = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
+            destinations = [target for _, target in members]
+            if len(set(destinations)) != len(destinations):
+                raise ValueError(f'{source}: repeated activation target needs the exact edge binding')
+            order = ' < '.join(destinations)
+            lines[i] += f'\n{prefix}activation {source}: {order};'
 
     storage = {key: path for path, key in STORAGE.findall(text)}
 
