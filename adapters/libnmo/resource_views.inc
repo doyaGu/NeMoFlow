@@ -13,6 +13,8 @@ static unsigned view_access(nmo_engine_block_t *block, bool write)
     nmo_object_id_t table = nmo_engine_block_target(block);
     nmf_resource_policy_t *policy = nmo_engine_block_user_data(block);
     nmo_object_id_t id = nmo_engine_block_id(block);
+    if (!nmo_engine_object_is_derived_from(engine, table, NMO_CID_DATAARRAY))
+        return 2;
     if (contract == NMF_VIEW_STR || contract == NMF_VIEW_FLOAT || contract == NMF_ROWS_TEXT)
         return scalar_cell(block, policy, table, column, row, contract, write, write ? value : 0);
     if (contract >= NMF_ROWS_COUNT) {
@@ -52,7 +54,8 @@ static unsigned view_access(nmo_engine_block_t *block, bool write)
         const void *data;
         size_t size;
         nmo_guid_t guid;
-        if (!param || !policy->allow(policy->user, engine, id, table, column, write, param) ||
+        if (!nmo_engine_object_is_derived_from(engine, param, NMO_CID_PARAMETER) ||
+            !policy->allow(policy->user, engine, id, table, column, write, param) ||
             nmo_engine_param_value(engine, param, &data, &size, &guid) != NMO_OK ||
             !nmo_guid_equals(guid, expected) || !data || size != sizeof(value))
             return 2;

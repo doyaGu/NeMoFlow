@@ -90,6 +90,8 @@ static bool run_resources(nmo_context_t *ctx, const char *path, bool vm, bool in
                 break;
             }
         }
+        if (i && invalidate)
+            nmo_engine_destroy_object(engine, probe.table);
         probe.read = probe.write = probe.parameters = 0;
         probe.allow_write = i == 0;
         policy.used = 0;
@@ -99,7 +101,7 @@ static bool run_resources(nmo_context_t *ctx, const char *path, bool vm, bool in
         ok = nmo_engine_activate_script(engine, script, true, true) == NMO_OK &&
              nmo_engine_step(engine, 0) == NMO_OK;
         int32_t rows = nmo_engine_array_row_count(engine, probe.table);
-        if (rows)
+        if (rows > 0)
             ok = ok && nmo_engine_array_get_cell(engine, probe.table, 0, 0, &cell) == NMO_OK;
         nmo_engine_console_line_t line;
         for (int j = 0; j < nmo_engine_console_line_count(engine); ++j)
@@ -123,7 +125,7 @@ static bool run_resources(nmo_context_t *ctx, const char *path, bool vm, bool in
         nmo_object_id_t id = local_named(repo, "$flow.fault");
         if (id)
             word(engine, id, &fault);
-        printf("pass %d %d %u %u %u %d\n", i, ok && rows ? (int)cell.value : -1, probe.read, probe.write,
+        printf("pass %d %d %u %u %u %d\n", i, ok && rows > 0 ? (int)cell.value : -1, probe.read, probe.write,
                probe.parameters, fault);
         if (probe.flag)
             ok = ok && nmo_engine_array_cell_parameter(engine, probe.table, 0, 1) == probe.flag;
@@ -206,6 +208,39 @@ static bool run_routes(nmo_context_t *ctx, const char *path, bool vm)
         ok = ok && !trace.invalid && trace.attempts == 1 && trace.queued == 1;
         printf("route %u %u %u\n", trace.attempts, trace.queued, trace.received);
     }
+    if (engine)
+        nmo_engine_destroy(engine);
+    nmo_document_release(doc);
+    return ok;
+}
+
+/* A descriptor has no result until its Op executes. The first live
+ * matching object changes as providers disappear between activations. */
+static bool run_lookup(nmo_context_t *ctx, const char *path, bool vm)
+{
+    nmo_document_t *doc = NULL;
+    if (nmo_document_load_file(ctx, path, NULL, &doc) != NMO_OK)
+        return false;
+    nmo_engine_options_t opts = nmo_engine_options_default();
+    opts.exec_flags = vm ? NMO_ENGINE_EXEC_TRACE_VM : NMO_ENGINE_EXEC_DISABLE_VM;
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_object_id_t script = behavior_named(repo, "Demo"), slot = local_named(repo, "chosen");
+    nmo_engine_t *engine = NULL;
+    int32_t value = -1;
+    bool ok = nmo_engine_create(doc, &opts, &engine) == NMO_OK &&
+              nmo_bb_virtools_register(engine) == NMO_OK &&
+              nmo_engine_start(engine, NMO_ENGINE_START_NONE) == NMO_OK &&
+              word(engine, slot, &value) && !value;
+    for (int i = 0; ok && i < 3; ++i) {
+        nmo_object_id_t live = nmo_engine_object_named(engine, "Find me", NMO_CID_DATAARRAY);
+        ok = (i < 2) == !!live && nmo_engine_activate_script(engine, script, true, true) == NMO_OK &&
+             nmo_engine_step(engine, 0) == NMO_OK && word(engine, slot, &value) &&
+             (uint32_t)value == live;
+        if (live)
+            nmo_engine_destroy_object(engine, live);
+    }
+    if (!ok)
+        fprintf(stderr, "late lookup failed, slot=%u value=%d\n", slot, value);
     if (engine)
         nmo_engine_destroy(engine);
     nmo_document_release(doc);

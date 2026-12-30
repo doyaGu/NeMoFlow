@@ -95,7 +95,7 @@ static unsigned host_access(nmo_engine_block_t *block, int expected)
         nmo_engine_console_write(engine, text, false);
         return 0;
     }
-    if (!p->draw || !binding || nmo_engine_object_class(engine, (uint32_t)binding) <= 0)
+    if (!p->draw || !binding || !nmo_engine_object_is_derived_from(engine, (uint32_t)binding, NMO_CID_2DENTITY))
         return 2;
     nmo_status_t status = p->draw(p->user, engine, id, (uint32_t)binding, text);
     return status == NMO_OK ? 0 : status == NMO_ERR_NOT_FOUND ? 1 : 2;

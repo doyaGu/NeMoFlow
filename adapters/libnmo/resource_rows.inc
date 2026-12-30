@@ -157,7 +157,8 @@ static unsigned run_rows(nmo_engine_block_t *block, nmf_resource_policy_t *p, nm
         int32_t actual;
         if (flag) {
             nmo_object_id_t param = nmo_engine_array_cell_parameter(engine, table, row, column);
-            if (!param || !p->allow(p->user, engine, id, table, column, false, param))
+            if (!nmo_engine_object_is_derived_from(engine, param, NMO_CID_PARAMETER) ||
+                !p->allow(p->user, engine, id, table, column, false, param))
                 return 2;
         }
         if (nmo_engine_array_get_cell(engine, table, row, column, &cell) != NMO_OK ||

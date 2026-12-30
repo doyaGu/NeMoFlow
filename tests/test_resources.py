@@ -86,6 +86,8 @@ script Demo for &lvl {in go;out ok;out missed;view object data:Table=&scores; on
     }""")
     success = ["pass 0 11 1 1 0 0", "pass 1 11 1 1 0 1"]
     execute("branch", control, success)
+    deleted = invoke(engine, data, "--resources", directory / "branch.nms", "expire")
+    assert deleted.splitlines() == [success[0], "pass 1 -1 0 0 0 1"], deleted
     def packed(body):
         return "import Rows as R; " + fixed(
             body, "bundle Pack { object t:Table; }", "bundle crew:Pack={t:data};")
@@ -254,6 +256,21 @@ script Demo for &lvl {
     build("readWrite", shared.replace(sample, "write(data[0].ratio,1.0) else {return;};", 1),
           "E_FLOW_RTL_CONFLICT", *ext)
     execute("floatColumn", floats, ["pass 0 42 1 2 0 0", "pass 1 42 0 1 0 1"])
+
+    query = build("lookup", """import operations as O;
+object a:DataArray {name:"Find me";}
+object b:DataArray {name:"Find me";}
+object lvl:Level {name:"Level";}
+script Demo for &lvl {
+    in go;
+    local chosen:CKDataArray=none;
+    node lookup:Op(O."Get Object By Name"("Find me")) as found writes chosen with {
+        pout res:CKDataArray;
+    }
+    go -> lookup;
+}""")
+    for mode in ("normal", "vm"):
+        invoke(engine, data, "--lookup", query, mode)
 
     sender = """inline block SendOne(host sender: BeObject, read recipient: CKGroup, notice: string) {
  export node send: "Send Message" with {
