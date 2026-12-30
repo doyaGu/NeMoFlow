@@ -8,13 +8,21 @@ from test_contracts import invoke
 
 
 def contracts(directory, cli, unit, engine, data):
-    def build(name, text, error=None):
+    library = Path(__file__).resolve().parents[1] / "library"
+    os.environ["NMF_LIBRARY_DIR"] = str(library)
+
+    def build(name, text, error=None, at=None):
         source = directory / (name + ".nmf")
         graph = source.with_suffix(".nms")
         source.write_text(text)
-        log = invoke(cli, "--library", Path(__file__).resolve().parents[1] / "library", "compile", "--new", source, "-o", graph, success=not error)
+        log = invoke(cli, "--library", library, "compile", "--new", source, "-o", graph, success=not error)
         if error:
-            assert error in log and not graph.exists(), (name, log)
+            assert error in log and "E_FLOW_SYNTAX" not in log and not graph.exists(), (name, log)
+            if at:
+                prefix = text[:text.index(at)]
+                line = prefix.count("\n") + 1
+                column = len(prefix.rsplit("\n", 1)[-1]) + 1
+                assert f":{line}:{column})" in log, (name, log)
         else:
             return graph
 
@@ -127,26 +135,39 @@ def contracts(directory, cli, unit, engine, data):
     rows = edges(build("cross", cross))
     x, y = ids(rows, "x", "y")
     assert [r[1:] for r in rows.values() if r[0] == "X"] == [("input", [x]), ("output", [y])]
-    build("ambiguous", cross.replace('pout["X"]', 'X'), "Ambiguous component")
-    build("duplicateSlot", cross.replace('pout["X"]', 'pin[0]'), "Duplicate binding")
-    build("mode", cross.replace('writes y', 'y'), "requires writes")
-    build("sameOutputTwice", """script S {local x:float=1;local a:float;local b:float;node n:Threshold(pin["X"]:x, pout["X"]:writes a) with { pout X:float writes b;}}""", "Duplicate binding")
-    build("sameInputTwice", """script S {local x:float=1;node n:Threshold(pin["X"]:x) with { pin X:float=2;}}""", "Duplicate binding")
-    build("cannotForward", """block B(read x:int) {export write y:int=x;}script S {local n:int;local v:int;node c:Identity(v) writes b.y;node b:B(x:n);}""", "read-only")
+    build("ambiguous", cross.replace('pout["X"]', 'X'), "Ambiguous component", at="X:writes")
+    build("duplicateSlot", cross.replace('pout["X"]', 'pin[0]'), "Duplicate binding", at="pin[0]")
+    build("mode", cross.replace('writes y', 'y'), "requires writes", at="y);")
+    build("sameOutputTwice", """script S {
+        local x:float=1; local a:float; local b:float;
+        node n:Threshold(pin["X"]:x, pout["X"]:writes a) with { pout X:float writes b; }
+    }""", "Duplicate binding")
+    build("sameInputTwice", """script S {
+        local x:float=1; node n:Threshold(pin["X"]:x) with { pin X:float=2; }
+    }""", "Duplicate binding")
+    forward = """block B(write x:int) {export write y:int=x;}
+        script S {local n:int; local v:int; node c:Identity(v) writes b.y; node b:B(x:write n);}"""
+    build("cannotForward", forward.replace("write x", "read x").replace("write n", "n"), "read-only")
     build("circularAlias", """script S {graph G {export read x:int=y;export read y:int=x;} pin p:int from G.x;}""", "cyclic alias")
     build("unusedGrant", """block W(write dst:int){} script S {
         graph G {in t; pout v:int; on t {v=1;}} node w:W(dst:write G.v);
     }""", "read-only")
-    forwarded = edges(build("beforeProvider", """block B(write x:int) {export write y:int=x;}script S {local n:int;local v:int;node c:Identity(v) writes b.y;node b:B(x:write n);}"""))
+    forwarded = edges(build("beforeProvider", forward))
     n, out = ids(forwarded, "n", "pOut 0")
     assert forwarded[out][2] == [n]
-    borrowed = edges(build("beforeReader", """block B(read x:int) {export read y:int=x;}script S {local n:int;pin p:int from b.y;node b:B(x:n);}"""))
+    borrowed = edges(build("beforeReader", """
+        block B(read x:int) {export read y:int=x;}
+        script S {local n:int;pin p:int from b.y;node b:B(x:n);}"""))
     n, tap = ids(borrowed, "n", "p")
     assert borrowed[tap][2] == [n]
-    reused = edges(build("inline", """inline block B(write x:int){local y:int=3;node c:Identity(y) writes x;}script S {local a:int;inline b:B(x:write a);}"""))
+    reused = edges(build("inline", """
+        inline block B(write x:int){local y:int=3;node c:Identity(y) writes x;}
+        script S {local a:int;inline b:B(x:write a);}"""))
     source, dest, pin, out = ids(reused, "y", "a", "pIn 0", "pOut 0")
     assert reused[pin][2] == [source] and reused[out][2] == [dest]
-    same_slot = edges(build("independentGrants", """block A(write x:int,read y:int){node cp:Identity(y) writes x;}script S {local a:int; node a1:A(x:write a,y:a);}"""))
+    same_slot = edges(build("independentGrants", """
+        block A(write x:int,read y:int){node cp:Identity(y) writes x;}
+        script S {local a:int; node a1:A(x:write a,y:a);}"""))
     a, pin, out = ids(same_slot, "a", "pIn 0", "pOut 0")
     assert same_slot[pin][2] == same_slot[out][2] == [a]
     build("private", "script S {graph G {local a:int;} pin tap:int from G.local[0];}", "private slot")
@@ -178,7 +199,7 @@ def contracts(directory, cli, unit, engine, data):
           "same type")
 
     def reads(name):
-        out = invoke(unit, "effects", "--library", Path(__file__).resolve().parents[1] / "library",
+        out = invoke(unit, "effects", "--library", library,
                      directory / (name + ".nmf"))
         return [(r[1].split("#")[-1], r[3], r[5].split("#")[-1])
                 for r in (line.split("\t") for line in out.splitlines()[1:]) if r[2] == "read"]
@@ -259,11 +280,22 @@ def contracts(directory, cli, unit, engine, data):
     build("deadArm", "script S {wire v:bool=false && (8/0==4);}", "divide by zero")
     build("overflow", "script S {local a:int; local b:int; wire v:int=a+b;}", "overflow int32")
 
-    for name, text in (
-        ("member", """script Forward {in tick;out done;graph n { export local a:int=42;} on tick {let v=n.a; if v==42 && v>1 {emit done;}}}"""),
-        ("inout", """block B(inout n:int) {in tick; out done; on tick {let v=n; if v==42 {emit done;} } } script Forward {in tick; out done;local a:int=42;node b:B(n:inout a);tick -> b -> done;}"""),
-        ("read", """block B(read n:int) {in tick; out done; on tick {let v=n; if v==42 {emit done;} } } script Forward {in tick; out done;local a:int=42;node b:B(n:a);tick -> b -> done;}"""),
-    ):
+    member = """script Forward {
+        in tick; out done;
+        graph n { export local a:int=42; }
+        on tick { let v=n.a; if v==42 && v>1 {emit done;} }
+    }"""
+    capture = """block B(inout n:int) {
+        in tick; out done;
+        on tick { let v=n; if v==42 {emit done;} }
+    }
+    script Forward {
+        in tick; out done; local a:int=42;
+        node b:B(n:inout a);
+        tick -> b -> done;
+    }"""
+    read = capture.replace("inout n", "read n").replace("inout a", "a")
+    for name, text in (("member", member), ("inout", capture), ("read", read)):
         for named in ("", " as check"):
             graph = build(name + ("Named" if named else ""), text.replace("on tick", "on tick" + named))
             rows = edges(graph)
@@ -276,6 +308,26 @@ def contracts(directory, cli, unit, engine, data):
     build("timeOutput", """script S {in tick; graph n {pout wait:time=1ms;} on tick {let z=n.wait;}}""", "No handler read protocol")
     build("exposedOnly", """script S {in tick; graph n {pout x:int=0;} expose n.pout[0] as pout y; on tick {let z=y;}}""", "is not a register")
 
+    identity_alias = build("identityAlias", """script Forward {
+        in tick; out done; local a:CK3dEntity=none;
+        node cp:Identity(a) as current;
+        graph refs {export local b:CK3dEntity=none;}
+        on tick {let saved=current; if saved==refs.b {emit done;}}
+    }""")
+    invoke(engine, data, "--forward", identity_alias)
+    # A path and a quoted parameter can have the same display text.
+    collision = build("collision", """script Forward {
+        in tick; out done;
+        graph G {export local value:int=3;}
+        pin "G.value":int=4;
+        on tick {if G.value==3 {emit done;}}
+    }""")
+    rows = edges(collision)
+    real, other = ids(rows, "value", "G.value")
+    assert any(k == "input" and src == [real] for _, k, src in rows.values())
+    assert not any(k == "input" and src == [other] for _, k, src in rows.values())
+    invoke(engine, data, "--forward", collision)
+
     same = """script Forward {
         in tick; out done;
         graph refs { export local a:CK3dEntity=none; export local b:CK3dEntity=none; }
@@ -284,6 +336,7 @@ def contracts(directory, cli, unit, engine, data):
     for name, text in (("equal", same), ("notEqual", same.replace("saved==refs.b", "!(saved!=refs.b)"))):
         graph = build(name, text)
         invoke(engine, data, "--data-identity", graph)
+        invoke(engine, data, "--data-model", directory / (name + ".nmf"))
     build("differentClass", same.replace("b:CK3dEntity", "b:CKMaterial"), "same object class")
     build("noOrder", same.replace("saved==", "saved<"), "cannot combine")
     build("notNumeric", same.replace("refs.b {emit", "0 {emit"), "cannot combine")
@@ -307,7 +360,6 @@ def contracts(directory, cli, unit, engine, data):
         lookup.Found -> select;
     }""")
     invoke(engine, data, "--data-names", names)
-    os.environ["NMF_LIBRARY_DIR"] = str(Path(__file__).resolve().parents[1] / "library")
     invoke(engine, data, "--data-runtime", directory)
 
 

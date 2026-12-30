@@ -69,7 +69,8 @@ typedef struct nmf_pending_update {
  * directly without an nmf_world_t or trace allocation. */
 typedef struct nmf_runtime_hooks {
     /* Read parameter `index` as a 32-bit word (int32, bool 0/1, or binary32
-     * milliseconds for time). Return false to fall back to its declared default. */
+     * milliseconds for time, or an opaque identity). False falls back to a
+     * declared default only for owned parameters. A borrowed read fails. */
     bool (*read_parameter)(void *user, unsigned index, int32_t *out_word);
     void (*emit_output)(void *user, unsigned output);
     bool (*wall_clock_ns)(void *user, uint64_t *out_ns);

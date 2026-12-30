@@ -5,6 +5,7 @@
 #include "nmf/block_ids.h"
 #include "../src/model/parameter_types.h"
 #include "../adapters/libnmo/internal.h"
+#include "../src/behavior/runtime.h"
 #include "engine_harness.h"
 #include "nmf/effects.h"
 #include "../src/build/script.h"
@@ -5210,6 +5211,68 @@ static bool check_forward(nmo_context_t *ctx, const char *file, bool identity)
     return ok;
 }
 
+typedef struct borrowed_input {
+    int32_t a, b;
+    unsigned requests, fail_at;
+} borrowed_input_t;
+
+static bool read_borrowed(void *user, unsigned index, int32_t *word)
+{
+    borrowed_input_t *input = user;
+    if (index != input->requests++ || index == input->fail_at)
+        return false;
+    *word = index ? input->b : input->a;
+    return true;
+}
+
+static bool check_borrowed_model(nmo_context_t *ctx, const char *path)
+{
+    char *text = NULL;
+    size_t size = 0;
+    if (!nmf_test_read_file(path, &text, &size))
+        return false;
+    nmf_source_t unit = {"identity.nmf", text, size};
+    nmf_diagnostic_t diag = {0};
+    nmf_program_t *program = NULL;
+    nmf_catalog_t catalog = nmf_libnmo_catalog(ctx);
+    bool ok = nmf_analyze_expansion(&unit, 1, nmf_test_libraries(), nmf_build_expand_facts, &catalog,
+                                    &program, &diag) == NMF_OK;
+    const nmf_behavior_t *b = ok ? nmf_program_behavior(program, 0) : NULL;
+    ok = b && b->parameter_count == 2 && b->parameters[0].source && b->parameters[1].source;
+    for (unsigned form = 0; ok && form < 3; ++form) {
+        nmf_world_t *world = NULL;
+        nmf_steps_t *steps = NULL;
+        nmf_interpreter_t *in = NULL;
+        const nmf_runtime_hooks_t hooks = {.read_parameter = read_borrowed};
+        ok = nmf_world_create(b, &world) == NMF_OK &&
+             (!form || nmf_steps_build(b, &steps) == NMF_OK) &&
+             (form != 2 || nmf_steps_fold(steps) == NMF_OK) &&
+             (form ? nmf_interpreter_create_steps(steps, world, &in)
+                   : nmf_interpreter_create(b, world, &in)) == NMF_OK;
+        /* Same four observations as check_forward, followed by a failed
+         * first or second request. Failed reads must not look like null. */
+        for (unsigned i = 0; ok && i < 6; ++i) {
+            borrowed_input_t input = {.a = i == 0 ? 0 : 7, .b = i == 3 ? 8 : i == 2 ? 7 : 0,
+                                      .fail_at = i < 4 ? 2 : i - 4};
+            nmf_interpreter_set_hooks(in, &hooks, &input);
+            nmf_visit_result_t result = {0};
+            ok = nmf_interpreter_visit(in, 1, i + 1, 0, &result) == NMF_OK &&
+                 input.requests == (i == 4 ? 1 : 2) && result.fault == (i >= 4) &&
+                 result.pulses == (i == 0 || i == 2);
+            if (!ok)
+                fprintf(stderr, "identity model %u case %u: %u reads, fault %d, pulses %u\n",
+                        form, i, input.requests, result.fault, result.pulses);
+        }
+        nmf_interpreter_destroy(in);
+        nmf_steps_destroy(steps);
+        nmf_world_destroy(world);
+    }
+    nmf_program_destroy(program);
+    nmf_diagnostic_release(&diag);
+    free(text);
+    return ok;
+}
+
 typedef struct publication_log {
     nmo_object_id_t alter, order[8];
     size_t count;
@@ -5424,9 +5487,10 @@ static bool data_edges(nmo_context_t *ctx, const char *file)
 
 int main(int argc, char **argv)
 {
-    if (argc == 4 && !strcmp(argv[2], "--data-publication")) {
+    if (argc == 4 && (!strcmp(argv[2], "--data-publication") || !strcmp(argv[2], "--data-model"))) {
         nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
-        bool ok = ctx && check_publication(ctx, argv[3], false) && check_publication(ctx, argv[3], true);
+        bool ok = ctx && (!strcmp(argv[2], "--data-model") ? check_borrowed_model(ctx, argv[3])
+                        : check_publication(ctx, argv[3], false) && check_publication(ctx, argv[3], true));
         if (ctx)
             nmo_context_release(ctx);
         return ok ? EXIT_SUCCESS : EXIT_FAILURE;
