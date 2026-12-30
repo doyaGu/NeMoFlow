@@ -59,9 +59,14 @@ int main(void)
 }
 ]=])
 
+set(flags)
+if(CONFIG)
+    string(TOUPPER "${CONFIG}" upper)
+    list(APPEND flags "-DCMAKE_C_FLAGS_${upper}=${CONFIG_FLAGS}")
+endif()
 run_cmake(-S "${SCRATCH}/consumer" -B "${SCRATCH}/build" ${generator_args}
     "-DCMAKE_BUILD_TYPE=${CONFIG}"
     "-DCMAKE_C_COMPILER=${COMPILER}" "-DCMAKE_C_COMPILER_LAUNCHER=${LAUNCHER}"
-    "-DCMAKE_C_FLAGS=${C_FLAGS}"
+    "-DCMAKE_C_FLAGS=${C_FLAGS}" ${flags}
     "-DCMAKE_PREFIX_PATH=${SCRATCH}/prefix" "-Dlibnmo_DIR=${LIBNMO_DIR}")
 run_cmake(--build "${SCRATCH}/build" ${config_args})

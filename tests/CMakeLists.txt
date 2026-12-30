@@ -467,6 +467,15 @@ if(TARGET nmf_libnmo_engine AND TARGET nmo::bb_virtools)
 endif()
 
 if(NMF_INSTALL AND TARGET nmf::libnmo_engine AND libnmo_DIR AND NOT CMAKE_CROSSCOMPILING)
+    # Link the installed consumer with the same instrumentation as the
+    # static libraries, including flags defined only for the active config.
+    set(consumer_flags "")
+    set(consumer_configs ${CMAKE_CONFIGURATION_TYPES} ${CMAKE_BUILD_TYPE})
+    list(REMOVE_DUPLICATES consumer_configs)
+    foreach(config IN LISTS consumer_configs)
+        string(TOUPPER "${config}" upper)
+        string(APPEND consumer_flags "$<$<CONFIG:${config}>:${CMAKE_C_FLAGS_${upper}}>")
+    endforeach()
     add_test(NAME nmf_libnmo_engine_install
         COMMAND "${CMAKE_COMMAND}"
             "-DBUILD_DIR=${PROJECT_BINARY_DIR}"
@@ -480,7 +489,7 @@ if(NMF_INSTALL AND TARGET nmf::libnmo_engine AND libnmo_DIR AND NOT CMAKE_CROSSC
             "-DCONFIG=$<CONFIG>"
             "-DCOMPILER=${CMAKE_C_COMPILER}"
             "-DLAUNCHER=${CMAKE_C_COMPILER_LAUNCHER}"
-            "-DC_FLAGS=${CMAKE_C_FLAGS}"
+            "-DC_FLAGS=${CMAKE_C_FLAGS}" "-DCONFIG_FLAGS=${consumer_flags}"
             "-DLIBNMO_DIR=${libnmo_DIR}"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/libnmo_engine_install.cmake")
 endif()
