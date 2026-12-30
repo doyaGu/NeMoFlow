@@ -5486,6 +5486,7 @@ static bool data_edges(nmo_context_t *ctx, const char *file)
 }
 
 #include "pulse_visits.inc"
+#include "engine/nmo_engine_render.h"
 #include "resource_views.inc"
 
 int main(int argc, char **argv)

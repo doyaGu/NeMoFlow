@@ -89,6 +89,12 @@ script Demo for &lvl {in go;out ok;out missed;view object data:Table=&scores; on
     current = control.replace("view object data:Table=&scores;",
                               "local v:CKDataArray=&scores; view read data:Table=v;")
     execute("current", current, success)
+    swapped = current.replace("object lvl:", """
+object alternate:DataArray {name:"Replacement";columns:[{name:"i",type:int}];rows:[[21]];}
+object lvl:""")
+    execute("rebound", swapped, ["pass 0 11 1 1 0 0", "pass 1 21 1 1 0 1"])
+    execute("wrongShape", swapped.replace('type:int}];rows:[[21]]', 'type:str}];rows:[["wrong"]]'),
+            ["pass 0 11 1 1 0 0", "pass 1 0 1 0 0 1"])
     fault = ["pass 0 9 0 0 0 1", "pass 1 9 0 0 0 1"]
     execute("null", current.replace("=&scores;", "=none;"), fault)
     execute("missing", fixed("""write(data[2].points,4) else {
@@ -133,10 +139,35 @@ script Demo for &lvl {in go;out ok;out missed;view object data:Table=&scores; on
     build("badLayout", video.replace("points:int", "points:str").replace("type:int", "type:str").replace(
         "[[9]]", '[["str"]]'), "Incompatible video result layout")
     build("badPermission", video.replace("pout installed", "pin installed"), "read/write permission")
-    execute("modes", video, ["shape 6 4 published 0", "pass 0 0 0 1 0 0",
-                             "shape 6 4 published 0", "pass 1 0 0 1 0 1"])
+    execute("modes", video, ["shape 6 4 published 2", "pass 0 0 0 1 0 0",
+                             "shape 6 4 published 2", "pass 1 0 0 1 0 1"])
     execute("rejection", video.replace("driver:0", "driver:2"),
             ["shape 0 4 published 8", "pass 0 -1 0 1 0 0", "shape 0 4 published 8", "pass 1 -1 0 1 0 1"])
+
+    scan = """import Video as V;
+schema Table for DataArray { points:int at 0; }
+schema Adapters for DataArray {id:int at 1;}
+object adapters:DataArray {name:"Drivers"; columns:[{name:"label",type:str},{name:"index",type:int}];}
+object scores:DataArray {name:"Score";columns:[{name:"i",type:int}];rows:[[9]];}
+object lvl:Level {name:"Level";}
+script Demo for &lvl {
+ in go;out ok;
+ view object data:Table=&scores;
+ view object devices:Adapters=&adapters;
+ export local installedDriver:int=7;
+ export local installedMode:int=8;
+ on go {
+   let driver=call V.listDrivers(into:devices,installed:write installedDriver) else {return;};
+   let n=call V.listModes(driver:driver,into:data,installed:write installedMode) else {return;};
+   write(data[0].points,n+10) else {return;};
+   emit ok;
+ }
+}"""
+    execute("scan", scan, ["installed 0 2 drivers 1", "pass 0 12 0 3 0 0",
+                           "installed 0 2 drivers 1", "pass 1 12 0 1 0 1"])
+    execute("partial", scan.replace("driver:driver", "driver:driver+1"),
+            ["installed 0 8 drivers 1", "pass 0 -1 0 2 0 0",
+             "installed 0 8 drivers 1", "pass 1 -1 0 1 0 1"])
 
     key = 'import Input as I; ' + fixed("""
         let down=call I.isHeld(binding:selectedKey);
@@ -191,6 +222,11 @@ script Demo for &lvl {in go;out ok;out missed;view object data:Table=&scores; on
         if v>1.7 {write(data[0].points,42) else {return;};}
     """).replace("at 0;", "at 0; ratio:float at 1;").replace(
         "type:int}", 'type:int},{name:"r",type:float}').replace("[[9]]", "[[9,0.0]]")
+    sample = "let v=read(data[0].ratio) else {return;};"
+    shared = floats.split("on go")[0] + f"in again; on go {{{sample}}} on again {{{sample}}} }}"
+    build("sharedReads", shared, None, *ext)
+    build("readWrite", shared.replace(sample, "write(data[0].ratio,1.0) else {return;};", 1),
+          "E_FLOW_RTL_CONFLICT", *ext)
     execute("floatColumn", floats, ["pass 0 42 1 2 0 0", "pass 1 42 0 1 0 1"])
 
 

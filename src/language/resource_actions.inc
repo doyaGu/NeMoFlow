@@ -265,7 +265,7 @@ static void resource_action(env_t *e, stmt_t *s, expr_t *x, name_t member, args_
                 store->span = x->span;
                 store->kind = NMF_STMT_ASSIGN;
                 store->as.assign.name = publish->as.path.name;
-                store->as.assign.value = v.expr;
+                store->as.assign.value = path(c, result);
                 body_t *b = &step->as.if_let.then;
                 stmt_t **items = NEW(c, stmt_t *, b->count + 1);
                 items[0] = store;

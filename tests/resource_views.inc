@@ -1,5 +1,5 @@
 typedef struct resource_probe {
-    nmo_object_id_t table, flag;
+    nmo_object_id_t table, flag, drivers;
     bool allow_write;
     unsigned read, write, parameters, generations;
     bool invalidate;
@@ -10,7 +10,7 @@ static bool resource_access(void *user, nmo_engine_t *engine, nmo_object_id_t bl
 {
     resource_probe_t *probe = user;
     (void)engine;
-    if (!block || !table || table != probe->table || column < -1)
+    if (!block || !table || (table != probe->table && table != probe->drivers) || column < -1)
         return false;
     if (parameter) {
         ++probe->parameters;
@@ -27,7 +27,8 @@ static bool grant_structure(void *user, nmo_engine_t *engine, nmo_object_id_t bl
                             int operation)
 {
     (void)engine;
-    return block && operation && table == ((resource_probe_t *)user)->table;
+    resource_probe_t *probe = user;
+    return block && operation && (table == probe->table || table == probe->drivers);
 }
 
 static uint64_t layout_generation(void *user, nmo_engine_t *engine, nmo_object_id_t table)
@@ -61,7 +62,8 @@ static bool run_resources(nmo_context_t *ctx, const char *path, bool vm, bool in
     const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
     nmo_object_id_t script = behavior_named(repo, "Demo");
     resource_probe_t probe = {
-        .invalidate = invalidate, .table = object_named(repo, "Score"), .flag = object_named(repo, "Active")};
+        .invalidate = invalidate, .drivers = object_named(repo, "Drivers"),
+        .table = object_named(repo, "Score"), .flag = object_named(repo, "Active")};
     nmf_column_lease_t leases[4] = {0};
     char strings[128];
     nmf_resource_policy_t policy = {.user = &probe, .strings = strings, .bytes = sizeof(strings),
@@ -77,7 +79,17 @@ static bool run_resources(nmo_context_t *ctx, const char *path, bool vm, bool in
               nmo_bb_virtools_register(engine) == NMO_OK &&
               nmf_libnmo_engine_register_views(engine, &policy) == NMO_OK &&
               nmo_engine_start(engine, NMO_ENGINE_START_NONE) == NMO_OK;
+    nmo_object_id_t replacement = object_named(repo, "Replacement");
+    if (ok)
+        ok = nmo_engine_set_screen_mode(engine, 2) == NMO_OK;
     for (int i = 0; ok && i < 2; ++i) {
+        if (replacement && i) {
+            probe.table = replacement;
+            if (nmo_engine_set_param_value(engine, local_named(repo, "v"), &replacement, sizeof(replacement)) != NMO_OK) {
+                ok = false;
+                break;
+            }
+        }
         probe.read = probe.write = probe.parameters = 0;
         probe.allow_write = i == 0;
         policy.used = 0;
@@ -93,6 +105,14 @@ static bool run_resources(nmo_context_t *ctx, const char *path, bool vm, bool in
         for (int j = 0; j < nmo_engine_console_line_count(engine); ++j)
             if (nmo_engine_console_line(engine, j, &line))
                 printf("log %s\n", line.text);
+        if (probe.drivers) {
+            int32_t driver, mode;
+            ok = ok && word(engine, local_named(repo, "installedDriver"), &driver) &&
+                 word(engine, local_named(repo, "installedMode"), &mode);
+            if (ok)
+                printf("installed %d %d drivers %d\n", driver, mode,
+                       nmo_engine_array_row_count(engine, probe.drivers));
+        }
         int32_t published = -1;
         nmo_object_id_t output = nmo_engine_behavior_output_parameter(engine, script, 0);
         if (output && !word(engine, output, &published))

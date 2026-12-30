@@ -118,6 +118,14 @@ enum nmf_view_operation {
     NMF_FLOAT_FROM_INT, NMF_FLOAT_DIVIDE, NMF_FLOAT_LT, NMF_FLOAT_LE, NMF_FLOAT_GT,
     NMF_FLOAT_GE, NMF_FLOAT_EQ, NMF_FLOAT_NE
 };
+/* Structural operations use a read-shaped result ABI. Their table
+ * mutations must be visible to scheduling and independent effect checks. */
+static inline int nmf_view_mutates_table(int op)
+{
+    return op == NMF_ROWS_APPEND_FLAG || op == NMF_ROWS_DROP ||
+           (op >= NMF_ROWS_EQUAL && op <= NMF_ROWS_FLAG_EQUAL) ||
+           op == NMF_VIDEO_DRIVERS || op == NMF_VIDEO_MODES;
+}
 #define NMF_ARRAY_CELL_VERSION 0x00010000u
 
 /* The message inbox of a behavior: one ticket per scope + delivery key.

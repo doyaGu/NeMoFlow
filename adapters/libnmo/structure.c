@@ -201,7 +201,7 @@ static nmo_status_t record_resource_effects(nmf_structure_t *s, nmf_report_t *r)
         nmf_resource_effect_t effect = {
             .file_id = target->reference_file_id, .column = column,
             .write = moves || nmf_guid_equal(guid, write) || (view && (guid.d2 == NMF_VIEW_WRITE_LO ||
-                     (operation >= NMF_ROWS_APPEND_FLAG && operation != NMF_ROWS_FLAG && operation != NMF_ROWS_TEXT))),
+                     nmf_view_mutates_table(operation))),
             .controller = v->parent,
         };
         for (size_t j = 0; j < count; j++) {

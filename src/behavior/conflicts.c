@@ -118,9 +118,8 @@ static void cell(analysis_t *a, const nmf_action_t *access)
     /* Dynamic providers may select any table. Parameter columns can also
      * share a single underlying parameter across tables and ordinals. */
     const nmf_column_t *source = &a->b->columns[access->as.array.column];
-    bool write = access->as.array.value != NULL ||
-                 (source->operation >= NMF_ROWS_APPEND_FLAG && source->operation != NMF_ROWS_FLAG &&
-                  source->operation != NMF_ROWS_TEXT);
+    value(a, access->as.array.token);
+    bool write = access->as.array.value != NULL || nmf_view_mutates_table(source->operation);
     touch(a, a->columns + source->storage, write, access->span);
     if (!source->field)
         return;

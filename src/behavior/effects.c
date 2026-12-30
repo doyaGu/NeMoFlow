@@ -133,9 +133,7 @@ static void actions(const nmf_behavior_t *model, bounds_t *b, nmf_actions_t body
             value(b, a->as.array.value);
             value(b, a->as.array.token);
             b->effects |= BIT(a->as.array.value ? NMF_FX_CELL_WRITE : NMF_FX_CELL_READ);
-            if (model->columns[a->as.array.column].operation >= NMF_ROWS_APPEND_FLAG &&
-                model->columns[a->as.array.column].operation != NMF_ROWS_FLAG &&
-                model->columns[a->as.array.column].operation != NMF_ROWS_TEXT)
+            if (nmf_view_mutates_table(model->columns[a->as.array.column].operation))
                 b->effects |= BIT(NMF_FX_CELL_WRITE);
             b->failures |= BIT(NMF_FAILURE_RESOURCE) | BIT(NMF_FAILURE_NOT_FOUND);
             break;
