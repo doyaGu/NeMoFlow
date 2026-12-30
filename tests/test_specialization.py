@@ -335,8 +335,9 @@ timer job(v:int):frames { n=v; } }"""
     check(identity + edge.replace("Id(n)>0", "Id::<bool>(n)"), "Incompatible")
     check("variant Extra{ B(); } operation Id{(v:int)->int=v;}" + edge)
     sync = (Path(__file__).parent / "scenarios/sync-calls.nmf").read_text()
-    language.write_text(identity + sync.replace("actual: Actual", "actual: Id::<int>(Actual)"))
-    cli("compile", "--new", language, "--target", "nmo-ext", "--profile", "libnmo-sync-v3",
+    sync_source = folder / "sync.nmf"
+    sync_source.write_text(identity + sync.replace("actual: Actual", "actual: Id::<int>(Actual)"))
+    cli("compile", "--new", sync_source, "--target", "nmo-ext", "--profile", "libnmo-sync-v3",
         "-o", folder / "sync.nms")
     check(KEEP + "script A=Register<int>(initial:0); script B=Register(initial:false);")
     check("refine P=int[0..=1];" + block + "B<P>;", "Nominal block")
