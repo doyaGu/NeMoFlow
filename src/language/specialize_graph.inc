@@ -523,8 +523,7 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
             type_t *t = !dep ? slot(&scope, &params[i].type)
                              : typed_position(dep) ? slot_type(&scope, dep->type) : NULL;
             bind(&scope, params[i].name, term(t, NULL), !dep, false);
-            if (dep && scope.names)
-                scope.names->access = dep->kind;
+            authorize(&scope, dep);
         }
         out->as.block.items = graph(&scope, r->as.block.items);
         append(d->env, out);
@@ -785,12 +784,19 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
         case NMF_STMT_ASSIGN: {
             binding_t *b = find(e, s->as.assign.name, false);
             if (e->action) {
-                if (!b || (b->access != NMF_DEP_WRITE && b->access != NMF_DEP_INOUT) || s->as.assign.place)
+                if (s->as.assign.place)
+                    b = position_member(e, s->as.assign.place);
+                if (!b || (b->access != NMF_DEP_WRITE && b->access != NMF_DEP_INOUT))
                     error(e, s->span, "Assignment requires a writable action position", s->as.assign.name.text.data);
                 if (b->access == NMF_DEP_WRITE && s->as.assign.compound)
                     error(e, s->span, "Compound assignment reads a write-only position", NULL);
-                if (!e->symbolic)
-                    s->as.assign.name = b->value.expr->as.path.name;
+                if (!e->symbolic) {
+                    expr_t *dest = b->value.expr;
+                    if (!dest || dest->kind != NMF_EXPR_PATH || dest->as.path.count)
+                        error(e, s->span, "Direct assignment requires an owned handler slot", NULL);
+                    s->as.assign.name = dest->as.path.name;
+                    s->as.assign.place = NULL;
+                }
             } else if (e->symbolic) {
                 const item_t *item = graph_item(e, s->as.assign.name);
                 bool port = item && item->kind == NMF_ITEM_PORT && !item->as.port.pulse &&
@@ -1064,7 +1070,12 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
             if (typed_position(&a->as.binding.declaration)) {
                 nmf_dependency_t *d = &a->as.binding.declaration;
                 bind(e, d->name, term(storage(e, &d->type), NULL), false, false);
-                e->names->access = d->kind;
+                authorize(e, d);
+            } else if (a->as.binding.declaration.kind == NMF_DEP_BUNDLE) {
+                nmf_dependency_t *d = &a->as.binding.declaration;
+                bind(e, d->name, term(NULL, NULL), false, false);
+                authorize(e, d);
+                e->names->fields = a->as.binding.fields;
             }
             break;
         case NMF_ITEM_REG:
@@ -1145,7 +1156,7 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
                 nmf_dependency_t *d = deps->items + j;
                 type_t *t = typed_position(d) ? storage(e, &d->type) : NULL;
                 bind(&nested, d->name, term(t, NULL), false, false);
-                nested.names->access = d->kind;
+                authorize(&nested, d);
             }
             a->as.graph.items = graph(&nested, a->as.graph.items);
             break;
@@ -1261,9 +1272,10 @@ static root_t *transform(env_t *e, const root_t *root)
         scope.inline_block = r->flat ? r : NULL;
         for (size_t i = 0; i < r->as.block.parameter_count; ++i) {
             const nmf_dependency_t *d = r->as.block.parameters[i].dependency;
-            if (typed_position(d)) {
-                bind(&scope, d->name, term(slot_type(&scope, d->type), NULL), false, false);
-                scope.names->access = d->kind;
+            if (typed_position(d) || (d && d->kind == NMF_DEP_BUNDLE)) {
+                type_t *t = typed_position(d) ? slot_type(&scope, d->type) : NULL;
+                bind(&scope, d->name, term(t, NULL), false, false);
+                authorize(&scope, d);
             }
         }
         r->as.block.items = graph(&scope, r->as.block.items);

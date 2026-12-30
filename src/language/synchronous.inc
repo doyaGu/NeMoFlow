@@ -168,6 +168,8 @@ static type_t *formal_type(env_t *e, nmf_ast_parameter_t p)
         validate_type(e, p.value_type);
         return resolve(e, p.value_type);
     }
+    if (p.dependency->kind == NMF_DEP_BUNDLE && p.dependency->schema)
+        return NULL;
     if (!nmf_is_position_role(p.dependency->kind))
         error(e, p.name.span, "Expected a synchronous value or position parameter", p.name.text.data);
     type_t *t = resolve(e, p.dependency->type);
@@ -191,8 +193,7 @@ static void check_action(def_t *d)
         if (find(&scope, p.name, false) || is(p.name, "_"))
             error(&scope, p.name.span, "Duplicate or shadowed action parameter", p.name.text.data);
         bind(&scope, p.name, term(formal_type(&scope, p), NULL), !p.dependency, false);
-        if (p.dependency)
-            scope.names->access = p.dependency->kind;
+        authorize(&scope, p.dependency);
     }
     sequence(&scope, r->as.block.body, false, NULL);
 }
@@ -200,6 +201,8 @@ static void check_action(def_t *d)
 static term_t borrow(env_t *e, expr_t *x, type_t *t, nmf_dep_kind_t need)
 {
     binding_t *b = bare(e, x);
+    if (!b)
+        b = position_member(e, x);
     if (!b || b->stable || b->value.type != t)
         error(e, x->span, "Borrow requires a position of exactly the declared type", NULL);
     nmf_dep_kind_t access = b->access;
@@ -255,6 +258,18 @@ static bool invoke_action(env_t *e, stmt_t *s, expr_t *x, continuation_t *k)
         if (arg->mode != nmf_position_mode(role))
             error(e, arg->span, "Action argument requires exact parameter mode", p.name.text.data);
         type_t *t = formal_type(&body, p);
+        if (role == NMF_DEP_BUNDLE) {
+            binding_t *group = bare(e, arg);
+            if (!group || !group->schema || group->schema != p.dependency->schema)
+                error(e, arg->span, "Expected the declared nominal bundle", p.name.text.data);
+            term_t origin = group->value;
+            if (!origin.expr)
+                origin.expr = path(c, group->name);
+            bind(&body, p.name, origin, false, false);
+            authorize(&body, p.dependency);
+            body.names->fields = group->fields;
+            continue;
+        }
         term_t v = role ? borrow(e, arg, t, role) : solve(e, arg, t);
         if (!role && !body.symbolic && !v.captured)
             v = capture_value(e, v, arg->span);

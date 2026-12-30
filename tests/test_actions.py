@@ -129,16 +129,36 @@ action seek(inout dst:int,x:int)->int {
         ("missingArm", change, f"let r={call}; match(r){{Err(_)=>{{}}}}", "exhaustive"),
         ("duplicateArm", change, f"let r={call}; match(r){{Err(_)=>{{}} Err(_)=>{{}}}}", "one Ok"),
         ("hidden", change, f"let r={call}; let x=make Pair<int>(first:r,second:0);", "complete Result"),
-        ("readonly", "action A(read x:int){x=1;}", "", "writable action position"),
+        ("readonly", "action A(read x:int){x=1;}", "", "cannot write through read-only"),
         ("writeonly", "action A(write x:int){x=x+1;}", "", "write-only"),
         ("forwardRead", "action A(read x:int){call B(y:write x);} action B(write y:int){}",
-         "", "exceeds the available"),
+         "", "cannot write through read-only"),
         ("copy", "action A(write x:int){}", "let a=n; call A(x:write a);", "requires a position"),
         ("capture", "action A()->int{return n;}", "", "Unknown value"),
         ("unit", "action A() rejects {}", "let r=call A(); match(r){Ok(x)=>{}Err(_)=>{}}", "Ok(_)"),
         ("badReject", "action A(){reject;}", "", "rejects signature"),
     ]:
         build(key, script(body, decl), error)
+
+    grouped = """
+bundle Bindings { read initial:int; inout total:int; }
+action inc(inout x:int){x=x+1;}
+action adjust(bundle inputs:Bindings){
+    call inc(x:inout inputs.total);
+    inputs.total=inputs.total+inputs.initial;
+}
+action run(bundle forwarded:Bindings){call adjust(inputs:forwarded);}
+"""
+    client = script("call run(forwarded:slots);n=acc;", grouped,
+                    "local acc:int=0;pin base:int=4;bundle slots:Bindings={initial:base,total:inout acc};")
+    group_graph = build("group", client, scenario="expect reg n 5\nexpect emits done")
+    build("groupRead", client.replace("inout total", "read total"), "read-only")
+    build("groupValue", client.replace("call run(forwarded:slots);", "let v=slots;"), "bundle cannot")
+    build("wrongBundle", "bundle Other {read initial:int;inout total:int;}" +
+          client.replace("slots:Bindings", "slots:Other"), "nominal bundle")
+    build("groupWrite", client.replace("inout total", "write total").replace("total:inout", "total:write")
+          .replace("inputs.total+inputs.initial", "inputs.initial"), "exceeds the available")
+    build("pinBorrow", client.replace("n=acc;", "call inc(x:inout base);"), "exceeds the available")
 
     array = directory / "cells.nmf"
     array.write_text(script("let value=call fetch(index:0) else {emit missed; return;}; n=value;", """
@@ -239,6 +259,19 @@ start->[a.start,b.start]; left->a.tick;right->b.tick; a.first->newItem; b.first-
         "newItem", "next", "newItem", "next"]
     for graph in (original, other):
         assert "done" in observe(graph, "")
+    # Independent source reconstruction after erasing compile-time abstractions.
+    snapshot = build("productLift", record + """script Forward {
+        in start;in stop;in go;out done;pout n:int=0;pin a:int=4;pin b:int=2;
+        on go {let {first,second:t}=make Pair<int>(second:b,first:a); n=first+t;emit done;}
+    }""")
+    for graph in (snapshot, original, group_graph):
+        with TemporaryDirectory() as detached:
+            dst = Path(detached) / "fresh.nmf"
+            invoke(cli, "decompile", "--objects", "--lift", graph, "-o", dst)
+            restored = dst.with_suffix(".nms")
+            invoke(cli, "compile", "--new", dst, "-o", restored)
+            assert restored.read_bytes() == graph.read_bytes(), graph
+
     library = Path(__file__).resolve().parents[1] / "library"
     # A separately pinned assembly, never the candidate's own refreshed bound.
     before, after = [directory / x / "main.nmf" for x in ("before", "after")]

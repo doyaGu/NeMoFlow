@@ -159,7 +159,7 @@ static bool shadow(linker_t *l, name_t n, bool local)
  * independently for each instance during elaboration. */
 static const nmf_dependency_t *formal(const linker_t *l, nmf_text_t name)
 {
-    if (!l->graph_depth && l->owner->kind == NMF_ROOT_BLOCK) {
+    if (!l->graph_depth && (l->owner->kind == NMF_ROOT_BLOCK || l->owner->kind == NMF_ROOT_ACTION)) {
         for (size_t i = 0; i < l->owner->as.block.parameter_count; ++i) {
             const nmf_ast_parameter_t *p = l->owner->as.block.parameters + i;
             if (nmf_text_equal(name, p->name.text))
@@ -176,7 +176,8 @@ static void require_publication(linker_t *l, name_t n)
 {
     const nmf_dependency_t *d = formal(l, n.text);
     if (d && d->kind == NMF_DEP_READ)
-        bad(l, n, "cannot publish through read-only");
+        bad(l, n, l->owner->kind == NMF_ROOT_ACTION ? "cannot write through read-only" :
+                                                     "cannot publish through read-only");
     else if (d && d->kind != NMF_DEP_INOUT && d->kind != NMF_DEP_WRITE && d->kind != NMF_DEP_BUNDLE)
         bad(l, n, "cannot rebind an identity");
 }
@@ -804,7 +805,7 @@ static bool statement(const nmf_ast_stmt_t *s, void *user)
     if (s->kind == NMF_STMT_ASSIGN) {
         if (s->as.assign.declares)
             local(&s->as.assign.name, l);
-        else if (!s->as.assign.qualified)
+        else if (!s->as.assign.place && !s->as.assign.qualified)
             require_publication(l, s->as.assign.name);
         else
             publication(l, s->as.assign.place);

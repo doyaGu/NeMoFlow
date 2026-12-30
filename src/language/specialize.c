@@ -68,6 +68,8 @@ struct binding {
     binding_t *next;
     nmf_dep_kind_t access;
     answer_t *answer;
+    const root_t *schema;
+    nmf_dependencies_t fields;
 };
 struct definition {
     const root_t *root;
@@ -478,5 +480,42 @@ static nmf_ast_items_t graph(env_t *, nmf_ast_items_t);
 static void push_stmt(env_t *, nmf_ast_block_t *, size_t *, nmf_ast_stmt_t *);
 #include "inference.inc"
 #include "refinement.inc"
+/* A bundle is a compile-time path, never a record or a runtime cell. */
+static void authorize(env_t *e, const nmf_dependency_t *d)
+{
+    if (!d)
+        return;
+    if (is(d->name, "_"))
+        error(e, d->name.span, "A dependency needs a name", NULL);
+    e->names->access = d->kind;
+    e->names->schema = d->schema;
+}
+
+static binding_t *position_member(env_t *e, expr_t *x)
+{
+    if (!x || x->kind != NMF_EXPR_PATH || !x->as.path.field || x->as.path.count != 1)
+        return NULL;
+    const nmf_dependency_t *field = x->as.path.field;
+    binding_t *group = find(e, x->as.path.name, false);
+    if (!group || !group->schema || !nmf_is_position_role(field->kind))
+        return NULL;
+    expr_t *source = COPY(e->c, x);
+    if (group->value.expr)
+        source->as.path.name = group->value.expr->as.path.name;
+    for (size_t i = 0; i < group->fields.count; ++i) {
+        const nmf_dependency_t *actual = group->fields.items + i;
+        if (same(actual->name, field->name)) {
+            source = COPY(e->c, actual->argument);
+            source->mode = NMF_ARG_VALUE;
+            break;
+        }
+    }
+    binding_t *b = NEW(e->c, binding_t, 1);
+    b->name = field->name;
+    b->access = field->kind;
+    b->value = term(resolve(e, field->type), source);
+    return b;
+}
+
 #include "specialize_values.inc"
 #include "specialize_graph.inc"
