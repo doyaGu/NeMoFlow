@@ -1352,7 +1352,7 @@ static bool write_choice(projection *p, const val *b, const route *edges, size_t
         previous = rank;
         next++;
     }
-    nmf_printf(p->out, "%*sflow %s {\n", depth, "", branch->node->label.data);
+    nmf_printf(p->out, "%*s%s -> {\n", depth, "", branch->node->label.data);
     for (size_t k = 1; k <= n; k++) {
         size_t slot = k % n;
         if (slot)
@@ -1449,8 +1449,7 @@ static bool write_routes(projection *p, const val *b, val *binding, const link_p
     if (length(routes) != length(links))
         return false;
     size_t covered = 0;
-    /* Emit the physical sequence. Only a sole, immediate activation can
-     * use flow without changing order when bindings are removed. */
+    /* Source occurrence is physical order, independent of editing groups. */
     each(i, links) {
         route *e = &edges[i];
         val *row = e->identity;
@@ -1476,7 +1475,8 @@ static bool write_routes(projection *p, const val *b, val *binding, const link_p
         bool loop = named ? closes_loop(p, b, edges, length(links), i)
                           : marks_loop(p, b, edges, length(links), i);
         size_t line = p->out->size;
-        nmf_printf(p->out, "%*s%s ", depth, "", named || (fanout && !loop) ? "link" : "flow");
+        nmf_printf(p->out, "%*s", depth, "");
+        const char *path_name = NULL;
         if (named) {
             char stem[48];
             snprintf(stem, sizeof(stem), "%s_%zu", immediate(e) ? "immediate" : "delayed", i + 1);
@@ -1487,8 +1487,11 @@ static bool write_routes(projection *p, const val *b, val *binding, const link_p
                     return false;
                 name = action.data;
             }
-            put(row, "link_name", string_value(p->arena, name));
-            nmf_printf(p->out, "%s = ", name);
+            val *label = string_value(p->arena, name);
+            if (!label)
+                return false;
+            put(row, "link_name", label);
+            path_name = label->as.text.data;
         }
         if (!endpoint(p, b, e->src, false))
             return false;
@@ -1516,15 +1519,16 @@ static bool write_routes(projection *p, const val *b, val *binding, const link_p
         covered = last + 1;
         if (!endpoint(p, b, edges[last].dst, true))
             return false;
-        if (named) {
-            nmf_printf(p->out, " { current_delay: %d, initial_delay: %d%s }", e->current, e->initial,
-                       loop ? ", loops: true" : "");
-            if (!immediate(e)) {
-                put(row, "current_delay", route_delay(p->arena, e->current));
-                put(row, "initial_delay", route_delay(p->arena, e->initial));
-            }
-        } else if (loop)
+        if (!immediate(e)) {
+            put(row, "current_delay", route_delay(p->arena, e->current));
+            put(row, "initial_delay", route_delay(p->arena, e->initial));
+            if (e->initial > 0)
+                nmf_printf(p->out, " delay visits(%d)", e->initial);
+        }
+        if (loop)
             nmf_printf(p->out, " loops");
+        if (path_name)
+            nmf_printf(p->out, " as %s", path_name);
         nmf_printf(p->out, ";\n");
     }
     return !p->arena->failed;
@@ -6281,7 +6285,7 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
         }
         continue;
     unsupported:
-        reject(l, x->span, "expected pulse ports, graphs, native nodes, named links or flow/on handlers");
+        reject(l, x->span, "expected pulse ports, graphs, native nodes, pulse connections or handlers");
         return NULL;
     }
     if (table.owners) {
@@ -6298,7 +6302,7 @@ static const val *restore_in(lowering *l, binding *entry, nmf_text_t name, nmf_a
         each(i, routes) {
             const val *edge = at(routes, i), *label = get(edge, "link_name");
             table.declaration = owners[i];
-            const val *delays = owners[i]->kind == NMF_ITEM_CONNECT ? owners[i]->as.connect.delays : NULL;
+            const val *delays = path_delays(owners[i]);
             if (!bind_edge(&table, get(edge, "from"), get(edge, "to"), label ? label->as.text : (nmf_text_t){0},
                            delays, owners[i]->span))
                 return NULL;

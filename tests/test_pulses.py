@@ -92,6 +92,20 @@ def pulses(folder, cli, engine, data, runtime, events):
     root = "in go; out done; "
     pair = root + "pulse q; go -> q delay visits(2) as fast; go -> q delay visits(4) as slow; q -> done;"
     graph = build("parallel", pair)
+    # A contextual keyword may be a real child. Reparse physical path
+    # order, delay periods and independent names in an empty directory.
+    saved = build("saved", pair.replace("pulse q;", "node timer: Nop;")
+                  .replace("-> q ", "-> timer.in[0] ").replace("q ->", "timer.out[0] ->"))
+    with TemporaryDirectory() as private:
+        source = Path(private) / "main.nmf"
+        invoke(cli, "--library", library, "decompile", "--objects", "--lift", saved, "-o", source)
+        view = source.read_text()
+        assert "timer.out[0] -> done;" in view and "flow " not in view
+        assert re.findall(r"delay visits\((\d+)\) as \w+;", view) == ["2", "4"]
+        assert list(Path(private).iterdir()) == [source]
+        out = source.with_suffix(".nms")
+        invoke(cli, "--library", library, "compile", "--new", source, "-o", out)
+        assert out.read_bytes() == saved.read_bytes()
     text = reload(graph)
     delayed = visits(graph, "", "0", "", "", "0", "", "", "", "")
     assert list(map(runs, delayed)) == [[], [], ["q"], [], ["q"], [], ["q"], [], ["q"]]

@@ -2566,6 +2566,17 @@ static void machine_fields(parser_t *p, nmf_ast_item_t *item, unsigned depth)
     item->as.fsm.items = items(p, depth + 1, BODY_FSM);
 }
 
+/* Context words such as timer and state can name structural endpoints.
+ * A member access or arrow cannot begin a declaration of that kind. */
+static bool route_head(const parser_t *p)
+{
+    if (p->lex.kind != NMF_TOKEN_IDENTIFIER)
+        return false;
+    nmf_lexer_t next = p->lex;
+    nmf_lexer_next(&next);
+    return next.kind == '.' || next.kind == '-';
+}
+
 static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
 {
     struct {
@@ -2600,19 +2611,20 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             } else if (kind == ANNOTATION_PORT && !port_attributes(p, &saved_active, &disabled, NULL, NULL))
                 break;
         }
+        bool route = body == BODY_GRAPH && !p->node_slots && !p->external && route_head(p);
         if (body == BODY_FSM && !at_word(p, "state")) {
             fail(p, "A state machine holds states only");
             break;
         }
-        if (body != BODY_FSM && at_word(p, "state")) {
+        if (!route && body != BODY_FSM && at_word(p, "state")) {
             fail(p, "A state belongs inside a state machine");
             break;
         }
-        if (body != BODY_STATE && (at_word(p, "enter") || at_word(p, "exit"))) {
+        if (!route && body != BODY_STATE && (at_word(p, "enter") || at_word(p, "exit"))) {
             fail(p, "An enter or exit block belongs inside a state");
             break;
         }
-        if (word(p, "export")) {
+        if (!route && word(p, "export")) {
             item.exported = true;
             item.writable = at_word(p, "inout") && next_word(p, "local");
             if (item.writable)
@@ -2626,7 +2638,9 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
                 break;
             }
         }
-        if (at_word(p, "view") && (next_word(p, "object") || next_word(p, "read"))) {
+        if (route)
+            flow_item(p, &item);
+        else if (at_word(p, "view") && (next_word(p, "object") || next_word(p, "read"))) {
             if (body != BODY_GRAPH || p->node_slots || p->external) {
                 fail(p, "A view belongs in a graph");
                 break;

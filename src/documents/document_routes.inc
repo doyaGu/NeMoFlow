@@ -154,6 +154,11 @@ static bool prepare_routes(route_table *t, bool native)
     return true;
 }
 
+static const val *path_delays(const item *x)
+{
+    return x->kind == NMF_ITEM_FLOW ? x->as.flow.visits : x->as.connect.delays;
+}
+
 static bool bind_edge(route_table *t, const val *src, const val *dst, nmf_text_t name,
                       const val *delays, nmf_span_t site)
 {
@@ -161,7 +166,9 @@ static bool bind_edge(route_table *t, const val *src, const val *dst, nmf_text_t
     int current = 0, initial = 0;
     if (!src || !dst)
         return reject(l, site, "unknown pulse, wrong direction or port out of range");
-    if (delays && (!is(delays, RECORD) || delays->as.record.count != 2u + !!get(delays, "loops") ||
+    if (is(delays, UNSIGNED))
+        initial = current = (int)delays->as.unsigned_integer;
+    else if (delays && (!is(delays, RECORD) || delays->as.record.count != 2u + !!get(delays, "loops") ||
                    !delay(get(delays, "current_delay"), &current) ||
                    !delay(get(delays, "initial_delay"), &initial)))
         return reject(l, delays->span, "expected current_delay and initial_delay");
@@ -174,8 +181,10 @@ static bool bind_edge(route_table *t, const val *src, const val *dst, nmf_text_t
         put(row, "to", dst);
         if (name.size)
             put(row, "link_name", string_value(l->arena, name.data));
-        put(row, "current_delay", get(delays, "current_delay"));
-        put(row, "initial_delay", get(delays, "initial_delay"));
+        if (delays) {
+            put(row, "current_delay", route_delay(l->arena, current));
+            put(row, "initial_delay", route_delay(l->arena, initial));
+        }
         return !l->arena->failed;
     }
     each(i, t->routes) {
@@ -216,7 +225,8 @@ static bool bind_path(route_table *t, const val *output, const nmf_ast_expr_t *s
             for (size_t j = 0; j < (list ? step->as.list.count : 1); ++j) {
                 const nmf_ast_expr_t *to = list ? step->as.list.items[j] : step;
                 const val *dst = resolve(t->l, t->id, t->items, to, true);
-                if (!bind_edge(t, src, dst, (nmf_text_t){0}, NULL, to->span))
+                const item *x = t->declaration;
+                if (!bind_edge(t, src, dst, x->as.flow.name.text, path_delays(x), to->span))
                     return false;
             }
         }
