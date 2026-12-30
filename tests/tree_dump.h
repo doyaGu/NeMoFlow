@@ -180,6 +180,13 @@ static json_t *arguments(tree_t *t, nmf_ast_arguments_t list)
 
 static json_t *expression(tree_t *t, const nmf_ast_expr_t *e)
 {
+    if (e->mode) {
+        nmf_ast_expr_t value = *e;
+        value.mode = NMF_ARG_VALUE;
+        json_t *wrapped = object(t);
+        put(t, wrapped, nmf_arg_prefix(e->mode), expression(t, &value));
+        return wrapped;
+    }
     json_t *o;
     switch (e->kind) {
     case NMF_EXPR_VALUE:
@@ -507,6 +514,8 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
         break;
     case NMF_ITEM_STATE:
     case NMF_ITEM_GRAPH:
+        if (v->as.graph.arguments.count)
+            put(t, o, "arguments", arguments(t, v->as.graph.arguments));
         if (v->as.graph.bindings.count)
             put(t, o, "bindings", dependencies(t, v->as.graph.bindings));
         put_name(t, o, "name", v->as.graph.name);
@@ -655,6 +664,8 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
         put_kind(t, o, "wire");
         break;
     case NMF_ITEM_EXPOSE:
+        if (v->as.expose.binding)
+            put(t, o, v->as.expose.output ? "writes" : "from", expression(t, v->as.expose.binding));
         put_name(t, o, "name", v->as.expose.name);
         put(t, o, "parameter", expression(t, v->as.expose.parameter));
         put_kind(t, o, v->as.expose.output ? "expose_pout" : "expose_pin");
@@ -697,6 +708,8 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
         put_kind(t, o, "node");
         break;
     case NMF_ITEM_OPERATION: {
+        if (v->as.operation.bindings.count)
+            put(t, o, "bindings", items(t, v->as.operation.bindings));
         json_t *operation = object(t);
         put_name(t, o, "name", v->as.operation.name);
         put_type_ref(t, operation, v->as.operation.operation);
@@ -714,7 +727,7 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
         put_kind(t, o, "clock_wave");
         break;
     case NMF_ITEM_PORT:
-        if (t->detailed && v->as.port.override_index)
+        if (v->as.port.override_index)
             put(t, o, "index", expression(t, v->as.port.override_index));
         else if (v->as.port.name.text.data)
             put_name(t, o, "name", v->as.port.name);
@@ -731,7 +744,7 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
             if (v->as.port.label.text.data)
                 put_name(t, o, "raw_name", v->as.port.label);
         }
-        if (!v->as.port.pulse && (!t->detailed || v->as.port.type.name.text.data))
+        if (!v->as.port.pulse && v->as.port.type.name.text.data)
             put_type_ref(t, o, v->as.port.type);
         if (v->as.port.value)
             put(t, o, "value", expression(t, v->as.port.value));

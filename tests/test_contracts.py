@@ -29,6 +29,17 @@ def syntax(directory, corpus):
     check("script G { [a, b] -> x -> [y, z]; s -> { case -1 -> _; default -> z; } }")
     check("script G { activation x: y < z; x -> z delay visits(2) loops as again; }", 3)
     check("script G { activation -> delay; flow -> dispatch; on tick { emit done; } }")
+    check("bundle Targets { write x: int; inout y: int; }", 2)
+    check("script G { graph Inner(write d: int = outbox) with (Input: from m, Output: writes [a, z]) { } }", 2)
+    check("script G { node n: F(pin[0]: from a, pout[\"Last\"]: writes [b,c], r: write d, t: inout d); }", 2)
+    check("script G { operation n: Add(int,int) -> int with { pin[0] = i; pout[\"Last\"] writes [a,z]; } }", 2)
+    check("script G { pin p: int from a; expose p as pin P from m; }", 2)
+    check("script G { node n: X(a: writes, b: writes[0]); }")
+    check("script G { bundle b: B = { a: write dst, b: inout src }; }", 2)
+    reject("script G { node n: X(x: writes [a,b+1]); }", "data endpoint")
+    reject("script G { node n: X(x: inout &a); }", "data endpoint")
+    reject("script G { node n: X(x[0]: y); }", "argument")
+    reject("script G { operation n: A(int) -> int with { pin[x] = i; } }", "static operation")
     for word in ("link", "flow", "enqueue", "dispatch"):
         reject(f"script G {{ {word} x -> y; }}", "bare arrow")
     for bad, message in (

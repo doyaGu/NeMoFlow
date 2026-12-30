@@ -213,7 +213,7 @@ nmf_status_t nmf_source_read(nmf_source_t source, nmf_ast_t **out, nmf_diagnosti
     nmf_diagnostics_t diagnostics = {.quiet = !report};
     if (ast->pending_stage) {
         nmf_diagnostics_add(&diagnostics, NMF_DIAGNOSTIC_CAPABILITY, &ast->source, ast->pending_span,
-                            "%s requires H%u of the contracts revision", ast->pending_feature, ast->pending_stage);
+                            "This syntax requires H%u (%s)", ast->pending_stage, ast->pending_feature);
         status = nmf_diagnostics_report(&diagnostics, &source, report);
         nmf_diagnostics_release(&diagnostics);
         nmf_ast_destroy(ast);

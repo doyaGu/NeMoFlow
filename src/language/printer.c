@@ -326,6 +326,10 @@ static bool bare_path_head(const nmf_ast_expr_t *e)
 
 static void expression_at(out_t *b, const nmf_ast_expr_t *e, int minimum)
 {
+    if (e->mode) {
+        text(b, nmf_arg_prefix(e->mode));
+        text(b, " ");
+    }
     int level = precedence(e);
     bool group = level < minimum || (e->grouping && nmf_ast_header_match(e));
     if (b->layout)
@@ -1137,6 +1141,10 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
             }
             text(b, ")");
         }
+        if (v->as.graph.arguments.count) {
+            text(b, " with ");
+            arguments(b, v->as.graph.arguments);
+        }
         if (record && !record->region_lift)
             records(b, v->as.graph.records, v->as.graph.record_count, depth + 1);
         else
@@ -1178,6 +1186,11 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         text(b, ": ");
         type_reference(b, v->as.operation.operation);
         function(b, &v->as.operation.function);
+        if (v->as.operation.bindings.count) {
+            text(b, " with");
+            items(b, v->as.operation.bindings, depth + 1);
+            return;
+        }
         break;
     case NMF_ITEM_REF:
         text(b, "ref ");
@@ -1235,6 +1248,10 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         expression(b, v->as.expose.parameter);
         text(b, v->as.expose.output ? " as pout " : " as pin ");
         name(b, v->as.expose.name);
+        if (v->as.expose.binding) {
+            text(b, v->as.expose.output ? " writes " : " from ");
+            expression(b, v->as.expose.binding);
+        }
         break;
     case NMF_ITEM_PULSE:
         text(b, "pulse ");
@@ -1304,7 +1321,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
             type_reference(b, v->as.port.type);
         }
         if (v->as.port.value) {
-            text(b, " = ");
+            text(b, v->as.port.value->mode == NMF_ARG_FROM ? " " : " = ");
             const nmf_ast_expr_t *val = v->as.port.value;
             bool object_record = val->kind == NMF_EXPR_VALUE &&
                                  val->as.value->kind == NMF_VALUE_RECORD &&

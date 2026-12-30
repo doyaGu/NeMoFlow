@@ -217,7 +217,7 @@ static nmf_ast_expr_t *algebraic(parser_t *p, unsigned depth, bool make)
         if (!call)
             return NULL;
         call->kind = NMF_POSTFIX_CALL;
-        call->as.call = arguments(p, depth + 1);
+        call->as.call = arguments(p, depth + 1, VALUE_ARGS);
         for (size_t i = 0; i < call->as.call.count; ++i)
             if (call->as.call.items[i].key)
                 fail(p, "Constructor payloads are positional");

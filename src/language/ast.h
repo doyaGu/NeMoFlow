@@ -225,7 +225,16 @@ typedef struct nmf_grouping {
     struct nmf_grouping *inner;
 } nmf_grouping_t;
 
+typedef enum { NMF_ARG_VALUE, NMF_ARG_FROM, NMF_ARG_WRITE, NMF_ARG_INOUT, NMF_ARG_WRITES } nmf_arg_mode_t;
+
+static inline const char *nmf_arg_prefix(nmf_arg_mode_t mode)
+{
+    static const char *const names[] = {"", "from", "write", "inout", "writes"};
+    return names[mode];
+}
+
 struct nmf_ast_expr {
+    nmf_arg_mode_t mode; /* Only at argument and binding boundaries. */
     nmf_expr_kind_t kind;
     nmf_span_t span;
     bool saved_anchor;
@@ -283,13 +292,13 @@ typedef nmf_ast_qualified_name_t nmf_ast_type_name_t;
  * caller expression separate from the name introduced in the callee. */
 typedef enum {
     NMF_DEP_NONE, NMF_DEP_OBJECT, NMF_DEP_SCRIPT, NMF_DEP_READ, NMF_DEP_INOUT,
-    NMF_DEP_HOST, NMF_DEP_BUNDLE, NMF_DEP_SOURCE, NMF_DEP_SINK
+    NMF_DEP_HOST, NMF_DEP_BUNDLE, NMF_DEP_SOURCE, NMF_DEP_SINK, NMF_DEP_WRITE
 } nmf_dep_kind_t;
 
 static inline const char *nmf_dep_word(nmf_dep_kind_t k)
 {
     static const char *const names[] = {
-        "", "object", "script", "read", "inout", "host", "bundle", "source", "sink"
+        "", "object", "script", "read", "inout", "host", "bundle", "source", "sink", "write"
     };
     return names[k];
 }
@@ -646,6 +655,7 @@ struct nmf_ast_item {
             nmf_ast_name_t name;
             nmf_ast_items_t items;
             nmf_dependencies_t bindings;
+            nmf_ast_arguments_t arguments;
             struct nmf_ast_record *records; /* A graph in an anchored script. */
             size_t record_count;
         } graph; /* GRAPH and STATE. */
@@ -668,6 +678,7 @@ struct nmf_ast_item {
             nmf_ast_expr_t *parameter;
             nmf_ast_name_t name;
             bool output;
+            nmf_ast_expr_t *binding;
         } expose;
         nmf_ast_name_t pulse;
         struct {
@@ -748,6 +759,7 @@ struct nmf_ast_item {
              * for an input the function does not take. */
             nmf_guid_t guid;
             nmf_operation_function_t types;
+            nmf_ast_items_t bindings;
         } operation;
     } as;
 };

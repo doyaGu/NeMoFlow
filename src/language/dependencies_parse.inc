@@ -8,7 +8,7 @@ static nmf_dep_kind_t dependency_kind(const parser_t *p)
     nmf_lexer_next(&next);
     if (next.kind == ':')
         return NMF_DEP_NONE;
-    for (int k = NMF_DEP_OBJECT; k <= NMF_DEP_SINK; ++k)
+    for (int k = NMF_DEP_OBJECT; k <= NMF_DEP_WRITE; ++k)
         if (at_word(p, nmf_dep_word(k)))
             return k;
     return NMF_DEP_NONE;
@@ -17,7 +17,7 @@ static nmf_dep_kind_t dependency_kind(const parser_t *p)
 static bool dependency(parser_t *p, nmf_dependency_t *d, dependency_site_t site, bool flat)
 {
     d->kind = dependency_kind(p);
-    if (!d->kind || (site == DEP_FIELD && d->kind > NMF_DEP_INOUT)) {
+    if (!d->kind || (site == DEP_FIELD && d->kind > NMF_DEP_INOUT && d->kind != NMF_DEP_WRITE)) {
         fail(p, "Expected a dependency role here");
         return false;
     }
@@ -25,6 +25,8 @@ static bool dependency(parser_t *p, nmf_dependency_t *d, dependency_site_t site,
         fail(p, "source and sink require an inline block");
         return false;
     }
+    if (d->kind == NMF_DEP_WRITE)
+        pending(p, 2, "Write-only dependencies");
     advance(p);
     if (!identifier(p, &d->name))
         return false;
@@ -54,6 +56,8 @@ static nmf_dependencies_t dependencies(parser_t *p, bool graph)
             break;
         if (graph && need(p, '='))
             d.argument = selector(p, 0);
+        if (d.kind == NMF_DEP_WRITE)
+            validate_actual(p, d.argument, NMF_ARG_WRITE);
         PUSH(p, list, d);
         if (graph) {
             if (!take(p, ','))
@@ -93,11 +97,17 @@ static void binding_item(parser_t *p, nmf_ast_item_t *item)
             nmf_dependency_t field = {0};
             if (!identifier(p, &field.name) || !need(p, ':'))
                 return;
-            field.argument = p->lex.kind == '&' ? value_expr(p, identity_ref(p)) : place(p);
+            field.argument = actual(p, 0, BUNDLE_ARGS);
+            if (!p->failed && field.argument && !field.argument->mode &&
+                !(field.argument->kind == NMF_EXPR_VALUE && field.argument->as.value->kind == NMF_VALUE_REF))
+                validate_actual(p, field.argument, NMF_ARG_INOUT);
             PUSH(p, fields, field);
         } while (!p->failed && take(p, ',') && p->lex.kind != '}');
         need(p, '}');
         item->as.binding.fields = (nmf_dependencies_t){fields.items, fields.count};
+    } else if (d->kind == NMF_DEP_WRITE) {
+        d->argument = selector(p, 0);
+        validate_actual(p, d->argument, NMF_ARG_WRITE);
     } else
         d->argument = place(p);
     need(p, ';');

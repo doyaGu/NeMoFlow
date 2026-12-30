@@ -47,6 +47,7 @@ typedef struct parser {
     bool extensions;
     bool persistent; /* Hosted script with a saved interface. */
     bool action;
+    bool action_call;
     bool identified; /* Hosted script with declaration-local object IDs. */
     bool hosted; /* Inside a script for a named document object. */
     nmf_resource_t **resource_tail;
@@ -735,8 +736,12 @@ static nmf_ast_expr_t *value_expr(parser_t *p, nmf_ast_value_t *v)
 }
 static nmf_ast_expr_t *record_literal(parser_t *p);
 
+typedef enum { VALUE_ARGS, COMPONENT_ARGS, ACTION_ARGS, BUNDLE_ARGS } arg_site_t;
+
+#include "arguments_parse.inc"
+
 /* Arguments up to the closing parenthesis, which is left for the caller. */
-static nmf_ast_arguments_t arguments(parser_t *p, unsigned depth)
+static nmf_ast_arguments_t arguments(parser_t *p, unsigned depth, arg_site_t site)
 {
     struct {
         nmf_ast_argument_t *items;
@@ -766,10 +771,12 @@ static nmf_ast_arguments_t arguments(parser_t *p, unsigned depth)
             argument.value = selector(p, depth);
         if (take(p, ':')) {
             const nmf_ast_expr_t *key = argument.value;
-            if (key && !simple_key)
+            if (key && !simple_key && !(site == COMPONENT_ARGS && lane_label(key)))
                 fail_at(p, key->span, "An argument's key is a name or a quoted name");
+            if (key && !simple_key)
+                pending(p, 2, "Indexed component arguments");
             argument.key = argument.value;
-            argument.value = selector(p, depth);
+            argument.value = actual(p, depth, site);
             if (nmf_selector_file_id_key(key) && argument.value &&
                 argument.value->kind == NMF_EXPR_VALUE && argument.value->as.value->kind == NMF_VALUE_WIDE)
                 fail_at(p, argument.value->span, "Integer does not fit a 32-bit field");
@@ -802,6 +809,8 @@ static nmf_ast_expr_t *path(parser_t *p, unsigned depth, nmf_ast_name_t name, nm
     } chain = {0};
     nmf_type_args_t *explicit_types = NULL;
     bool called = false;
+    bool action_call = p->action_call;
+    p->action_call = false;
     if (base && base->kind == NMF_EXPR_PATH && !base->value_expr && !base->type_args) {
         name = base->as.path.name;
         for (size_t i = 0; i < base->as.path.count; ++i) {
@@ -830,7 +839,7 @@ static nmf_ast_expr_t *path(parser_t *p, unsigned depth, nmf_ast_name_t name, nm
             }
             called = true;
             step.kind = NMF_POSTFIX_CALL;
-            step.as.call = arguments(p, depth + 1);
+            step.as.call = arguments(p, depth + 1, action_call ? ACTION_ARGS : VALUE_ARGS);
             need(p, ')');
         } else if (take(p, '[')) {
             step.kind = NMF_POSTFIX_INDEX;
@@ -1470,13 +1479,15 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
         successors(p, &s, depth);
     } else if (word(p, "call")) {
         s.kind = NMF_STMT_CALL;
+        p->action_call = true;
         s.as.call = selector(p, 0);
+        p->action_call = false;
         need(p, ';');
     } else if (word(p, "after")) {
         s.kind = NMF_STMT_AFTER;
         structural_name(p, &s.as.after.name);
         need(p, '(');
-        s.as.after.arguments = arguments(p, 0);
+        s.as.after.arguments = arguments(p, 0, VALUE_ARGS);
         if (!p->failed && (!s.as.after.arguments.count || s.as.after.arguments.items[0].key))
             fail(p, "An after registration takes the duration first");
         for (size_t i = 1; !p->failed && i < s.as.after.arguments.count; ++i)
@@ -1602,7 +1613,7 @@ static nmf_ast_arguments_t type_arguments(parser_t *p, bool *positional)
         fail(p, "An instance without arguments is written without parentheses");
         return (nmf_ast_arguments_t){0};
     }
-    nmf_ast_arguments_t list = arguments(p, 0);
+    nmf_ast_arguments_t list = arguments(p, 0, COMPONENT_ARGS);
     bool native = positional && list.count && !list.items[0].key;
     for (size_t i = 0; i < list.count && !p->failed; i++) {
         const nmf_ast_argument_t *a = list.items + i;
@@ -1746,6 +1757,45 @@ static void connection(parser_t *p, nmf_ast_item_t *item, bool saved)
 
 /* name: Op(Type, Type) -> Type, a parameter operation and the types of its
  * function; the caller takes what follows. */
+static void operation_bindings(parser_t *p, nmf_ast_item_t *item)
+{
+    pending(p, 2, "Operation port bindings");
+    advance(p);
+    if (!need(p, '{'))
+        return;
+    struct { nmf_ast_item_t **items; size_t count, capacity; } list = {0};
+    do {
+        nmf_ast_item_t *port = allocate(p, sizeof(*port));
+        if (!port)
+            return;
+        size_t begin = p->lex.span.begin;
+        port->kind = NMF_ITEM_PORT;
+        port->origin = p->source;
+        bool input = word(p, "pin");
+        if ((!input && !need_word(p, "pout")) || !need(p, '['))
+            return;
+        port->as.port.lane = input ? NMF_PORT_IN : NMF_PORT_OUT;
+        port->as.port.override_index = selector(p, 0);
+        if (!slot_index(port->as.port.override_index)) {
+            fail(p, "Expected a static operation slot index or label");
+            return;
+        }
+        if (!need(p, ']') || !(input ? need(p, '=') : need_word(p, "writes")))
+            return;
+        nmf_ast_expr_t *e = selector(p, 0);
+        validate_actual(p, e, input ? NMF_ARG_FROM : NMF_ARG_WRITES);
+        if (input)
+            port->as.port.value = e;
+        else
+            port->as.port.destination = e;
+        need(p, ';');
+        port->span = span_from(p, begin);
+        PUSH(p, list, port);
+    } while (!p->failed && p->lex.kind != '}');
+    need(p, '}');
+    item->as.operation.bindings = (nmf_ast_items_t){list.items, list.count};
+}
+
 static void operation_item(parser_t *p, nmf_ast_item_t *item)
 {
     item->kind = NMF_ITEM_OPERATION;
@@ -2182,8 +2232,10 @@ static void output_binding(parser_t *p, nmf_ast_name_t *alias, nmf_ast_expr_t **
 {
     if (alias && word(p, "as"))
         structural_name(p, alias);
-    if (word(p, "writes"))
+    if (word(p, "writes")) {
         *dest = selector(p, 0);
+        validate_actual(p, *dest, NMF_ARG_WRITES);
+    }
     if (at_arrow(p))
         fail(p, "Use 'writes' to publish an output");
 }
@@ -2225,6 +2277,14 @@ static bool slot(parser_t *p, nmf_ast_item_t *item, nmf_port_kind_t lane, bool p
             qualified_type(p, &item->as.port.type);
         if (take(p, '='))
             item->as.port.value = p->lex.kind == '{' ? record_literal(p) : selector(p, 0);
+        else if (at_word(p, "from") && (lane == NMF_PORT_IN || lane == NMF_PORT_TARGET)) {
+            pending(p, 2, "Port sources");
+            advance(p);
+            item->as.port.value = selector(p, 0);
+            validate_actual(p, item->as.port.value, NMF_ARG_FROM);
+            if (item->as.port.value)
+                item->as.port.value->mode = NMF_ARG_FROM;
+        }
         if (lane == NMF_PORT_OUT)
             output_binding(p, with_values ? &item->as.port.alias : NULL, &item->as.port.destination);
         if (with_values && !typed && !item->as.port.label.text.data && !item->as.port.value &&
@@ -2428,6 +2488,12 @@ static void exposure(parser_t *p, nmf_ast_item_t *item)
     if (!item->as.expose.output)
         need_word(p, "pin");
     structural_name(p, &item->as.expose.name);
+    if (at_word(p, item->as.expose.output ? "writes" : "from")) {
+        pending(p, 2, "Exposed port bindings");
+        advance(p);
+        item->as.expose.binding = selector(p, 0);
+        validate_actual(p, item->as.expose.binding, item->as.expose.output ? NMF_ARG_WRITES : NMF_ARG_FROM);
+    }
     need(p, ';');
 }
 
@@ -2500,7 +2566,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             if (item.writable)
                 advance(p);
             bool allowed = p->node_slots ? p->flat && at_word(p, "pout") :
-                at_word(p, "local") || at_word(p, "bundle") || at_word(p, "read") ||
+                at_word(p, "local") || at_word(p, "bundle") || at_word(p, "read") || at_word(p, "write") ||
                 at_word(p, "inout") || (p->flat && at_word(p, "node"));
             if (!allowed || body != BODY_GRAPH || p->external) {
                 fail(p, "Invalid export in this body");
@@ -2508,7 +2574,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             }
         }
         if ((at_word(p, "bundle") ||
-            (item.exported && (at_word(p, "read") || at_word(p, "inout"))))) {
+            (item.exported && (at_word(p, "read") || at_word(p, "write") || at_word(p, "inout"))))) {
             if (body != BODY_GRAPH || p->node_slots || p->external)
                 fail(p, "A binding belongs in a graph");
             else
@@ -2640,10 +2706,18 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             structural_name(p, &item.as.graph.name);
             if (p->lex.kind == '(')
                 item.as.graph.bindings = dependencies(p, true);
+            if (at_word(p, "with")) {
+                pending(p, 2, "Nested graph arguments");
+                advance(p);
+                item.as.graph.arguments = type_arguments(p, NULL);
+            }
             item.as.graph.items = items(p, depth + 1, BODY_GRAPH);
         } else if (word(p, "operation")) {
             operation_item(p, &item);
-            need(p, ';');
+            if (at_word(p, "with"))
+                operation_bindings(p, &item);
+            else
+                need(p, ';');
         } else if (word(p, "node")) {
             item.kind = NMF_ITEM_NODE;
             structural_name(p, &item.as.node.name);
