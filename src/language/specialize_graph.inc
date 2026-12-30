@@ -279,7 +279,6 @@ static void collect_block_arguments(env_t *e, supplier_t *p, name_t last,
         slot_evidence(e, r, node, types);
     p->types = types;
     expr_t **given = p->given = NEW(c, expr_t *, m);
-    p->arguments = actual;
     for (size_t i = 0; i < actual.count; i++) {
         expr_t *key = actual.items[i].key;
         if (!key)
@@ -341,29 +340,6 @@ static nmf_ast_parameter_t *block_defaults(env_t *e, supplier_t *s, type_t **typ
         }
         literals[k] = t;
     }
-    for (size_t i = 0; i < s->arguments.count; ++i) {
-        nmf_ast_argument_t arg = s->arguments.items[i];
-        size_t at;
-        if (arg.value->mode || arg.value->kind != NMF_EXPR_VALUE ||
-            nmf_component_port(r->as.block.items, arg.key, &at) != 1)
-            continue;
-        const item_t *slot = r->as.block.items.data[at];
-        if (slot->kind != NMF_ITEM_PORT || slot->as.port.lane != NMF_PORT_IN)
-            continue;
-        size_t k = variable(r, slot->as.port.type);
-        if (k == SIZE_MAX || types[k])
-            continue;
-        type_t *t = solve(e, arg.value, NULL).type;
-        if (!t)
-            continue;
-        if (literals[k] && literals[k] != t) {
-            type_t *real = simple(e, word("float"));
-            if ((t != c->integer || literals[k] != real) && (literals[k] != c->integer || t != real))
-                error(e, arg.value->span, "Conflicting literal types", slot->as.port.name.text.data);
-            t = real;
-        }
-        literals[k] = t;
-    }
     for (size_t i = 0; i < n; i++)
         if (!types[i])
             types[i] = literals[i];
@@ -408,29 +384,12 @@ static void infer_positions(env_t *e)
         if (!p->cells)
             continue;
         const root_t *r = p->decl->root;
-        args_t args = p->node->as.node.arguments;
-        for (size_t j = 0; j < args.count; ++j) {
-            size_t at;
-            if (nmf_component_port(r->as.block.items, args.items[j].key, &at) != 1)
-                continue;
-            const item_t *port = r->as.block.items.data[at];
-            if (port->kind != NMF_ITEM_PORT)
-                continue;
-            ref_t formal = port->as.port.type;
-            size_t k = variable(r, formal);
-            if (k == SIZE_MAX)
-                continue;
-            expr_t *value = args.items[j].value;
-            size_t count = value->kind == NMF_EXPR_LIST ? value->as.list.count : 1;
-            for (size_t z = 0; z < count; ++z) {
-                const expr_t *x = value->kind == NMF_EXPR_LIST ? value->as.list.items[z] : value;
-                type_t *t = position_evidence(e, x, &p->cells[k]);
-                unify(e, r, formal, t, p->types, x->span);
-            }
-        }
+        /* Data sources and publication destinations constrain connections
+         * only after specialization. Only readable positions supply type
+         * equations here, never a consumer's desired result type. */
         for (size_t j = 0; j < r->as.block.parameter_count; ++j) {
             const nmf_dependency_t *dep = r->as.block.parameters[j].dependency;
-            if (!typed_position(dep) || !p->given[j])
+            if (!typed_position(dep) || dep->kind == NMF_DEP_WRITE || !p->given[j])
                 continue;
             size_t k = variable(r, dep->type);
             if (k == SIZE_MAX)

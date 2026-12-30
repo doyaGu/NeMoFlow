@@ -128,17 +128,28 @@ def contracts(directory, cli, unit, engine, data):
           "explicit source")
     build("exposeValue", """block B { graph G {pin p:int;} expose G.pin[0] as pin visible; }
         script S {node n:B(visible:3);}""")
-    build("literal", "block B<T>{pin x:T;} script S {node n:B(x:5);}")
+    # Only independent evidence may select a specialization. Port
+    # spelling, defaults on actual pins and destinations do not infer T.
+    for name, text in (
+        ("untyped", "block B<T>{pin x:T;} script S {node n:B(x:5);}"),
+        ("sink", "block B<T>{pin x:T;} script S {local a:int;node n:B(x:a);}"),
+        ("give", "block B<T>{pout x:T;} script S {local a:int;node n:B(x:writes a);}"),
+        ("put", "block B<T>(write x:T){} script S {local a:int;node n:B(x:write a);}"),
+    ):
+        build(name, text, "Undetermined type argument")
+        build(name + "Explicit", text.replace("n:B(", "n:B<int>("))
+    for literal in ('key("Esc")', 'message("Menu_Click")'):
+        build("staticLiteral", "block B(n:int){} script S {node n:B(n:" + literal + ");}", "must be int")
     build("root", "block B {pin x:int;} script S = B(x:3);")
     module = directory / "block.nmf"
-    module.write_text("export block B<T> {pin x:T; pout y:T;}")
+    module.write_text("export block B<T>(read data:T) {pin x:T; pout y:T;}")
     generic = """import "./block.nmf" as M;
-        script S {local v:int=3; node n:M.B(x:v,y:writes v);}"""
+        script S {local v:int=3; node n:M.B(data:v,x:v,y:writes v);}"""
     by_name = build("byName", generic)
-    indexed = build("indexed", generic.replace("x:v,y:writes v", 'pout[0]:writes v,pin["x"]:v'))
+    indexed = build("indexed", generic.replace("data:v,x:v,y:writes v", 'pout[0]:writes v,pin["x"]:v,data:v'))
     assert by_name.read_bytes() == indexed.read_bytes()
     build("conflicting", generic.replace("node n", "local b:bool; node n").replace("writes v", "writes b"),
-          "Conflicting evidence")
+          "same type")
 
     def reads(name):
         out = invoke(unit, "effects", "--library", Path(__file__).resolve().parents[1] / "library",

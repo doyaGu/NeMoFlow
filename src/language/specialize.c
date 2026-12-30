@@ -107,7 +107,6 @@ typedef struct context {
 
 typedef struct supplier {
     item_t *node;
-    args_t arguments;
     def_t *decl;
     type_t **types;
     expr_t **given;
