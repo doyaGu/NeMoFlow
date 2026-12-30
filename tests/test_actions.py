@@ -167,6 +167,14 @@ action run(bundle forwarded:Bindings){call adjust(inputs:forwarded);}
     client = script("call run(forwarded:slots);n=acc;", grouped,
                     "local acc:int=0;pin base:int=4;bundle slots:Bindings={initial:base,total:inout acc};")
     group_graph = build("group", client, scenario="expect reg n 5\nexpect emits done")
+    flat = script("call adjust(total:inout acc,initial:base);n=acc;", """
+action inc(inout x:int){x=x+1;}
+action adjust(inout total:int,read initial:int){
+    call inc(x:inout total);
+    total=total+initial;
+}""", "local acc:int=0;pin base:int=4;")
+    ungrouped = build("ungrouped", flat, scenario="expect reg n 5\nexpect emits done")
+    assert ungrouped.read_bytes() == group_graph.read_bytes()
     build("groupRead", client.replace("inout total", "read total"), "read-only")
     build("groupValue", client.replace("call run(forwarded:slots);", "let v=slots;"), "bundle cannot")
     build("wrongBundle", "bundle Other {read initial:int;inout total:int;}" +
