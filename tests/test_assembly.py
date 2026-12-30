@@ -80,6 +80,13 @@ def contracts(directory, cli, unit, engine, data):
     }"""))
     a, b, c, d = ids(diamond, "a", "b", "c", "d")
     assert diamond[a][2] == [b, c] and diamond[b][2] == diamond[c][2] == [d]
+    publish = build("publish", """script D {
+        local shared: int; local middle: int; local tail: int;
+        pout rootValue: int writes [left, second, right, tail];
+        pout left: int writes shared; pout second: int writes middle;
+        pout right: int writes shared; pout incompatible: str = "";
+    }""")
+    invoke(engine, data, "--data-publication", publish)
     build("duplicate", "script S { local v:int; pout a:int writes [v,v]; }", "duplicate publication")
     build("publishCycle", "script S {pout a:int writes b; pout b:int writes a;}", "cyclic parameter output")
     build("pullCycle", "script S {pin a:int from b; pin b:int from a;}", "cyclic parameter reference")

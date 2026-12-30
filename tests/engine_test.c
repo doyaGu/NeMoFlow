@@ -5210,6 +5210,72 @@ static bool check_forward(nmo_context_t *ctx, const char *file, bool identity)
     return ok;
 }
 
+typedef struct publication_log {
+    nmo_object_id_t alter, order[8];
+    size_t count;
+} publication_log_t;
+
+static void observe_copy(const nmo_engine_t *engine, nmo_object_id_t destination, void *dst, size_t size,
+                         nmo_object_id_t source, const void *src, size_t length, void *user)
+{
+    (void)engine;
+    (void)source;
+    publication_log_t *log = user;
+    if (log->count < sizeof(log->order) / sizeof(*log->order))
+        log->order[log->count++] = destination;
+    if (size == length && size == sizeof(int32_t)) {
+        int32_t value;
+        memcpy(&value, src, size);
+        if (destination == log->alter)
+            value = 23;
+        memcpy(dst, &value, size);
+    }
+}
+
+static bool check_publication(nmo_context_t *ctx, const char *file, bool fail_second)
+{
+    nmo_document_t *doc = NULL;
+    if (nmo_document_load_file(ctx, file, NULL, &doc) != NMO_OK)
+        return false;
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    const nmo_object_t *source = nmo_object_repository_find_by_name(repo, "rootValue");
+    nmo_parameterout_state_t *out = source && source->class_id == NMO_CID_PARAMETEROUT ? source->state : NULL;
+    nmo_object_id_t left = object_named(repo, "left"), right = object_named(repo, "right");
+    nmo_object_id_t second = object_named(repo, "second"), middle = local_named(repo, "middle");
+    nmo_object_id_t tail = local_named(repo, "tail"), shared = local_named(repo, "shared");
+    nmo_object_id_t normal[] = {left, shared, second, middle, right, shared, tail};
+    nmo_object_id_t failed[] = {left, shared, right, shared, tail};
+    publication_log_t log = {.alter = left};
+    nmo_engine_param_delete_hooks_t hooks = {.type = CKPGUID_INT, .copy_value = observe_copy, .user_data = &log};
+    nmo_engine_t *engine = NULL;
+    bool ok = out && out->destination_count == 4 && nmo_parameterout_destination_id(out, 1) == second;
+    /* Simulate an incompatible target after reload. The engine must skip
+     * only this subtree, continuing with the other arm of the diamond. */
+    if (ok && fail_second)
+        out->destination_ids[1] = nmo_ref_from_id(object_named(repo, "incompatible"));
+    ok = ok && nmo_engine_create(doc, NULL, &engine) == NMO_OK &&
+         nmo_engine_register_param_delete_hooks(engine, &hooks) == NMO_OK &&
+         nmo_engine_start(engine, NMO_ENGINE_START_NONE) == NMO_OK;
+    for (unsigned i = 0; ok && i < 2; ++i) {
+        log.count = 0;
+        int32_t value = 7, observed;
+        ok = nmo_engine_set_param_value(engine, source->id, &value, sizeof(value)) == NMO_OK &&
+             log.count == (fail_second ? 5 : 7) &&
+             !memcmp(log.order, fail_second ? failed : normal, log.count * sizeof(*normal)) &&
+             word(engine, source->id, &observed) && observed == 7 &&
+             word(engine, left, &observed) && observed == 23 &&
+             word(engine, shared, &observed) && observed == 7 &&
+             word(engine, middle, &observed) && observed == (fail_second ? 0 : 7) &&
+             word(engine, tail, &observed) && observed == 7;
+    }
+    if (!ok)
+        fprintf(stderr, "publication failed (second incompatible %d, %zu copies)\n", fail_second, log.count);
+    if (engine)
+        nmo_engine_destroy(engine);
+    nmo_document_release(doc);
+    return ok;
+}
+
 /* A table and a choice each pull the shared position through a different
  * operation. Observe requests by operation ID, including a failed pull. */
 typedef struct name_reads {
@@ -5358,6 +5424,13 @@ static bool data_edges(nmo_context_t *ctx, const char *file)
 
 int main(int argc, char **argv)
 {
+    if (argc == 4 && !strcmp(argv[2], "--data-publication")) {
+        nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
+        bool ok = ctx && check_publication(ctx, argv[3], false) && check_publication(ctx, argv[3], true);
+        if (ctx)
+            nmo_context_release(ctx);
+        return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     if (argc == 4 && !strcmp(argv[2], "--data-names")) {
         nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
         bool ok = ctx != NULL;
