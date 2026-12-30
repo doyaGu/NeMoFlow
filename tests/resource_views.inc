@@ -246,3 +246,49 @@ static bool run_lookup(nmo_context_t *ctx, const char *path, bool vm)
     nmo_document_release(doc);
     return ok;
 }
+
+static void count_native_payload(const nmo_engine_event_t *event, void *user)
+{
+    if (event->kind == NMO_ENGINE_EVENT_OPERATION)
+        ++*(unsigned *)user;
+}
+
+/* Unlike a checked write, Set Cell demands the wire only at a valid
+ * address. The second activation rules out a disconnected wire. */
+static bool run_set_cell(nmo_context_t *ctx, const char *path, bool vm)
+{
+    nmo_document_t *doc = NULL;
+    if (nmo_document_load_file(ctx, path, NULL, &doc) != NMO_OK)
+        return false;
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_object_id_t script = behavior_named(repo, "Demo"), row = local_named(repo, "targetRow");
+    nmo_engine_options_t opts = nmo_engine_options_default();
+    opts.exec_flags = vm ? NMO_ENGINE_EXEC_TRACE_VM : NMO_ENGINE_EXEC_DISABLE_VM;
+    opts.fail_on = NMO_ENGINE_FAIL_OPERATION_ERROR;
+    nmo_engine_t *engine = NULL;
+    bool ok = nmo_engine_create(doc, &opts, &engine) == NMO_OK &&
+              nmo_bb_virtools_register(engine) == NMO_OK &&
+              nmo_engine_start(engine, NMO_ENGINE_START_NONE) == NMO_OK;
+    unsigned reads = 0;
+    if (ok) {
+        int32_t zero = 0;
+        nmo_engine_set_trace(engine, count_native_payload, &reads);
+        ok = nmo_engine_activate_script(engine, script, true, true) == NMO_OK &&
+             nmo_engine_step(engine, 0) == NMO_OK && reads == 0 && nmo_engine_console_line_count(engine) == 0 &&
+             nmo_engine_set_param_value(engine, row, &zero, sizeof(zero)) == NMO_OK &&
+             nmo_engine_activate_script(engine, script, true, true) == NMO_OK;
+        if (ok) {
+            /* Division in the player logs and divides by one. Checked
+             * action arithmetic instead faults before any table access. */
+            nmo_engine_cell_t cell;
+            ok = nmo_engine_step(engine, 0) == NMO_OK && reads == 1 &&
+                 nmo_engine_console_line_count(engine) == 1 &&
+                 nmo_engine_array_get_cell(engine, object_named(repo, "Score"), 0, 0, &cell) == NMO_OK &&
+                 cell.value == 4;
+        }
+    }
+    if (engine)
+        nmo_engine_destroy(engine);
+    nmo_document_release(doc);
+    return ok;
+}

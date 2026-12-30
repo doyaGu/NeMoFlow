@@ -123,6 +123,26 @@ object lvl:""")
             ["pass 0 77 0 2 0 0", "pass 1 77 0 1 0 1"])
     execute("fault", fixed("write(data[2].points,4 / 0) else {emit missed;return;};"), fault)
 
+    native = build("lazyPayload", """import operations as O;
+object scores:DataArray {name:"Score";columns:[{name:"i",type:int}];rows:[[9]];}
+object lvl:Level {name:"Level";}
+script Demo for &lvl {
+ in go;
+ local numerator:int=4;
+ local divisor:int=0;
+ local targetRow:int=2;
+ wire payload:int=O.Division(numerator,divisor);
+ node store:"Set Cell" with {
+   pin "Row Index":int=targetRow;
+   pin "Column Index":int=0;
+   pin Value:int=payload;
+   target Target:CKDataArray=&scores;
+ }
+ go -> store;
+}""")
+    for mode in ("normal", "vm"):
+        invoke(engine, data, "--native-set", native, mode)
+
     def rows(body, items=""):
         return "import Rows as R; " + fixed(body, items=items)
 
