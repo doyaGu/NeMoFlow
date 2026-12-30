@@ -1,8 +1,8 @@
 # NeMoFlow 语法设计 0.2
 
-**0.2 是默认源码语法。** 本文与[路由约定](routes.md)共同规定 0.2。下文“现行”特指迁移前的 NeMoFlow `77eae26` 和 libnmo `c7115b7a`。未修订的产生式沿用[基线文法](baseline.md)。示例与评审记录用于说明和验收。[类型系统 0.5](../NemoFlow-Type-System-and-Static-Semantics.md)及其[验收表](../type-system-acceptance.md)仍按 S0 冻结，S1 尚未启动。
+**语法演进记录。** 当前源码见[高层行为与资源契约 0.4](handwritten/README.md)。本文记录 0.2 的文法和设计取舍。下文“现行”指当时的 NeMoFlow `77eae26` 和 libnmo `c7115b7a`。
 
-[真实 NMF 对照](examples.md) · [双栏阅读版](examples.html) · [术语](CONTEXT.md) · [文法](#grammar) · [路由与迁移约定](routes.md) · [十项评审对照](#decisions) · [0.2 交叉评审](review-0.2.md) · [0.1 评审](review-0.1.md) · [高层行为与资源契约 0.4（已冻结，尚未切换）](handwritten/README.md)
+[真实 NMF 对照](examples.md) · [双栏阅读版](examples.html) · [术语](CONTEXT.md) · [文法](#grammar) · [路由与迁移约定](routes.md) · [十项评审对照](#decisions) · [0.2 交叉评审](review-0.2.md) · [0.1 评审](review-0.1.md) · [高层行为与资源契约 0.4](handwritten/README.md)
 
 ## 1　先读程序
 
