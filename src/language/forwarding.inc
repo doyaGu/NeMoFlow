@@ -453,6 +453,60 @@ static void order_deliveries(forwarding_t *f, const nmf_ast_item_t *v)
         }
 }
 
+/* The lexical pass copied the event, its arguments and each statement.
+ * Bind a bare child only here, after the graph and native schemas are final.
+ * This also makes chain ownership and conflict checks see the same port. */
+static nmf_ast_expr_t *handler_endpoint(forwarding_t *f, nmf_ast_expr_t *x, bool from)
+{
+    if (!x || x->kind != NMF_EXPR_PATH || x->as.path.base ||
+        (x->as.path.count && !port_path(x, from ? "out" : "in")) ||
+        (from && !x->as.path.count && nmf_text_is(x->as.path.name.text, "frame")))
+        return x;
+    nmf_ast_expr_t first = {.kind = NMF_EXPR_PATH, .as.path.name = x->as.path.name};
+    const nmf_ast_item_t *child = flow_target(f->items, &first);
+    if (!child || (child->kind != NMF_ITEM_NODE && child->kind != NMF_ITEM_GRAPH))
+        return x;
+    if (x->as.path.count && child->kind == NMF_ITEM_NODE && !child->as.node.prototype &&
+        !child->as.node.body.count && !child->as.node.declared_ports)
+        return x; /* A host-only ordinal will be checked by the target. */
+    return flow_end(f->e, f->items, x, from);
+}
+
+static bool bind_emit(const nmf_ast_stmt_t *s, void *user)
+{
+    forwarding_t *f = user;
+    if (s->kind == NMF_STMT_EMIT)
+        ((nmf_ast_stmt_t *)s)->as.emit = handler_endpoint(f, s->as.emit, false);
+    return f->e->st.failed;
+}
+
+static void handler_ports(forwarding_t *f, nmf_ast_items_t items)
+{
+    const nmf_ast_search_t scan = {.user = f, .statement = bind_emit};
+    for (size_t i = 0; i < items.count && !f->e->st.failed; ++i) {
+        nmf_ast_item_t *v = items.data[i];
+        if (v->kind == NMF_ITEM_HANDLER) {
+            nmf_ast_expr_t *x = v->as.handler.event;
+            nmf_text_t callee = nmf_ast_callee(x);
+            if (nmf_text_is(callee, "any") || nmf_text_is(callee, "all")) {
+                nmf_ast_arguments_t args = x->as.path.postfix->as.call;
+                for (size_t k = 0; k < args.count && !f->e->st.failed; ++k)
+                    args.items[k].value = handler_endpoint(f, args.items[k].value, true);
+            } else
+                v->as.handler.event = handler_endpoint(f, x, true);
+            if (!f->e->st.failed)
+                nmf_ast_search_block(&scan, v->as.handler.body);
+        } else if (v->kind == NMF_ITEM_TIMER)
+            nmf_ast_search_block(&scan, v->as.timer.body);
+        else if (v->kind == NMF_ITEM_ENTER || v->kind == NMF_ITEM_EXIT)
+            nmf_ast_search_block(&scan, v->as.body);
+        else if (v->kind == NMF_ITEM_FSM)
+            handler_ports(f, v->as.fsm.items);
+        else if (v->kind == NMF_ITEM_STATE)
+            handler_ports(f, v->as.graph.items);
+    }
+}
+
 static void forwarding_links(elaboration_t *e, item_list_t *output)
 {
     /* A queue must include even ordinary links using another spelling
@@ -484,6 +538,9 @@ static void forwarding_links(elaboration_t *e, item_list_t *output)
         else
             flow_end(e, f.items, p->actual, p->from);
     }
+    if (e->st.failed)
+        return;
+    handler_ports(&f, f.items);
     if (e->st.failed)
         return;
     link_children(e, f.items);

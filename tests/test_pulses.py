@@ -80,6 +80,28 @@ def pulses(folder, cli, engine, data):
     build("notClosed", io + fork + ordered + "on alt {}", "access 'x'")
     build("notCompletion", io + "on go { emit copy.in[0]; emit peek.in[0]; }", "access 'x'")
 
+    one = root + "node a:Nop; "
+    plain = build("short", one + "on go {emit a;} on a {emit done;}")
+    explicit = build("ordinal", one + "on go as send {emit a.in[0];} on a.out[0] as receive {emit done;}")
+    follow = build("follow", one + "on go {emit a then out[0] {emit done;}}")
+    relay = build("relay", root + "pulse a; on go {emit a;} on a {emit done;}")
+    assert plain.read_bytes() == explicit.read_bytes() == follow.read_bytes() == relay.read_bytes()
+    for graph in (plain, relay, follow,
+                  build("projection", root + "graph c {in fire; out end; fire -> end;} "
+                        "on go {emit c.fire;} on c.end {emit done;}"),
+                  build("inlined", one + "inline t: H(e:go,b:a); a -> done;",
+                        prelude="inline block H(source e,sink b) {on e as notify { emit b; }}"),
+                  build("generated", root + "generate group for i in 0..1 {node n:Nop;} "
+                        "on go {emit group[0].n;} on group[0].n {emit done;}")):
+        invoke(engine, data, "--forward", graph)
+    build("startTwice", one + "go -> a -> done; on go {emit a;}", "exclusive start")
+    build("secondReader", one + "on go {emit a then out[0] {emit done;}} on a {}", "no other reader")
+    build("ambiguousChild", root + "node t:Test; go -> t; on t {emit done;}", "one pulse output")
+    build("duplicateEvent", one + "on a {} on a.out[0] {}", "already takes")
+    build("hidden", one + "on go {let x = true; emit a then out[0] {if x {emit done;}}}", "cannot read")
+    build("anonymousOrder", root + "on go {} order go < missing;", "Unknown handler")
+    build("cycle", root + "in right; on go as a {} on right as b {} order a < b; order b < a;", "cycle")
+
 
 if __name__ == "__main__":
     with TemporaryDirectory() as temp:

@@ -97,7 +97,7 @@ def syntax(directory, corpus):
     check('overlay Bridge for script("Script") { ref old: edge = edge(a.out[0], b.in[0], initial_delay: -2, current_delay: 4, file_id: 3); delete old; graph G { in a; out b; a -> b; } }', 7)
     check('script G { fsm Mode(initial: Ready) { state Ready { on x { return; } on y as handler { return; } } } }')
     check('inline block B(source a, sink b) { a -> b; }')
-    check('inline block B(source a, sink b) { on a { emit b; } }', 3)
+    check('inline block B(source a, sink b) { on a { emit b; } }')
     check('script G { in a; out b; a -> b; on a { emit b; } }')
     check('script G { on x { if a < b { write = writes[0]; } } }')
     check('script G { in start; out done; activation start: relay.in[0] < child.enter; }')

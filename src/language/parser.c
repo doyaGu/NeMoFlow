@@ -2894,9 +2894,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             case NMF_ITEM_CONNECT:
             case NMF_ITEM_GENERATE:
             case NMF_ITEM_CONST:
-                break;
             case NMF_ITEM_HANDLER:
-                pending_at(p, span_from(p, begin), 3, "Inline handlers");
                 break;
             case NMF_ITEM_PORT:
                 if (item.as.port.lane == NMF_PORT_LOCAL)

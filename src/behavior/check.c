@@ -1648,7 +1648,8 @@ static int sibling_slot(checker_t *c, const nmf_ast_item_t *item, nmf_port_kind_
     return slot;
 }
 
-/* Sibling and internal pulses follow the graph's own ports in order of first use. */
+/* Intern sibling ports as they are encountered. Input ordinals are finalized
+ * after every handler (including state handlers) has been checked. */
 static int boundary_pulse(checker_t *c, nmf_span_t span, nmf_text_t node, unsigned slot,
                           bool input, bool internal)
 {
@@ -1721,6 +1722,54 @@ static int internal_pulse(checker_t *c, const nmf_ast_expr_t *e, bool input)
                ? boundary_pulse(c, e->span, name, 0, input, true)
                : -1;
 }
+/* A subscription is ordered by child declaration and actual output slot,
+ * never by the first handler mentioning it. Public inputs stay in place. */
+static void order_subscriptions(checker_t *c)
+{
+    unsigned rank[NMF_BEHAVIOR_INPUT_LIMIT];
+    nmf_pulse_t sorted[NMF_BEHAVIOR_INPUT_LIMIT];
+    size_t count = c->inputs.count, n = 0;
+    while (n < count && !c->inputs.items[n].node.size)
+        ++n;
+    if (n == count)
+        return;
+    size_t first = n;
+    for (size_t i = 0; i < c->siblings.count; ++i) {
+        nmf_text_t node = nmf_ast_item_name(c->siblings.items[i])->text;
+        size_t begin = n;
+        for (size_t j = first; j < count; ++j) {
+            nmf_pulse_t pulse = c->inputs.items[j];
+            if (!nmf_text_equal(node, pulse.node))
+                continue;
+            size_t k = n++;
+            while (k > begin && sorted[k - 1].slot > pulse.slot) {
+                sorted[k] = sorted[k - 1];
+                --k;
+            }
+            sorted[k] = pulse;
+        }
+    }
+    if (n != count) {
+        fail(c, c->inputs.items[first].span, "Unresolved pulse subscription owner");
+        return;
+    }
+    for (size_t j = first; j < count; ++j) {
+        nmf_pulse_t old = c->inputs.items[j];
+        for (size_t k = first; k < count; ++k)
+            if (old.slot == sorted[k].slot && nmf_text_equal(old.node, sorted[k].node))
+                rank[j] = (unsigned)k;
+    }
+    for (size_t i = 0; i < c->reactions.count; ++i) {
+        nmf_reaction_t *r = &c->reactions.items[i];
+        uint32_t mask = r->inputs & ((1u << first) - 1);
+        for (size_t j = first; j < count; ++j)
+            if ((r->inputs >> j) & 1u)
+                mask |= 1u << rank[j];
+        r->inputs = mask;
+    }
+    memcpy(c->inputs.items + first, sorted + first, (count - first) * sizeof(*sorted));
+}
+
 /* An event keyword takes precedence over a bare pulse of the same name. */
 static int event_input(checker_t *c, const nmf_ast_expr_t *e)
 {
@@ -2511,6 +2560,8 @@ nmf_behavior_t *nmf_behavior_check_bindings(nmf_ast_items_t items, const nmf_sou
     }
     if (!c.failed && c.operation_time && !lifecycle)
         fail(&c, whole, "A behavior using time in a source operation needs a lifecycle");
+    if (!c.failed)
+        order_subscriptions(&c);
     if (!c.failed && !c.inputs.count)
         fail(&c, whole, "A behavior needs at least one input pulse");
     if (c.failed || arena.failed) {

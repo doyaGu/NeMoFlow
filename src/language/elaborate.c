@@ -992,7 +992,7 @@ static bool sibling_port(const nmf_ast_expr_t *v)
 /* Resolve a sibling's port or the name of an internal pulse. Leave other
  * behavior expressions intact for the behavior checker. */
 static nmf_ast_expr_t *behavior_pulse(elaboration_t *e, nmf_static_scope_t *env, symbols_t *syms,
-                                      const nmf_ast_expr_t *v)
+                                      const nmf_ast_expr_t *v, bool from)
 {
     if (sibling_port(v)) {
         for (symbols_t *scope = syms; scope; scope = scope->parent)
@@ -1006,9 +1006,14 @@ static nmf_ast_expr_t *behavior_pulse(elaboration_t *e, nmf_static_scope_t *env,
             }
         return endpoint(e, env, syms, v);
     }
-    if (v && v->kind == NMF_EXPR_PATH && v->as.path.count >= 2 &&
-        v->as.path.postfix[v->as.path.count - 1].kind == NMF_POSTFIX_MEMBER)
-        return endpoint(e, env, syms, v);
+    if (v && v->kind == NMF_EXPR_PATH) {
+        if (from && (nmf_text_is(v->as.path.name.text, "lifecycle") ||
+                     (!v->as.path.count && nmf_text_is(v->as.path.name.text, "frame"))))
+            return (nmf_ast_expr_t *)v;
+        if ((v->as.path.count && v->as.path.postfix[v->as.path.count - 1].kind == NMF_POSTFIX_MEMBER) ||
+            (!v->as.path.count && e->frame && dependency_entry(e->frame, v->as.path.name.text)))
+            return route_endpoint(e, env, syms, v, from);
+    }
     nmf_ast_name_t name;
     if (v && v->kind == NMF_EXPR_PATH && !v->as.path.count)
         name = v->as.path.name;
@@ -1020,6 +1025,8 @@ static nmf_ast_expr_t *behavior_pulse(elaboration_t *e, nmf_static_scope_t *env,
         const nmf_ast_item_t *item = find_symbol(syms, name.text);
         if (!item)
             continue;
+        if (item->kind == NMF_ITEM_NODE || item->kind == NMF_ITEM_GRAPH)
+            return endpoint(e, env, syms, v);
         if ((item->kind == NMF_ITEM_PULSE || item->kind == NMF_ITEM_PORT) && syms->prefix.size)
             return new_path(e, scoped(e, syms->prefix, name), v->span);
         return (nmf_ast_expr_t *)v;
@@ -1273,7 +1280,7 @@ static nmf_ast_stmt_t *rewrite_statement(elaboration_t *e, nmf_static_scope_t *e
     switch (s->kind) {
     case NMF_STMT_EMIT: {
         if (!to) {
-            out->as.emit = behavior_pulse(e, env, syms, s->as.emit);
+            out->as.emit = behavior_pulse(e, env, syms, s->as.emit, false);
             if (!out->as.emit)
                 return NULL;
             break;
@@ -2826,7 +2833,7 @@ static nmf_ast_expr_t *event_of(elaboration_t *e, nmf_static_scope_t *env, symbo
                  nmf_text_is(callee, "change")))
         return behavior_value(e, syms, (nmf_ast_expr_t *)v);
     if (!message && !pulses)
-        return syms ? behavior_pulse(e, env, syms, v) : (nmf_ast_expr_t *)v;
+        return syms ? behavior_pulse(e, env, syms, v, true) : (nmf_ast_expr_t *)v;
     if (v->as.path.count != 1 || v->as.path.postfix[0].kind != NMF_POSTFIX_CALL)
         return (nmf_ast_expr_t *)v;
     nmf_ast_arguments_t args = v->as.path.postfix[0].as.call;
@@ -2842,7 +2849,7 @@ static nmf_ast_expr_t *event_of(elaboration_t *e, nmf_static_scope_t *env, symbo
     for (size_t i = 0; i < args.count && !e->st.failed; i++) {
         items[i] = args.items[i];
         if (pulses)
-            items[i].value = behavior_pulse(e, env, syms, args.items[i].value);
+            items[i].value = behavior_pulse(e, env, syms, args.items[i].value, true);
         else if ((i == 0 && !args.items[i].key) ||
                  (i == 1 && nmf_text_is(nmf_ast_callee(args.items[i].value), "object")))
             items[i].value = (nmf_ast_expr_t *)nmf_static_eval(&e->st, env, args.items[i].value, 0);
@@ -3894,7 +3901,8 @@ static const nmf_ast_name_t *started(const nmf_ast_stmt_t *s)
     const nmf_ast_expr_t *via = NULL;
     switch (s->kind) {
     case NMF_STMT_EMIT:
-        return port_path(s->as.emit, "in") ? &s->as.emit->as.path.name : NULL;
+        return s->as.emit->kind == NMF_EXPR_PATH && s->as.emit->as.path.count <= 1
+                   ? &s->as.emit->as.path.name : NULL;
     case NMF_STMT_ASSIGN:
         via = s->as.assign.via;
         break;

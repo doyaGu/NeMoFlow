@@ -592,7 +592,8 @@ static void empty_captures(elaboration_t *e, nmf_static_scope_t *parent, nmf_ast
             if (event && event->kind == NMF_EXPR_PATH && !event->as.path.count &&
                 !nmf_text_is(event->as.path.name.text, "frame")) {
                 const nmf_ast_item_t *d = nmf_scopes_declaration(&e->blocks.scopes, c.scope, event->as.path.name.text);
-                if (!d || (d->kind != NMF_ITEM_PULSE && !(d->kind == NMF_ITEM_PORT && d->as.port.pulse && d->as.port.lane == NMF_PORT_IN)))
+                if (!d || (d->kind != NMF_ITEM_PULSE && d->kind != NMF_ITEM_NODE &&
+                           d->kind != NMF_ITEM_GRAPH && !(d->kind == NMF_ITEM_PORT && d->as.port.pulse && d->as.port.lane == NMF_PORT_IN)))
                     fail(e, event->span, "Unknown pulse in empty generator");
             }
             if (!(event && event->kind == NMF_EXPR_PATH &&

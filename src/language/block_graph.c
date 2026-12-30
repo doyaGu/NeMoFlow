@@ -234,7 +234,8 @@ static bool missing_pulse(graph_t *g, const nmf_ast_expr_t *e, bool event, bool 
         return false;
     if (item && (path ? (item->kind == NMF_ITEM_NODE || item->kind == NMF_ITEM_GRAPH ||
                          item->kind == NMF_ITEM_GENERATE)
-                      : (item->kind == NMF_ITEM_PULSE ||
+                      : (item->kind == NMF_ITEM_NODE || item->kind == NMF_ITEM_GRAPH ||
+                         item->kind == NMF_ITEM_PULSE ||
                          (item->kind == NMF_ITEM_PORT && item->as.port.pulse &&
                           item->as.port.lane == (input ? NMF_PORT_IN : NMF_PORT_OUT)))))
         return false;
