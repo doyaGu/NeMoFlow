@@ -38,7 +38,7 @@ typedef struct projection {
     const nmf_ast_t *tree;
     const nmo_object_t *current;
     char prefix[32];
-    bool raw_initial, projected_initial;
+    bool raw_initial, projected_initial, lift;
     size_t inferred_plugins;
 } projection_t;
 
@@ -459,8 +459,14 @@ static bool declaration(projection_t *p, const nmf_ast_root_t *source)
         r.as.script.items = (nmf_ast_items_t){.data = items, .count = count};
         for (size_t j = 0; j < count; ++j) {
             const nmf_ast_record_t *record = r.as.script.records + j;
-            if (record->item)
-                items[j] = nmf_detach_pulse(nodes + j, record->item) ? nodes + j : record->item;
+            if (record->item && record->item->kind == NMF_ITEM_CONNECT) {
+                /* The exact object view exposes physical links for editing.
+                 * Never turn a data dependency into an author pulse. */
+                if (!p->lift || !nmf_detach_pulse(nodes + j, record->item))
+                    goto done;
+                items[j] = nodes + j;
+            } else if (record->item)
+                items[j] = record->item;
             else if (!record->data) {
                 nodes[j].kind = NMF_ITEM_NODE;
                 nodes[j].as.node.name = record->symbol;
@@ -737,9 +743,9 @@ nmo_status_t nmf_compile_projection(nmo_document_t *input, const nmf_libraries_t
 
 nmo_status_t nmf_export_objects(nmo_document_t *doc, const nmf_ast_t *tree,
                                 const nmf_libraries_t *libraries, const char *sha,
-                                char **out, size_t *size, nmf_report_t *report)
+                                bool lift, char **out, size_t *size, nmf_report_t *report)
 {
-    projection_t p = {.repo = nmo_document_get_repository(doc), .tree = tree};
+    projection_t p = {.repo = nmo_document_get_repository(doc), .tree = tree, .lift = lift};
     object_prefix(&p);
     nmo_status_t st = project(&p, doc, libraries)
         ? nmf_prove_objects(doc, libraries, &p.text, sha, report)

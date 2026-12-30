@@ -2282,7 +2282,7 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                         status = NMO_OK;
                 }
                 if (status == NMO_OK && !standalone)
-                    status = nmf_export_objects(document, tree, libraries, sha, &source, &size, report);
+                    status = nmf_export_objects(document, tree, libraries, sha, lift, &source, &size, report);
                 nmf_ast_destroy(tree);
                 /* Prefer the editable creation view for ordinary v9 files.
                  * Preserved file IDs and legacy section layouts may require
@@ -2293,7 +2293,9 @@ nmo_status_t nmf_libnmo_decompile_path(nmo_context_t *ctx, const char *graph_pat
                     nmf_report_t trial = {0};
                     nmo_status_t projected = nmf_indexed_export(document, graph_path, libraries, sha, options,
                                                            kept, &source, &size, &trial);
-                    if (projected == NMO_OK) {
+                    /* Keep the final reconstruction diagnostic. The first
+                     * view may only have reported a non-projectable class. */
+                    if (projected == NMO_OK || trial.detail) {
                         status = projected;
                         if (report) {
                             nmf_report_release(report);

@@ -124,7 +124,7 @@ static bool write_interface(interface_writer *w, const item *node, const val *pr
         if (!dest)
             return false;
         put(spec, k == 2 ? "edges" : lane(k), dest);
-        /* flow, case and link are printed in physical activation order.
+        /* Paths are printed in physical activation order.
          * The editing view groups them by handler instead. */
         if (k == 2)
             dest->as.array.count = length(list);

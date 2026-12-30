@@ -120,7 +120,7 @@ nmo_status_t nmf_prove_objects(nmo_document_t *, const nmf_libraries_t *, const 
 nmo_status_t nmf_records_export(const char *, char **, size_t *, nmf_report_t *);
 nmo_status_t nmf_records_build(nmo_context_t *, const nmf_ast_value_t *, nmf_buffer_t *, nmf_report_t *);
 nmo_status_t nmf_export_objects(nmo_document_t *, const nmf_ast_t *, const nmf_libraries_t *,
-                                const char *, char **, size_t *, nmf_report_t *);
+                                const char *, bool, char **, size_t *, nmf_report_t *);
 nmo_status_t nmf_create_objects(nmo_behavior_execution_t *, const nmf_ast_t *,
                                  const nmf_libraries_t *, nmo_save_options_t *, nmo_object_id_t **,
                                  nmf_libnmo_snapshot_t **, nmo_arena_t *, nmf_report_t *);
