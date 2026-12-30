@@ -79,24 +79,21 @@ script Values {
     local op: T."Comparison Operator" = 2;
     local key: T."Keyboard Key" = bytes"01000000";
     local note: str = "say \"hi\"\\";
-    node wait: C."Key Waiter";
-    node compare: L.Test;
-    node scan: L."Scan String";
-    link Start -> wait.in[0];
-    link key -> wait.pin[0];
-    link wait.out[0] -> compare.in[0];
-    link op -> compare.pin[0];
-    link compare.out[0] -> scan.in[0];
-    link note -> scan.pin["Text"];
-    link compare.out[0] -> Same;
-    link compare.out[1] -> Other;
+    node wait: C."Key Waiter"(pin[0]: key);
+    node compare: L.Test(pin[0]: op);
+    node scan: L."Scan String"(pin["Text"]: note);
+    Start -> wait.in[0];
+    wait.out[0] -> compare.in[0];
+    compare.out[0] -> scan.in[0];
+    compare.out[0] -> Same;
+    compare.out[1] -> Other;
 }
 ]=])
 run_cli(compile --new "${SCRATCH}/values.nmf" -o "${SCRATCH}/values.nms")
 run_cli(decompile "${SCRATCH}/values.nms" --view)
 foreach(expected
         "\n    wait: Key Waiter\\(Key: key \"Esc\"\\)\n"
-        "\n    if 0\\.0 != 0\\.0:\n      together:\n        scan: "
+        "\n    if 0\\.0 != 0\\.0:\n      together:\n        emit Same\n        scan: "
         "        scan: Scan String\\(Text: \"say \\\\\"hi\\\\\"\\\\\\\\\", Delimiter: \"\"\\)\n")
     if(NOT cli_output MATCHES "${expected}")
         message(FATAL_ERROR "The values view lacks ${expected}:\n${cli_output}")
@@ -117,31 +114,26 @@ script Forms {
     local flag: bool = true;
     local items: T.Group = none;
     local total: float = 0.0;
-    node copy: L.Identity with { pin "pIn 0" = 6.25; }
-    node check: L."Binary Switch";
+    node copy: L.Identity(pout[0]: writes total) with { pin "pIn 0" = 6.25; }
+    node check: L."Binary Switch"(pin[0]: flag);
     node pause: L.Delayer with { pin "Time to Wait" = 2ms; }
     node skip: L.Nop;
-    node each: L."Group Iterator";
-    node step: L.Identity;
+    node each: L."Group Iterator"(pin[0]: items);
+    node step: L.Identity(pin[0]: copy.pout[0]);
     node read: L."Get Cell" with { pin "Row Index" = 2; pin "Column Index" = 3; }
-    node write: L."Set Cell" with { pin "Row Index" = 4; }
-    link Start -> copy.in[0];
-    link copy.pout[0] -> total;
-    link copy.pout[0] -> step.pin[0];
-    link copy.out[0] -> skip.in[0];
-    link skip.out[0] -> check.in[0];
-    link flag -> check.pin[0];
-    link check.out[0] -> pause.in[0];
-    link check.out[1] -> Done;
-    link pause.out[0] -> each.in[0];
-    link items -> each.pin[0];
-    link each.out[1] -> step.in[0];
-    link step.out[0] -> each.in[1];
-    link each.out[0] -> read.in[0];
-    link read.out[0] -> write.in[0];
-    link read.out[1] -> Done;
-    link read.pout[0] -> write.pin[2];
-    link write.out[0] -> Done;
+    node write: L."Set Cell"(pin[2]: read.pout[0]) with { pin "Row Index" = 4; }
+    Start -> copy.in[0];
+    copy.out[0] -> skip.in[0];
+    skip.out[0] -> check.in[0];
+    check.out[0] -> pause.in[0];
+    check.out[1] -> Done;
+    pause.out[0] -> each.in[0];
+    each.out[1] -> step.in[0];
+    step.out[0] -> each.in[1];
+    each.out[0] -> read.in[0];
+    read.out[0] -> write.in[0];
+    read.out[1] -> Done;
+    write.out[0] -> Done;
 }
 ]=])
 run_cli(compile --new "${SCRATCH}/forms.nmf" -o "${SCRATCH}/forms.nms")
@@ -174,9 +166,9 @@ import Logics as L;
 @[name: "Pick"] script PickScript {
     in Start; out One; out Other;
     node choose: L."Switch On Parameter" with { pin Test = 3.0; pin "Pin 1" = 2.0; }
-    link Start -> choose.in[0];
-    link choose.out[1] -> One;
-    link choose.out[0] -> Other;
+    Start -> choose.in[0];
+    choose.out[1] -> One;
+    choose.out[0] -> Other;
 }
 ]=])
 run_cli(compile --new "${SCRATCH}/switch.nmf" -o "${SCRATCH}/switch.nms")
@@ -211,14 +203,14 @@ endforeach()
 # An explicit GUID bypasses the source block named Nop. All three node forms
 # build the same graph as their catalog-qualified equivalents.
 set(guid_source [=[
-block Nop { in Stub; out Exit; link Stub -> Exit; }
+block Nop { in Stub; out Exit; Stub -> Exit; }
 script Selected {
     in Run; out Done;
     node relay: RELAY;
     node exact: RELAY { in "In 0"; out "Out 0"; }
     node copy: COPY with { pin "pIn 0" = 3.5; }
-    link Run -> relay.in[0]; link relay.out[0] -> exact.in[0];
-    link exact.out[0] -> copy.in[0]; link copy.out[0] -> Done;
+    Run -> relay.in[0]; relay.out[0] -> exact.in[0];
+    exact.out[0] -> copy.in[0]; copy.out[0] -> Done;
 }
 ]=])
 string(REPLACE "RELAY" "virtools.Nop" named_source "${guid_source}")
@@ -257,8 +249,7 @@ set(native_operation [=[
 import operations as ops;
 script Sample {
     local Left: int = 2; local Right: int = 3;
-    operation sum: ops.Addition(int, int) -> int;
-    link Left -> sum.pin[0]; link Right -> sum.pin[1];
+    operation sum: ops.Addition(int, int) -> int with { pin[0] = Left; pin[1] = Right; }
 }
 ]=])
 file(WRITE "${SCRATCH}/native-operation.nmf" "${native_operation}")
@@ -363,8 +354,8 @@ script S {
     in Start; in Stop; in Go; in Extra; out Done;
     lifecycle(start: Start, stop: Stop);
     node relay: Nop;
-    graph back { in Take; out Then; link Take -> Then; }
-    link Go -> relay.in[0]; link back.out[0] -> Done;
+    graph back { in Take; out Then; Take -> Then; }
+    Go -> relay.in[0]; back.out[0] -> Done;
     on EVENT as ready { emit back.in[0]; emit back.in[SINK]; }
 }
 ]=])
@@ -411,12 +402,13 @@ endforeach()
 if(NOT with_slots_sha STREQUAL exact_slots_sha)
     message(FATAL_ERROR "Slot overrides and the equivalent exact body produced different graphs")
 endif()
-string(REPLACE "LINKS" "link Feed -> x.pin[\"Count\"];" conflict "${with_slots}")
+string(REPLACE "LINKS" "" conflict "${with_slots}")
+string(REPLACE "Template(n: 1)" "Template(n: 1, pin[0]: Feed)" conflict "${conflict}")
 file(WRITE "${SCRATCH}/with-conflict.nmf" "${conflict}")
 execute_process(COMMAND "${CLI}" --library "${LIBRARY}" compile --new
     "${SCRATCH}/with-conflict.nmf" -o "${SCRATCH}/conflict.nms"
     RESULT_VARIABLE result ERROR_VARIABLE error)
-if(NOT result EQUAL 2 OR NOT error MATCHES "cannot have an explicit data source")
+if(NOT result EQUAL 2 OR NOT error MATCHES "Duplicate binding")
     message(FATAL_ERROR "Expected override/connection conflict: ${result} ${error}")
 endif()
 string(REPLACE "pin[0]: int = 8; " "" linked_default "${conflict}")
@@ -489,18 +481,13 @@ script Ready {
     local Wanted: T."Keyboard Key" = key("Space");
     local Spot: vec3 = vec3(1.0, 2.5, -3.0);
     local Kind: T."Registered Parameter" = bool;
-    node Check: L.Test;
-    node Watch: C."Key Event";
-    node Move: X.Translate;
-    node View: I."Additional View";
-    node Add: L."Insert Column";
-    link Kind -> Add.pin[3];
-    link Look -> View.pin[1];
-    link Go -> Check.in[0];
-    link Check.out[0] -> Went;
-    link Op -> Check.pin[0];
-    link Wanted -> Watch.pin[0];
-    link Spot -> Move.pin[0];
+    node Check: L.Test(pin[0]: Op);
+    node Watch: C."Key Event"(pin[0]: Wanted);
+    node Move: X.Translate(pin[0]: Spot);
+    node View: I."Additional View"(pin[1]: Look);
+    node Add: L."Insert Column"(pin[3]: Kind);
+    Go -> Check.in[0];
+    Check.out[0] -> Went;
 }
 ]=])
 run_cli(compile --new "${SCRATCH}/values.nmf" -o "${SCRATCH}/values.nms")
@@ -562,13 +549,11 @@ script Ready {
     out Went;
     local Turn: angle = 90deg;
     local Wait: time = 1.5s;
-    node Spin: "Rotate";
-    node Hold: "Delayer";
-    link Turn -> Spin.pin["Angle Of Rotation"];
-    link Wait -> Hold.pin["Time to Wait"];
-    link Go -> Spin.in[0];
-    link Spin.out[0] -> Hold.in[0];
-    link Hold.out[0] -> Went;
+    node Spin: "Rotate"(pin["Angle Of Rotation"]: Turn);
+    node Hold: "Delayer"(pin["Time to Wait"]: Wait);
+    Go -> Spin.in[0];
+    Spin.out[0] -> Hold.in[0];
+    Hold.out[0] -> Went;
 }
 ]=])
 run_cli(compile --new "${SCRATCH}/units.nmf" -o "${SCRATCH}/units.nms")
@@ -620,16 +605,15 @@ script Ready {
         graph Deeper(read Wait: time = Wait) {
             in Go2;
             out Went2;
-            node Pause: L.Delayer;
-            link Go2 -> Pause.in[0];
-            link Pause.out[0] -> Went2;
-            link Wait -> Pause.pin[0];
+            node Pause: L.Delayer(pin[0]: Wait);
+            Go2 -> Pause.in[0];
+            Pause.out[0] -> Went2;
         }
-        link Go -> Deeper.in[0];
-        link Deeper.out[0] -> Went;
+        Go -> Deeper.in[0];
+        Deeper.out[0] -> Went;
     }
-    link Start -> Inner.in[0];
-    link Inner.out[0] -> Done;
+    Start -> Inner.in[0];
+    Inner.out[0] -> Done;
 }
 ]=])
 run_cli(compile --new "${SCRATCH}/outer.nmf" -o "${SCRATCH}/outer.nms")
@@ -663,8 +647,8 @@ script Fold {
     in Start;
     out Done;
     node Pause: L.Delayer with { pin "Time to Wait" = 500ms; }
-    link Start -> Pause.in[0];
-    link Pause.out[0] -> Done;
+    Start -> Pause.in[0];
+    Pause.out[0] -> Done;
 }
 ]=])
 run_cli(compile --new "${SCRATCH}/fold.nmf" -o "${SCRATCH}/fold.nms")
@@ -693,12 +677,12 @@ script Meet {
     node left: L.Identity;
     node right: L.Identity;
     node meet: L.Identity;
-    link Start -> check.in[0];
-    link check.out[0] -> left.in[0];
-    link check.out[1] -> right.in[0];
-    link left.out[0] -> meet.in[0];
-    link right.out[0] -> meet.in[0];
-    link meet.out[0] -> Done;
+    Start -> check.in[0];
+    check.out[0] -> left.in[0];
+    check.out[1] -> right.in[0];
+    left.out[0] -> meet.in[0];
+    right.out[0] -> meet.in[0];
+    meet.out[0] -> Done;
 }
 ]=])
 run_cli(compile --new "${SCRATCH}/join.nmf" -o "${SCRATCH}/join.nms")
@@ -720,25 +704,23 @@ script Talk {
     in Start; in Halt; out Done;
     local who: T."Behavioral Object" = none;
     node key: C."Key Event" with { pin "Key Waited" = key("Space"); }
-    node tell: L."Send Message" with { pin Message = message("Ready"); }
-    node leave: L."Send Message" with { pin Message = message("Bye"); }
+    node tell: L."Send Message"(pin[1]: who) with { pin Message = message("Ready"); }
+    node leave: L."Send Message"(pin[1]: who) with { pin Message = message("Bye"); }
     node hear: L."Wait Message" with { pin Message = message("Go"); }
     node turn: L.Sequencer;
     node count: L.Counter with { pin Count = 3; pin "Start Index" = 1; pin Step = 2; }
     node show: L.Nop;
-    link Start -> key.in[0];
-    link Halt -> key.in[1];
-    link who -> tell.pin[1];
-    link who -> leave.pin[1];
-    link key.out[0] -> tell.in[0];
-    link key.out[1] -> leave.in[0];
-    link leave.out[0] -> Done;
-    link tell.out[0] -> hear.in[0];
-    link hear.out[0] -> turn.in[1];
-    link turn.out[1] -> count.in[0];
-    link count.out[1] -> show.in[0];
-    link back = show.out[0] -> count.in[1] { current_delay: 1, initial_delay: 1 };
-    link count.out[0] -> Done;
+    Start -> key.in[0];
+    Halt -> key.in[1];
+    key.out[0] -> tell.in[0];
+    key.out[1] -> leave.in[0];
+    leave.out[0] -> Done;
+    tell.out[0] -> hear.in[0];
+    hear.out[0] -> turn.in[1];
+    turn.out[1] -> count.in[0];
+    count.out[1] -> show.in[0];
+    show.out[0] -> count.in[1] delay visits(1) as back;
+    count.out[0] -> Done;
 }
 ]=])
 # A node entered again on another input reads as a call on that input;
@@ -780,23 +762,22 @@ script Named {
     local Score: float = 0;
     node "Key Event": C."Key Event" with { pin "Key Waited" = key("Space"); }
     node "Send Message": L."Send Message" with { pin Message = message("Menu_Load"); }
-    node Identity: L.Identity;
+    node Identity: L.Identity(pin[0]: Score);
     node Nop: L.Nop;
     node tell: L."Send Message" with { pin Message = message("Bye"); }
-    link Start -> "Key Event".in[0];
-    link "Key Event".out[0] -> "Send Message".in[0];
-    link "Send Message".out[0] -> Identity.in[0];
-    link Score -> Identity.pin[0];
-    link Identity.out[0] -> Nop.in[0];
-    link Nop.out[0] -> tell.in[0];
-    link tell.out[0] -> Done;
+    Start -> "Key Event".in[0];
+    "Key Event".out[0] -> "Send Message".in[0];
+    "Send Message".out[0] -> Identity.in[0];
+    Identity.out[0] -> Nop.in[0];
+    Nop.out[0] -> tell.in[0];
+    tell.out[0] -> Done;
 }
 ]=])
 run_cli(compile --new "${SCRATCH}/named.nmf" -o "${SCRATCH}/named.nms")
 run_cli(decompile "${SCRATCH}/named.nms" -o "${SCRATCH}/named.back.nmf")
 file(READ "${SCRATCH}/named.back.nmf" named)
 foreach(line IN ITEMS "node onKeySpace:" "node sendMenuLoad:" "node setScore:" "node Nop:" "node tell:"
-        "link onKeySpace.out[0] -> sendMenuLoad.in[0];")
+        "onKeySpace.out[0] -> sendMenuLoad.in[0];")
     string(FIND "${named}" "${line}" at)
     if(at EQUAL -1)
         message(FATAL_ERROR "Expected ${line} in the decompile:\n${named}")
@@ -821,14 +802,14 @@ script Steps {
     node turn: L.Sequencer;
     node pause: L.Nop;
     node beat: L.Sequencer;
-    link Start -> turn.in[0];
-    link Again -> turn.in[0];
-    link turn.out[0] -> turn.in[1];
-    link turn.out[1] -> pause.in[0];
-    link back = pause.out[0] -> turn.in[1] { current_delay: 1, initial_delay: 1 };
-    link Tick -> beat.in[1];
-    link beat.out[1] -> Beat;
-    link Clear -> beat.in[0];
+    Start -> turn.in[0];
+    Again -> turn.in[0];
+    turn.out[0] -> turn.in[1];
+    turn.out[1] -> pause.in[0];
+    pause.out[0] -> turn.in[1] delay visits(1) as back;
+    Tick -> beat.in[1];
+    beat.out[1] -> Beat;
+    Clear -> beat.in[0];
 }
 ]=])
 run_cli(compile --new "${SCRATCH}/steps.nmf" -o "${SCRATCH}/steps.nms")
@@ -862,49 +843,46 @@ import Logics as L;
 script Nested {
     in Start; out Done;
     local flag: bool = true;
-    node outer: L."Binary Switch";
-    node inner: L."Binary Switch";
+    node outer: L."Binary Switch"(pin[0]: flag);
+    node inner: L."Binary Switch"(pin[0]: flag);
     node a: L.Identity;
     node b: L.Identity;
     node c: L.Identity;
     node meet: L.Identity;
-    link Start -> outer.in[0];
-    link flag -> outer.pin[0];
-    link flag -> inner.pin[0];
-    link outer.out[0] -> inner.in[0];
-    link outer.out[1] -> c.in[0];
-    link inner.out[0] -> a.in[0];
-    link inner.out[1] -> b.in[0];
-    link a.out[0] -> meet.in[0];
-    link b.out[0] -> meet.in[0];
-    link c.out[0] -> meet.in[0];
-    link meet.out[0] -> Done;
+    Start -> outer.in[0];
+    outer.out[0] -> inner.in[0];
+    outer.out[1] -> c.in[0];
+    inner.out[0] -> a.in[0];
+    inner.out[1] -> b.in[0];
+    a.out[0] -> meet.in[0];
+    b.out[0] -> meet.in[0];
+    c.out[0] -> meet.in[0];
+    meet.out[0] -> Done;
 }
 script Quiet {
     in Start; out Done;
     node choose: L."Switch On Parameter" with { pin Test = 3.0; pin "Pin 1" = 2.0; }
     node one: L.Identity;
     node meet: L.Identity;
-    link Start -> choose.in[0];
-    link choose.out[1] -> one.in[0];
-    link one.out[0] -> meet.in[0];
-    link meet.out[0] -> Done;
+    Start -> choose.in[0];
+    choose.out[1] -> one.in[0];
+    one.out[0] -> meet.in[0];
+    meet.out[0] -> Done;
 }
 script Again {
     in Start; in Retry; out Done;
     local flag: bool = true;
-    node check: L."Binary Switch";
+    node check: L."Binary Switch"(pin[0]: flag);
     node a: L.Identity;
     node b: L.Identity;
     node meet: L.Identity;
-    link Start -> meet.in[0];
-    link Retry -> check.in[0];
-    link flag -> check.pin[0];
-    link check.out[0] -> a.in[0];
-    link check.out[1] -> b.in[0];
-    link a.out[0] -> meet.in[0];
-    link b.out[0] -> meet.in[0];
-    link meet.out[0] -> Done;
+    Start -> meet.in[0];
+    Retry -> check.in[0];
+    check.out[0] -> a.in[0];
+    check.out[1] -> b.in[0];
+    a.out[0] -> meet.in[0];
+    b.out[0] -> meet.in[0];
+    meet.out[0] -> Done;
 }
 ]=])
 run_cli(compile --new "${SCRATCH}/meet.nmf" -o "${SCRATCH}/meet.nms")
@@ -955,7 +933,7 @@ script R {
     local positive: float = -0;
     local negative: float = -0.0;
     local components: vec3 = vec3(9223373686112255999, 16777217, +3000000000);
-    link A -> B;
+    A -> B;
 }
 ]=])
 set(root "${SCRATCH}/rounding")
@@ -974,8 +952,7 @@ foreach(value IN ITEMS "stored: float = 9223373136366404000.0" "decimal: float =
 endforeach()
 # Only a Local with a physical anchor is editable. Make the two inputs
 # visible in the native projection, then compare equal and adjacent values.
-string(REPLACE "link A -> B;" "node test: Test; link A->test.in[0]; link test.out[0]->B;
-    link stored->test.pin[1]; link tie->test.pin[2];" native "${rounding}")
+string(REPLACE "A -> B;" "node test: Test(pin[1]: stored, pin[2]: tie); A->test.in[0]; test.out[0]->B;" native "${rounding}")
 file(WRITE "${root}.native.nmf" "${native}")
 run_cli(compile --new "${root}.native.nmf" -o "${root}.native.nms")
 run_cli(decompile --inline-raw "${root}.native.nms" -o "${root}.native.saved.nmf")

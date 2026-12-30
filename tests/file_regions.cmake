@@ -1,3 +1,4 @@
+include("${CMAKE_CURRENT_LIST_DIR}/saved_countdowns.cmake")
 # Managed regions through the command line: overlays compiled onto a small
 # base, then compiled again on top of their own result.
 file(REMOVE_RECURSE "${SCRATCH}")
@@ -100,43 +101,43 @@ script Main {
     graph Target {
         in In; out Out;
         node inner: Nop { in In; out Out; }
-        link In -> inner.in[0]; link inner.out[0] -> Out;
+        In -> inner.in[0]; inner.out[0] -> Out;
     }
     node Source2: Nop { in In; out Out; }
     graph Target2 {
         in In; out Out;
         node inner: Nop { in In; out Out; }
-        link In -> inner.in[0]; link inner.out[0] -> Out;
+        In -> inner.in[0]; inner.out[0] -> Out;
     }
-    link Start -> Source.in[0]; link Source.out[0] -> Target.in[0];
-    link Start -> Source2.in[0]; link Source2.out[0] -> Target2.in[0];
+    Start -> Source.in[0]; Source.out[0] -> Target.in[0];
+    Start -> Source2.in[0]; Source2.out[0] -> Target2.in[0];
 }
 ]=])
 run(0 compile --new base.nmf -o base.nms)
 
 set(first [=[
     ref src: node<Nop> = path("Source"); ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;
+    ref old: edge = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;
 ]=])
-set(first_wires "    link src.out[0] -> bridge.in[0]; link bridge.out[0] -> dst.in[0];\n")
+set(first_wires "    src.out[0] -> bridge.in[0]; bridge.out[0] -> dst.in[0];\n")
 set(relay [=[
     graph bridge {
         in Activate; out Done;
         node relay: Nop { in In; out Out; }
-        link Activate -> relay.in[0]; link relay.out[0] -> Done;
+        Activate -> relay.in[0]; relay.out[0] -> Done;
     }
 ]=])
 # The second region names its boundary ports by label.
 set(second [=[
     ref src2: node<Nop> = path("Source2"); ref dst2: graph = path("Target2");
-    ref old2: link = edge(src2.out[0], dst2.in[0], initial_delay: 0, current_delay: 0); delete old2;
+    ref old2: edge = edge(src2.out[0], dst2.in[0], initial_delay: 0, current_delay: 0); delete old2;
     graph bridge2 {
         in Activate; out Done;
         node a: Nop { in In; out Out; }
         node b: Nop { in In; out Out; }
-        link Activate -> a.in[0]; link a.out[0] -> b.in[0]; link b.out[0] -> Done;
+        Activate -> a.in[0]; a.out[0] -> b.in[0]; b.out[0] -> Done;
     }
-    link src2.out[0] -> bridge2.in["Activate"]; link bridge2.out["Done"] -> dst2.in[0];
+    src2.out[0] -> bridge2.in["Activate"]; bridge2.out["Done"] -> dst2.in[0];
 ]=])
 set(SCRIPT Main)
 function(overlay file body)
@@ -250,15 +251,15 @@ script Main {
     in Start;
     node Source: Nop;
     node Source2: Nop;
-    graph Target2 { in In; out Out; link In -> Out; }
+    graph Target2 { in In; out Out; In -> Out; }
     graph "Locator/Group" {
         node FirstWait: Nop;
         node SecondWait: Identity;
         graph "Forward/Test" { node Raw: Nop; }
     }
-    link Start -> Source.in[0];
-    link Start -> Source2.in[0];
-    link Source2.out[0] -> Target2.in[0];
+    Start -> Source.in[0];
+    Start -> Source2.in[0];
+    Source2.out[0] -> Target2.in[0];
 }
 ]=])
 run(0 compile --new paths-source.nmf -o paths-source.nms)
@@ -325,14 +326,14 @@ script Main {
     graph Outer {
         in In; out Out;
         node Source: Nop;
-        graph Target { in In; out Out; link In -> Out; }
-        link In -> Source.in[0];
-        link Source.out[0] -> Target.in[0];
-        link Target.out[0] -> Out;
+        graph Target { in In; out Out; In -> Out; }
+        In -> Source.in[0];
+        Source.out[0] -> Target.in[0];
+        Target.out[0] -> Out;
     }
     graph Unchanged { node Idle: Nop; }
-    link Start -> Outer.in[0];
-    link Outer.out[0] -> Done;
+    Start -> Outer.in[0];
+    Outer.out[0] -> Done;
 }
 ]=])
 run(0 compile --new nested-source.nmf -o nested-routed.nms)
@@ -378,8 +379,8 @@ ledger(nested-restored.nms bridge=deleted)
 
 string(REPLACE "node relay: Nop { in In; out Out; }"
                "node relay: Nop { in In; out Out; } @[priority: -7] node hop: Nop;" nested_structure "${relay}")
-string(REPLACE "link relay.out[0] -> Done;"
-               "link relay.out[0] -> hop.in[0]; link hop.out[0] -> Done;" nested_structure "${nested_structure}")
+string(REPLACE "relay.out[0] -> Done;"
+               "relay.out[0] -> hop.in[0]; hop.out[0] -> Done;" nested_structure "${nested_structure}")
 overlay(nested-structure.nmf "${nested_refs}${nested_structure}${first_wires}")
 managed(0 nested-structure.nmf nested-base.nms nested-structure.nms --emit-patch nested-structure.patch.json
     MATCHES "region created")
@@ -402,8 +403,8 @@ endif()
 
 # Insert a node in the first column of that graph. Existing automatic
 # positions and identities survive the edit, patch replay and a tombstone.
-string(REPLACE "link Activate -> relay.in[0];"
-    "node Before: Nop; link Activate -> Before.in[0]; link Before.out[0] -> relay.in[0];"
+string(REPLACE "Activate -> relay.in[0];"
+    "node Before: Nop; Activate -> Before.in[0]; Before.out[0] -> relay.in[0];"
     nested_grow "${nested_structure}")
 overlay(nested-grow.nmf "${nested_refs}${nested_grow}${first_wires}")
 managed(0 nested-grow.nmf nested-routed-structure.nms nested-grow.nms --emit-patch nested-grow.patch.json)
@@ -554,19 +555,20 @@ function(malformed file from to)
     file(WRITE "${SCRATCH}/${file}" "${text}")
 endfunction()
 malformed(delayed.nmf "initial_delay: 0, current_delay: 0" "initial_delay: 1, current_delay: 0")
-run(2 compile delayed.nmf base.nms -o no.nms MATCHES "${shape}")
+run(2 compile delayed.nmf base.nms -o no.nms MATCHES "no edge matches")
 malformed(lingering.nmf "initial_delay: 0, current_delay: 0" "initial_delay: 0, current_delay: 1")
-run(2 compile lingering.nmf base.nms -o no.nms MATCHES "${shape}")
+run(2 compile lingering.nmf base.nms -o no.nms MATCHES "no edge matches")
 
 # Both saved delay fields select the precise edge even with shared endpoints.
 # Give that edge a highlighted, bent route to exercise layout inversion.
 file(READ "${SCRATCH}/base.nmf" delayed_origin)
-string(REPLACE "link Source.out[0] -> Target.in[0];" [=[
-    link Timed = Source.out[0] -> Target.in[0] { current_delay: -2, initial_delay: 5 };
-    link Other = Source.out[0] -> Target.in[0] { current_delay: 6, initial_delay: 5 };]=]
+string(REPLACE "Source.out[0] -> Target.in[0];" [=[
+    Source.out[0] -> Target.in[0] delay visits(5) as Timed;
+    Source.out[0] -> Target.in[0] delay visits(5) as Other;]=]
     delayed_origin "${delayed_origin}")
 file(WRITE "${SCRATCH}/delayed-origin.nmf" "${delayed_origin}")
 run(0 compile --new delayed-origin.nmf -o delayed-straight.nms)
+save_countdowns("${SCRATCH}/delayed-straight.nms" 5 -2 5 6)
 run(0 decompile delayed-straight.nms -o delayed-straight.back.nmf)
 file(READ "${SCRATCH}/delayed-straight.back.nmf" delayed_export)
 string(REGEX MATCH "@\\[file_id: ([0-9]+)\\] link (wait5) = Source.out\\[0\\] -> Target.in\\[0\\] [{] current_delay: -2, initial_delay: 5" timed "${delayed_export}")
@@ -595,7 +597,7 @@ endif()
 run(0 decompile delayed-bridge.nms -o delayed-bridge.back.nmf)
 file(READ "${SCRATCH}/delayed-bridge.back.nmf" delayed_export)
 if(NOT delayed_export MATCHES "@\\[file_id: ${timed_id}\\] link ${timed_name} = Source.out\\[0\\] -> bridge.in\\[0\\] [{] current_delay: -2, initial_delay: 5" OR
-   NOT delayed_export MATCHES "link bridge.out\\[0\\] -> Target.in\\[0\\];" OR
+   NOT delayed_export MATCHES "bridge.out\\[0\\] -> Target.in\\[0\\];" OR
    NOT delayed_export MATCHES "link wait5(_[0-9]+)? = Source.out\\[0\\] -> Target.in\\[0\\] [{] current_delay: 6, initial_delay: 5")
     message(FATAL_ERROR "The delayed incoming link, immediate outgoing link, or parallel edge changed")
 endif()
@@ -605,22 +607,26 @@ run(0 apply-patch delayed-bridge.patch.json delayed-origin.nms -o delayed-replay
 same_file(delayed-bridge.nms delayed-replayed.nms)
 same_region_state(delayed-bridge.nms delayed-replayed.nms)
 
-foreach(field IN ITEMS ", current_delay: -2" "initial_delay: 5, ")
-    string(REPLACE "${field}" "" incomplete "${timed_ref}")
-    overlay(delayed-incomplete.nmf "${incomplete}${relay}${first_wires}")
-    managed(2 delayed-incomplete.nmf delayed-origin.nms no.nms MATCHES "Missing (current|initial)_delay in edge")
-endforeach()
+# Either selector is optional. A partial selector must still be unique.
+string(REPLACE ", current_delay: -2" "" incomplete "${timed_ref}")
+overlay(delayed-incomplete.nmf "${incomplete}${relay}${first_wires}")
+managed(2 delayed-incomplete.nmf delayed-origin.nms no.nms MATCHES "ambiguous edge")
+string(REPLACE "initial_delay: 5, " "" partial "${timed_ref}")
+overlay(delayed-partial.nmf "${partial}${relay}${first_wires}")
+managed(0 delayed-partial.nmf delayed-origin.nms delayed-partial.nms)
+same_file(delayed-partial.nms delayed-bridge.nms)
 string(REPLACE "current_delay: 6" "current_delay: -2" twins "${delayed_origin}")
 file(WRITE "${SCRATCH}/twins.nmf" "${twins}")
 run(0 compile --new twins.nmf -o twins.nms)
+save_countdowns("${SCRATCH}/twins.nms" 5 -2 5 -2)
 managed(2 delayed-bridge.nmf twins.nms no.nms MATCHES "ambiguous edge")
 
 string(REPLACE "current_delay: -2" "current_delay: 3" missing_delay "${timed_ref}")
 overlay(delayed-missing.nmf "${missing_delay}${relay}${first_wires}")
-managed(2 delayed-missing.nmf delayed-origin.nms delayed-bridge.nms MATCHES "no edge matches the endpoints and delays")
+managed(2 delayed-missing.nmf delayed-origin.nms delayed-bridge.nms MATCHES "no edge matches the endpoints, file ID and")
 string(REPLACE "current_delay: -2" "current_delay: 32768" invalid_delay "${timed_ref}")
 overlay(delayed-invalid.nmf "${invalid_delay}${relay}${first_wires}")
-managed(2 delayed-invalid.nmf delayed-origin.nms delayed-bridge.nms MATCHES "signed 16-bit integers")
+managed(2 delayed-invalid.nmf delayed-origin.nms delayed-bridge.nms MATCHES "signed 16-bit")
 string(REPLACE "current_delay: -2" "current_delay: 6" other_delay "${timed_ref}")
 overlay(delayed-retarget.nmf "${other_delay}${relay}${first_wires}")
 managed(2 delayed-retarget.nmf delayed-bridge.nms delayed-bridge.nms MATCHES "reserved region birth slot")
@@ -639,8 +645,8 @@ same_region_state(delayed-restored.nms delayed-drop-replayed.nms)
 
 malformed(second-input.nmf "bridge.in[0]" "bridge.in[1]")
 run(2 compile second-input.nmf base.nms -o no.nms MATCHES "${shape}")
-malformed(other-source.nmf "link src.out[0] -> bridge" "link src.in[0] -> bridge")
-run(2 compile other-source.nmf base.nms -o no.nms MATCHES "${shape}")
+malformed(other-source.nmf "src.out[0] -> bridge" "src.in[0] -> bridge")
+run(2 compile other-source.nmf base.nms -o no.nms MATCHES "Expected a pulse out endpoint")
 malformed(other-removed.nmf "delete old;" "delete src;")
 run(2 compile other-removed.nmf base.nms -o no.nms MATCHES "${shape}")
 malformed(typed-relay.nmf "node relay: Nop {" "node relay: Identity {")
@@ -708,8 +714,8 @@ if(EXISTS "${SCRATCH}/over-budget.nms" OR EXISTS "${SCRATCH}/over-budget.patch.j
     message(FATAL_ERROR "An over-budget ledger published a graph or patch")
 endif()
 
-string(REPLACE "link Activate -> relay.in[0]; link relay.out[0] -> Done;"
-    "link Activate -> relay.in[0]; link relay.out[0] -> Done;\n        link relay.out[0] -> relay.in[0];"
+string(REPLACE "Activate -> relay.in[0]; relay.out[0] -> Done;"
+    "Activate -> relay.in[0]; relay.out[0] -> Done;\n        relay.out[0] -> relay.in[0];"
     cyclic_relay "${relay}")
 overlay(control-cycle.nmf "${first}${cyclic_relay}${first_wires}${second}")
 run(2 check control-cycle.nmf base.nms --managed MATCHES "E_FLOW_ZERO_DELAY.*relay")
@@ -721,14 +727,14 @@ set(timed [=[
     graph bridge {
         in Activate; out Done;
         node DelayStep: Delayer with { pin "Time to Wait" = 2ms; }
-        link Activate -> DelayStep.in[0];
-        link DelayStep.out[0] -> Done;
+        Activate -> DelayStep.in[0];
+        DelayStep.out[0] -> Done;
     }
 ]=])
 overlay(delayer.nmf "${first}${timed}${first_wires}${second}")
 run(0 check delayer.nmf base.nms --managed)
-string(REPLACE "link DelayStep.out[0] -> Done;"
-    "link DelayStep.out[0] -> Done; link DelayStep.out[0] -> DelayStep.in[0];" feedback "${timed}")
+string(REPLACE "DelayStep.out[0] -> Done;"
+    "DelayStep.out[0] -> Done; DelayStep.out[0] -> DelayStep.in[0];" feedback "${timed}")
 overlay(delayer-cycle.nmf "${first}${feedback}${first_wires}${second}")
 managed(2 delayer-cycle.nmf base.nms delayer-cycle.nms MATCHES "E_FLOW_ZERO_DELAY.*DelayStep")
 if(EXISTS "${SCRATCH}/delayer-cycle.nms" OR EXISTS "${SCRATCH}/delayer-cycle.nms.flow-map.json")
@@ -738,9 +744,9 @@ set(switch [=[
     graph bridge {
         in Activate; out Done;
         node Gate: "Binary Switch" { in In; out True; out False; pin Condition: bool; }
-        link Activate -> Gate.in[0];
-        link Gate.out["True"] -> Done;
-        link Gate.out["False"] -> Gate.in[0];
+        Activate -> Gate.in[0];
+        Gate.out["True"] -> Done;
+        Gate.out["False"] -> Gate.in[0];
     }
 ]=])
 overlay(switch-disconnected.nmf "${first}${switch}${first_wires}${second}")
@@ -755,13 +761,13 @@ set(identity [=[
     graph bridge {
         in Activate; out Done;
         node Copy: Identity with { pin "pIn 0" = 7.25; }
-        link Activate -> Copy.in[0];
-        link Copy.out[0] -> Done;
+        Activate -> Copy.in[0];
+        Copy.out[0] -> Done;
     }
 ]=])
 overlay(identity.nmf "${first}${identity}${first_wires}${second}")
 run(0 check identity.nmf base.nms --managed)
-string(REPLACE "link Copy.out[0] -> Done;" "link Copy.out[0] -> Done; link Copy.out[0] -> Copy.in[0];"
+string(REPLACE "Copy.out[0] -> Done;" "Copy.out[0] -> Done; Copy.out[0] -> Copy.in[0];"
     identity_feedback "${identity}")
 overlay(identity-feedback.nmf "${first}${identity_feedback}${first_wires}${second}")
 managed(2 identity-feedback.nmf base.nms identity-rejected.nms MATCHES "E_FLOW_ZERO_DELAY.*Copy")
@@ -772,13 +778,13 @@ set(kept [=[
     graph bridge {
         in Activate; out Done;
         node Hold: "Keep Active";
-        link Activate -> Hold.in[0];
-        link Hold.out[0] -> Done;
+        Activate -> Hold.in[0];
+        Hold.out[0] -> Done;
     }
 ]=])
 overlay(keep-active.nmf "${first}${kept}${first_wires}${second}")
 run(0 check keep-active.nmf base.nms --managed)
-string(REPLACE "link Hold.out[0] -> Done;" "link Hold.out[0] -> Done; link Hold.out[0] -> Hold.in[0];"
+string(REPLACE "Hold.out[0] -> Done;" "Hold.out[0] -> Done; Hold.out[0] -> Hold.in[0];"
     kept_feedback "${kept}")
 overlay(keep-active-feedback.nmf "${first}${kept_feedback}${first_wires}${second}")
 managed(2 keep-active-feedback.nmf base.nms keep-active-rejected.nms MATCHES "E_FLOW_ZERO_DELAY.*Hold")
@@ -790,14 +796,14 @@ set(timer [=[
     graph bridge {
         in Activate; out Done;
         node Clock: Timer with { pin Duration = 2ms; }
-        link Activate -> Clock.in[0];
-        link Clock.out[0] -> Done;
+        Activate -> Clock.in[0];
+        Clock.out[0] -> Done;
     }
 ]=])
 overlay(timer.nmf "${first}${timer}${first_wires}${second}")
 run(0 check timer.nmf base.nms --managed)
-string(REPLACE "link Clock.out[0] -> Done;" "link Clock.out[0] -> Done;
-        link Clock.out[\"Loop Out\"] -> Clock.in[\"Loop In\"];" timer_feedback "${timer}")
+string(REPLACE "Clock.out[0] -> Done;" "Clock.out[0] -> Done;
+        Clock.out[\"Loop Out\"] -> Clock.in[\"Loop In\"];" timer_feedback "${timer}")
 overlay(timer-feedback.nmf "${first}${timer_feedback}${first_wires}${second}")
 managed(2 timer-feedback.nmf base.nms timer-rejected.nms MATCHES "E_FLOW_ZERO_DELAY.*Clock")
 if(EXISTS "${SCRATCH}/timer-rejected.nms" OR EXISTS "${SCRATCH}/timer-rejected.nms.flow-map.json")
@@ -827,10 +833,10 @@ set(counted [=[
         in Activate; out Done;
         node Tally: Counter with { pin Count = 2; }
         node Return: Nop;
-        link Activate -> Tally.in[0];
-        link Tally.out["Loop Out"] -> Tally.in["Loop In"];
-        link Tally.out[0] -> Return.in[0];
-        link Return.out[0] -> Done;
+        Activate -> Tally.in[0];
+        Tally.out["Loop Out"] -> Tally.in["Loop In"];
+        Tally.out[0] -> Return.in[0];
+        Return.out[0] -> Done;
     }
 ]=])
 overlay(counter-budget.nmf "${first}${counted}${first_wires}${second}")
@@ -878,7 +884,7 @@ managed(0 two.nmf asserted.nms asserted-again.nms MATCHES "region reused")
 string(REPLACE "-> bridge2.in[\"Activate\"]" "-> bridge2.out[\"Done\"]" inverted "${second}")
 string(REPLACE "bridge2.out[\"Done\"] -> dst2" "bridge2.in[\"Activate\"] -> dst2" inverted "${inverted}")
 overlay(inverted.nmf "${first}${relay}${first_wires}${inverted}")
-managed(2 inverted.nmf base.nms no.nms MATCHES "E_FLOW_STATIC 18:5: .*wrong pulse direction")
+managed(2 inverted.nmf base.nms no.nms MATCHES "Expected a pulse in endpoint")
 string(REPLACE "edge(src2.out[0], dst2.in[0]," "edge(src2.out[0], dst.in[0]," elsewhere "${second}")
 overlay(elsewhere.nmf "${first}${relay}${first_wires}${elsewhere}")
 managed(2 elsewhere.nmf base.nms no.nms MATCHES "unbound region endpoint or consumed anchor")
@@ -904,7 +910,7 @@ set(identity [=[
     graph bridge {
         in Activate; out Done;
         node id: Identity;
-        link Activate -> id.in[0]; link id.out[0] -> Done;
+        Activate -> id.in[0]; id.out[0] -> Done;
     }
 ]=])
 overlay(native.nmf "${first}${identity}${first_wires}")
@@ -921,7 +927,7 @@ set(locals [=[
         in Activate; out Done;
         local Note: String = "hi"; local Count: Integer = 3;
         node relay: Nop { in In; out Out; }
-        link Activate -> relay.in[0]; link relay.out[0] -> Done;
+        Activate -> relay.in[0]; relay.out[0] -> Done;
     }
 ]=])
 overlay(stored.nmf "${first}${locals}${first_wires}")
@@ -999,8 +1005,8 @@ set(instance [=[
     graph bridge {
         in Activate; out Done;
         node toggle: Toggle;
-        link Activate -> toggle.in["Start"]; link Activate -> toggle.in["Run"];
-        link toggle.out["Done"] -> Done;
+        Activate -> toggle.in["Start"]; Activate -> toggle.in["Run"];
+        toggle.out["Done"] -> Done;
     }
 ]=])
 set(module "${HEAD}")
@@ -1023,10 +1029,9 @@ set(wire_graph [=[
         local Value: int = 17;
         wire Rest: int = +Value % 3;
         wire Permit: bool = Gate && Rest == 2;
-        node Select: "Binary Switch";
-        link Activate -> Select.in[0];
-        link Permit -> Select.pin["Condition"];
-        link Select.out[0] -> Done;
+        node Select: "Binary Switch"(pin[0]: Permit);
+        Activate -> Select.in[0];
+        Select.out[0] -> Done;
     }
 ]=])
 overlay(wire.nmf "${first}${wire_graph}${first_wires}")
@@ -1059,16 +1064,16 @@ same_file(wire-changed.nms wire-changed-replayed.nms)
 same_region_state(wire-changed.nms wire-changed-replayed.nms)
 
 set(HEAD "block Decision { in In; out True; out False; pin Condition: bool = false; }\n")
-string(REPLACE "node Select: \"Binary Switch\";" "node Select: Decision with { pin Condition = false; }" locked_wire "${wire_graph}")
+string(REPLACE "node Select: \"Binary Switch\"(pin[0]: Permit);" "node Select: Decision(pin[0]: Permit) with { pin Condition = false; }" locked_wire "${wire_graph}")
 overlay(wire-locked.nmf "${first}${locked_wire}${first_wires}")
 unset(HEAD)
-managed(2 wire-locked.nmf base.nms wire-changed.nms MATCHES "a pin with an explicit instance value cannot have a data source")
+managed(2 wire-locked.nmf base.nms wire-changed.nms MATCHES "Duplicate binding")
 same_file(wire-changed.nms wire-changed-replayed.nms)
 same_region_state(wire-changed.nms wire-changed-replayed.nms)
 
-string(REPLACE "node Select: \"Binary Switch\";" "node Select: \"Binary Switch\" with { pin Condition = false; }" locked_native "${wire_graph}")
+string(REPLACE "node Select: \"Binary Switch\"(pin[0]: Permit);" "node Select: \"Binary Switch\"(pin[0]: Permit) with { pin Condition = false; }" locked_native "${wire_graph}")
 overlay(wire-locked-native.nmf "${first}${locked_native}${first_wires}")
-managed(2 wire-locked-native.nmf base.nms wire-changed.nms MATCHES "parameter has multiple producers or a value plus an explicit source")
+managed(2 wire-locked-native.nmf base.nms wire-changed.nms MATCHES "Duplicate binding")
 same_file(wire-changed.nms wire-changed-replayed.nms)
 same_region_state(wire-changed.nms wire-changed-replayed.nms)
 
@@ -1083,12 +1088,11 @@ set(exposed_graph [=[
             node Tally: Counter with { pin Count = 10; }
             expose Tally.pin[1] as pin Initial;
             expose Tally.pout["Value"] as pout Current;
-            link Go -> Tally.in[0]; link Tally.out[1] -> Done;
+            Go -> Tally.in[0]; Tally.out[1] -> Done;
         }
-        expose Stage.pin["Initial"] as pin PublicBegin;
-        expose Stage.pout[1] as pout PublicValue;
-        link Bus -> PublicBegin; link PublicValue -> Sink;
-        link Activate -> Stage.in[0]; link Stage.out[0] -> Done;
+        expose Stage.pin["Initial"] as pin PublicBegin from Bus;
+        expose Stage.pout[1] as pout PublicValue writes Sink;
+        Activate -> Stage.in[0]; Stage.out[0] -> Done;
     }
 ]=])
 overlay(expose.nmf "${first}${exposed_graph}${first_wires}")
@@ -1125,13 +1129,13 @@ same_file(expose-replayed.nms expose-roundtrip.nms)
 string(REPLACE "Stage.pout[1] as pout" "Stage.pin[1] as pout" crossed "${exposed_graph}")
 overlay(expose-crossed.nmf "${first}${crossed}${first_wires}")
 managed(2 expose-crossed.nmf base.nms expose.nms MATCHES "child slot of the same lane")
-string(REPLACE "expose Stage.pout[1] as pout PublicValue;"
-    "expose Stage.pout[1] as pout PublicValue; expose Stage.pout[1] as pout Again;" repeated "${exposed_graph}")
+string(REPLACE "expose Stage.pout[1] as pout PublicValue writes Sink;"
+    "expose Stage.pout[1] as pout PublicValue writes Sink; expose Stage.pout[1] as pout Again;" repeated "${exposed_graph}")
 overlay(expose-repeated.nmf "${first}${repeated}${first_wires}")
 managed(2 expose-repeated.nmf base.nms expose.nms MATCHES "expose a parameter only once")
 string(REPLACE "pin Count = 10;" "pin Count = 10; pin \"Start Index\" = 4;" locked "${exposed_graph}")
 overlay(expose-locked.nmf "${first}${locked}${first_wires}")
-managed(2 expose-locked.nmf base.nms expose.nms MATCHES "parameter has multiple producers or a value plus an explicit source")
+managed(2 expose-locked.nmf base.nms expose.nms MATCHES "parameter has multiple producers")
 same_file(expose.nms expose-replayed.nms)
 same_region_state(expose.nms expose-replayed.nms)
 
@@ -1155,10 +1159,9 @@ set(publish_graph [=[
         in Activate; out Done;
         local Sink: int = 0;
         node PublisherNode: Publisher;
-        expose PublisherNode.pout["Amount"] as pout Amount;
-        link Amount -> Sink;
-        link Activate -> PublisherNode.in[0];
-        link PublisherNode.out[0] -> Done;
+        expose PublisherNode.pout["Amount"] as pout Amount writes Sink;
+        Activate -> PublisherNode.in[0];
+        PublisherNode.out[0] -> Done;
     }
 ]=])
 set(HEAD "${publish_block}")
@@ -1177,8 +1180,7 @@ same_file(pout.nms pout-replayed.nms)
 same_region_state(pout.nms pout-replayed.nms)
 run(0 recover pout-replayed.nms --dry-run)
 
-string(REPLACE "link Amount -> Sink;" "link Amount -> Sink; graph External { pout Value: int = 0; }
-        link External.pout[0] -> PublisherNode.pout[0];" foreign_writer "${publish_graph}")
+string(REPLACE "Amount writes Sink;" "Amount writes Sink; graph External with (pout[0]: writes PublisherNode.pout[0]) { pout Value: int = 0; }" foreign_writer "${publish_graph}")
 overlay(pout-foreign-writer.nmf "${first}${foreign_writer}${first_wires}")
 unset(HEAD)
 managed(2 pout-foreign-writer.nmf base.nms pout.nms MATCHES "only the handlers write a behavior's data outputs")
@@ -1190,16 +1192,16 @@ set(pulse_graph [=[
     graph bridge {
         in Activate; out Done;
         pulse "First leg"; pulse "Last leg"; pulse Unused;
-        link Activate -> "First leg";
-        link "First leg" -> "Last leg";
-        link "Last leg" -> Done;
+        Activate -> "First leg";
+        "First leg" -> "Last leg";
+        "Last leg" -> Done;
     }
 ]=])
 overlay(pulse.nmf "${first}${pulse_graph}${first_wires}")
 managed(0 pulse.nmf base.nms pulse.nms --emit-patch pulse.patch.json)
 ledger(pulse.nms bridge=active)
 if(NOT region_bridge MATCHES "pulse \"First leg\";" OR
-   NOT region_bridge MATCHES "link \"First leg\" -> \"Last leg\";")
+   NOT region_bridge MATCHES "\"First leg\" -> \"Last leg\";")
     message(FATAL_ERROR "The structural ledger lost the internal pulse or its link")
 endif()
 fixture_ids(relay_ids pulse.nms "First leg" "Last leg")
@@ -1219,14 +1221,14 @@ run(0 apply-patch pulse.patch.json base.nms -o pulse-replayed.nms MATCHES "patch
 same_file(pulse.nms pulse-replayed.nms)
 same_region_state(pulse.nms pulse-replayed.nms)
 
-string(REPLACE "link \"Last leg\" -> Done;"
-    "link \"Last leg\" -> Done; link \"Last leg\" -> \"First leg\";" pulse_cycle "${pulse_graph}")
+string(REPLACE "\"Last leg\" -> Done;"
+    "\"Last leg\" -> Done; \"Last leg\" -> \"First leg\";" pulse_cycle "${pulse_graph}")
 overlay(pulse-cycle.nmf "${first}${pulse_cycle}${first_wires}")
 managed(2 pulse-cycle.nmf base.nms pulse.nms MATCHES "E_FLOW_ZERO_DELAY.*First leg")
 same_file(pulse.nms pulse-replayed.nms)
 same_region_state(pulse.nms pulse-replayed.nms)
 
-overlay(direct.nmf "${first}graph bridge { in Activate; out Done; link Activate -> Done; }\n${first_wires}")
+overlay(direct.nmf "${first}graph bridge { in Activate; out Done; Activate -> Done; }\n${first_wires}")
 managed(0 direct.nmf base.nms direct.nms --emit-patch direct.patch.json)
 ledger(direct.nms bridge=active)
 run(0 apply-patch direct.patch.json base.nms -o direct-replayed.nms MATCHES "patch replay matched")
@@ -1239,7 +1241,7 @@ set(multi_graph [=[
         lifecycle(start: Start, stop: Stop);
         on lifecycle.start as begin { emit Done; }
     }
-    link src.out[0] -> bridge.in["Start"]; link bridge.out[1] -> dst.in[0];
+    src.out[0] -> bridge.in["Start"]; bridge.out[1] -> dst.in[0];
 ]=])
 overlay(multi-port.nmf "${first}${multi_graph}")
 managed(0 multi-port.nmf base.nms multi-port.nms --emit-patch multi-port.patch.json)
@@ -1250,8 +1252,8 @@ run(0 decompile --inline-raw multi-port.nms -o multi-port-back.nmf)
 run(0 compile multi-port-back.nmf multi-port.nms -o multi-port-again.nms)
 same_file(multi-port.nms multi-port-again.nms)
 file(READ "${SCRATCH}/multi-port-back.nmf" multi_back)
-if(NOT multi_back MATCHES "link Source.out\\[0\\] -> bridge.in\\[1\\];" OR
-   NOT multi_back MATCHES "link bridge.out\\[1\\] -> Target.in\\[0\\];")
+if(NOT multi_back MATCHES "Source.out\\[0\\] -> bridge.in\\[1\\];" OR
+   NOT multi_back MATCHES "bridge.out\\[1\\] -> Target.in\\[0\\];")
     message(FATAL_ERROR "Managed graph did not retain the selected boundary ports")
 endif()
 string(REPLACE "bridge.in[\"Start\"]" "bridge.in[0]" redirected "${multi_graph}")
@@ -1264,8 +1266,8 @@ same_file(redirected.nms redirected-replay.nms)
 same_region_state(redirected.nms redirected-replay.nms)
 run(0 decompile --inline-raw redirected-replay.nms -o redirected-back.nmf)
 file(READ "${SCRATCH}/redirected-back.nmf" redirected_back)
-if(NOT redirected_back MATCHES "link Source.out\\[0\\] -> bridge.in\\[0\\];" OR
-   NOT redirected_back MATCHES "link bridge.out\\[0\\] -> Target.in\\[0\\];")
+if(NOT redirected_back MATCHES "Source.out\\[0\\] -> bridge.in\\[0\\];" OR
+   NOT redirected_back MATCHES "bridge.out\\[0\\] -> Target.in\\[0\\];")
     message(FATAL_ERROR "Replaying the new boundary selected stale ports")
 endif()
 overlay(remove-multi.nmf "delete region \"bridge\";")
@@ -1273,13 +1275,13 @@ managed(0 remove-multi.nmf redirected-replay.nms removed-multi.nms)
 same_file(base.nms removed-multi.nms)
 string(REPLACE "bridge.out[1]" "bridge.out[2]" bad_multi "${multi_graph}")
 overlay(bad-multi.nmf "${first}${bad_multi}")
-managed(2 bad-multi.nmf base.nms no.nms MATCHES "E_FLOW_STATIC .*region pulse output.*out of range")
+managed(2 bad-multi.nmf base.nms no.nms MATCHES "E_FLOW_STATIC .*out-of-range pulse output")
 string(REPLACE "bridge.in[\"Start\"]" "bridge.in[\"Unknown\"]" bad_multi "${multi_graph}")
 overlay(bad-entry.nmf "${first}${bad_multi}")
-managed(2 bad-entry.nmf base.nms no.nms MATCHES "E_FLOW_STATIC .*region pulse input.*out of range")
+managed(2 bad-entry.nmf base.nms no.nms MATCHES "E_FLOW_STATIC .*out-of-range pulse input")
 
 # The new object is a native block, including on a route with nonzero port ordinal.
-set(native_boundary "    link src.out[0] -> bridge.in[0]; link bridge.out[1] -> dst.in[0];\n")
+set(native_boundary "    src.out[0] -> bridge.in[0]; bridge.out[1] -> dst.in[0];\n")
 set(native_bridge [=[    node bridge: Counter with { pin Count = 3; pin "Start Index" = 7; }
 ]=])
 overlay(native-direct.nmf "${nested_refs}${native_bridge}${native_boundary}")
@@ -1302,8 +1304,8 @@ endif()
 managed(0 nested-drop.nmf native-direct-updated.nms native-direct-restored.nms)
 same_file(nested-routed.nms native-direct-restored.nms)
 
-string(REPLACE "link Activate -> relay.in[0];" [=[
-        link fast = Activate -> relay.in[0] { current_delay: 1, initial_delay: 2 };]=]
+string(REPLACE "Activate -> relay.in[0];" [=[
+        Activate -> relay.in[0] delay visits(2) as fast;]=]
     named "${relay}")
 overlay(named.nmf "${first}${named}${first_wires}")
 managed(0 named.nmf base.nms named.nms)
@@ -1320,22 +1322,22 @@ run(0 apply-patch named-updated.patch.json one.nms -o named-updated-replayed.nms
 same_file(named-updated.nms named-updated-replayed.nms)
 same_region_state(named-updated.nms named-updated-replayed.nms)
 
-string(REPLACE "link relay.out[0] -> Done;" [=[
-        link slow = Activate -> relay.in[0] { current_delay: 3, initial_delay: 4 };
-        link relay.out[0] -> Done;]=] parallel "${named}")
+string(REPLACE "relay.out[0] -> Done;" [=[
+        Activate -> relay.in[0] delay visits(4) as slow;
+        relay.out[0] -> Done;]=] parallel "${named}")
 overlay(parallel.nmf "${first}${parallel}${first_wires}")
 managed(0 parallel.nmf named.nms parallel.nms --emit-patch parallel.patch.json)
 ledger(parallel.nms bridge=active)
-if(NOT region_bridge MATCHES "link fast = .*current_delay: 1, initial_delay: 2" OR
-   NOT region_bridge MATCHES "link slow = .*current_delay: 3, initial_delay: 4")
+if(NOT region_bridge MATCHES "physical pulse .*delay visits[(]2[)] as fast" OR
+   NOT region_bridge MATCHES "physical pulse .*delay visits[(]4[)] as slow")
     message(FATAL_ERROR "The ledger lost a named link or changed its delay fields")
 endif()
 run(0 decompile parallel.nms -o parallel.back.nmf)
 file(READ "${SCRATCH}/parallel.back.nmf" saved)
 # A link that waits is named after its frames; its file ID is its identity.
-string(REGEX MATCH "@\\[file_id: ([0-9]+)\\] link wait2 = Activate -> relay.in\\[0\\] [{] current_delay: 1, initial_delay: 2" fast "${saved}")
+string(REGEX MATCH "@\\[file_id: ([0-9]+)\\] link wait2 = Activate -> relay.in\\[0\\] [{] current_delay: 2, initial_delay: 2" fast "${saved}")
 set(fast_id "${CMAKE_MATCH_1}")
-string(REGEX MATCH "@\\[file_id: ([0-9]+)\\] link wait4 = Activate -> relay.in\\[0\\] [{] current_delay: 3, initial_delay: 4" slow "${saved}")
+string(REGEX MATCH "@\\[file_id: ([0-9]+)\\] link wait4 = Activate -> relay.in\\[0\\] [{] current_delay: 4, initial_delay: 4" slow "${saved}")
 set(slow_id "${CMAKE_MATCH_1}")
 if(NOT fast OR NOT slow OR fast_id STREQUAL slow_id)
     message(FATAL_ERROR "The two links must retain separate file IDs and delay pairs after reload")
@@ -1344,13 +1346,13 @@ run(0 apply-patch parallel.patch.json named.nms -o parallel-replayed.nms MATCHES
 same_file(parallel.nms parallel-replayed.nms)
 same_region_state(parallel.nms parallel-replayed.nms)
 
-string(REPLACE "current_delay: 1, initial_delay: 2" "current_delay: 2, initial_delay: 6" updated "${parallel}")
+string(REPLACE "delay visits(2)" "delay visits(6)" updated "${parallel}")
 overlay(parallel-updated.nmf "${first}${updated}${first_wires}")
 managed(0 parallel-updated.nmf parallel.nms parallel-updated.nms --emit-patch parallel-updated.patch.json)
 run(0 decompile parallel-updated.nms -o parallel-updated.back.nmf)
 file(READ "${SCRATCH}/parallel-updated.back.nmf" saved)
-if(NOT saved MATCHES "@\\[file_id: ${fast_id}\\] link wait6 = Activate -> relay.in\\[0\\] [{] current_delay: 2, initial_delay: 6" OR
-   NOT saved MATCHES "@\\[file_id: ${slow_id}\\] link wait4 = Activate -> relay.in\\[0\\] [{] current_delay: 3, initial_delay: 4")
+if(NOT saved MATCHES "@\\[file_id: ${fast_id}\\] link wait6 = Activate -> relay.in\\[0\\] [{] current_delay: 6, initial_delay: 6" OR
+   NOT saved MATCHES "@\\[file_id: ${slow_id}\\] link wait4 = Activate -> relay.in\\[0\\] [{] current_delay: 4, initial_delay: 4")
     message(FATAL_ERROR "Changing one delay pair changed link identities or the other pair")
 endif()
 file(REMOVE "${SCRATCH}/parallel-updated.nmf")
@@ -1358,9 +1360,9 @@ run(0 apply-patch parallel-updated.patch.json parallel.nms -o parallel-updated-r
 same_file(parallel-updated.nms parallel-updated-replayed.nms)
 same_region_state(parallel-updated.nms parallel-updated-replayed.nms)
 
-string(REPLACE "link slow =" "link fast =" duplicate "${parallel}")
+string(REPLACE "as slow;" "as fast;" duplicate "${parallel}")
 overlay(parallel-duplicate.nmf "${first}${duplicate}${first_wires}")
-managed(2 parallel-duplicate.nmf base.nms parallel.nms MATCHES "duplicate role path")
+managed(2 parallel-duplicate.nmf base.nms parallel.nms MATCHES "Duplicate pulse path name")
 same_file(parallel.nms parallel-replayed.nms)
 same_region_state(parallel.nms parallel-replayed.nms)
 
@@ -1369,25 +1371,25 @@ same_region_state(parallel.nms parallel-replayed.nms)
 file(WRITE "${SCRATCH}/anchor-kinds-base.nmf" [=[
 script Main {
     node A: Nop; node B: Nop;
-    graph C { in In; out Out; link In -> Out; }
-    graph D { in In; out Out; link In -> Out; }
-    link A.out[0] -> B.in[0]; link C.out[0] -> D.in[0];
-    link D.out[0] -> A.in[0];
+    graph C { in In; out Out; In -> Out; }
+    graph D { in In; out Out; In -> Out; }
+    A.out[0] -> B.in[0]; C.out[0] -> D.in[0];
+    D.out[0] -> A.in[0];
 }
 ]=])
 run(0 compile --new anchor-kinds-base.nmf -o anchor-kinds-base.nms)
 set(kinds [=[
     ref a: node<Nop> = path("A"); ref b: node<Nop> = path("B");
     ref c: graph = path("C"); ref d: graph = path("D");
-    ref ab: link = edge(a.out[0], b.in[0], initial_delay: 0, current_delay: 0); delete ab;
-    ref cd: link = edge(c.out[0], d.in[0], initial_delay: 0, current_delay: 0); delete cd;
-    ref da: link = edge(d.out[0], a.in[0], initial_delay: 0, current_delay: 0); delete da;
-    graph Nodes { in In; out Out; link In -> Out; }
-    graph Graphs { in In; out Out; link In -> Out; }
-    graph Mixed { in In; out Out; link In -> Out; }
-    link a.out[0] -> Nodes.in[0]; link Nodes.out[0] -> b.in[0];
-    link c.out[0] -> Graphs.in[0]; link Graphs.out[0] -> d.in[0];
-    link d.out[0] -> Mixed.in[0]; link Mixed.out[0] -> a.in[0];
+    ref ab: edge = edge(a.out[0], b.in[0], initial_delay: 0, current_delay: 0); delete ab;
+    ref cd: edge = edge(c.out[0], d.in[0], initial_delay: 0, current_delay: 0); delete cd;
+    ref da: edge = edge(d.out[0], a.in[0], initial_delay: 0, current_delay: 0); delete da;
+    graph Nodes { in In; out Out; In -> Out; }
+    graph Graphs { in In; out Out; In -> Out; }
+    graph Mixed { in In; out Out; In -> Out; }
+    a.out[0] -> Nodes.in[0]; Nodes.out[0] -> b.in[0];
+    c.out[0] -> Graphs.in[0]; Graphs.out[0] -> d.in[0];
+    d.out[0] -> Mixed.in[0]; Mixed.out[0] -> a.in[0];
 ]=])
 overlay(anchor-kinds.nmf "${kinds}")
 managed(0 anchor-kinds.nmf anchor-kinds-base.nms anchor-kinds.nms --emit-patch anchor-kinds.patch.json)
@@ -1499,12 +1501,12 @@ string(REPLACE "16777216" "16777218" next_ops "${unused_changed}")
 file(WRITE "${SCRATCH}/region-ops.nmf" "${next_ops}")
 set(second_refs [=[
     ref src2: node<Nop> = path("Source2"); ref dst2: graph = path("Target2");
-    ref old2: link = edge(src2.out[0], dst2.in[0], initial_delay: 0, current_delay: 0); delete old2;
+    ref old2: edge = edge(src2.out[0], dst2.in[0], initial_delay: 0, current_delay: 0); delete old2;
 ]=])
 string(REPLACE "graph bridge" "graph bridge2" next_graph "${instance}")
 string(REPLACE "toggle" "otherToggle" next_graph "${next_graph}")
 set(HEAD "import \"./region-ops.nmf\" as lib;\n${body}")
-overlay(operation-second.nmf "${second_refs}${next_graph}    link src2.out[0] -> bridge2.in[0]; link bridge2.out[0] -> dst2.in[0];\n")
+overlay(operation-second.nmf "${second_refs}${next_graph}    src2.out[0] -> bridge2.in[0]; bridge2.out[0] -> dst2.in[0];\n")
 unset(HEAD)
 managed(0 operation-second.nmf operation-managed.nms operation-pair.nms --emit-patch pair.patch.json)
 ledger(operation-pair.nms bridge=active bridge2=active)
@@ -1544,8 +1546,7 @@ same_file(timed-fresh.nms timed-replayed.nms)
 string(REPLACE "out Done;" "out Done; pin Delay: time = 6ms;" time_pin "${module}")
 string(REPLACE "BODY }" "after wait(Delay); }\n    timer wait: time { emit Done; }" HEAD "${time_pin}")
 string(REPLACE "node toggle: Toggle;" [=[local supplied: time = 7ms;
-        node toggle: Toggle;
-        link supplied -> toggle.pin["Delay"];]=] timed_input "${instance}")
+        node toggle: Toggle(pin["Delay"]: supplied);]=] timed_input "${instance}")
 overlay(timed-input.nmf "${first}${timed_input}${first_wires}")
 unset(HEAD)
 managed(0 timed-input.nmf base.nms timed-input.nms --emit-patch timed-input.patch.json)
@@ -1619,14 +1620,14 @@ const Targets = [\"Target\", \"Target2\"];
 block Relay {
     in Activate; out Done;
     node relay: Nop { in In; out Out; }
-    link Activate -> relay.in[0]; link relay.out[0] -> Done;
+    Activate -> relay.in[0]; relay.out[0] -> Done;
 }
 overlay Edit for script(\"Main\") {
     generate routes for i in 0 .. ${bound} {
         ref src: node<Nop> = path(Sources[i]); ref dst: graph = path(Targets[i]);
-        ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;
+        ref old: edge = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;
         node bridge: Relay;
-        link src.out[0] -> bridge.in[0]; link bridge.out[0] -> dst.in[0];
+        src.out[0] -> bridge.in[0]; bridge.out[0] -> dst.in[0];
     }
 }
 ")
@@ -1660,7 +1661,7 @@ set(timer_bridge [=[
     graph bridge {
         in Activate; out Done;
         node timer: TimerProbe;
-        link Activate -> timer.in["Start"]; link timer.out["Done"] -> Done;
+        Activate -> timer.in["Start"]; timer.out["Done"] -> Done;
     }
 ]=])
 set(HEAD [=[
@@ -1702,7 +1703,7 @@ script Valued {
     local Count: Integer = 1; local On: Boolean = true;
     local Raw: bool = bytes"02000000";
     node relay: Nop { in In; out Out; }
-    link Go -> relay.in[0]; link relay.out[0] -> Done;
+    Go -> relay.in[0]; relay.out[0] -> Done;
 }
 ]=])
 run(0 compile --new valued.nmf -o valued.nms)
@@ -1819,27 +1820,24 @@ run(2 check missing-field.nmf valued.nms
 file(WRITE "${SCRATCH}/bound-lib.nmf" [=[
 import operations as Math;
 export block Calc {
-    local N: int = 6; pin Output: int;
-    operation Sub: Math.Subtraction(int, int) -> int;
-    link N -> Sub.pin[0]; link N -> Sub.pin[1]; link Sub.pout[0] -> Output;
+    local N: int = 6; pin Output: int from Sub.pout[0];
+    operation Sub: Math.Subtraction(int, int) -> int with {pin[0] = N; pin[1] = N;}
 }
 ]=])
 set(HEAD "import operations as O;\nimport \"./bound-lib.nmf\" as Lib;\n")
 set(bound [=[
     graph bridge {
-        in Go; out Done; target Actor: CKBeObject;
-        local Value: int = 7; pin Sum: int;
-        operation Add: O.Addition(int, int) -> int;
-        link Value -> Add.pin[0]; link Value -> Add.pin[1]; link Add.pout[0] -> Sum;
-        graph Inner {
+        in Go; out Done; target Actor: CKBeObject from Receiver;
+        local Value: int = 7; pin Sum: int from Add.pout[0];
+        operation Add: O.Addition(int, int) -> int with {pin[0] = Value; pin[1] = Value;}
+        graph Inner with (target[0]: Receiver) {
             target Child: CKBeObject;
             operation Spare: O.Addition(int, int) -> int;
             node Nested: Lib.Calc;
         }
         local Receiver: CKBeObject = none;
-        link Receiver -> Actor; link Receiver -> Inner.target[0];
         node Relay: Nop { in ""; out ""; }
-        link Go -> Relay.in[0]; link Relay.out[0] -> Done;
+        Go -> Relay.in[0]; Relay.out[0] -> Done;
     }
 ]=])
 overlay(bound.nmf "${first}${bound}${first_wires}")

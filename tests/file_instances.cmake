@@ -31,10 +31,10 @@ import gates as G;
 export block Pair {
     in Start; in Stop; in Go; out Done;
     node x: G.Gate;
-    link Start -> x.in[0];
-    link Stop -> x.in[1];
-    link Go -> x.in[2];
-    link x.out[0] -> Done;
+    Start -> x.in[0];
+    Stop -> x.in[1];
+    Go -> x.in[2];
+    x.out[0] -> Done;
 }
 ]=])
 file(WRITE "${SCRATCH}/lib/lamps.nmf" [=[
@@ -51,14 +51,13 @@ import lamps as L;
 script Wired {
     in Start; in Stop; in Go; out Shown;
     local lit: bool = true;
-    node wired: L.Lamp;
+    node wired: L.Lamp(pin[0]: lit);
     node loose: L.Lamp;
-    link lit -> wired.pin[0];
-    link Start -> wired.in[0];
-    link Stop -> wired.in[1];
-    link Go -> wired.in[2];
-    link wired.out[0] -> loose.in[2];
-    link loose.out[0] -> Shown;
+    Start -> wired.in[0];
+    Stop -> wired.in[1];
+    Go -> wired.in[2];
+    wired.out[0] -> loose.in[2];
+    loose.out[0] -> Shown;
 }
 ]=])
 file(WRITE "${SCRATCH}/demo.nmf" [=[
@@ -67,14 +66,14 @@ script Demo {
     in Start; in Stop; in Go; out Finished; out Missed;
     node a: G.Gate;
     node b: G.Gate;
-    link Start -> a.in[0];
-    link Stop -> a.in[1];
-    link Go -> a.in[2];
-    link a.out[0] -> b.in[2];
-    link Start -> b.in[0];
-    link Stop -> b.in[1];
-    link b.out[0] -> Finished;
-    link a.out[1] -> Missed;
+    Start -> b.in[0];
+    Stop -> b.in[1];
+    Go -> a.in[2];
+    a.out[0] -> b.in[2];
+    Start -> a.in[0];
+    Stop -> a.in[1];
+    b.out[0] -> Finished;
+    a.out[1] -> Missed;
 }
 ]=])
 file(WRITE "${SCRATCH}/nest.nmf" [=[
@@ -82,10 +81,10 @@ import pairs as P;
 script Nest {
     in Start; in Stop; in Go; out Finished;
     node p: P.Pair;
-    link Start -> p.in[0];
-    link Stop -> p.in[1];
-    link Go -> p.in[2];
-    link p.out[0] -> Finished;
+    Start -> p.in[0];
+    Stop -> p.in[1];
+    Go -> p.in[2];
+    p.out[0] -> Finished;
 }
 ]=])
 
@@ -217,8 +216,8 @@ script "Pulse Test" {
     in "Start Here";
     out Done;
     node "Pass-Through": Nop;
-    link "Start Here" -> "Pass-Through".in[0];
-    link "Pass-Through".out[0] -> Done;
+    "Start Here" -> "Pass-Through".in[0];
+    "Pass-Through".out[0] -> Done;
 }
 ]=])
 file(WRITE "${SCRATCH}/native-pulse.nmf" "${native_pulse}")
@@ -226,6 +225,8 @@ run_cli(0 "${lib}" compile --new "${SCRATCH}/native-pulse.nmf" -o "${SCRATCH}/na
 run_cli(0 "${lib}" decompile --no-import "${SCRATCH}/native-pulse.nms" -o "${SCRATCH}/native-pulse.back.nmf")
 file(READ "${SCRATCH}/native-pulse.back.nmf" native_export)
 file(SHA256 "${SCRATCH}/native-pulse.nms" native_sha)
+string(REPLACE "\n    \"Start Here\" ->" "\n    link \"Start Here\" ->" native_pulse "${native_pulse}")
+string(REPLACE "\n    \"Pass-Through\".out" "\n    link \"Pass-Through\".out" native_pulse "${native_pulse}")
 set(native_expected "@[file_id: 1, base_sha256: \"${native_sha}\"]\n${native_pulse}\n")
 without_editor_rectangles(native_topology "${native_export}")
 if(NOT native_topology STREQUAL native_expected)
@@ -368,18 +369,11 @@ script Ops {
     local b: float = 2.0;
     local e: T."3D Entity";
     pout total: float;
-    operation sum: O.Addition(time, float) -> time;
-    operation root: O."Square Root"(float) -> float;
-    operation twice: O.Addition(float, float) -> float;
+    operation sum: O.Addition(time, float) -> time with { pin[0] = a; pin[1] = b; }
+    operation root: O."Square Root"(float) -> float with { pin[0] = b; }
+    operation twice: O.Addition(float, float) -> float with { pin[0] = root.pout[0]; pin[1] = root.pout[0]; pout[0] writes total; }
     operation mouse: O."Get Mouse X"() -> int;
-    operation named: O."Get Name"(T."3D Entity") -> str;
-    link a -> sum.pin[0];
-    link b -> sum.pin[1];
-    link b -> root.pin[0];
-    link root.pout[0] -> twice.pin[0];
-    link root.pout[0] -> twice.pin[1];
-    link twice.pout[0] -> total;
-    link e -> named.pin[0];
+    operation named: O."Get Name"(T."3D Entity") -> str with { pin[0] = e; }
 }
 ]=])
 set(operated "\
@@ -440,12 +434,8 @@ import operations as O;
 script OperationPair {
     local a: int = 17; local b: int = 23;
     pout modern_value: int; pout legacy_value: int;
-    operation modern: O.Addition(int, int) -> int;
-    operation legacy: O.Addition(int, int) -> int;
-    link a -> modern.pin[0]; link b -> modern.pin[1];
-    link a -> legacy.pin[0]; link b -> legacy.pin[1];
-    link modern.pout[0] -> modern_value;
-    link legacy.pout[0] -> legacy_value;
+    operation modern: O.Addition(int, int) -> int with { pin[0] = a; pin[1] = b; pout[0] writes modern_value; }
+    operation legacy: O.Addition(int, int) -> int with { pin[0] = a; pin[1] = b; pout[0] writes legacy_value; }
 }
 ]=])
 run_cli(0 "${lib}" compile --new "${SCRATCH}/operation-pair.nmf" -o "${SCRATCH}/modern.nms")
@@ -518,27 +508,21 @@ script RetainedOperations {
     in Start; out Done;
     local base: int = 17;
     pout result: int;
-    graph Compute {
+    graph Compute with (pin[0]: base, pout[0]: writes result) {
         in Start; out Done;
         pin Value: int;
         pout Sum: int; pout Also: int;
         local constant: int = 23;
         setting Options: int = 3;
         node dormant: G.Gate;
-        operation add: O.Addition(int, int) -> int;
-        operation twice: O.Addition(int, int) -> int;
-        link Value -> twice.pin[0];
-        link Value -> twice.pin[1];
-        link twice.pout[0] -> add.pin[0];
-        link constant -> add.pin[1];
-        link add.pout[0] -> Also;
-        link add.pout[0] -> Sum;
-        link Start -> Done;
+        operation add: O.Addition(int, int) -> int with {
+            pin[0] = twice.pout[0]; pin[1] = constant; pout[0] writes [Also, Sum];
+        }
+        operation twice: O.Addition(int, int) -> int with { pin[0] = Value; pin[1] = Value; }
+        Start -> Done;
     }
-    link Start -> Compute.in[0];
-    link Compute.out[0] -> Done;
-    link base -> Compute.pin[0];
-    link Compute.pout[0] -> result;
+    Start -> Compute.in[0];
+    Compute.out[0] -> Done;
 }
 ]=])
 run_cli(0 "${lib}" compile --new "${SCRATCH}/retained-ops.nmf" -o "${SCRATCH}/retained-ops.nms")

@@ -17,24 +17,22 @@ script "Saved targets" {
     pin SharedActor: CK3dEntity;
     pin DefaultFlag: bool = true;
     local DirectActor: CK3dEntity = none;
-    target "Root receiver": CKBeObject;
-    graph Direct {
+    target "Root receiver": CKBeObject from SharedActor;
+    graph Direct with (target[0]: DirectActor) {
         in Start;
         out Done;
         target "Child receiver": CK3dEntity;
-        link Start -> Done;
+        Start -> Done;
     }
     graph Unbound {
         in Start;
         out Done;
         target "Spare receiver": CKBeObject;
-        link Start -> Done;
+        Start -> Done;
     }
-    link Start -> Direct.in[0];
-    link Direct.out[0] -> Unbound.in[0];
-    link Unbound.out[0] -> Done;
-    link SharedActor -> "Root receiver";
-    link DirectActor -> Direct.target[0];
+    Start -> Direct.in[0];
+    Direct.out[0] -> Unbound.in[0];
+    Unbound.out[0] -> Done;
 }
 ]=])
 # Create the graph targets in source as well as via the independent edit fixture.
@@ -63,13 +61,13 @@ endforeach()
 # to a more specific target is unsafe, even for an unfed shared input.
 foreach(source IN ITEMS "local actor:CKBeObject=none" "pin actor:CKBeObject")
     file(WRITE "${SCRATCH}/narrow.nmf"
-         "script S { in A; out B; link A->B; ${source}; target t:CK3dEntity; link actor->t; }")
+         "script S { in A; out B; A->B; ${source}; target t:CK3dEntity from actor; }")
     run_cli(2 "target requires a source" compile --new "${SCRATCH}/narrow.nmf" -o "${SCRATCH}/invalid.nms")
 endforeach()
-foreach(pair IN ITEMS "local a:bool=true, pin b:int" "pin a:time=1ms, pin b:float"
-                      "pout a:int, local b:bool")
+foreach(pair IN ITEMS "local a:bool=true, pin b:int from a" "pin a:time=1ms, pin b:float from a"
+                      "pout a:int writes b, local b:bool")
     string(REPLACE "," ";" declarations "${pair}")
-    file(WRITE "${SCRATCH}/units.nmf" "script S {in A;out B;link A->B; ${declarations}; link a->b;}")
+    file(WRITE "${SCRATCH}/units.nmf" "script S {in A;out B;A->B; ${declarations};}")
     run_cli(2 "same type" compile --new "${SCRATCH}/units.nmf" -o "${SCRATCH}/invalid.nms")
 endforeach()
 
@@ -105,7 +103,7 @@ set(producer [=[
 ]=])
 file(WRITE "${SCRATCH}/publish.nmf" "script S { ${consumer} ${producer} }")
 run_cli(0 "" compile --new "${SCRATCH}/publish.nmf" -o "${SCRATCH}/publish.nms")
-set(other "pout extra: CKObject; link extra -> obj;")
+set(other "pout extra: CKObject writes obj;")
 foreach(writers IN ITEMS "${producer} ${other}" "${other} ${producer}")
     file(WRITE "${SCRATCH}/mixed.nmf" "script S { ${consumer} ${writers} }")
     run_cli(2 "target requires a source" compile --new "${SCRATCH}/mixed.nmf" -o "${SCRATCH}/invalid.nms")
@@ -113,6 +111,7 @@ endforeach()
 
 # The fixture attaches graph targets to the saved root and subgraphs.
 string(REGEX REPLACE "[ \t]+target [^\n]+\n|[ \t]+link (SharedActor|DirectActor) [^\n]+\n" "" seed "${body}")
+string(REPLACE " with (target[0]: DirectActor)" "" seed "${seed}")
 file(WRITE "${SCRATCH}/seed.nmf" "${seed}")
 run_cli(0 "" compile --new "${SCRATCH}/seed.nmf" -o "${SCRATCH}/seed.nms")
 
@@ -147,15 +146,42 @@ foreach(mode IN ITEMS plain disabled duplicate)
     endif()
     run_cli(0 "" decompile --inline-raw "${base}" -o "${exported}")
     file(READ "${exported}" actual)
+set(physical [=[
+script "Saved targets" {
+    in Start;
+    out Done;
+    pin SharedActor: CK3dEntity;
+    pin DefaultFlag: bool = true;
+    local DirectActor: CK3dEntity = none;
+    target "Root receiver": CKBeObject;
+    graph Direct {
+        in Start;
+        out Done;
+        target "Child receiver": CK3dEntity;
+        link Start -> Done;
+    }
+    graph Unbound {
+        in Start;
+        out Done;
+        target "Spare receiver": CKBeObject;
+        link Start -> Done;
+    }
+    link Start -> Direct.in[0];
+    link Direct.out[0] -> Unbound.in[0];
+    link Unbound.out[0] -> Done;
+    link SharedActor -> "Root receiver";
+    link DirectActor -> Direct.target[0];
+}
+]=])
     file(SHA256 "${base}" sha)
     if(mode STREQUAL plain)
-        set(expected "@[file_id: 1, base_sha256: \"${sha}\"]\n${body}\n")
+        set(expected "@[file_id: 1, base_sha256: \"${sha}\"]\n${physical}\n")
         without_editor_rectangles(topology "${actual}")
         if(NOT topology STREQUAL expected)
             message(FATAL_ERROR "Expected ordinary target declarations and saved links. Got\n${actual}")
         endif()
     elseif(mode STREQUAL disabled)
-        string(REPLACE "    pin " "    @[disabled: true] pin " expected "${body}")
+        string(REPLACE "    pin " "    @[disabled: true] pin " expected "${physical}")
         string(REPLACE "    target " "    @[disabled: true] target " expected "${expected}")
         without_editor_rectangles(topology "${actual}")
         if(NOT topology STREQUAL "@[file_id: 1, base_sha256: \"${sha}\"]\n${expected}\n")
@@ -203,8 +229,8 @@ script "Standalone targets" {
     out Done;
     pin SharedActor: CK3dEntity;
     local DirectActor: CK3dObject = none;
-    node shared: Transform."Set Position";
-    node direct: "Set Position" {
+    node shared: Transform."Set Position"(target[0]: SharedActor);
+    node direct: "Set Position"(target[0]: DirectActor) {
         in In;
         out Out;
         pin Position: vec3;
@@ -213,12 +239,10 @@ script "Standalone targets" {
         target Receiver: CK3dEntity;
     }
     node unbound: Transform."Set Position";
-    link Start -> shared.in[0];
-    link shared.out[0] -> direct.in[0];
-    link direct.out[0] -> unbound.in[0];
-    link unbound.out[0] -> Done;
-    link SharedActor -> shared.target["Target"];
-    link DirectActor -> direct.target[0];
+    Start -> shared.in[0];
+    shared.out[0] -> direct.in[0];
+    direct.out[0] -> unbound.in[0];
+    unbound.out[0] -> Done;
 }
 ]=])
 set(source "${SCRATCH}/native-targets.nmf")
@@ -253,20 +277,16 @@ script ExposedTarget {
     local Actor: CK3dObject = none;
     local Backup: CK3dObject = none;
     local Enable: bool = false;
-    graph Port {
+    graph Port with (pin[1]: Enable) {
         pin Receiver: CK3dObject;
         pin Enabled: bool;
     }
-    node Move: "Set Position" with { pin Position = vec3(2, 3, 4); }
-    node MoveBackup: "Set Position" with { pin Position = vec3(-5, 1, 0); }
-    expose Port.pin[0] as pin PublicActor;
-    link Actor -> PublicActor;
-    link Enable -> Port.pin[1];
-    link PublicActor -> Move.target[0];
-    link Backup -> MoveBackup.target[0];
-    link Start -> Move.in[0];
-    link Move.out[0] -> MoveBackup.in[0];
-    link MoveBackup.out[0] -> Done;
+    node Move: "Set Position"(target[0]: PublicActor) with { pin Position = vec3(2, 3, 4); }
+    node MoveBackup: "Set Position"(target[0]: Backup) with { pin Position = vec3(-5, 1, 0); }
+    expose Port.pin[0] as pin PublicActor from Actor;
+    Start -> Move.in[0];
+    Move.out[0] -> MoveBackup.in[0];
+    MoveBackup.out[0] -> Done;
 }
 ]=])
 foreach(mode IN ITEMS exposed retained disabled-native disabled-retained)
@@ -359,7 +379,7 @@ file(WRITE "${SCRATCH}/empty-labels.nmf" [=[
 script Labels {
     in Start; out Done;
     node Relay: Nop { in ""; out ""; }
-    link Start -> Relay.in[0]; link Relay.out[0] -> Done;
+    Start -> Relay.in[0]; Relay.out[0] -> Done;
 }
 ]=])
 set(labels "${SCRATCH}/empty-labels")

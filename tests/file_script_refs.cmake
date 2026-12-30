@@ -49,11 +49,11 @@ script s for &host {
         in input;
         out output;
         node wait: Delayer;
-        link input -> wait.in[0];
-        link wait.out[0] -> output;
+        input -> wait.in[0];
+        wait.out[0] -> output;
     }
-    link Start -> g.in[0];
-    link g.out[0] -> Done;
+    Start -> g.in[0];
+    g.out[0] -> Done;
 }
 ]=])
 set(stem "${SCRATCH}/refs")

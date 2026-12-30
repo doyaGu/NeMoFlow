@@ -91,21 +91,21 @@ script S for &host {
                 pin Object: CKObject = made;
                 pin "Dependency Options": "Delete Dependencies" = deleted;
             }
-            link input -> setAttribute.in[0];
-            link setAttribute.out[0] -> copy.in[0];
-            link copy.out[0] -> progress.in[0];
-            link progress.out[0] -> remove.in[0];
-            link remove.out[0] -> output;
+            input -> setAttribute.in[0];
+            setAttribute.out[0] -> copy.in[0];
+            copy.out[0] -> progress.in[0];
+            progress.out[0] -> remove.in[0];
+            remove.out[0] -> output;
         }
-        link input -> speed.in[0];
-        link speed.out[0] -> make.in[0];
-        link make.out[0] -> each.in[0];
-        link each.out[1] -> inner.in[0];
-        link inner.out[0] -> each.in[1];
-        link each.out[0] -> output;
+        input -> speed.in[0];
+        speed.out[0] -> make.in[0];
+        make.out[0] -> each.in[0];
+        each.out[1] -> inner.in[0];
+        inner.out[0] -> each.in[1];
+        each.out[0] -> output;
     }
-    link Start -> g.in[0];
-    link g.out[0] -> Done;
+    Start -> g.in[0];
+    g.out[0] -> Done;
 }
 ]=])
 set(stem "${SCRATCH}/values")
@@ -235,8 +235,8 @@ if(differs)
     message(FATAL_ERROR "A loop's mark changed the file")
 endif()
 # Expand the chain before moving the mark to each intermediate edge.
-string(REPLACE "flow input -> speed -> make -> each.in[0];"
-    "flow input -> speed.in[0]; flow speed.out[0] -> make.in[0]; flow make.out[0] -> each.in[0];"
+string(REPLACE "input -> speed -> make -> each.in[0];"
+    "input -> speed.in[0]; speed.out[0] -> make.in[0]; make.out[0] -> each.in[0];"
     expanded "${lifted}")
 if(expanded STREQUAL lifted)
     message(FATAL_ERROR "Expected a chain of exclusive, immediate steps")
@@ -257,9 +257,9 @@ foreach(storage IN ITEMS local folded)
     set(graph "${SCRATCH}/manager-${storage}.nms")
     set(authored "script S { in Go; out Done; ")
     if(storage STREQUAL local)
-        string(APPEND authored "local Message: Message = message(\"Ping\"); node wait: \"Wait Message\"; link Message->wait.pin[0]; link Go->wait.in[0]; link wait.out[0]->Done; }")
+        string(APPEND authored "local Message: Message = message(\"Ping\"); node wait: \"Wait Message\"(pin[0]: Message); Go->wait.in[0]; wait.out[0]->Done; }")
     else()
-        string(APPEND authored "node wait: \"Wait Message\" with {pin Message=message(\"Ping\");} link Go->wait.in[0]; link wait.out[0]->Done; }")
+        string(APPEND authored "node wait: \"Wait Message\" with {pin Message=message(\"Ping\");} Go->wait.in[0]; wait.out[0]->Done; }")
     endif()
     file(WRITE "${SCRATCH}/manager-${storage}.nmf" "${authored}")
     run_cli(0 "" --data-dir "${DATA_DIR}" compile --new "${SCRATCH}/manager-${storage}.nmf" -o "${graph}")
@@ -283,7 +283,7 @@ endforeach()
 string(FIND "${source}" "script S for &host" script_at)
 string(SUBSTRING "${source}" 0 ${script_at} document)
 string(REPLACE "format: 9" "format: 8" document "${document}")
-file(WRITE "${SCRATCH}/manager-attribute.nmf" "${document}\nscript S for &host {in Go;out Done;local a:Attribute=attribute(\"Floor\");node check: \"Has Attribute\"; link a->check.pin[0];link Go->check.in[0];link check.out[0]->Done;}")
+file(WRITE "${SCRATCH}/manager-attribute.nmf" "${document}\nscript S for &host {in Go;out Done;local a:Attribute=attribute(\"Floor\");node check: \"Has Attribute\"(pin[0]: a);Go->check.in[0];check.out[0]->Done;}")
 run_cli(0 "" --data-dir "${DATA_DIR}" compile --new "${SCRATCH}/manager-attribute.nmf" -o "${SCRATCH}/manager-attribute.nms")
 run_cli(0 "" --data-dir "${DATA_DIR}" decompile "${SCRATCH}/manager-attribute.nms" --inline-raw -o "${SCRATCH}/manager-attribute.back.nmf")
 file(READ "${SCRATCH}/manager-attribute.back.nmf" bound)
@@ -303,8 +303,8 @@ endforeach()
 # Opaque manager values remain assertions when their domain is unavailable.
 file(WRITE "${SCRATCH}/opaque-manager.nmf" [=[script S {
     in Go; out Done; local Value:"Keyboard Key"=key("Space");
-    node wait:"Key Event"; link Value->wait.pin["Key Waited"];
-    link Go->wait.in[0];link wait.out[0]->Done;
+    node wait:"Key Event"(pin["Key Waited"]: Value);
+    Go->wait.in[0];wait.out[0]->Done;
 }]=])
 run_cli(0 "" --data-dir "${DATA_DIR}" compile --new "${SCRATCH}/opaque-manager.nmf" -o "${SCRATCH}/opaque-seed.nms")
 execute_process(COMMAND "${MANAGER_FIXTURE}" "${DATA_DIR}" "${SCRATCH}/opaque-seed.nms" "${SCRATCH}/opaque-manager.nms" --opaque-manager

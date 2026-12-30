@@ -16,8 +16,8 @@ script Ready {
     out Done;
     pin Source: int = 7;
     node Relay: Nop;
-    link Start -> Relay.in[0];
-    link Relay.out[0] -> Done;
+    Start -> Relay.in[0];
+    Relay.out[0] -> Done;
 }
 ]=])
 file(WRITE "${SCRATCH}/first.nmf" "${simple}")
@@ -58,7 +58,7 @@ endforeach()
 string(REPLACE "file.Timer" "Timer" ambiguous "${batch}")
 file(WRITE "${SCRATCH}/ambiguous.nmf" "${simple}${ambiguous}")
 run_cli(2 "Ambiguous script block.*file.Timer" compile --new "${SCRATCH}/ambiguous.nmf" -o "${SCRATCH}/batch.nms")
-file(WRITE "${SCRATCH}/broken.nmf" "${simple}script Later { local x: int = 2; pin p: int; wire w: int = -x; link w -> p; }")
+file(WRITE "${SCRATCH}/broken.nmf" "${simple}script Later { local x: int = 2; pin p: int from w; wire w: int = -x; }")
 run_cli(2 "overflow" compile --new "${SCRATCH}/broken.nmf" -o "${SCRATCH}/batch.nms")
 file(SHA256 "${SCRATCH}/batch.nms" unchanged)
 if(NOT original STREQUAL unchanged)
@@ -74,13 +74,13 @@ script Ready {
         out Reply;
         out Spare;
         node "Native step": Nop;
-        link Request -> "Native step".in[0];
-        link "Native step".out[0] -> Reply;
-        link Request -> Spare;
-        link "Native step".out[0] -> Spare;
+        Request -> Spare;
+        "Native step".out[0] -> Spare;
+        Request -> "Native step".in[0];
+        "Native step".out[0] -> Reply;
     }
-    link Start -> "Saved flow".in[0];
-    link "Saved flow".out[0] -> Done;
+    Start -> "Saved flow".in[0];
+    "Saved flow".out[0] -> Done;
 }
 ]=])
 run_cli(0 "" compile --new "${SCRATCH}/topology-input.nmf" -o "${SCRATCH}/topology-input.nms")
@@ -93,18 +93,14 @@ script Ready {
     local Wait: time = 250ms;
     local Earlier: time = 0ms;
     local Later: time = 0ms;
-    node "Pulse delay": Logics.Delayer;
-    node "Delay copy": Logics.Delayer;
+    node "Pulse delay": Logics.Delayer(pin[0]: Wait);
+    node "Delay copy": Logics.Delayer(pin[0]: "Pulse delay".pout[0], pout[0]: writes [Later, Earlier]);
     node "Wrong version": Logics.Delayer;
     node "Wrong shape": Logics.Delayer;
     node "Wrong type": Logics.Delayer;
-    link Start -> "Pulse delay".in[0];
-    link "Pulse delay".out[0] -> "Delay copy".in[0];
-    link "Delay copy".out[0] -> Done;
-    link Wait -> "Pulse delay".pin[0];
-    link "Pulse delay".pout[0] -> "Delay copy".pin[0];
-    link "Delay copy".pout[0] -> Later;
-    link "Delay copy".pout[0] -> Earlier;
+    Start -> "Pulse delay".in[0];
+    "Pulse delay".out[0] -> "Delay copy".in[0];
+    "Delay copy".out[0] -> Done;
 }
 ]=])
 run_cli(0 "" compile --new "${SCRATCH}/native-input.nmf" -o "${SCRATCH}/native-input.nms")
@@ -118,20 +114,16 @@ script Ready {
     local Right: float = 2.0;
     local Sink: float = 0.0;
     local Key: str = "example";
-    node Sum: Logics.Op;
+    node Sum: Logics.Op(pin[0]: Left, pin[1]: Right, pout[0]: writes Sink);
     node Lookup: Logics.Op;
     node Op: Logics.Op;
     node "Wrong signature": Logics.Op;
     node "Unknown operation": Logics.Op;
-    node Use: Logics.Identity;
-    link Start -> Sum.in[0];
-    link Sum.out[0] -> Lookup.in[0];
-    link Lookup.out[0] -> Use.in[0];
-    link Lookup.pout[0] -> Use.pin[0];
-    link Use.out[0] -> Done;
-    link Left -> Sum.pin[0];
-    link Right -> Sum.pin[1];
-    link Sum.pout[0] -> Sink;
+    node Use: Logics.Identity(pin[0]: Lookup.pout[0]);
+    Start -> Sum.in[0];
+    Sum.out[0] -> Lookup.in[0];
+    Lookup.out[0] -> Use.in[0];
+    Use.out[0] -> Done;
 }
 ]=])
 run_cli(0 "" compile --new "${SCRATCH}/op-input.nmf" -o "${SCRATCH}/op-input.nms")
@@ -146,7 +138,14 @@ script Ready {
     local Column: int = 2;
 ]=])
 foreach(name IN ITEMS Read Write "Wrong target" "Wrong index" "Wrong value")
-    string(APPEND cell_seed "    graph \"${name}\" {\n" [=[
+    set(bindings "")
+    if(name STREQUAL "Read")
+        set(bindings " with (pin[0]: Row, pin[1]: Column)")
+    endif()
+    if(name STREQUAL "Write")
+        set(bindings " with (pin[2]: Read.pout[0])")
+    endif()
+    string(APPEND cell_seed "    graph \"${name}\"${bindings} {\n" [=[
         in In;
         out Found;
         out "Not Found";
@@ -161,12 +160,9 @@ foreach(name IN ITEMS Read Write "Wrong target" "Wrong index" "Wrong value")
     string(APPEND cell_seed "    }\n")
 endforeach()
 string(APPEND cell_seed [=[
-    link Start -> Read.in[0];
-    link Read.out[0] -> Write.in[0];
-    link Write.out[0] -> Done;
-    link Row -> Read.pin[0];
-    link Column -> Read.pin[1];
-    link Read.pout[0] -> Write.pin[2];
+    Start -> Read.in[0];
+    Read.out[0] -> Write.in[0];
+    Write.out[0] -> Done;
 }
 ]=])
 file(WRITE "${SCRATCH}/cells-input.nmf" "${cell_seed}")
@@ -182,7 +178,11 @@ script Ready {
     local Sender: T."Behavioral Object" = none;
 ]=])
 foreach(name IN ITEMS Notify Explicit "Wrong type" "Wrong flags")
-    string(APPEND message_seed "    graph \"${name}\" {\n" [=[
+    set(bindings "")
+    if(name STREQUAL "Notify")
+        set(bindings " with (pin[0]: Notice, pin[1]: Recipient)")
+    endif()
+    string(APPEND message_seed "    graph \"${name}\"${bindings} {\n" [=[
         in In;
         out Out;
         pin Message: T.Message;
@@ -195,11 +195,9 @@ foreach(name IN ITEMS Notify Explicit "Wrong type" "Wrong flags")
     string(APPEND message_seed "    }\n")
 endforeach()
 string(APPEND message_seed [=[
-    link Start -> Notify.in[0];
-    link Notify.out[0] -> Explicit.in[0];
-    link Explicit.out[0] -> Done;
-    link Notice -> Notify.pin[0];
-    link Recipient -> Notify.pin[1];
+    Start -> Notify.in[0];
+    Notify.out[0] -> Explicit.in[0];
+    Explicit.out[0] -> Done;
 }
 ]=])
 file(WRITE "${SCRATCH}/message-input.nmf" "${message_seed}")
@@ -216,12 +214,12 @@ script Ready {
     node Mixed: L.Counter with { pin Count = 4; pin "Start Index" = 2; pin Step = 1; }
     node Wait: L.Delayer with { pin "Time to Wait" = 250ms; }
     node Half: L.Identity with { pin "pIn 0" = 0.1; }
-    link Start -> Switch.in[0];
-    link Switch.out[0] -> Again.in[0];
-    link Again.out[0] -> Mixed.in[0];
-    link Mixed.out[0] -> Wait.in[0];
-    link Wait.out[0] -> Half.in[0];
-    link Half.out[0] -> Done;
+    Start -> Switch.in[0];
+    Switch.out[0] -> Again.in[0];
+    Again.out[0] -> Mixed.in[0];
+    Mixed.out[0] -> Wait.in[0];
+    Wait.out[0] -> Half.in[0];
+    Half.out[0] -> Done;
 }
 ]=])
 run_cli(0 "" compile --new "${SCRATCH}/pins-input.nmf" -o "${SCRATCH}/pins-input.nms")
@@ -244,7 +242,14 @@ script Ready {
     local Listener: T."Behavioral Object" = none;
 ]=])
 foreach(name IN ITEMS Listen Explicit "Wrong order" "Wrong type")
-    string(APPEND wait_seed "    graph \"${name}\" {\n")
+    set(bindings "")
+    if(name STREQUAL "Listen")
+        set(bindings " with (pin[0]: Notice)")
+    endif()
+    if(name STREQUAL "Explicit")
+        set(bindings " with (pin[0]: Notice)")
+    endif()
+    string(APPEND wait_seed "    graph \"${name}\"${bindings} {\n")
     if(name STREQUAL "Wrong order")
         string(APPEND wait_seed "        in Stop;\n        in In;\n")
     else()
@@ -259,12 +264,10 @@ foreach(name IN ITEMS Listen Explicit "Wrong order" "Wrong type")
     string(APPEND wait_seed "    }\n")
 endforeach()
 string(APPEND wait_seed [=[
-    link Start -> Listen.in[0];
-    link Cancel -> Listen.in[1];
-    link Listen.out[0] -> Explicit.in[0];
-    link Explicit.out[0] -> Done;
-    link Notice -> Listen.pin[0];
-    link Notice -> Explicit.pin[0];
+    Start -> Listen.in[0];
+    Cancel -> Listen.in[1];
+    Listen.out[0] -> Explicit.in[0];
+    Explicit.out[0] -> Done;
 }
 ]=])
 file(WRITE "${SCRATCH}/wait-input.nmf" "${wait_seed}")
@@ -279,7 +282,14 @@ script Ready {
     local Runnable: T.Script = none;
 ]=])
 foreach(name IN ITEMS Missing Stored "Wrong local" "Wrong order")
-    string(APPEND activation_seed "    graph \"${name}\" {\n        in In;\n        out Out;\n")
+    set(bindings "")
+    if(name STREQUAL "Missing")
+        set(bindings " with (pin[0]: Reset, pin[1]: Runnable)")
+    endif()
+    if(name STREQUAL "Stored")
+        set(bindings " with (pin[0]: Reset, pin[1]: Runnable)")
+    endif()
+    string(APPEND activation_seed "    graph \"${name}\"${bindings} {\n        in In;\n        out Out;\n")
     if(name STREQUAL "Wrong order")
         string(APPEND activation_seed "        pin Script: T.Script;\n        pin \"Reset ?\": bool;\n")
     else()
@@ -293,13 +303,9 @@ foreach(name IN ITEMS Missing Stored "Wrong local" "Wrong order")
     string(APPEND activation_seed "    }\n")
 endforeach()
 string(APPEND activation_seed [=[
-    link Start -> Missing.in[0];
-    link Missing.out[0] -> Stored.in[0];
-    link Stored.out[0] -> Done;
-    link Reset -> Missing.pin[0];
-    link Reset -> Stored.pin[0];
-    link Runnable -> Missing.pin[1];
-    link Runnable -> Stored.pin[1];
+    Start -> Missing.in[0];
+    Missing.out[0] -> Stored.in[0];
+    Stored.out[0] -> Done;
 }
 ]=])
 file(WRITE "${SCRATCH}/activation-input.nmf" "${activation_seed}")
@@ -315,7 +321,11 @@ script Ready {
     local Receiver: T."Behavioral Object" = none;
 ]=])
 foreach(name IN ITEMS Run "Wrong script" "Wrong awake" "Unexpected target")
-    string(APPEND execution_seed "    graph \"${name}\" {\n        in In;\n        out Out;\n")
+    set(bindings "")
+    if(name STREQUAL "Run")
+        set(bindings " with (pin[0]: Reset, pin[1]: Runnable)")
+    endif()
+    string(APPEND execution_seed "    graph \"${name}\"${bindings} {\n        in In;\n        out Out;\n")
     string(APPEND execution_seed "        pin \"Reset ?\": bool;\n")
     if(name STREQUAL "Wrong script")
         string(APPEND execution_seed "        pin Script: int;\n")
@@ -330,10 +340,8 @@ foreach(name IN ITEMS Run "Wrong script" "Wrong awake" "Unexpected target")
     string(APPEND execution_seed "    }\n")
 endforeach()
 string(APPEND execution_seed [=[
-    link Start -> Run.in[0];
-    link Run.out[0] -> Done;
-    link Reset -> Run.pin[0];
-    link Runnable -> Run.pin[1];
+    Start -> Run.in[0];
+    Run.out[0] -> Done;
 }
 ]=])
 file(WRITE "${SCRATCH}/execute-input.nmf" "${execution_seed}")
@@ -355,7 +363,11 @@ script Ready {
     local EnabledValue: bool = false;
 ]=])
 foreach(name IN ITEMS Fixed Dynamic "Wrong column" "Wrong width" "Wrong target")
-    string(APPEND iterator_seed "    graph \"${name}\" {\n" [=[
+    set(bindings "")
+    if(name STREQUAL "Fixed")
+        set(bindings " with (pin[0]: FirstRow, pin[1]: LastRow, pin[2]: Reverse, pout[0]: writes RowNumber, pout[1]: writes TextValue, pout[2]: writes EnabledValue)")
+    endif()
+    string(APPEND iterator_seed "    graph \"${name}\"${bindings} {\n" [=[
         in In;
         in "Loop In";
         out Out;
@@ -378,16 +390,10 @@ foreach(name IN ITEMS Fixed Dynamic "Wrong column" "Wrong width" "Wrong target")
     string(APPEND iterator_seed "    }\n")
 endforeach()
 string(APPEND iterator_seed [=[
-    link Start -> Fixed.in[0];
-    link Again -> Fixed.in[1];
-    link Fixed.out[0] -> Done;
-    link Fixed.out[1] -> Dynamic.in[0];
-    link FirstRow -> Fixed.pin[0];
-    link LastRow -> Fixed.pin[1];
-    link Reverse -> Fixed.pin[2];
-    link Fixed.pout[0] -> RowNumber;
-    link Fixed.pout[1] -> TextValue;
-    link Fixed.pout[2] -> EnabledValue;
+    Start -> Fixed.in[0];
+    Again -> Fixed.in[1];
+    Fixed.out[0] -> Done;
+    Fixed.out[1] -> Dynamic.in[0];
 }
 ]=])
 file(WRITE "${SCRATCH}/iterator-input.nmf" "${iterator_seed}")
@@ -401,13 +407,13 @@ script Ready {
     local Toggle: bool = true;
     local Value: int = 0;
     local State: bool = false;
-    graph Single {
+    graph Single with (pin[0]: Count) {
         in In;
         out Out;
         pin "pIn 0": int;
         pout "pOut 0": int;
     }
-    graph Pair {
+    graph Pair with (pin[0]: Single.pout[0], pin[1]: Toggle, pout[0]: writes Value, pout[1]: writes State) {
         in In;
         out Out;
         pin "pIn 0": int;
@@ -428,14 +434,9 @@ script Ready {
         pin "pIn 0": int;
         pout "pOut 0": bool;
     }
-    link Start -> Single.in[0];
-    link Single.out[0] -> Pair.in[0];
-    link Pair.out[0] -> Done;
-    link Count -> Single.pin[0];
-    link Single.pout[0] -> Pair.pin[0];
-    link Toggle -> Pair.pin[1];
-    link Pair.pout[0] -> Value;
-    link Pair.pout[1] -> State;
+    Start -> Single.in[0];
+    Single.out[0] -> Pair.in[0];
+    Pair.out[0] -> Done;
 }
 ]=])
 run_cli(0 "" compile --new "${SCRATCH}/identity-input.nmf" -o "${SCRATCH}/identity-input.nms")
@@ -453,7 +454,14 @@ script Ready {
     local ClassB: T."Registered Class" = 33;
 ]=])
 foreach(name IN ITEMS Compare Classify "Wrong operands" "Wrong operator" "Wrong ports")
-    string(APPEND comparison_seed "    graph \"${name}\" {\n        in In;\n")
+    set(bindings "")
+    if(name STREQUAL "Compare")
+        set(bindings " with (pin[0]: Mode, pin[1]: Left, pin[2]: Right)")
+    endif()
+    if(name STREQUAL "Classify")
+        set(bindings " with (pin[0]: Mode, pin[1]: ClassA, pin[2]: ClassB)")
+    endif()
+    string(APPEND comparison_seed "    graph \"${name}\"${bindings} {\n        in In;\n")
     if(name STREQUAL "Wrong ports")
         string(APPEND comparison_seed "        out False;\n        out True;\n")
     else()
@@ -474,17 +482,11 @@ foreach(name IN ITEMS Compare Classify "Wrong operands" "Wrong operator" "Wrong 
     string(APPEND comparison_seed "    }\n")
 endforeach()
 string(APPEND comparison_seed [=[
-    link Start -> Compare.in[0];
-    link Compare.out[0] -> Classify.in[0];
-    link Compare.out[1] -> Missed;
-    link Classify.out[0] -> Done;
-    link Classify.out[1] -> Missed;
-    link Mode -> Compare.pin[0];
-    link Left -> Compare.pin[1];
-    link Right -> Compare.pin[2];
-    link Mode -> Classify.pin[0];
-    link ClassA -> Classify.pin[1];
-    link ClassB -> Classify.pin[2];
+    Start -> Compare.in[0];
+    Compare.out[0] -> Classify.in[0];
+    Compare.out[1] -> Missed;
+    Classify.out[0] -> Done;
+    Classify.out[1] -> Missed;
 }
 ]=])
 file(WRITE "${SCRATCH}/test-block-input.nmf" "${comparison_seed}")
@@ -500,7 +502,11 @@ script Ready {
     local CurrentValue: int = 0;
 ]=])
 foreach(name IN ITEMS Sequence "Wrong current" "Wrong direction")
-    string(APPEND sequencer_seed "    graph \"${name}\" {\n" [=[
+    set(bindings "")
+    if(name STREQUAL "Sequence")
+        set(bindings " with (pout[0]: writes CurrentValue)")
+    endif()
+    string(APPEND sequencer_seed "    graph \"${name}\"${bindings} {\n" [=[
         in Reset;
         in In;
         out "Exit Reset";
@@ -515,12 +521,11 @@ foreach(name IN ITEMS Sequence "Wrong current" "Wrong direction")
     string(APPEND sequencer_seed "    }\n")
 endforeach()
 string(APPEND sequencer_seed [=[
-    link Restart -> Sequence.in[0];
-    link Start -> Sequence.in[1];
-    link Sequence.out[0] -> ResetDone;
-    link Sequence.out[1] -> FirstDone;
-    link Sequence.out[2] -> ThirdDone;
-    link Sequence.pout[0] -> CurrentValue;
+    Restart -> Sequence.in[0];
+    Start -> Sequence.in[1];
+    Sequence.out[0] -> ResetDone;
+    Sequence.out[1] -> FirstDone;
+    Sequence.out[2] -> ThirdDone;
 }
 ]=])
 file(WRITE "${SCRATCH}/sequencer-input.nmf" "${sequencer_seed}")
@@ -542,7 +547,14 @@ script Ready {
     local ArraySink: T.Array = none;
 ]=])
 foreach(name IN ITEMS Pair Expanded "Wrong width" "Wrong type" "Wrong direction")
-    string(APPEND selector_seed "    graph \"${name}\" {\n        in \"In 0\";\n        in \"In 1\";\n")
+    set(bindings "")
+    if(name STREQUAL "Pair")
+        set(bindings " with (pin[0]: TextA, pin[1]: TextB, pout[0]: writes TextSink)")
+    endif()
+    if(name STREQUAL "Expanded")
+        set(bindings " with (pin[0]: ArrayA, pin[1]: ArrayB, pin[2]: ArrayC, pout[0]: writes ArraySink)")
+    endif()
+    string(APPEND selector_seed "    graph \"${name}\"${bindings} {\n        in \"In 0\";\n        in \"In 1\";\n")
     set(type T.Array)
     if(name STREQUAL Pair)
         set(type str)
@@ -558,17 +570,10 @@ foreach(name IN ITEMS Pair Expanded "Wrong width" "Wrong type" "Wrong direction"
     string(APPEND selector_seed "        pout Selected: ${type};\n    }\n")
 endforeach()
 string(APPEND selector_seed [=[
-    link ChooseText -> Pair.in[1];
-    link ChooseArray -> Expanded.in[2];
-    link Pair.out[0] -> TextReady;
-    link Expanded.out[0] -> ArrayReady;
-    link TextA -> Pair.pin[0];
-    link TextB -> Pair.pin[1];
-    link ArrayA -> Expanded.pin[0];
-    link ArrayB -> Expanded.pin[1];
-    link ArrayC -> Expanded.pin[2];
-    link Pair.pout[0] -> TextSink;
-    link Expanded.pout[0] -> ArraySink;
+    ChooseText -> Pair.in[1];
+    ChooseArray -> Expanded.in[2];
+    Pair.out[0] -> TextReady;
+    Expanded.out[0] -> ArrayReady;
 }
 ]=])
 file(WRITE "${SCRATCH}/selector-input.nmf" "${selector_seed}")
@@ -587,18 +592,13 @@ script Ready {
     local Align: T."Sprite Text Alignment" = 2;
     local PointSize: int = 12;
     local Caption: str = "Saved text";
-    node Display: UI."Text Display";
+    node Display: UI."Text Display"(pin[0]: Position, pin[1]: Tint, pin[2]: Align, pin[3]: PointSize, pin[4]: Caption);
     node "Wrong size": UI."Text Display";
     node "Wrong text": UI."Text Display";
-    link Show -> Display.in[0];
-    link Hide -> Display.in[1];
-    link Display.out[0] -> Shown;
-    link Display.out[1] -> Hidden;
-    link Position -> Display.pin[0];
-    link Tint -> Display.pin[1];
-    link Align -> Display.pin[2];
-    link PointSize -> Display.pin[3];
-    link Caption -> Display.pin[4];
+    Show -> Display.in[0];
+    Hide -> Display.in[1];
+    Display.out[0] -> Shown;
+    Display.out[1] -> Hidden;
 }
 ]=])
 run_cli(0 "" compile --new "${SCRATCH}/text-display-input.nmf" -o "${SCRATCH}/text-display-input.nms")
@@ -637,10 +637,14 @@ script Ready {
             set(key FlagKey)
         endif()
         if(mode STREQUAL row-search)
-            set(first_link "    link FirstRow -> \"${name}\".pin[1];\n")
+            set(first_link "pin[1]: FirstRow, ")
+        endif()
+        set(publication "")
+        if(name STREQUAL plain)
+            set(publication ", pout[0]: writes Count")
         endif()
         string(APPEND seed
-            "    graph \"${name}\" {\n"
+            "    graph \"${name}\" with (pin[0]: ${column}, ${first_link}pin[${op_index}]: CompareOp, pin[${key_index}]: ${key}${publication}) {\n"
             "        in In;\n"
             "        out Found;\n"
             "        out \"Not Found\";\n"
@@ -650,17 +654,14 @@ script Ready {
             "        pin \"Reference Value\": ${type};\n"
             "        pout \"${result}\": int;\n"
             "    }\n"
-            "    link ${column} -> \"${name}\".pin[0];\n"
-            "${first_link}"
-            "    link CompareOp -> \"${name}\".pin[${op_index}];\n"
-            "    link ${key} -> \"${name}\".pin[${key_index}];\n")
+            )
     endforeach()
     string(APPEND seed
-        "    link Start -> ${plain}.in[0];\n"
-        "    link ${plain}.out[0] -> Removed;\n"
-        "    link ${plain}.out[1] -> \"${typed}\".in[0];\n"
-        "    link \"${typed}\".out[1] -> NoMatch;\n"
-        "    link ${plain}.pout[0] -> Count;\n}\n")
+        "    Start -> ${plain}.in[0];\n"
+        "    ${plain}.out[0] -> Removed;\n"
+        "    ${plain}.out[1] -> \"${typed}\".in[0];\n"
+        "    \"${typed}\".out[1] -> NoMatch;\n"
+        "}\n")
     file(WRITE "${SCRATCH}/${mode}-input.nmf" "${seed}")
     run_cli(0 "" compile --new "${SCRATCH}/${mode}-input.nmf" -o "${SCRATCH}/${mode}-input.nms")
 endfunction()
@@ -1218,6 +1219,8 @@ foreach(mode IN ITEMS compact mixed opaque cross orphan active active-opaque top
         expect_count("script Second" 1)
         expect_count("\"raw_name\": bytes\"556e6f776e6564\"" 1)
     else()
+        string(REPLACE "    Start ->" "    link Start ->" simple "${simple}")
+        string(REPLACE "    Relay.out" "    link Relay.out" simple "${simple}")
         string(FIND "${topology_view}" "@[file_id: 1, base_sha256: \"${sha}\"]\n${simple}" first)
         if(NOT first EQUAL 0)
             message(FATAL_ERROR "${mode}: first root should retain its ordinary NMF")
