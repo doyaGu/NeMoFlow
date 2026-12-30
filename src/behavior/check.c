@@ -23,6 +23,7 @@ typedef struct local {
     unsigned slot;
     nmf_interval_t bounds;
     bool used; /* A Result was matched. */
+    nmf_guid_t object_type;
 } local_t;
 
 typedef struct constant {
@@ -165,7 +166,7 @@ static nmf_type_t type_named(nmf_text_t name)
 static const char *type_text(nmf_type_t type)
 {
     static const char *const names[] = {"int", "bool", "time", "vec3", "ArrayError",
-                                        "a read Result", "a write Result", "an unsupported type"};
+                                        "a read Result", "a write Result", "an object reference", "an unsupported type"};
     return names[type];
 }
 
@@ -703,6 +704,8 @@ static nmf_value_t *expression_expected(checker_t *c, const nmf_ast_expr_t *e, u
     if (e->read_source) {
         const nmf_ast_item_t *slot = e->read_source->as.path.bound_slot;
         nmf_type_t type = nmf_handler_port_type(slot);
+        if (e->read_object_type.d1 || e->read_object_type.d2)
+            type = NMF_TYPE_OBJECT;
         if (type == NMF_TYPE_INVALID) {
             fail(c, e->span, "No handler read protocol for slot '%s'", slot->as.port.name.text.data);
             return NULL;
@@ -731,8 +734,10 @@ static nmf_value_t *expression_expected(checker_t *c, const nmf_ast_expr_t *e, u
             PUSH(c, c->parameters, view);
         }
         nmf_value_t *value = new_value(c, NMF_FORM_PARAMETER, type, e->span);
-        if (value)
+        if (value) {
             value->index = (unsigned)i;
+            value->object_type = e->read_object_type;
+        }
         return finish(value);
     }
     nmf_value_t *v;
@@ -747,6 +752,11 @@ static nmf_value_t *expression_expected(checker_t *c, const nmf_ast_expr_t *e, u
                                                  nmf_expression_type_guid(a->type)) : NULL;
         if (!a || !b)
             return NULL;
+        if (a->type == NMF_TYPE_OBJECT && b->type == NMF_TYPE_OBJECT &&
+            !nmf_guid_equal(a->object_type, b->object_type)) {
+            fail(c, e->span, "Identity comparison requires the same object class");
+            return NULL;
+        }
         nmf_type_t result = nmf_binary_result(op, a->type, b->type);
         if (result == NMF_TYPE_INVALID) {
             fail(c, e->span, "'%s' cannot combine %s and %s", e->as.binary.op, type_text(a->type),
@@ -785,7 +795,8 @@ static nmf_value_t *expression_expected(checker_t *c, const nmf_ast_expr_t *e, u
         nmf_value_t *d = expression_expected(c, e->as.conditional.otherwise, depth + 1, arms);
         if (!a || !b || !d)
             return NULL;
-        if (a->type != NMF_TYPE_BOOL || b->type != d->type) {
+        if (a->type != NMF_TYPE_BOOL || b->type != d->type ||
+            (b->type == NMF_TYPE_OBJECT && !nmf_guid_equal(b->object_type, d->object_type))) {
             fail(c, e->span, "A conditional needs a bool condition and two values of one type");
             return NULL;
         }
@@ -794,6 +805,7 @@ static nmf_value_t *expression_expected(checker_t *c, const nmf_ast_expr_t *e, u
             v->a = a;
             v->b = b;
             v->c = d;
+            v->object_type = b->object_type;
         }
         return finish(v);
     }
@@ -845,6 +857,7 @@ static nmf_value_t *expression_expected(checker_t *c, const nmf_ast_expr_t *e, u
                 v = new_value(c, NMF_FORM_LOCAL, local->type, e->span);
                 if (v) {
                     v->index = local->slot;
+                    v->object_type = local->object_type;
                     v->bounds = local->bounds;
                     v->bounds.constant = false; /* A local is captured when the handler runs. */
                 }
@@ -931,7 +944,7 @@ static nmf_action_t *new_action(checker_t *c, nmf_action_kind_t kind, nmf_span_t
 static void push_local(checker_t *c, nmf_text_t name, nmf_type_t type, unsigned slot,
                        nmf_interval_t bounds)
 {
-    local_t local = {name, type, slot, bounds, false};
+    local_t local = {.name = name, .type = type, .slot = slot, .bounds = bounds};
     PUSH(c, c->locals, local);
 }
 
@@ -1520,8 +1533,11 @@ static nmf_actions_t block(checker_t *c, nmf_ast_block_t body, bool update)
             }
             a->as.let.value = value;
             a->as.let.slot = new_slots(c, value->type == NMF_TYPE_VEC3 ? 3 : 1);
-            if (!nmf_text_is(name.text, "_"))
+            if (!nmf_text_is(name.text, "_")) {
                 push_local(c, name.text, value->type, a->as.let.slot, value->bounds);
+                if (!c->failed)
+                    c->locals.items[c->locals.count - 1].object_type = value->object_type;
+            }
             break;
         }
         case NMF_STMT_UPDATE:

@@ -1109,6 +1109,23 @@ static nmf_ast_expr_t *behavior_value(elaboration_t *e, symbols_t *syms, nmf_ast
                 return v;
             *read = *v;
             read->read_source = place.source;
+            if (nmf_handler_port_type(place.slot) == NMF_TYPE_INVALID && e->catalog) {
+                const nmf_extern_type_t *decl = NULL;
+                nmf_ast_type_ref_t type = place.slot->as.port.type;
+                nmf_guid_t guid = place.slot->as.port.host_type;
+                if (!nmf_extern_types_require(&e->st, &e->blocks.types, &e->blocks.scopes,
+                                              place.scope, type, &decl))
+                    return v;
+                if (decl)
+                    guid = decl->guid;
+                else if (!guid.d1 && !guid.d2 && e->catalog->type_guid)
+                    e->catalog->type_guid(e->catalog->user, type.name.text.data, &guid);
+                const nmf_catalog_t *native = e->catalog->native_catalog;
+                nmf_type_info_t info = {0};
+                if (native && native->type_info && native->type_info(native->user, guid, &info) &&
+                    info.object_class && info.size == 4)
+                    read->read_object_type = guid;
+            }
             return read;
         }
     }

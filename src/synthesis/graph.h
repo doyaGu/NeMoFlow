@@ -120,7 +120,7 @@ nmf_capture_pattern_t nmf_native_capture(const nmf_step_t *);
 
 /* Integer operations on snapshots or literals. For arithmetic, the returned
  * entry checks the domain before it lets the result get pulled into dst. */
-nmf_pin_t nmf_native_int_compare(nmf_graph_t *, nmf_compute_t, nmf_pin_t a, nmf_pin_t b);
+nmf_pin_t nmf_native_compare(nmf_graph_t *, nmf_type_t, nmf_compute_t, nmf_pin_t a, nmf_pin_t b);
 nmf_pin_t nmf_native_int_math(nmf_graph_t *, nmf_compute_t, nmf_pin_t a, nmf_pin_t b,
                               nmf_pin_t dst, nmf_pin_t next, nmf_pin_t fail);
 /* Whether a step has a block pattern. */

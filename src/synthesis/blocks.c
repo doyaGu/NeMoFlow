@@ -156,7 +156,7 @@ static nmf_ast_item_t *port(nmf_graph_t *g, nmf_ast_items_t *list, nmf_port_kind
 static const char *type_name(nmf_type_t t)
 {
     return t == NMF_TYPE_TIME ? "time" : t == NMF_TYPE_BOOL ? "bool" :
-           t == NMF_TYPE_VEC3 ? "vec3" : "int";
+           t == NMF_TYPE_VEC3 ? "vec3" : t == NMF_TYPE_OBJECT ? "Basic Object" : "int";
 }
 
 nmf_ast_expr_t *nmf_graph_vector_value(nmf_graph_t *g, const int32_t words[3])
@@ -199,7 +199,9 @@ const char *nmf_graph_local(nmf_graph_t *g, const char *name, nmf_type_t t, int3
     if (t == NMF_TYPE_VEC3)
         return nmf_graph_vector(g, name, NULL);
     nmf_ast_item_t *item = nmf_node_field(g, &g->items, NMF_PORT_LOCAL, name, type_name(t));
-    if (t == NMF_TYPE_TIME) {
+    if (t == NMF_TYPE_OBJECT) {
+        item->as.port.value = nmf_graph_value(g, (nmf_ast_value_t){.kind = NMF_VALUE_NONE});
+    } else if (t == NMF_TYPE_TIME) {
         float number;
         memcpy(&number, &initial, sizeof(number));
         item->as.port.value =
@@ -311,6 +313,9 @@ nmf_pin_t nmf_graph_operation(nmf_graph_t *g, const char *operation, nmf_guid_t 
     item->as.operation.types = types;
     const nmf_word_t *a = nmf_word_of_guid(types.input1), *b = nmf_word_of_guid(types.input2),
                      *result = nmf_word_of_guid(types.result);
+    const nmf_word_t object = {"Basic Object", NMF_GUID_BASIC_OBJECT};
+    if (nmf_guid_equal(types.input1, object.guid) && nmf_guid_equal(types.input2, object.guid))
+        a = b = &object;
     bool unary = nmf_guid_equal(types.input2, NMF_GUID_NONE);
     if (!a || (!unary && !b) || !result) {
         g->failed = true;

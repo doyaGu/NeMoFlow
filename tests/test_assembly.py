@@ -205,6 +205,20 @@ def contracts(directory, cli, unit, engine, data):
     build("timeOutput", """script S {in tick; graph n {pout wait:time=1ms;} on tick {let z=n.wait;}}""", "No handler read protocol")
     build("exposedOnly", """script S {in tick; graph n {pout x:int=0;} expose n.pout[0] as pout y; on tick {let z=y;}}""", "is not a register")
 
+    same = """script Forward {
+        in tick; out done;
+        graph refs { export local a:CK3dEntity=none; export local b:CK3dEntity=none; }
+        on tick { let saved=refs.a; if saved==refs.b {emit done;} }
+    }"""
+    for name, text in (("equal", same), ("notEqual", same.replace("saved==refs.b", "!(saved!=refs.b)"))):
+        graph = build(name, text)
+        invoke(engine, data, "--data-identity", graph)
+    build("differentClass", same.replace("b:CK3dEntity", "b:CKMaterial"), "same object class")
+    build("noOrder", same.replace("saved==", "saved<"), "cannot combine")
+    build("notNumeric", same.replace("refs.b {emit", "0 {emit"), "cannot combine")
+    build("mixedClass", same.replace("b:CK3dEntity", "b:CKMaterial")
+          .replace("saved=refs.a", "saved=true ? refs.a : refs.b"), "two values of one type")
+
     os.environ["NMF_LIBRARY_DIR"] = str(Path(__file__).resolve().parents[1] / "library")
     invoke(engine, data, "--data-runtime", directory)
 

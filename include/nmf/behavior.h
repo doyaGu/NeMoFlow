@@ -43,6 +43,7 @@ typedef enum nmf_type {
     NMF_TYPE_ARRAY_ERROR,
     NMF_TYPE_READ_RESULT,  /* Result<int, ArrayError> */
     NMF_TYPE_WRITE_RESULT, /* Result<None, ArrayError> */
+    NMF_TYPE_OBJECT,       /* Opaque identity within the current world. */
     NMF_TYPE_INVALID
 } nmf_type_t;
 

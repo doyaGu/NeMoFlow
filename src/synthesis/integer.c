@@ -4,7 +4,7 @@
 #include "graph.h"
 #include "../model/parameter_types.h"
 
-static nmf_pin_t integer_operation(nmf_graph_t *g, nmf_compute_t compute, nmf_pin_t a,
+static nmf_pin_t scalar_operation(nmf_graph_t *g, nmf_guid_t input, nmf_compute_t compute, nmf_pin_t a,
                                     nmf_pin_t b, nmf_guid_t result)
 {
     static const struct {
@@ -23,20 +23,21 @@ static nmf_pin_t integer_operation(nmf_graph_t *g, nmf_compute_t compute, nmf_pi
         [NMF_COMPUTE_GT] = {"Superior", {0x05b92e50, 0x5fc91d82}},
         [NMF_COMPUTE_GE] = {"Superior or Equal", {0x16581103, 0x0a1977bb}},
     };
-    nmf_operation_function_t types = {.input1 = NMF_GUID_INT,
-                                      .input2 = b.name ? NMF_GUID_INT : NMF_GUID_NONE,
+    nmf_operation_function_t types = {.input1 = input,
+                                      .input2 = b.name ? input : NMF_GUID_NONE,
                                       .result = result};
     return nmf_graph_operation(g, ops[compute].name, ops[compute].guid, types, a, b);
 }
 
-nmf_pin_t nmf_native_int_compare(nmf_graph_t *g, nmf_compute_t compute, nmf_pin_t a, nmf_pin_t b)
+nmf_pin_t nmf_native_compare(nmf_graph_t *g, nmf_type_t type, nmf_compute_t compute, nmf_pin_t a, nmf_pin_t b)
 {
-    return integer_operation(g, compute, a, b, NMF_GUID_BOOL);
+    return scalar_operation(g, type == NMF_TYPE_OBJECT ? NMF_GUID_BASIC_OBJECT : NMF_GUID_INT,
+                            compute, a, b, NMF_GUID_BOOL);
 }
 
 static nmf_pin_t math(nmf_graph_t *g, nmf_compute_t compute, nmf_pin_t a, nmf_pin_t b)
 {
-    return integer_operation(g, compute, a, b, NMF_GUID_INT);
+    return scalar_operation(g, NMF_GUID_INT, compute, a, b, NMF_GUID_INT);
 }
 
 static nmf_pin_t constant(nmf_graph_t *g, int32_t value)
@@ -47,7 +48,7 @@ static nmf_pin_t constant(nmf_graph_t *g, int32_t value)
 static nmf_pin_t test(nmf_graph_t *g, nmf_compute_t compute, nmf_pin_t a, nmf_pin_t b,
                        nmf_pin_t yes, nmf_pin_t no)
 {
-    nmf_pin_t value = nmf_native_int_compare(g, compute, a, b);
+    nmf_pin_t value = nmf_native_compare(g, NMF_TYPE_INT, compute, a, b);
     return nmf_block_branch_pin(g, nmf_graph_name(g, "int_guard", 0), value, yes, no, false);
 }
 

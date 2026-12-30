@@ -11,6 +11,7 @@ enum { NMF_PLAIN_VALUE_LIMIT = 4096 };
 /* Parameter types. The first five are the ones the language has words for,
  * with NMF_GUID_VECTOR. */
 #define NMF_GUID_INT NMF_GUID_C(0x5a5716fd, 0x44e276d7)
+#define NMF_GUID_BASIC_OBJECT NMF_GUID_C(0x30ec20ab, 0x6df6517d)
 #define NMF_GUID_BOOL NMF_GUID_C(0x1ad52a8e, 0x5e741920)
 #define NMF_GUID_FLOAT NMF_GUID_C(0x47884c3f, 0x432c2c20)
 #define NMF_GUID_STRING NMF_GUID_C(0x6bd010e2, 0x115617ea)

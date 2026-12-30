@@ -41,6 +41,7 @@
 #include "object/nmo_object_repository.h"
 
 #include "engine_objects.h"
+#include "engine/sdk/nmo_engine_object.h"
 
 static outcome_t run_scenario(nmo_context_t *ctx, const char *scratch, const char *path,
                               const char *stem, const char *seed, nmf_buffer_t *summary)
@@ -5160,7 +5161,7 @@ static void observe_forward(const nmo_engine_event_t *event, void *user)
 }
 
 /* A pure route has no behavior model. Count actual edges to the script output. */
-static bool check_forward(nmo_context_t *ctx, const char *file)
+static bool check_forward(nmo_context_t *ctx, const char *file, bool identity)
 {
     nmo_document_t *doc = NULL;
     if (nmo_document_load_file(ctx, file, NULL, &doc) != NMO_OK)
@@ -5178,7 +5179,20 @@ static bool check_forward(nmo_context_t *ctx, const char *file)
         nmo_engine_set_trace(engine, observe_forward, &trace);
         ok = nmo_engine_activate_script(engine, script, true, true) == NMO_OK &&
              nmo_engine_step(engine, 0) == NMO_OK;
-        if (trace.observed) {
+        if (identity) {
+            /* Two empty references, one empty, the same live instance,
+             * then distinct instances with the same display name. */
+            nmo_object_id_t x = local_named(repo, "a"), y = local_named(repo, "b");
+            nmo_object_id_t a = nmo_engine_object_create(engine, NMO_CID_3DOBJECT, "Ball", true);
+            nmo_object_id_t b = nmo_engine_object_create(engine, NMO_CID_3DOBJECT, "Ball", true);
+            ok = ok && trace.pulses == 1 && a && b && a != b;
+            for (unsigned i = 0; ok && i < 3; ++i) {
+                nmo_object_id_t ref = i == 2 ? b : a;
+                ok = nmo_engine_set_param_value(engine, i ? y : x, &ref, sizeof(ref)) == NMO_OK &&
+                     nmo_engine_behavior_activate_input(engine, script, 0) &&
+                     nmo_engine_step(engine, 0) == NMO_OK && trace.pulses == (i ? 2 : 1);
+            }
+        } else if (trace.observed) {
             /* Direct delivery survives Stop. The handler is admitted on
              * the first tick only. Both see the very same input. */
             ok = ok && !trace.pulses && !trace.admissions &&
@@ -5235,9 +5249,11 @@ int main(int argc, char **argv)
             nmo_context_release(ctx);
         return ok ? EXIT_SUCCESS : EXIT_FAILURE;
     }
-    if (argc == 4 && (!strcmp(argv[2], "--forward") || !strcmp(argv[2], "--data-edges"))) {
+    if (argc == 4 && (!strcmp(argv[2], "--forward") || !strcmp(argv[2], "--data-identity") ||
+                      !strcmp(argv[2], "--data-edges"))) {
         nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
-        bool ok = ctx && (!strcmp(argv[2], "--data-edges") ? data_edges(ctx, argv[3]) : check_forward(ctx, argv[3]));
+        bool ok = ctx && (!strcmp(argv[2], "--data-edges") ? data_edges(ctx, argv[3])
+                           : check_forward(ctx, argv[3], !strcmp(argv[2], "--data-identity")));
         if (ctx)
             nmo_context_release(ctx);
         return ok ? EXIT_SUCCESS : EXIT_FAILURE;

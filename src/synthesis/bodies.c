@@ -16,7 +16,7 @@ static bool scalar(nmf_type_t type)
 {
     /* ArrayError uses the int representation of the captured result tag. */
     return type == NMF_TYPE_INT || type == NMF_TYPE_BOOL || type == NMF_TYPE_TIME ||
-           type == NMF_TYPE_VEC3 || type == NMF_TYPE_ARRAY_ERROR;
+           type == NMF_TYPE_VEC3 || type == NMF_TYPE_ARRAY_ERROR || type == NMF_TYPE_OBJECT;
 }
 static nmf_type_t store_type(const nmf_behavior_t *b, const nmf_step_t *s)
 {
@@ -63,7 +63,8 @@ nmf_capture_pattern_t nmf_native_capture(const nmf_step_t *s)
             compute == NMF_COMPUTE_NEGATE)
             return NMF_CAPTURE_INT_MATH;
     }
-    if (a->type == NMF_TYPE_ARRAY_ERROR && (compute == NMF_COMPUTE_EQ || compute == NMF_COMPUTE_NE))
+    if ((a->type == NMF_TYPE_ARRAY_ERROR || a->type == NMF_TYPE_OBJECT) &&
+        (compute == NMF_COMPUTE_EQ || compute == NMF_COMPUTE_NE))
         return NMF_CAPTURE_INT_COMPARE;
     if (a->type == NMF_TYPE_BOOL && (compute == NMF_COMPUTE_EQ || compute == NMF_COMPUTE_NE))
         return NMF_CAPTURE_BOOL_EQUAL;
@@ -390,7 +391,7 @@ static nmf_pin_t capture(routine_t *r, const nmf_step_t *s)
     if (pattern == NMF_CAPTURE_INT_COMPARE) {
         const char *a = nmf_native_operand(n, &s->as.capture.a);
         const char *b = nmf_native_operand(n, &s->as.capture.b);
-        nmf_pin_t value = nmf_native_int_compare(g, compute, nmf_named(a), nmf_named(b));
+        nmf_pin_t value = nmf_native_compare(g, s->as.capture.a.type, compute, nmf_named(a), nmf_named(b));
         if (decided) {
             const nmf_step_t *test = &n->steps->items[s->next];
             nmf_pin_t yes = at(r, test->next), no = at(r, test->otherwise);

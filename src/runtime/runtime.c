@@ -301,6 +301,8 @@ static bool build_parameters(nmf_arena_t *arena, const nmf_behavior_t *b, nmf_ru
         return false;
     for (size_t i = 0; i < b->parameter_count; i++) {
         const nmf_parameter_t *p = &b->parameters[i];
+        if (p->source) /* A public slot with the same spelling cannot satisfy a borrowed path. */
+            return false;
         nmf_slot_kind_t lane = p->lane == NMF_PORT_IN ? NMF_SLOT_IN
                                : p->lane == NMF_PORT_OUT ? NMF_SLOT_OUT : NMF_SLOT_LOCAL;
         size_t slot_index = 0;

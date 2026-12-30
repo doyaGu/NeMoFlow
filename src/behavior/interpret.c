@@ -106,7 +106,17 @@ static int32_t parameter_word(const nmf_interpreter_t *in, unsigned index)
 bool nmf_runtime_parameter(nmf_interpreter_t *in, unsigned index, int32_t *word)
 {
     const nmf_parameter_t *p = &in->b->parameters[index];
-    *word = parameter_word(in, index);
+    if (p->source) {
+        /* A borrowed view has no default. Never turn a failed read into
+         * an empty object or reuse a stale snapshot. */
+        if (!in->hooks || !in->hooks->read_parameter ||
+            !in->hooks->read_parameter(in->hook_user, index, word)) {
+            in->failure = NMF_FAILURE_READ;
+            nmf_effect(in, NMF_FX_PARAMETER, index, 0, p->type, NULL, in->failure);
+            return false;
+        }
+    } else
+        *word = parameter_word(in, index);
     if (p->type == NMF_TYPE_TIME && !isfinite(nmf_word_float(*word))) {
         in->failure = NMF_FAILURE_READ;
         nmf_effect(in, NMF_FX_PARAMETER, index, 0, p->type, word, in->failure);

@@ -35,6 +35,7 @@ typedef struct nmf_inline {
 } nmf_inline_t;
 
 struct nmf_value {
+    nmf_guid_t object_type; /* Preserved across captures until identity comparison. */
     nmf_value_form_t form;
     nmf_type_t type;
     nmf_span_t span;
