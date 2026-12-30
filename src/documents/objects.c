@@ -26,7 +26,7 @@ static const struct { unsigned id, base; const char *name; } classes[] = {
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define field nmf_ast_record_field
 
-static unsigned native(nmf_text_t name)
+unsigned nmf_doc_native_class(nmf_text_t name)
 {
     for (size_t i = 0; i < COUNT(classes); ++i)
         if (nmf_text_is(name, classes[i].name))
@@ -138,7 +138,7 @@ static unsigned schema_id(const root_t *r)
 {
     const nmf_ast_attribute_t *attr = nmf_ast_attribute(r, "class");
     if (!attr)
-        return native(r->name.text);
+        return nmf_doc_native_class(r->name.text);
     const value_t *v = attr->value;
     return v->kind == NMF_VALUE_UNSIGNED && v->as.unsigned_integer <= UINT32_MAX
         ? (unsigned)v->as.unsigned_integer : 0;
@@ -168,7 +168,7 @@ static unsigned resolve(const nmf_sources_t *sources, size_t unit, nmf_ast_type_
 {
     const root_t *decl = schema_for(sources, unit, t);
     if (decl) return schema_id(decl);
-    return t.qualifier.text.size ? 0 : native(t.name.text);
+    return t.qualifier.text.size ? 0 : nmf_doc_native_class(t.name.text);
 }
 
 static bool reference(const nmf_ast_t *a, const value_t *v, unsigned id)
@@ -217,7 +217,7 @@ static bool scalar(const nmf_ast_t *a, const char *type, const value_t *v)
         }
         return true;
     }
-    unsigned id = native((nmf_text_t){type, strlen(type)});
+    unsigned id = nmf_doc_native_class((nmf_text_t){type, strlen(type)});
     if (id)
         return v->kind == NMF_VALUE_NONE || reference(a, v, id);
     return false;
@@ -551,7 +551,7 @@ static void check_classes(nmf_static_t *s, const nmf_sources_t *sources, size_t 
     for (size_t i = 0; i < source->root_count; ++i) {
         const root_t *r = source->roots[i];
         if (r->kind != NMF_ROOT_CLASS) continue;
-        unsigned id = schema_id(r), known = native(r->name.text);
+        unsigned id = schema_id(r), known = nmf_doc_native_class(r->name.text);
         unsigned base = resolve(sources, unit, r->as.object.type);
         if ((!nmf_doc_class_name(id) && !nmf_plugin_class(id)) || (known && id != known) ||
             (r->as.object.type.name.text.size && (!nmf_doc_derives(id, base) || base == id))) {

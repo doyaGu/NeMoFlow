@@ -94,7 +94,7 @@ static bool private_schema(const root_t *r)
         if (strcmp(type, "bool") && strcmp(type, "int") && strcmp(type, "uint") && strcmp(type, "float") &&
             strcmp(type, "guid") && strcmp(type, "str") && !private_components(type) &&
             strcmp(type, "Objects") && strcmp(type, "ManagerInt") && strcmp(type, "StateChunk") &&
-            !native((nmf_text_t){type, strlen(type)}))
+            !nmf_doc_native_class((nmf_text_t){type, strlen(type)}))
             return false;
     }
     return sections == private_count(tag->value);
@@ -284,7 +284,7 @@ static value_t *private_decode(nmf_arena_t *arena, const char *type, value_t *wo
         return is(word, NMF_VALUE_ARRAY) ? word : NULL;
     if (!strcmp(type, "ManagerInt") || !strcmp(type, "StateChunk"))
         return private_record(type, word) ? word : NULL;
-    if (native((nmf_text_t){type, strlen(type)}))
+    if (nmf_doc_native_class((nmf_text_t){type, strlen(type)}))
         return is(word, NMF_VALUE_REF) || is(word, NMF_VALUE_NONE) ? word : NULL;
     if (!u32(word))
         return NULL;

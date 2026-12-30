@@ -34,6 +34,7 @@ bool nmf_plugin_sections(unsigned id, const nmf_ast_value_t *sections, nmf_buffe
 bool nmf_plugin_lift_class(nmf_ast_t *tree, nmf_ast_root_t *schema, bool *changed);
 bool nmf_plugin_project(unsigned id, const void *bytes, size_t size, nmf_buffer_t *text,
                         nmf_plugin_symbol_fn symbol, const void *context);
+unsigned nmf_doc_native_class(nmf_text_t name);
 const char *nmf_doc_class_name(unsigned id);
 bool nmf_doc_derives(unsigned id, unsigned base);
 double nmf_doc_number(const nmf_ast_value_t *value);

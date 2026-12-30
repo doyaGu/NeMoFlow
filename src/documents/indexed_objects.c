@@ -1865,8 +1865,18 @@ static void initial(codec *c)
 }
 static void level_scene(codec *c, const char *key)
 {
-    enter(c, key, false);
     size_t size = reserve(c);
+    if (c->error)
+        return;
+    /* A level may have no embedded initial scene. The zero length
+     * has no child entry in the enclosing chunk's relocation table. */
+    if (c->text ? !c->src[size] : kind(field(c->stack[c->depth].v, key), NMF_VALUE_NONE)) {
+        arg(c, key);
+        if (c->text)
+            nmf_printf(c->text, "none");
+        return;
+    }
+    enter(c, key, false);
     c->child_pos = size - c->start;
     fixed(c, 10);
     fixed(c, 0x7000a);

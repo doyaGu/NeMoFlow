@@ -5347,9 +5347,24 @@ static val *written_fields(lowering *l, const nmf_ast_expr_t *e, nmf_text_t type
         put(fields, "value", g);
     } else if ((v = constructed(l->arena, e, type)))
         put(fields, "value", v);
-    else if (e->kind == NMF_EXPR_VALUE && is(e->as.value, REF))
+    else if (e->kind == NMF_EXPR_VALUE && is(e->as.value, REF)) {
+        /* A reference in lifted source is a typed binding, even when the
+         * surrounding script needs exact saved slots. Resolve it before
+         * converting names into persistent object indices. */
+        size_t k = nmf_doc_index(l->source, e->as.value->as.text);
+        const root *r = k == SIZE_MAX ? NULL : l->source->roots[k];
+        if (r && r->kind == NMF_ROOT_OBJECT && c && c->type_info && named_guid(l, type, &saved_type) &&
+            c->type_info(c->user, saved_type, &info) && info.object_class) {
+            unsigned actual = r->as.object.class_id;
+            if (!actual && !r->as.object.type.qualifier.text.size)
+                actual = nmf_doc_native_class(r->as.object.type.name.text);
+            if (actual && !nmf_doc_derives(actual, info.object_class)) {
+                reject(l, e->span, "incompatible object class for saved parameter");
+                return NULL;
+            }
+        }
         put(fields, "reference", l->explicit_slots ? copy_saved_value(l, e->as.value) : e->as.value);
-    else if (script_symbol(l, e))
+    } else if (script_symbol(l, e))
         put(fields, "reference", script_symbol(l, e));
     else if (e->kind == NMF_EXPR_PATH && !e->as.path.base && !e->as.path.count &&
              scoped_index(l, e->as.path.name.text) != SIZE_MAX)

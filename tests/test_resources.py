@@ -167,6 +167,29 @@ script Demo for &lvl {in go;out ok;out missed;view object data:Table=&scores; on
 object alternate:DataArray {name:"Replacement";columns:[{name:"i",type:int}];rows:[[21]];}
 object lvl:""")
     execute("rebound", swapped, ["pass 0 11 1 1 0 0", "pass 1 21 1 1 0 1"])
+    # Reopen the rebound resource identity, independent of the source
+    # module, then exercise both native dispatch paths again.
+    with TemporaryDirectory() as isolated:
+        saved = directory / "rebound.nms"
+        projected = Path(isolated) / "main.nmf"
+        copy = directory / "reloaded.nms"
+        invoke(cli, *ext, "decompile", "--objects", "--lift", saved, "-o", projected)
+        assert list(Path(isolated).iterdir()) == [projected]
+        invoke(cli, *ext, "compile", "--new", projected, "-o", copy)
+        assert copy.read_bytes() == saved.read_bytes()
+        for mode in ("normal", "vm"):
+            assert invoke(engine, data, "--resources", copy, mode) == invoke(engine, data, "--resources", saved, mode)
+
+        source = projected.read_text()
+        assert "level_scene: none, initial: none" in source
+        assert source.count("= &score;") == 1
+        alternate = build("edited", source.replace("= &score;", "= &replacement;"), None, *ext)
+        assert alternate.read_bytes() != saved.read_bytes()
+        for mode in ("normal", "vm"):
+            assert invoke(engine, data, "--resources", alternate, mode).splitlines() == [
+                "pass 0 9 0 0 0 1", "pass 1 21 1 1 0 1"]
+        build("badRebind", source.replace("= &score;", "= &level;"),
+              "incompatible object class for saved parameter", *ext)
     execute("wrongShape", swapped.replace('type:int}];rows:[[21]]', 'type:str}];rows:[["wrong"]]'),
             ["pass 0 11 1 1 0 0", "pass 1 0 1 0 0 1"])
     fault = ["pass 0 9 0 0 0 1", "pass 1 9 0 0 0 1"]
