@@ -360,6 +360,11 @@ static void protocol(bool rt)
 
 int main(void)
 {
+    nmf_program_t *declaration = analyze("script S {out V:int;}", NULL);
+    CHECK(nmf_program_behavior_count(declaration) == 0);
+    nmf_program_destroy(declaration);
+    analyze("script S {in go; graph c {in x;out y:int;on x { emit y(3); }} "
+            "on any(go,c.y) {} }", "any/all cannot receive");
     for (int i = 0; i < 2; i++) {
         lifecycle(i);
         repeat(i);

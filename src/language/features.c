@@ -534,10 +534,25 @@ bool nmf_ast_search_items(const nmf_ast_search_t *s, nmf_ast_items_t items)
         case NMF_ITEM_GENERATE:
             found = search_range(s, v->as.generate.range);
             break;
-        case NMF_ITEM_HANDLER:
-            found = nmf_ast_search_expr(s, v->as.handler.event) ||
-                    nmf_ast_search_block(s, v->as.handler.body);
+        case NMF_ITEM_HANDLER: {
+            found = nmf_ast_search_expr(s, v->as.handler.event);
+            if (found)
+                break;
+            if (s->scope)
+                s->scope(true, s->user);
+            if (s->local) {
+                const nmf_unpack_t *u = v->as.handler.unpack;
+                for (size_t j = 0; j < (u ? u->count : 1); j++) {
+                    const nmf_ast_name_t *name = u ? &u->fields[j].binding : &v->as.handler.payload;
+                    if (name->text.size && !nmf_text_is(name->text, "_"))
+                        s->local(name, s->user);
+                }
+            }
+            found = search_statements(s, v->as.handler.body);
+            if (s->scope)
+                s->scope(false, s->user);
             break;
+        }
         case NMF_ITEM_TIMER:
             if (s->scope)
                 s->scope(true, s->user);

@@ -1254,12 +1254,17 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
             ref_t name;
             args_t args;
             expr_t *event = a->as.handler.event;
-            if (e->symbolic && event) {
+            if (e->symbolic && event)
                 check_pulse(e, event, NMF_PORT_IN);
-                if (nmf_operation_call_name(event, &name, &args) &&
-                    (is(name.name, "any") || is(name.name, "all")))
-                    for (size_t j = 0; j < args.count; ++j)
-                        check_pulse(e, args.items[j].value, NMF_PORT_IN);
+            if (nmf_operation_call_name(event, &name, &args) && !name.qualifier.text.data &&
+                (is(name.name, "any") || is(name.name, "all"))) {
+                for (size_t j = 0; j < args.count; ++j) {
+                    expr_t *arg = args.items[j].value;
+                    if (e->symbolic)
+                        check_pulse(e, arg, NMF_PORT_IN);
+                    if (event_shape(e, arg, true))
+                        error(e, arg->span, "any/all cannot receive a typed event", NULL);
+                }
             }
             if (nmf_operation_call_name(a->as.handler.event, &name, &args) && !name.qualifier.text.data &&
                 args.count == 1 && (is(name.name, "rise") || is(name.name, "fall") || is(name.name, "change"))) {

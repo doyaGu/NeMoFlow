@@ -86,7 +86,8 @@ static nmf_status_t check_behavior(nmf_program_t *program, const char *name,
 static bool executable(nmf_ast_items_t items)
 {
     for (size_t i = 0; i < items.count; i++)
-        if (items.data[i]->event)
+        if (items.data[i]->event && items.data[i]->kind == NMF_ITEM_PORT &&
+            items.data[i]->as.port.lane == NMF_PORT_IN)
             return true;
     return nmf_ast_behavior_items(items);
 }
