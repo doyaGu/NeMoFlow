@@ -1007,16 +1007,32 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         block(b, v->as.body, depth + 1);
         text(b, "\n");
         return;
+    case NMF_ITEM_ACTIVATION:
+        text(b, "activation ");
+        expression(b, v->as.flow.source);
+        for (size_t i = 0; i < v->as.flow.path.count; i++) {
+            text(b, i ? " < " : ": ");
+            expression(b, v->as.flow.path.steps[i]);
+        }
+        break;
     case NMF_ITEM_FLOW:
-        text(b, "flow ");
         expression(b, v->as.flow.source);
         if (!v->as.flow.count) {
             route(b, v->as.flow.path);
+            if (v->as.flow.visits) {
+                text(b, " delay visits(");
+                value(b, v->as.flow.visits, depth);
+                text(b, ")");
+            }
             if (v->as.flow.loops)
                 text(b, " loops");
+            if (v->as.flow.name.text.data) {
+                text(b, " as ");
+                name(b, v->as.flow.name);
+            }
             break;
         }
-        text(b, " {\n");
+        text(b, " -> {\n");
         for (size_t i = 0; i < v->as.flow.count; i++) {
             const nmf_ast_choice_t *arm = v->as.flow.choices + i;
             indent(b, depth + 1);
@@ -1037,10 +1053,12 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         text(b, "}\n");
         return;
     case NMF_ITEM_HANDLER:
-        text(b, v->as.handler.native_flow ? "flow on " : "on ");
+        text(b, "on ");
         expression(b, v->as.handler.event);
-        text(b, " as ");
-        name(b, v->as.handler.name);
+        if (v->as.handler.name.text.data) {
+            text(b, " as ");
+            name(b, v->as.handler.name);
+        }
         block(b, v->as.handler.body, depth + 1);
         text(b, "\n");
         return;
@@ -1187,8 +1205,10 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
             out_t anchor = before_source(b);
             nmf_printf(anchor.text, "@[file_id: %u] ", v->as.connect.file_id);
         }
-        text(b, v->as.connect.delivery == NMF_ENQUEUE ? "enqueue " :
-                v->as.connect.delivery == NMF_DISPATCH ? "dispatch " : "link ");
+        if (record || !v->as.connect.pulse || v->as.connect.name.text.data ||
+            v->as.connect.delivery != NMF_LINK)
+            text(b, v->as.connect.delivery == NMF_ENQUEUE ? "enqueue " :
+                    v->as.connect.delivery == NMF_DISPATCH ? "dispatch " : "link ");
         if (v->as.connect.name.text.data) {
             name(b, v->as.connect.name);
             text(b, " = ");

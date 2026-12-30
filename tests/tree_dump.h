@@ -591,8 +591,13 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
         put_kind(t, o, "order");
         break;
     }
+    case NMF_ITEM_ACTIVATION:
     case NMF_ITEM_FLOW: {
-        put_kind(t, o, "flow");
+        put_kind(t, o, v->kind == NMF_ITEM_FLOW ? "route" : "activation");
+        if (v->as.flow.name.text.data)
+            put_name(t, o, "name", v->as.flow.name);
+        if (v->as.flow.visits)
+            put(t, o, "visits", value(t, v->as.flow.visits));
         put(t, o, "source", expression(t, v->as.flow.source));
         if (v->as.flow.loops)
             put(t, o, "loops", checked(t, yyjson_mut_bool(t->doc, true)));
@@ -611,7 +616,8 @@ static json_t *item(tree_t *t, const nmf_ast_item_t *v)
         break;
     }
     case NMF_ITEM_HANDLER:
-        put_name(t, o, "name", v->as.handler.name);
+        if (v->as.handler.name.text.data)
+            put_name(t, o, "name", v->as.handler.name);
         put(t, o, "event", expression(t, v->as.handler.event));
         put(t, o, "body", block(t, v->as.handler.body));
         put_kind(t, o, "on");

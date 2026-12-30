@@ -2839,8 +2839,10 @@ static void append_behavior_item(elaboration_t *e, nmf_static_scope_t *env, symb
     case NMF_ITEM_FSM:
     case NMF_ITEM_TIMER:
         out = behavior_item(e, env, syms, v, e->active->scope, true);
-        if (out && v->kind == NMF_ITEM_HANDLER)
-            out->as.handler.name = scoped(e, syms->prefix, v->as.handler.name);
+        if (out && v->kind == NMF_ITEM_HANDLER) {
+            if (v->as.handler.name.text.data)
+                out->as.handler.name = scoped(e, syms->prefix, v->as.handler.name);
+        }
         else if (out && v->kind == NMF_ITEM_FSM)
             out->as.fsm.name = scoped(e, syms->prefix, v->as.fsm.name);
         else if (out)
@@ -3795,7 +3797,7 @@ static nmf_text_t then_name(thens_t *t)
     elaboration_t *e = t->e;
     nmf_text_t parent = t->parent->as.handler.name.text;
     for (;;) {
-        nmf_text_t name = formatted(e, "%s@%zu", parent.data, t->next++);
+        nmf_text_t name = formatted(e, "%s@%zu", parent.data ? parent.data : "", t->next++);
         bool used = false;
         for (size_t i = 0; i < t->graph.count && !used; i++) {
             const nmf_ast_item_t *v = t->graph.data[i];
@@ -4138,6 +4140,8 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
             fail(e, v->span, "A block is declared in a graph of the overlay, not at its top level");
             return;
         }
+        if (v->kind == NMF_ITEM_HANDLER && !v->as.handler.name.text.data)
+            continue; /* Anonymous declarations never enter lexical lookup. */
         if (v->kind == NMF_ITEM_FLOW || v->kind == NMF_ITEM_CONNECT || v->kind == NMF_ITEM_DELETE ||
             v->kind == NMF_ITEM_DELETE_REGION || v->kind == NMF_ITEM_DECLARATION)
             continue;

@@ -471,7 +471,8 @@ typedef enum nmf_item_kind {
     NMF_ITEM_EXPOSE,       /* expose child.pin[k] as pin Name; */
     NMF_ITEM_PULSE,        /* pulse name; */
     NMF_ITEM_BINDING,       /* Bundle instance or public place forwarding. */
-    NMF_ITEM_WIRE          /* wire name: type = expr; */
+    NMF_ITEM_WIRE,         /* wire name: type = expr; */
+    NMF_ITEM_ACTIVATION    /* Source and ordered delivery targets in as.flow. */
 } nmf_item_kind_t;
 
 typedef struct nmf_ast_priority {
@@ -658,6 +659,7 @@ struct nmf_ast_item {
              * or `script.graph.local`, to a slot of another graph: the end
              * `from` or `to` names it, and the builder resolves it. */
             bool remote_from, remote_to;
+            bool pulse; /* Proven control edge from the native graph. */
             /* Explicit operations on one source's native activation queue. */
             enum { NMF_LINK, NMF_ENQUEUE, NMF_DISPATCH } delivery;
             bool loops; /* The link closes a loop on purpose: an emit's mark. */
@@ -711,6 +713,8 @@ struct nmf_ast_item {
             nmf_ast_expr_t *source;
             nmf_ast_route_t path;
             nmf_ast_choice_t *choices;
+            nmf_ast_name_t name;
+            nmf_ast_value_t *visits;
             size_t count;
             bool loops;
         } flow;
@@ -1007,6 +1011,10 @@ typedef struct nmf_ast_warning {
 
 struct nmf_ast {
     bool linked_document; /* Assembled from independently resolved units. */
+    /* First parsed feature whose semantics are not available in the candidate compiler. */
+    unsigned pending_stage;
+    nmf_span_t pending_span;
+    const char *pending_feature;
     nmf_language_revision_t revision;
     bool extensions;
     const struct nmf_static_fact *facts;

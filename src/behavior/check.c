@@ -1935,6 +1935,13 @@ static void declare_machine(checker_t *c, const nmf_ast_item_t *v)
     PUSH(c, c->machines, entry);
 }
 
+/* Keep diagnostics printable without manufacturing a source-level name.
+ * Empty names are illegal, and dispatch identity is the reaction index. */
+static nmf_text_t reaction_label(nmf_ast_name_t name)
+{
+    return name.text.data ? name.text : (nmf_text_t){"<anonymous>", 0};
+}
+
 static void check_state(checker_t *c, unsigned owner)
 {
     nmf_ast_items_t items = c->state_items.items[owner - 1];
@@ -1971,14 +1978,14 @@ static void check_state(checker_t *c, unsigned owner)
             return;
         }
         nmf_ast_name_t name = v->as.handler.name;
-        bool duplicate = declared(c, name.text);
-        for (size_t j = first; j < c->reactions.count; j++)
+        bool duplicate = name.text.data && declared(c, name.text);
+        for (size_t j = first; name.text.data && j < c->reactions.count; j++)
             duplicate |= c->reactions.items[j].name.data && nmf_text_equal(c->reactions.items[j].name, name.text);
         if (duplicate) {
             fail(c, name.span, "'%s' is already declared", name.text.data);
             return;
         }
-        reaction.name = name.text;
+        reaction.name = reaction_label(name);
         const nmf_ast_expr_t *event = v->as.handler.event;
         if (composite_event(event))
             composite(c, &reaction, event);
@@ -2292,19 +2299,19 @@ static void module_handler(checker_t *c, const nmf_ast_item_t *v)
     operation_site(c, v);
     nmf_ast_name_t name = v->as.handler.name;
     const nmf_ast_expr_t *event = v->as.handler.event;
-    nmf_reaction_t reaction = {.name = name.text, .span = v->span, .entity = -1,
+    nmf_reaction_t reaction = {.name = reaction_label(name), .span = v->span, .entity = -1,
                                .continuation = v->as.handler.continuation};
     bool composed = composite_event(event);
     if (!composed && !plain_event(c, event, &reaction)) {
         fail(c, event->span, "Handler '%s' needs an input pulse, an output of a node beside it, "
                              "frame, lifecycle.start, lifecycle.stop or an event such as "
-                             "message(...)", name.text.data);
+                             "message(...)", reaction.name.data);
         return;
     }
-    bool duplicate = declared(c, name.text), taken = false;
+    bool duplicate = name.text.data && declared(c, name.text), taken = false;
     for (size_t i = 0; i < c->reactions.count; i++) {
         const nmf_reaction_t *other = &c->reactions.items[i];
-        duplicate |= nmf_text_equal(other->name, name.text);
+        duplicate |= name.text.data && nmf_text_equal(other->name, name.text);
         /* One handler per input pulse and per lifecycle or frame event. */
         taken |= !composed && other->trigger <= NMF_TRIGGER_FRAME &&
                  other->trigger == reaction.trigger && other->inputs == reaction.inputs;
@@ -2312,7 +2319,7 @@ static void module_handler(checker_t *c, const nmf_ast_item_t *v)
     if (duplicate || taken) {
         fail(c, duplicate ? name.span : event->span,
              duplicate ? "'%s' is already declared" : "Another handler already takes the event of '%s'",
-             name.text.data);
+             reaction.name.data);
         return;
     }
     if (composed)

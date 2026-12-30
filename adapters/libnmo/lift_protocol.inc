@@ -1173,6 +1173,7 @@ static bool protocol_links(events_t *e, nmf_arena_t *a)
             return false;
         v->as.connect.from = from;
         v->as.connect.to = to;
+        v->as.connect.pulse = true;
         bool named = edge->activation_delay || edge->initial_activation_delay;
         for (size_t j = 0; !named && j < count; ++j)
             named = i != j && links[j].source_io_id == edge->source_io_id &&

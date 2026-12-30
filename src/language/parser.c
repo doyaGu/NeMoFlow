@@ -37,6 +37,7 @@ nmf_language_revision_t nmf_language_select(nmf_language_revision_t selected)
 }
 
 typedef struct parser {
+    nmf_ast_t *tree;
     const nmf_source_t *source; /* Stable source identity for AST spans. */
     nmf_lexer_t lex;
     nmf_arena_t *arena;
@@ -45,7 +46,7 @@ typedef struct parser {
     unsigned field_depth;
     bool extensions;
     bool persistent; /* Hosted script with a saved interface. */
-    bool native_flow;
+    bool action;
     bool identified; /* Hosted script with declaration-local object IDs. */
     bool hosted; /* Inside a script for a named document object. */
     nmf_resource_t **resource_tail;
@@ -53,6 +54,17 @@ typedef struct parser {
     bool external; /* In an extern block's body. */
     bool failed;
 } parser_t;
+
+/* Formatting and inspection accept the complete grammar. Do not let an
+ * unimplemented construct disappear in expansion, even in an unused import. */
+static void pending(parser_t *p, unsigned stage, const char *feature)
+{
+    if (p->tree && !p->tree->pending_stage) {
+        p->tree->pending_stage = stage;
+        p->tree->pending_span = p->lex.span;
+        p->tree->pending_feature = feature;
+    }
+}
 
 /* ---- Errors and tokens ------------------------------------------------- */
 
@@ -1357,7 +1369,7 @@ static void successors(parser_t *p, nmf_ast_stmt_t *s, unsigned depth)
 static void reject_via(parser_t *p)
 {
     if (at_word(p, "via"))
-        fail(p, "Unexpected via. Declare a node and activate it with flow or emit");
+        fail(p, "Unexpected via. Declare a node and activate it with a pulse connection or emit");
 }
 
 static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
@@ -1492,13 +1504,15 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
         need(p, ';');
     } else {
         s.kind = NMF_STMT_ASSIGN;
-        if (structural_name(p, &s.as.assign.name) && p->native_flow && p->lex.kind == '.') {
+        if (structural_name(p, &s.as.assign.name) && p->action && p->lex.kind == '.') {
             nmf_ast_expr_t *place = path(p, 0, s.as.assign.name, NULL, true);
             for (size_t i = 0; place && i < place->as.path.count; ++i)
                 if (place->as.path.postfix[i].kind != NMF_POSTFIX_MEMBER)
                     fail_at(p, place->span, "Expected a graph parameter path");
             s.as.assign.place = place;
         }
+        if (at_arrow(p))
+            fail(p, "Pulse connections belong in the graph body. Use emit in a handler");
         if (p->lex.kind == NMF_TOKEN_COMPOUND_ASSIGN) {
             s.as.assign.compound = *token_text(p);
             advance(p);
@@ -1537,7 +1551,7 @@ static nmf_ast_block_t block(parser_t *p, unsigned depth)
 
 static bool ref_object(const parser_t *p)
 {
-    return at_word(p, "node") || at_word(p, "graph") || at_word(p, "link") ||
+    return at_word(p, "node") || at_word(p, "graph") || at_word(p, "edge") ||
            at_word(p, "parameter") || at_word(p, "object");
 }
 
@@ -1781,6 +1795,10 @@ static void flow_endpoint(parser_t *p, nmf_ast_expr_t *e, const char *lane)
 {
     if (p->failed)
         return;
+    if (explicit_lane(e) && !pulse_path(e, lane)) {
+        fail_at(p, e->span, "Expected a pulse %s endpoint. Use named arguments for data", lane);
+        return;
+    }
     if (e->grouping || !pulse_path(e, lane)) {
         fail_at(p, event_error_span(p, e), "Expected a structural pulse endpoint, not an expression or event");
         return;
@@ -1814,7 +1832,7 @@ static bool same_endpoint(const nmf_ast_expr_t *a, const nmf_ast_expr_t *b)
 static nmf_ast_expr_t *flow_ends(parser_t *p, const char *lane)
 {
     if (p->lex.kind == '(') {
-        fail(p, "Expected a pulse name or an endpoint list after flow");
+        fail(p, "Expected a pulse name or an endpoint list");
         return NULL;
     }
     nmf_ast_expr_t *e = selector(p, 0);
@@ -1830,7 +1848,7 @@ static nmf_ast_expr_t *flow_ends(parser_t *p, const char *lane)
             flow_endpoint(p, v, lane);
             for (size_t j = 0; !p->failed && j < i; ++j)
                 if (same_endpoint(e->as.list.items[j], v))
-                    fail_at(p, v->span, "Duplicate endpoint in flow list");
+                    fail_at(p, v->span, "Duplicate endpoint in pulse list");
         }
     }
     return e;
@@ -1844,11 +1862,15 @@ static nmf_ast_route_t flow_path(parser_t *p)
         size_t count, capacity;
     } steps = {0};
     do {
+        if (p->lex.kind == '{') {
+            fail(p, "A choice table cannot follow an intermediate endpoint");
+            break;
+        }
         nmf_ast_expr_t *step = flow_ends(p, "in");
         if (p->failed || !step)
             break;
         if (at_arrow(p) && (step->kind == NMF_EXPR_LIST || explicit_lane(step)))
-            fail_at(p, step->span, "An intermediate flow step must name a single child");
+            fail_at(p, step->span, "An intermediate path step must name a single child");
         PUSH(p, steps, step);
     } while (!p->failed && at_arrow(p) && arrow(p));
     return (nmf_ast_route_t){steps.items, steps.count, span_from(p, begin)};
@@ -1856,30 +1878,42 @@ static nmf_ast_route_t flow_path(parser_t *p)
 
 static void edge_keys(parser_t *p, const nmf_ast_expr_t *e)
 {
-    if (!e || !nmf_text_is(nmf_ast_callee(e), "edge") || e->as.path.count != 1)
+    if (!e || !nmf_text_is(nmf_ast_callee(e), "edge") || e->as.path.count != 1) {
+        fail(p, "Expected an edge selector");
         return;
+    }
     nmf_ast_arguments_t args = e->as.path.postfix[0].as.call;
     bool initial = false, current = false;
+    bool file_id = false;
+    if (args.count < 2)
+        fail_at(p, e->span, "Expected two pulse endpoints in edge");
     for (size_t i = 0; i < args.count; i++) {
         const nmf_ast_expr_t *key = args.items[i].key;
-        if (i < 2 && !key)
+        if (i < 2 && !key) {
+            flow_endpoint(p, args.items[i].value, i ? "in" : "out");
             continue;
+        }
         if (!key || i < 2) {
             fail_at(p, args.items[i].value->span, "edge needs two endpoints followed by named delays");
             return;
         }
         nmf_text_t name = key->as.path.name.text;
         bool *seen = nmf_text_is(name, "initial_delay") ? &initial :
-                     nmf_text_is(name, "current_delay") ? &current : NULL;
+                     nmf_text_is(name, "current_delay") ? &current :
+                     nmf_text_is(name, "file_id") ? &file_id : NULL;
         if (!seen || *seen) {
-            fail_at(p, key->span, "Write initial_delay and current_delay exactly once in edge");
+            fail_at(p, key->span, "Unknown or repeated edge assertion");
             return;
         }
         *seen = true;
+        {
+            nmf_ast_expr_t *x = args.items[i].value;
+            if (x->kind != NMF_EXPR_VALUE ||
+                (seen == &file_id ? x->as.value->kind != NMF_VALUE_UNSIGNED ||
+                                    !x->as.value->as.unsigned_integer : !signed_link_delay(x->as.value)))
+                fail_at(p, x->span, "Expected a positive file ID or signed 16-bit delay");
+        }
     }
-    if (!initial || !current)
-        fail_at(p, (nmf_span_t){e->span.end - 1, e->span.end},
-                "Missing %s in edge", initial ? "current_delay" : "initial_delay");
 }
 
 static void flow_item(parser_t *p, nmf_ast_item_t *item)
@@ -1889,15 +1923,41 @@ static void flow_item(parser_t *p, nmf_ast_item_t *item)
     if (p->failed || !from)
         return;
     item->as.flow.source = from;
+    if (!arrow(p))
+        return;
     if (p->lex.kind != '{') {
-        if (!arrow(p))
-            return;
         item->as.flow.path = flow_path(p);
-        if (at_word(p, "loops") &&
+        if (p->failed)
+            return;
+        if ((at_word(p, "loops") || at_word(p, "delay") || at_word(p, "as")) &&
             (from->kind == NMF_EXPR_LIST || item->as.flow.path.count != 1 ||
-             item->as.flow.path.steps[0]->kind == NMF_EXPR_LIST))
-            fail(p, "loops marks only one arrow with one source and one destination");
+             item->as.flow.path.steps[0]->kind == NMF_EXPR_LIST)) {
+            fail(p, "A delay, loops or path name requires a single arrow between two endpoints");
+            return;
+        }
+        if (at_word(p, "delay")) {
+            pending(p, 3, "Visit delays");
+            advance(p);
+            if (!need_word(p, "visits") || !need(p, '('))
+                return;
+            if (p->lex.kind != NMF_TOKEN_INTEGER) {
+                fail(p, "Expected a positive visit count");
+                return;
+            }
+            nmf_ast_value_t *n = integer_value(p, false, p->lex.span.begin, false);
+            if (!n)
+                return;
+            if (!n->as.unsigned_integer || n->as.unsigned_integer > INT16_MAX)
+                fail_at(p, n->span, "Expected 1 to 32767 graph visits");
+            item->as.flow.visits = n;
+            need(p, ')');
+        }
         item->as.flow.loops = word(p, "loops");
+        if (at_word(p, "as")) {
+            pending(p, 3, "Named pulse paths");
+            advance(p);
+            structural_name(p, &item->as.flow.name);
+        }
         need(p, ';');
         return;
     }
@@ -1930,7 +1990,7 @@ static void flow_item(parser_t *p, nmf_ast_item_t *item)
             arm.label = negative ? (int32_t)-(int64_t)n : (int32_t)n;
             for (size_t j = 0; j < choices.count; ++j)
                 if (choices.items[j].label == arm.label) {
-                    fail_at(p, span_from(p, begin), "Duplicate case label in flow");
+                    fail_at(p, span_from(p, begin), "Duplicate case label in choice table");
                     return;
                 }
         }
@@ -1957,22 +2017,46 @@ static void flow_item(parser_t *p, nmf_ast_item_t *item)
     item->as.flow.count = choices.count;
 }
 
+static void activation(parser_t *p, nmf_ast_item_t *item)
+{
+    item->kind = NMF_ITEM_ACTIVATION;
+    pending(p, 3, "Activation constraints");
+    advance(p);
+    item->as.flow.source = expression(p, 0, NMF_PREC_UNARY);
+    flow_endpoint(p, item->as.flow.source, "out");
+    if (!need(p, ':'))
+        return;
+    size_t begin = p->lex.span.begin;
+    struct { nmf_ast_expr_t **items; size_t count, capacity; } targets = {0};
+    do {
+        nmf_ast_expr_t *to = expression(p, 0, NMF_PREC_UNARY);
+        flow_endpoint(p, to, "in");
+        if (p->failed)
+            return;
+        PUSH(p, targets, to);
+    } while (take(p, '<'));
+    if (targets.count < 2)
+        fail(p, "Expected at least two activation targets separated by '<'");
+    item->as.flow.path = (nmf_ast_route_t){targets.items, targets.count, span_from(p, begin)};
+    need(p, ';');
+}
+
 static void handler_item(parser_t *p, nmf_ast_item_t *item)
 {
     item->kind = NMF_ITEM_HANDLER;
     if (p->lex.kind == '(') {
-        fail(p, "Expected an event followed by 'as' and a handler name");
+        fail(p, "Expected an event after 'on'");
         return;
     }
     nmf_ast_expr_t *event = selector(p, 0);
     if (p->failed)
         return;
     if (!event_shape(p, event)) {
-        fail_at(p, event_error_span(p, event), "Expected a pulse or event in 'on event as name'");
+        fail_at(p, event_error_span(p, event), "Expected a pulse or event after 'on'");
         return;
     }
     item->as.handler.event = event;
-    if (!need_word(p, "as") || !structural_name(p, &item->as.handler.name))
+    if (word(p, "as") && !structural_name(p, &item->as.handler.name))
         return;
     item->as.handler.body = block(p, 0);
 }
@@ -2483,20 +2567,6 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
         } else if (at_word(p, "let")) {
             fail(p, "A let binding belongs inside a handler. Use a graph parameter, wire or node output here");
             break;
-        } else if (word(p, "flow")) {
-            if (body == BODY_STATE) {
-                fail(p, "A state holds no links; use a named 'on' handler inside a state");
-                break;
-            }
-            if (word(p, "on")) {
-                p->native_flow = true;
-                handler_item(p, &item);
-                p->native_flow = false;
-                item.as.handler.native_flow = true;
-                if (!p->failed && !pulse_path(item.as.handler.event, "out"))
-                    fail_at(p, item.as.handler.event->span, "A flow action needs a pulse source");
-            } else
-                flow_item(p, &item);
         } else if (word(p, "on")) {
             handler_item(p, &item);
         } else if (word(p, "const")) {
@@ -2522,9 +2592,11 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             if (p->failed)
                 break;
             if (!ref_object(p)) {
-                fail_found(p, "Expected node, graph, link, parameter or object but found %s");
+                fail_found(p, "Expected node, graph, edge, parameter or object but found %s");
                 break;
             }
+            if (at_word(p, "edge"))
+                pending(p, 7, "Editing a saved edge");
             item.as.ref.object = word_name(p);
             bool assigned = false;
             if (take(p, '<')) {
@@ -2541,7 +2613,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             if (!assigned)
                 need(p, '=');
             item.as.ref.selector = selector(p, 0);
-            if (!p->failed && nmf_text_is(item.as.ref.object.text, "link"))
+            if (!p->failed && nmf_text_is(item.as.ref.object.text, "edge"))
                 edge_keys(p, item.as.ref.selector);
             need(p, ';');
         } else if (word(p, "delete")) {
@@ -2561,22 +2633,6 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             need(p, ';');
         } else if (word(p, "wire")) {
             wire_item(p, &item);
-        } else if (at_word(p, "enqueue") || at_word(p, "dispatch")) {
-            if (body != BODY_GRAPH) {
-                fail(p, "Native dispatch belongs in a graph");
-                break;
-            }
-            if (word(p, "enqueue"))
-                item.as.connect.delivery = NMF_ENQUEUE;
-            else {
-                word(p, "dispatch");
-                item.as.connect.delivery = NMF_DISPATCH;
-            }
-            connection(p, &item, false);
-            if (!p->failed && item.as.connect.delays)
-                fail_at(p, item.as.connect.name.span, "Native dispatch requires anonymous immediate edges");
-        } else if (word(p, "link")) {
-            connection(p, &item, false);
         } else if (word(p, "expose")) {
             exposure(p, &item);
         } else if (word(p, "graph")) {
@@ -2641,6 +2697,20 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             item.span = span_from(p, begin);
             if (!saved_port(p, &item, saved_active, disabled))
                 break;
+        } else if ((p->lex.kind == NMF_TOKEN_IDENTIFIER ||
+                                  p->lex.kind == NMF_TOKEN_STRING || p->lex.kind == '[')) {
+            nmf_lexer_t next = p->lex;
+            nmf_lexer_next(&next);
+            bool operand = next.kind == NMF_TOKEN_IDENTIFIER || next.kind == NMF_TOKEN_STRING;
+            if (body != BODY_GRAPH || p->node_slots || p->external)
+                fail(p, "Pulse connections belong in a graph body");
+            else if (at_word(p, "link") || ((operand || next.kind == '[') &&
+                     (at_word(p, "flow") || at_word(p, "enqueue") || at_word(p, "dispatch"))))
+                fail(p, "Use a bare arrow for pulses, named arguments for data or 'on' for handlers");
+            else if (at_word(p, "activation") && operand)
+                activation(p, &item);
+            else
+                flow_item(p, &item);
         } else {
             /* Words the language reserves for declarations it does not have yet. */
             if (p->lex.kind == NMF_TOKEN_IDENTIFIER &&
@@ -2662,9 +2732,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             case NMF_ITEM_CONST:
                 break;
             case NMF_ITEM_HANDLER:
-                if (item.as.handler.native_flow)
-                    break;
-                fail_at(p, span_from(p, begin), "An inline block cannot introduce a handler");
+                pending(p, 3, "Inline handlers");
                 break;
             case NMF_ITEM_PORT:
                 if (item.as.port.lane == NMF_PORT_LOCAL)
@@ -3464,7 +3532,7 @@ static bool records(parser_t *p, unsigned depth, bool document, bool lifted, con
         bool wire = at_word(p, "wire");
         bool handler = at_word(p, "on");
         if (at_word(p, "flow")) {
-            fail(p, "A flow does not belong in an anchored script; use link or a named 'on' handler");
+            fail(p, "Anchored edges require exact records; use a managed region to add a route");
             return false;
         }
         bool internal = at_word(p, "pulse");
@@ -4173,7 +4241,7 @@ nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
     /* The tree keeps its own copy of the text so that spans stay meaningful. */
     ast->revision = revision;
     ast->source = (nmf_source_t){path, text.data, text.size};
-    parser_t p = {.source = &ast->source, .arena = &arena, .diagnostics = diagnostics};
+    parser_t p = {.tree = ast, .source = &ast->source, .arena = &arena, .diagnostics = diagnostics};
     p.resource_tail = &ast->resources;
     nmf_lexer_start(&p.lex, ast->source);
     if (!nmf_literal_valid_utf8(text))
