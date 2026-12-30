@@ -38,7 +38,6 @@ static bool leaves(body_t b)
     switch (last->kind) {
     case NMF_STMT_REJECT:
     case NMF_STMT_RETURN:
-    case NMF_STMT_GOTO:
         return true;
     case NMF_STMT_IF:
         return leaves(last->as.branch.then) && leaves(last->as.branch.otherwise);
@@ -91,9 +90,11 @@ static body_t deliver(continuation_t *k, stmt_t *s, term_t value, bool rejects, 
         if (failed)
             return sequence(e, *s->guard, false, NULL);
     } else if (rejects) {
-        if (!binding || s->unpack || s->as.let.type.text.size || is(s->as.let.name, "_"))
+        if (!binding || s->unpack || s->as.let.type.text.size)
             error(e, s->span, "A rejecting call requires a Result binding or else guard", NULL);
         name_t n = s->as.let.name;
+        if (is(n, "_"))
+            return resume(k);
         bind_pattern(e, n, NULL, term(NULL, NULL), s->span);
         e->names->answer = a;
         body_t rest = sequence(e, k->rest, false, k->next);
@@ -278,16 +279,22 @@ static void match_statement(env_t *e, stmt_t *s, continuation_t *k)
 {
     context_t *c = e->c;
     nmf_value_expr_t *v = &s->as.match;
+    env_t exits = child(e);
+    exits.unreachable = true;
     answer_t *a = answer_of(e, v->subject);
     if (a) {
         for (size_t i = 0; i < 2; ++i) {
             nmf_match_arm_t *arm = result_arm(e, v, i);
             env_t branch = child(e);
             bind_answer(&branch, a, i, arm->bindings[0], arm->unpacks[0], arm->name.span);
-            body_t b = sequence(&branch, *arm->body, false, k);
+            body_t b = sequence(&branch, *arm->body, !k, k);
+            env_t prior = exits;
+            join_paths(&exits, &prior, &branch);
             if (i == a->failed)
                 splice(e, b);
         }
+        if (!k)
+            join_paths(e, &exits, &exits);
         return;
     }
     term_t src = solve(e, v->subject, NULL);
@@ -324,7 +331,9 @@ static void match_statement(env_t *e, stmt_t *s, continuation_t *k)
             term_t part = e->symbolic ? term(resolve(&fields, args.items[z]), NULL) : src.parts[start + z];
             bind_pattern(&branch, arm->bindings[z], arm->unpacks[z], part, arm->name.span);
         }
-        body_t body = sequence(&branch, *arm->body, false, k);
+        body_t body = sequence(&branch, *arm->body, !k, k);
+        env_t prior = exits;
+        join_paths(&exits, &prior, &branch);
         if (i == v->count - 1) {
             select->as.select.fallback = body;
         } else {
@@ -335,6 +344,8 @@ static void match_statement(env_t *e, stmt_t *s, continuation_t *k)
             dest->label_count = 1;
         }
     }
+    if (!k)
+        join_paths(e, &exits, &exits);
     if (v->count == 1)
         splice(e, select->as.select.fallback);
     else

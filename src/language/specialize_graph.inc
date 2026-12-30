@@ -816,8 +816,12 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
             narrow(&yes, cond, true);
             narrow(&no, cond, false);
             if (split) {
-                s->as.branch.then = sequence(&yes, s->as.branch.then, false, &rest);
-                s->as.branch.otherwise = sequence(&no, s->as.branch.otherwise, false, &rest);
+                /* Resume in the narrowed parent, without branch-local bindings. */
+                continuation_t pass = rest, fail = rest;
+                pass.scope = &yes;
+                fail.scope = &no;
+                s->as.branch.then = sequence(&yes, s->as.branch.then, false, &pass);
+                s->as.branch.otherwise = sequence(&no, s->as.branch.otherwise, false, &fail);
                 s->as.branch.has_else = true;
                 push_stmt(e, &out, &cap, s);
                 goto complete;

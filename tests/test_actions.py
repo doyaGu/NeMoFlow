@@ -81,6 +81,14 @@ action forward(inout counter:int) -> Pair<int> rejects {
     build("rejected", script(f"n=7; let result={call}; match(result){{ "
           "Err(_) => {emit missed; return;} Ok({second,first:_}) => {other=second;} }", change),
           scenario="expect emits missed\nexpect fault no\nexpect reg n 11\nexpect reg other 9")
+    build("discard", script(f"n=7;let _={call};", change),
+          scenario="expect emits done\nexpect reg n 11")
+    build("checked", script("let p=call bounded(x:n) else {return;};other=p;",
+          "refine P=int[0..=10];action bounded(x:int)->P rejects {if x<0||x>10 {reject;}return x;}"),
+          scenario="expect reg other 3")
+    build("joined", script("let x=n;let v=make Side::Left();match(v){"
+          "Left()=>{if x<0||x>10{return;}} Right()=>{return;}} let y:P=x;other=y;",
+          "variant Side {Left(); Right();} refine P=int[0..=10];"), scenario="expect reg other 3")
     build("chosen", script(f"let result={call}; other=match(result)=>{{"
           "Err(_)=>1/0; Ok({second,first:_})=>second;};", change),
           scenario="expect emits done\nexpect reg n 7\nexpect reg other 7")
@@ -100,6 +108,7 @@ action forward(inout counter:int) -> Pair<int> rejects {
         ("cell", "action A(){let x=read(Missing[0].Id) else {return;};}", "", "Unknown extern array"),
         ("update", "action A(write x:int){x=0;}", "update {call A(x:write n);}", "assignments and if"),
         ("cycleCall", "action A(){call B();} action B(){call A();}", "", "Recursive"),
+        ("implicit", change, f"{call};", "Result binding"),
         ("lost", change, f"let r={call};", "must be matched"),
         ("unsafe", change, f"let r={call} else {{n=3;}};", "must terminate"),
         ("missingMode", change, "let r=call forward(counter:n);", "exact parameter mode"),
@@ -142,6 +151,28 @@ array Energy gone
 visit 4 0 go
 expect emits
 expect fault yes
+""")
+    runs.append(scn)
+
+    # P1-07. A bad row cannot suppress the arithmetic fault in the RHS.
+    put = directory / "save.nmf"
+    put.write_text(script("call store(row:-1,value:n,divisor:d) else {emit missed;return;};", """
+extern array Energy = object("Energy") { column Points:int; }
+action store(row:int,value:int,divisor:int) rejects {
+    write(Energy[row].Points,value/divisor) else {reject;};
+}""", "pin d:int=1;"))
+    scn = put.with_suffix(".scn")
+    scn.write_text("""rows Energy 0
+visit 1 0 start
+input d 0
+visit 2 0 go
+expect fault yes
+expect emits
+input d 2
+visit 3 0 go
+expect saw store Energy.Points[-1] = 1 -> Err(NotFound)
+expect fault no
+expect emits missed
 """)
     runs.append(scn)
 
