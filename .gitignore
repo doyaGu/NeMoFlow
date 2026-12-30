@@ -24,6 +24,17 @@
 !/docs/syntax-proposal/modules/README.md
 !/docs/syntax-proposal/modules/examples.md
 !/docs/syntax-proposal/modules/implementation-plan.md
+!/docs/syntax-proposal/handwritten/
+/docs/syntax-proposal/handwritten/*
+!/docs/syntax-proposal/handwritten/README.md
+!/docs/syntax-proposal/handwritten/CONTEXT.md
+!/docs/syntax-proposal/handwritten/control-flow.md
+!/docs/syntax-proposal/handwritten/data-dependencies.md
+!/docs/syntax-proposal/handwritten/components.md
+!/docs/syntax-proposal/handwritten/component-examples.md
+!/docs/syntax-proposal/handwritten/screen-modes.md
+!/docs/syntax-proposal/handwritten/level-menu.md
+!/docs/syntax-proposal/handwritten/tutorial.md
 !/docs/syntax-proposal/review-0.2.md
 !/docs/syntax-proposal/review-0.1.md
 !/docs/syntax-proposal/0.1/
