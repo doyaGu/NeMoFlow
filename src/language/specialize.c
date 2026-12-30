@@ -5,6 +5,7 @@
 #include "static.h"
 #include "operation.h"
 #include "nmf/block_ids.h"
+#include "../model/parameter_types.h"
 
 #include <limits.h>
 #include <math.h>

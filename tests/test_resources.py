@@ -65,6 +65,44 @@ action A(object t:Other) {}"""), "same resource schema")
             log = invoke(engine, data, "--resources", file, mode)
             assert log.splitlines() == expected, (name, mode, log)
 
+    (directory / "tables.nmf").write_text("""export schema Current for DataArray {number:int at 0; points:int at 5;}
+export schema Progress for DataArray {enabledFlag:int at 0;}
+""")
+    score = """import "./tables.nmf" as T;
+object scores:DataArray {name:"Score";columns:[{name:"level",type:int},{name:"1",type:int},{name:"2",type:int},{name:"3",type:int},{name:"4",type:int},{name:"points",type:int}]; rows:[[9,1,2,3,4,34]];}
+object lvl:Level{name:"Level";}
+action score(read current:T.Current)->int rejects {
+ let level=read(current[0].number) else {reject;};
+ let old=read(current[0].points) else {reject;};
+ write(current[0].points,old+level) else {reject;};
+ let total=read(current[0].points) else {reject;};
+ return total;
+}
+script Demo for &lvl {
+ in go;
+ local active:CKDataArray=&scores;
+ view read current:T.Current=active;
+ on go {
+   let result=call score(current:current);
+   match(result){Err(_)=>{return;} Ok(total)=>{
+   write(current[0].number,total) else {return;};
+   }}
+ }
+}"""
+    execute("score", score, ["pass 0 43 3 2 0 0", "pass 1 43 2 1 0 1"])
+    execute("noScore", score.replace("old=read(current[0]", "old=read(current[5]"),
+            ["pass 0 9 2 0 0 0", "pass 1 9 2 0 0 0"])
+    build("pointsRole", score.replace("current:T.Current=active", "current:T.Progress=active"),
+          "same resource schema", *ext)
+    choice = """schema ChoiceRows for DataArray {widget:Parameter<CK2dEntity> at 0;}
+object choices:DataArray {name:"Buttons";columns:[{name:"button",type:Parameter,guid:guid"181671e3-1bdc1503"}];}
+object lvl:Level {name:"Level";}
+script Demo for &lvl {view object buttons:ChoiceRows=&choices;}"""
+    build("choiceWidget", choice)
+    build("wrongWidget", choice.replace("181671e3-1bdc1503", "1ad52a8e-5e741920"),
+          "Incompatible parameter representation")
+    build("missingWidget", choice.replace("CK2dEntity", "Unregistered"),
+          "No parameter representation evidence")
     build("noCatalog", fixed("let n=read(data[0].points) else {return;};"), "libnmo-sync-v3")
     build("badColumn", fixed("let n=read(data[0].missing) else {return;};"), "Unknown resource column")
     build("badWrite", fixed("write(data[0].points,true) else {return;};"), "Incompatible nominal")

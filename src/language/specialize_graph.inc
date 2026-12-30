@@ -1062,6 +1062,33 @@ static root_t *transform(env_t *, const root_t *);
 
 #include "template_structure.inc"
 
+/* Check opaque parameter payloads by catalog identity even when a
+ * consumer only touches other columns. Reading through the view requires
+ * separate representation and operation evidence in array_call. */
+static void schema_parameters(env_t *e, const root_t *schema, const nmf_dependency_t *binding)
+{
+    const nmf_frontend_catalog_t *catalog = e->c->catalog;
+    for (size_t i = 0; i < schema->as.aggregate.count; ++i) {
+        const nmf_field_decl_t *f = schema->as.aggregate.fields + i;
+        if (!f->parameter || nmf_word_of_name(f->type.name.text.data))
+            continue;
+        nmf_guid_t expected, actual;
+        if (!catalog || !catalog->type_guid ||
+            !catalog->type_guid(catalog->user, f->type.name.text.data, &expected))
+            error(e, binding ? binding->name.span : f->type.name.span,
+                  "No parameter representation evidence for", f->type.name.text.data);
+        if (!binding)
+            continue;
+        const root_t *object = binding->argument->as.value->linked_object;
+        const nmf_ast_value_t *columns = object ? nmf_ast_record_field(object->as.object.fields, "columns") : NULL;
+        const nmf_ast_value_t *guid = columns && columns->kind == NMF_VALUE_ARRAY &&
+                                      f->column < columns->as.array.count
+            ? nmf_ast_record_field(columns->as.array.items[f->column], "guid") : NULL;
+        if (!guid || !nmf_ast_guid(guid, &actual) || !nmf_guid_equal(expected, actual))
+            error(e, binding->name.span, "Incompatible parameter representation for", f->name.text.data);
+    }
+}
+
 static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool overrides)
 {
     context_t *c = outer->c;
@@ -1085,6 +1112,8 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
                 out.count--;
             break;
         case NMF_ITEM_VIEW:
+            if (a->as.binding.declaration.kind == NMF_DEP_OBJECT)
+                schema_parameters(e, a->as.binding.declaration.schema, &a->as.binding.declaration);
             a->kind = NMF_ITEM_BINDING;
             /* fall through */
         case NMF_ITEM_BINDING:
@@ -1279,6 +1308,8 @@ static nmf_ast_record_t *records(env_t *e, nmf_ast_record_t *old, size_t n)
 
 static root_t *transform(env_t *e, const root_t *root)
 {
+    if (root->kind == NMF_ROOT_SCHEMA)
+        schema_parameters(e, root, NULL);
     if (root->parameters.count || root->value_decl || root->kind == NMF_ROOT_RECORD || root->kind == NMF_ROOT_ACTION ||
         root->kind == NMF_ROOT_INTERFACE || root->kind == NMF_ROOT_SCHEMA ||
         root->kind == NMF_ROOT_OPERATION_DEFINITION)

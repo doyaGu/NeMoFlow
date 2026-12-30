@@ -32,7 +32,7 @@ static void check_schema(linker_t *l, const root_t *r)
         nmf_field_decl_t f = r->as.aggregate.fields[i];
         if (f.column > INT32_MAX)
             bad(l, f.name, "column exceeds host ordinal range");
-        if (f.parameter && (f.type.qualifier.text.size || !nmf_word_of_name(f.type.name.text.data)))
+        if (f.parameter && (f.type.qualifier.text.size || f.type.args))
             bad(l, f.type.name, "no parameter representation evidence for");
         for (size_t j = 0; j < i; ++j) {
             nmf_field_decl_t prior = r->as.aggregate.fields[j];
@@ -67,7 +67,8 @@ static void check_table(linker_t *l, const nmf_dependency_t *d, const root_t *ta
             nmf_guid_t guid;
             const nmf_word_t *word = nmf_word_of_name(f.type.name.text.data);
             const value_t *g = nmf_ast_record_field(column, "guid");
-            ok = g && word && nmf_ast_guid(g, &guid) && nmf_guid_equal(guid, word->guid);
+            /* The catalog resolves additional nominal parameter types after linking. */
+            ok = g && nmf_ast_guid(g, &guid) && (!word || nmf_guid_equal(guid, word->guid));
         }
         if (!ok)
             fail(l, d->name.span, "VIEW", "incompatible physical representation for", f.name.text);
