@@ -62,7 +62,7 @@ def syntax(directory, corpus):
     reject("script G { node n: X(x: inout &a); }", "data endpoint")
     reject("script G { node n: X(x[0]: y); }", "argument")
     reject("script G { operation n: A(int) -> int with { pin[x] = i; } }", "static operation")
-    check('export record Reading<T> where CaptureValue<T> { value: T; row: int; }', 4)
+    check('export record Reading<T> where CaptureValue<T> { value: T; row: int; }')
     check('export schema Modes for DataArray { id: int at 0; width: float at 1; label: str at 2; obj: Parameter<A.Type> at 3; }', 5)
     check('export interface Observe<T>(read current: T) where CaptureValue<T> { in inspect: Reading<T>; out observed: Reading<T>; export write y: int; export bundle model: M; }', 4)
     check('block Observer<T>(read current: T) implements I.Observe<T> where CaptureValue<T> { in inspect: Reading<T>; }', 4)
@@ -77,8 +77,8 @@ def syntax(directory, corpus):
     check('script G { on select { let {value: x, row} = call Display.readFirstMode(modes: rows) else { return; }; } }', 4)
     check('script G { on e { match (r) { Ok({value: x, row: _}) => { write(t[0].column, x) else { return; }; } Err(_) => { return; } } } }', 4)
     check('script G { on ping(let {row, revision: _}) as test { emit child.show(make Msg(id: row)); } }', 6)
-    check('script G { on e { let r = match (x) => { Ok({id}) => id; Err(_) => 0; }; } }', 4)
-    check('script G { on e { let v = make A.T<int>(x: 3).x; } }', 4)
+    check('script G { on e { let r = match (x) => { Ok({id}) => id; Err(_) => 0; }; } }')
+    check('script G { on e { let v = make A.T<int>(x: 3).x; } }')
     check('script G { on e { let v = read(table[row, field]); } }', 5)
     check('script G { on x.out[0](let y) { emit dest.in[1](y); } }', 6)
     check('script G { on e { if let Ok(v) = call test(x: write dst) { return; } } }', 4)
@@ -200,7 +200,7 @@ emit done
         ("script G { pin x: int; pout y: int; x -> y; }", "named arguments"),
         ("script G { in a; on a {} on a {} }", "already takes"),
         ("script G { in a; out b; a -> b as one; a -> b; }", "Parallel paths"),
-        ("script G { in a; out b; a -> b; } record R { v: int; }", "requires H4"),
+        ("script G { in a; out b; a -> b; } record R { v: int; v: int; }", "Duplicate record field"),
     ):
         invalid.write_text(text)
         out = invalid.with_suffix(".nms")

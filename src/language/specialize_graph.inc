@@ -31,6 +31,25 @@ static void constant_facts(env_t *e)
 
 static void declare(env_t *e, const root_t *r)
 {
+    /* Reuse nominal type identities, dependency checks and product layout.
+     * Records have named fields and need no runtime discriminant. */
+    if (r->kind == NMF_ROOT_RECORD) {
+        root_t *wrapper = COPY(e->c, r);
+        r = wrapper;
+        nmf_value_decl_t *v = wrapper->value_decl = NEW(e->c, nmf_value_decl_t, 1);
+        v->count = 1;
+        v->constructors = NEW(e->c, nmf_constructor_t, 1);
+        nmf_type_args_t *f = &v->constructors->fields;
+        f->count = r->as.aggregate.count;
+        f->items = NEW(e->c, ref_t, f->count);
+        for (size_t i = 0; i < f->count; ++i) {
+            name_t n = r->as.aggregate.fields[i].name;
+            for (size_t j = 0; j < i; ++j)
+                if (same(n, r->as.aggregate.fields[j].name))
+                    error(e, n.span, "Duplicate record field", n.text.data);
+            f->items[i] = r->as.aggregate.fields[i].type;
+        }
+    }
     if (r->value_decl && (is(r->name, "int") || is(r->name, "bool") || is(r->name, "time") ||
                           is(r->name, "vec3") || is(r->name, "float") || is(r->name, "str")))
         error(e, r->name.span, "Cannot shadow a built-in type", r->name.text.data);
@@ -45,7 +64,8 @@ static void declare(env_t *e, const root_t *r)
         bind(e, r->name, term(type, NULL), true, false);
         return;
     }
-    if (r->kind != NMF_ROOT_OPERATION_DEFINITION && r->kind != NMF_ROOT_BLOCK && r->kind != NMF_ROOT_TYPE)
+    if (r->kind != NMF_ROOT_OPERATION_DEFINITION && r->kind != NMF_ROOT_BLOCK &&
+        r->kind != NMF_ROOT_TYPE && r->kind != NMF_ROOT_RECORD)
         return;
     for (def_t *d = e->defs; d; d = d->next)
         if (r->kind == d->root->kind && same(d->root->name, r->name))
@@ -659,6 +679,12 @@ static body_t statements_result(env_t *outer, body_t input, bool project)
             term_t v = solve(e, s->as.let.value, t);
             if (bottom(v.range))
                 e->unreachable = true;
+            if (s->unpack) {
+                if (!e->symbolic && !v.captured)
+                    v = capture_value(e, v, s->span);
+                bind_pattern(e, n, s->unpack, v, s->span);
+                continue;
+            }
             if (e->symbolic) {
                 bind(e, n, v, true, false);
                 continue;
@@ -666,6 +692,10 @@ static body_t statements_result(env_t *outer, body_t input, bool project)
             if (variant(v.type)) {
                 if (!is(n, "_") && find(e, n, false))
                     error(e, n.span, "Shadowed variant binding", n.text.data);
+                if (v.captured) {
+                    bind(e, n, v, true, false);
+                    continue;
+                }
                 term_t saved = layout(e, v.type, n.span, 0);
                 for (size_t j = 0; j < lane_count(v); j++) {
                     term_t *field = lane(&v, j);
@@ -1091,7 +1121,8 @@ static nmf_ast_record_t *records(env_t *e, nmf_ast_record_t *old, size_t n)
 
 static root_t *transform(env_t *e, const root_t *root)
 {
-    if (root->parameters.count || root->value_decl || root->kind == NMF_ROOT_OPERATION_DEFINITION)
+    if (root->parameters.count || root->value_decl || root->kind == NMF_ROOT_RECORD ||
+        root->kind == NMF_ROOT_OPERATION_DEFINITION)
         return NULL;
     root_t *r = COPY(e->c, root);
     switch (r->kind) {

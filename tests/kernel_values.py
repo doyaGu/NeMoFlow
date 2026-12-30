@@ -112,6 +112,12 @@ def fixtures():
     yield Case(identity + " operation Wrap<U> { (v:U)->U=Id::<U>(v); }", "x=Wrap(x);",
                ".bind .readX (.bind (.localAt 0) (.localAt 0))",
                f".bind .readX (.bind {var} {var})", (-9, 3, 0), ((1, -9), (1, -9)))
+    # A named product is laid out in declaration order, but evaluated
+    # left to right. Destructuring and projection must not reread either slot.
+    yield Case("record Pair<T> { left:T; right:T; }",
+               "let {left,right:_}=make Pair<int>(right:y,left:x); x=left;",
+               ".bind .readY (.bind .readX (.localAt 0))",
+               f".bind .readY (.bind .readX {var})", (9, 3, 0), ((1, 3), (2, 9)), 5)
     for f in (0, 1):
         yield Case(identity, "x=Id::<bool>(flag) ? x : y;",
                    ".choose (.bind .flag (.localAt 0)) .readX .readY",

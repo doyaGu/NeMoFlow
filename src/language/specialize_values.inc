@@ -168,12 +168,13 @@ static term_t layout(env_t *e, type_t *t, nmf_span_t at, size_t depth)
         error(e, at, "Variant layout nesting limit exceeded", NULL);
     nmf_value_decl_t *d = t->decl->root->value_decl;
     env_t scope = applied(t->decl, t->args);
-    v.count = 1;
+    v.count = !record(t);
     for (size_t i = 0; i < d->count; i++)
         v.count += d->constructors[i].fields.count;
     v.parts = NEW(c, term_t, v.count);
-    v.parts[0] = term(c->integer, literal(c, 0, false, at));
-    size_t k = 1;
+    size_t k = 0;
+    if (!record(t))
+        v.parts[k++] = term(c->integer, literal(c, 0, false, at));
     for (size_t i = 0; i < d->count; i++) {
         nmf_type_args_t f = d->constructors[i].fields;
         for (size_t j = 0; j < f.count; j++)
@@ -183,6 +184,7 @@ static term_t layout(env_t *e, type_t *t, nmf_span_t at, size_t depth)
 }
 
 #include "value_capture.inc"
+#include "record_values.inc"
 
 static term_t algebraic(env_t *e, expr_t *x, type_t *want)
 {
@@ -190,7 +192,9 @@ static term_t algebraic(env_t *e, expr_t *x, type_t *want)
     nmf_value_expr_t *v = x->value_expr;
     bool match = v->subject != NULL;
     term_t src = match ? infer(e, v->subject, NULL) : term(resolve(e, v->make), NULL);
-    if (!variant(src.type))
+    if (v->record)
+        return make_record(e, x, src);
+    if (!variant(src.type) || record(src.type))
         mismatch(e, x->span, "Expected a variant type");
     def_t *d = src.type->decl;
     nmf_value_decl_t *decl = d->root->value_decl;
@@ -228,11 +232,9 @@ static term_t algebraic(env_t *e, expr_t *x, type_t *want)
             type_t *ft = resolve(&fields, f.items[j]);
             if (a) {
                 name_t n = a->bindings[j];
-                if (!is(n, "_") && find(&scope, n, false))
-                    mismatch(e, n.span, "Duplicate or shadowing match binding");
                 term_t payload = committing(e) ? src.parts[start + j] : term(ft, NULL);
                 payload.range = term(ft, NULL).range;
-                bind(&scope, n, payload, true, false);
+                bind_pattern(&scope, n, a->unpacks[j], payload, ctor.span);
             } else {
                 term_t item = infer(&scope, args.items[j].value, ft);
                 if (committing(e) && e->prefix)
@@ -322,6 +324,25 @@ static term_t apply_operation(env_t *e, expr_t *x, def_t *d, size_t index, type_
     fn_t *f = d->root->as.operation_definition.overloads + index;
     if (!committing(e))
         return term(result, x);
+    /* An unordered set of result operations cannot express the order
+     * of a record constructor. Expand it at the demand site, including
+     * the caller's short-circuit guard and by-value argument captures. */
+    if (record(result) && e->prefix) {
+        if (++c->depth > DEPTH)
+            error(e, x->span, "Record operation depth exceeds 32", NULL);
+        env_t scope = applied(d, types);
+        scope.pure = true;
+        scope.prefix = e->prefix;
+        scope.prefix_capacity = e->prefix_capacity;
+        scope.guard = e->guard;
+        for (size_t i = 0; i < f->parameter_count; ++i) {
+            term_t v = capture_value(e, argv[i], x->span);
+            bind(&scope, f->parameters[i].name, v, true, false);
+        }
+        term_t out = solve(&scope, f->body, result);
+        --c->depth;
+        return out;
+    }
     instance_t *inst = instance(e, d, index, types, NULL, x->span);
     if (!inst->root) {
         if (++c->depth > DEPTH)
@@ -571,6 +592,14 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
         }
     }
     case NMF_EXPR_PATH: {
+        if (x->as.path.count && x->as.path.postfix[0].kind == NMF_POSTFIX_MEMBER &&
+            (x->as.path.base || (find(e, x->as.path.name, false) &&
+             record(find(e, x->as.path.name, false)->value.type))))
+            return projection(e, x, 0);
+        for (size_t i = 1; i < x->as.path.count; ++i)
+            if (x->as.path.postfix[i-1].kind == NMF_POSTFIX_CALL &&
+                x->as.path.postfix[i].kind == NMF_POSTFIX_MEMBER)
+                return projection(e, x, i);
         binding_t *b = bare(e, x);
         if (b) {
             term_t v = b->value;

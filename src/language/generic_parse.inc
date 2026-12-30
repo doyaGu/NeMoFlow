@@ -166,7 +166,7 @@ static bool value_binding(parser_t *p, nmf_ast_name_t *name, nmf_unpack_t **unpa
 {
     if (p->lex.kind != '{')
         return binding_name(p, name);
-    pending(p, 4, "Record destructuring");
+    p->extensions = true;
     advance(p);
     struct { nmf_unpack_field_t *items; size_t count, capacity; } fields = {0};
     do {
@@ -270,7 +270,6 @@ static nmf_ast_expr_t *algebraic(parser_t *p, unsigned depth, bool make)
             return NULL;
         v->record = !take(p, NMF_TOKEN_SCOPE);
         if (v->record) {
-            pending(p, 4, "Record construction");
             e->as.path.name = v->make.name;
         } else if (!identifier(p, &e->as.path.name))
             return NULL;

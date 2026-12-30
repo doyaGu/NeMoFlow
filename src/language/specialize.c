@@ -54,6 +54,7 @@ typedef struct term {
     interval_t range;
     struct term *parts; /* Variant tag, then scalar payload lanes in declaration order. */
     size_t count;
+    bool captured;
 } term_t;
 struct binding {
     name_t name;
@@ -217,7 +218,8 @@ static def_t *definition(env_t *e, ref_t name, nmf_root_kind_t kind)
 {
     for (env_t *scope = qualified(e, name.qualifier); scope; scope = scope->parent)
         for (def_t *d = scope->defs; d; d = d->next)
-            if (d->root->kind == kind && same(d->root->name, name.name))
+            if ((d->root->kind == kind || (kind == NMF_ROOT_TYPE && d->root->kind == NMF_ROOT_RECORD)) &&
+                same(d->root->name, name.name))
                 return d;
     return NULL;
 }
@@ -225,6 +227,11 @@ static def_t *definition(env_t *e, ref_t name, nmf_root_kind_t kind)
 static bool variant(type_t *t)
 {
     return t && t->decl && t->decl->root->value_decl && !t->decl->root->value_decl->refinement;
+}
+
+static bool record(type_t *t)
+{
+    return t && t->decl && t->decl->root->kind == NMF_ROOT_RECORD;
 }
 
 static bool refined(type_t *t)
@@ -280,6 +287,8 @@ static size_t variable(const root_t *r, ref_t ref)
     return SIZE_MAX;
 }
 
+static void constraints(env_t *, def_t *, size_t, type_t **, nmf_span_t);
+
 static type_t *resolve(env_t *e, ref_t ref)
 {
     if (!ref.name.text.data)
@@ -299,6 +308,8 @@ static type_t *resolve(env_t *e, ref_t ref)
     type_t **args = n ? NEW(e->c, type_t *, n) : NULL;
     for (size_t i = 0; i < n; ++i)
         args[i] = resolve(e, ref.args->items[i]);
+    if (d && d->root->kind == NMF_ROOT_RECORD)
+        constraints(e, d, 0, args, ref.name.span);
     return intern(e->c, ref.name, d, args);
 }
 

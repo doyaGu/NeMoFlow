@@ -92,7 +92,7 @@ static bool belongs(const root_t *r, space_t space)
     case IDENTITY:
         return instance(r);
     case TYPE:
-        return r->kind == NMF_ROOT_TYPE;
+        return r->kind == NMF_ROOT_TYPE || r->kind == NMF_ROOT_RECORD;
     case OPERATION:
         return r->kind == NMF_ROOT_OPERATION || r->kind == NMF_ROOT_OPERATION_DEFINITION;
     case BLOCK:
@@ -972,6 +972,10 @@ static void check_root(linker_t *l, root_t *r)
                 bad(l, r->name, "public constant requires an explicit type");
             type(l, (type_t){.name = r->as.constant.type}, TYPE, public);
             nmf_ast_search_expr(&l->walk, r->as.constant.value);
+            break;
+        case NMF_ROOT_RECORD:
+            for (size_t i = 0; i < r->as.aggregate.count; ++i)
+                type(l, r->as.aggregate.fields[i].type, TYPE, public);
             break;
         case NMF_ROOT_TYPE:
             for (size_t i = 0; i < r->as.type.member_count; ++i) {
