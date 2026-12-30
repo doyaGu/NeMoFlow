@@ -5492,13 +5492,15 @@ static bool data_edges(nmo_context_t *ctx, const char *file)
 int main(int argc, char **argv)
 {
     if (argc == 5 && (!strcmp(argv[2], "--resources") || !strcmp(argv[2], "--routes") ||
+                      !strcmp(argv[2], "--video") ||
                       !strcmp(argv[2], "--lookup") || !strcmp(argv[2], "--native-set"))) {
         nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
         bool ok = ctx && nmf_libnmo_register_array_cells(ctx) == NMO_OK &&
                   (!strcmp(argv[2], "--native-set") ? run_set_cell(ctx, argv[3], !strcmp(argv[4], "vm")) :
                    !strcmp(argv[2], "--lookup") ? run_lookup(ctx, argv[3], !strcmp(argv[4], "vm")) :
                    !strcmp(argv[2], "--routes") ? run_routes(ctx, argv[3], !strcmp(argv[4], "vm")) :
-                   run_resources(ctx, argv[3], !strcmp(argv[4], "vm"), !strcmp(argv[4], "expire")));
+                   run_resources(ctx, argv[3], !strcmp(argv[4], "vm"), !strcmp(argv[4], "expire"),
+                                 !strcmp(argv[2], "--video")));
         if (ctx)
             nmo_context_release(ctx);
         return ok ? EXIT_SUCCESS : EXIT_FAILURE;

@@ -53,7 +53,34 @@ static nmo_status_t draw_text(void *user, nmo_engine_t *engine, nmo_object_id_t 
     return ((resource_probe_t *)user)->allow_write ? NMO_OK : NMO_ERR_NOT_FOUND;
 }
 
-static bool run_resources(nmo_context_t *ctx, const char *path, bool vm, bool invalidate)
+#ifdef NMF_TEST_TERRATOOLS
+#include "bb/nmo_bb_terratools.h"
+#endif
+
+static bool video_snapshot(nmo_engine_t *engine, nmo_object_id_t table)
+{
+    int32_t rows = nmo_engine_array_row_count(engine, table);
+    int32_t width = nmo_engine_array_column_count(engine, table);
+    printf("layout %d %d", rows, width);
+    for (int32_t j = 0; j < width; ++j)
+        printf(" %d", nmo_engine_array_column_type(engine, table, j));
+    puts("");
+    for (int32_t i = 0; i < rows; ++i) {
+        for (int32_t j = 0; j < width; ++j) {
+            nmo_engine_cell_t cell;
+            if (nmo_engine_array_get_cell(engine, table, i, j, &cell) != NMO_OK)
+                return false;
+            if (cell.type == CKARRAYTYPE_STRING)
+                printf(" [%s]", cell.text ? cell.text : "<null>");
+            else
+                printf(" %u", cell.value);
+        }
+        puts("");
+    }
+    return rows >= 0 && width >= 0;
+}
+
+static bool run_resources(nmo_context_t *ctx, const char *path, bool vm, bool invalidate, bool video)
 {
     nmo_document_t *doc = NULL;
     nmo_engine_t *engine = NULL;
@@ -77,6 +104,9 @@ static bool run_resources(nmo_context_t *ctx, const char *path, bool vm, bool in
     options.exec_flags = vm ? NMO_ENGINE_EXEC_TRACE_VM : NMO_ENGINE_EXEC_DISABLE_VM;
     bool ok = script && probe.table && nmo_engine_create(doc, &options, &engine) == NMO_OK &&
               nmo_bb_virtools_register(engine) == NMO_OK &&
+#ifdef NMF_TEST_TERRATOOLS
+              (!video || nmo_bb_terratools_register(engine) == NMO_OK) &&
+#endif
               nmf_libnmo_engine_register_views(engine, &policy) == NMO_OK &&
               nmo_engine_start(engine, NMO_ENGINE_START_NONE) == NMO_OK;
     nmo_object_id_t replacement = object_named(repo, "Replacement");
@@ -114,6 +144,10 @@ static bool run_resources(nmo_context_t *ctx, const char *path, bool vm, bool in
             if (ok)
                 printf("installed %d %d drivers %d\n", driver, mode,
                        nmo_engine_array_row_count(engine, probe.drivers));
+        }
+        if (video) {
+            ok = ok && video_snapshot(engine, probe.drivers) && video_snapshot(engine, probe.table);
+            break;
         }
         int32_t published = -1;
         nmo_object_id_t output = nmo_engine_behavior_output_parameter(engine, script, 0);

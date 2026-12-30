@@ -367,6 +367,11 @@ if(TARGET nmf_libnmo_engine AND TARGET nmo::bb_virtools)
     add_executable(test_nmf_engine engine_test.c libnmo_scenario.c engine_harness.c)
     target_include_directories(test_nmf_engine PRIVATE "${NMF_SOURCE_ROOT}")
     target_link_libraries(test_nmf_engine PRIVATE nmf::libnmo_engine nmo::bb_virtools)
+    if(TARGET nmo::bb_terratools)
+        target_link_libraries(test_nmf_engine PRIVATE nmo::bb_terratools)
+        target_compile_definitions(test_nmf_engine PRIVATE NMF_TEST_TERRATOOLS)
+        set(nmf_video_reference "--terratools")
+    endif()
     target_include_directories(test_nmf_engine PRIVATE "${NMF_YYJSON_DIR}/src")
     target_compile_features(test_nmf_engine PRIVATE c_std_17)
     include(libnmo_controls.cmake)
@@ -818,7 +823,7 @@ if(Python3_Interpreter_FOUND)
             "$<TARGET_FILE:test_nmf_engine>" "${libnmo_DATA_DIR}" "$<TARGET_FILE:test_nmf_libnmo_runtime>")
         add_test(NAME nmf_resources COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/test_resources.py" "$<TARGET_FILE:nmf_cli>"
-            "$<TARGET_FILE:test_nmf_engine>" "${libnmo_DATA_DIR}")
+            "$<TARGET_FILE:test_nmf_engine>" "${libnmo_DATA_DIR}" ${nmf_video_reference})
         add_test(NAME nmf_actions COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/test_actions.py" "$<TARGET_FILE:nmf_cli>" "$<TARGET_FILE:nmf_unit>"
             "$<TARGET_FILE:test_nmf_engine>" "${libnmo_DATA_DIR}" "$<TARGET_FILE:test_nmf_libnmo_runtime>")

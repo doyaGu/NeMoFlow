@@ -21,7 +21,7 @@ script Demo for &lvl {{
 }}"""
 
 
-def contracts(directory, cli, engine, data):
+def contracts(directory, cli, engine, data, video_reference=None):
     def build(key, source, error=None, *options):
         path = directory / (key + ".nmf")
         path.write_text(source)
@@ -220,6 +220,29 @@ script Demo for &lvl {
     execute("partial", scan.replace("driver:driver", "driver:driver+1"),
             ["installed 0 8 drivers 1", "pass 0 -1 0 2 0 0",
              "installed 0 8 drivers 1", "pass 1 -1 0 1 0 1"])
+
+    if video_reference == "--terratools":
+        reference = scan.split(" on go")[0] + """ node list:"TT List Driver" with {
+    pin "Driver List": CKDataArray=&adapters;
+    pout "Installed Driver": int writes installedDriver;
+ }
+ node modes:"TT List ScreenModes" with {
+    pin "Driver ID":int=installedDriver;
+    pin "Return: Modes":CKDataArray=&scores;
+    pout "Installed Mode":int writes installedMode;
+ }
+ go -> list;
+ list.OK -> modes;
+ modes.OK -> ok;
+}"""
+        high = scan.replace("write(data[0].points,n+10) else {return;};", "")
+        for driver in (0, 1):
+            old = build(f"tt{driver}", reference.replace("int=installedDriver", f"int={driver}"))
+            new = build(f"video{driver}", high.replace("driver:driver", f"driver:driver+{driver}"), None, *ext)
+            for mode in ("normal", "vm"):
+                native_rows = invoke(engine, data, "--video", old, mode)
+                rows = invoke(engine, data, "--video", new, mode)
+                assert rows == native_rows and "layout 1 3" in rows, (rows, native_rows)
 
     key = 'import Input as I; ' + fixed("""
         let down=call I.isHeld(binding:selectedKey);
