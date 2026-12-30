@@ -564,6 +564,16 @@ static void connection(graph_t *g, binding_t *edge)
         if ((a.kind != SEND && a.kind != RELAY) || (b.kind != RECEIVE && b.kind != RELAY))
             why = v->as.connect.delays ? "control endpoint is unbound, ambiguous or has the wrong direction"
                                        : "unbound/ambiguous data endpoint or wrong pulse direction";
+        else if ((a.slot && a.slot->item->event) || (b.slot && b.slot->item->event)) {
+            if (!a.slot || !b.slot || !a.slot->item->event || !b.slot->item->event ||
+                a.slot->item->event->identity != b.slot->item->event->identity)
+                why = "Event endpoints require identical nominal payload types";
+            else if (v->as.connect.delivery || v->as.connect.delays || v->as.connect.loops)
+                why = "Native activation and loops cannot carry a value";
+            else
+                why = unique_link(g, a.slot, b.slot, v->span, v,
+                                  "Parallel event paths must have distinct names");
+        }
         else if (!(why = delivery(edge, a.slot)) && !v->as.connect.delays) {
             why = unique_link(g, a.slot, b.slot, v->span, v,
                               "Parallel paths with the same delay must each have a distinct name");

@@ -90,7 +90,8 @@ static void check_members(env_t *e, env_t *signature)
             name_t label = alias ? v->as.expose.name : v->as.port.name;
             if (!p || !same(label, m->as.port.name) || p->as.port.pulse != m->as.port.pulse ||
                 p->as.port.lane != m->as.port.lane ||
-                !same_slot(e, p->as.port.type, signature, m->as.port.type) ||
+                (p->as.port.pulse ? resolve(e, p->as.port.type) != resolve(signature, m->as.port.type)
+                                  : !same_slot(e, p->as.port.type, signature, m->as.port.type)) ||
                 !nmf_ast_expr_equal(p->as.port.value, m->as.port.value))
                 error(e, v->span, "Interface port order, type or default mismatch", label.text.data);
         }
@@ -134,6 +135,8 @@ static void check_interface(def_t *d)
                 if (prior && same(*prior, *n))
                     error(e, n->span, "Duplicate interface member", n->text.data);
             }
+            if (v->kind == NMF_ITEM_PORT && v->as.port.pulse)
+                resolve(&body, v->as.port.type);
             if (v->kind == NMF_ITEM_PORT && !v->as.port.pulse && !v->as.port.type.qualifier.text.size) {
                 type_t *t = slot_type(&body, v->as.port.type);
                 if (variant(t) || refined(t))

@@ -674,6 +674,7 @@ static void check_pulse(env_t *e, const expr_t *x, nmf_port_kind_t lane)
 }
 
 #include "synchronous.inc"
+#include "event_values.inc"
 
 static body_t statements_result(env_t *outer, body_t input, bool project)
 {
@@ -856,6 +857,7 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
             break;
         }
         case NMF_STMT_EMIT:
+            emit_payload(e,s);
             if (e->symbolic || e->private_scope)
                 check_pulse(e, s->as.emit, NMF_PORT_OUT);
             break;
@@ -1109,6 +1111,13 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
     for (size_t i = 0; i < items.count; i++) {
         item_t *a = COPY(c, items.data[i]);
         out.data[out.count++] = a;
+        if (a->kind == NMF_ITEM_PULSE || (a->kind == NMF_ITEM_PORT && a->as.port.pulse)) {
+            ref_t ref = a->kind == NMF_ITEM_PULSE ? a->payload_type : a->as.port.type;
+            if (ref.name.text.size) {
+                validate_type(e, ref);
+                a->event = &event_bank(e, NULL, items.data[i], resolve(e, ref), a->span)->shape;
+            }
+        }
         switch (a->kind) {
         case NMF_ITEM_DECLARATION:
             if (e->symbolic)
@@ -1258,7 +1267,7 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
                 args = copy_call(c, a->as.handler.event);
                 args.items[0].value = solve(e, args.items[0].value, is(name.name, "change") ? NULL : c->boolean).expr;
             }
-            a->as.handler.body = statements(e, a->as.handler.body);
+            receive_payload(e, a);
             break;
         }
         case NMF_ITEM_REPLACE:
@@ -1288,6 +1297,7 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
             out.data[out.count++] = a;
         }
     }
+    event_registers(e, &out);
     return out;
 }
 

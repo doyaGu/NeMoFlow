@@ -408,6 +408,7 @@ typedef enum nmf_stmt_kind {
 } nmf_stmt_kind_t;
 
 struct nmf_ast_stmt {
+    struct nmf_payload *event;
     nmf_stmt_kind_t kind;
     bool action_call;
     nmf_ast_block_t *guard;
@@ -585,7 +586,23 @@ typedef struct nmf_operation_binding {
     char catalog[65];
 } nmf_operation_binding_t;
 
+/* Nominal identity belongs to one closed specialization. Lanes are scratch
+ * registers, never the storage of a pending event. */
+typedef struct nmf_payload_lane {
+    nmf_ast_name_t name;
+    int32_t low, high;
+    bool time;
+    unsigned tag, arm; /* Optional enclosing discriminant, one-based lane. */
+} nmf_payload_lane_t;
+
+typedef struct nmf_payload {
+    void *identity;
+    size_t count;
+    nmf_payload_lane_t *lanes;
+} nmf_payload_t;
+
 struct nmf_ast_item {
+    nmf_payload_t *event;
     nmf_ast_type_ref_t payload_type;
     nmf_item_kind_t kind;
     bool exported, writable, flat;
@@ -1103,10 +1120,6 @@ typedef struct nmf_ast_warning {
 
 struct nmf_ast {
     bool linked_document; /* Assembled from independently resolved units. */
-    /* First parsed feature whose semantics are not available in the candidate compiler. */
-    unsigned pending_stage;
-    nmf_span_t pending_span;
-    const char *pending_feature;
     nmf_language_revision_t revision;
     bool extensions;
     const struct nmf_static_fact *facts;

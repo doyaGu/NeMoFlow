@@ -211,15 +211,6 @@ nmf_status_t nmf_source_read(nmf_source_t source, nmf_ast_t **out, nmf_diagnosti
         return status;
     nmf_ast_t *ast = *out;
     nmf_diagnostics_t diagnostics = {.quiet = !report};
-    if (ast->pending_stage) {
-        nmf_diagnostics_add(&diagnostics, NMF_DIAGNOSTIC_CAPABILITY, &ast->source, ast->pending_span,
-                            "This syntax requires H%u (%s)", ast->pending_stage, ast->pending_feature);
-        status = nmf_diagnostics_report(&diagnostics, &source, report);
-        nmf_diagnostics_release(&diagnostics);
-        nmf_ast_destroy(ast);
-        *out = NULL;
-        return status;
-    }
     saved_fields_t fields = {.tree = ast, .st = {.arena = &ast->arena, .source = &ast->source,
                                                  .diagnostics = &diagnostics}};
     for (size_t i = 0; i < ast->root_count; i++) {

@@ -58,22 +58,6 @@ typedef struct parser {
     bool failed;
 } parser_t;
 
-/* Formatting and inspection accept the complete grammar. Do not let an
- * unimplemented construct disappear in expansion, even in an unused import. */
-static void pending_at(parser_t *p, nmf_span_t span, unsigned stage, const char *feature)
-{
-    if (p->tree && !p->tree->pending_stage) {
-        p->tree->pending_stage = stage;
-        p->tree->pending_span = span;
-        p->tree->pending_feature = feature;
-    }
-}
-
-static void pending(parser_t *p, unsigned stage, const char *feature)
-{
-    pending_at(p, p->lex.span, stage, feature);
-}
-
 /* ---- Errors and tokens ------------------------------------------------- */
 
 /* Only the first error is recorded: later ones are usually its consequences. */
@@ -1517,7 +1501,7 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
         if (!p->failed && !pulse_path(s.as.emit, "in"))
             fail_at(p, s.as.emit->span, "Expected a pulse output after emit");
         if (p->lex.kind == '(') {
-            pending(p, 6, "Event payloads");
+            p->extensions = true;
             if (!p->failed && !payload_endpoint(s.as.emit, "in"))
                 fail(p, "Expected an event endpoint before the payload");
             advance(p);
@@ -2168,7 +2152,7 @@ static void handler_item(parser_t *p, nmf_ast_item_t *item)
     }
     item->as.handler.event = event;
     if (p->lex.kind == '(') {
-        pending(p, 6, "Event payloads");
+        p->extensions = true;
         if (!payload_endpoint(event, "out")) {
             fail_at(p, event->span, "A payload binding needs a single pulse endpoint");
             return;
@@ -2328,7 +2312,7 @@ static bool slot(parser_t *p, nmf_ast_item_t *item, nmf_port_kind_t lane, bool p
             fail_at(p, item->as.port.name.span, "A port name cannot contain NUL");
     }
     if (pulse && !with_values && !p->node_slots && !p->external && p->lex.kind == ':') {
-        pending(p, 6, "Typed event ports");
+        p->extensions = true;
         advance(p);
         value_type(p, &item->as.port.type);
     }
@@ -2782,7 +2766,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             item.kind = NMF_ITEM_PULSE;
             structural_name(p, &item.as.pulse);
             if (p->lex.kind == ':') {
-                pending(p, 6, "Typed internal events");
+                p->extensions = true;
                 advance(p);
                 value_type(p, &item.payload_type);
             }
@@ -4492,8 +4476,6 @@ const nmf_ast_expr_t *nmf_syntax_parse_expression(nmf_arena_t *arena, const char
     if (p.lex.error)
         fail(&p, p.lex.error);
     const nmf_ast_expr_t *e = p.failed ? NULL : selector(&p, 0);
-    if (!p.failed && syntax.pending_stage)
-        fail_at(&p, syntax.pending_span, "This expression requires H%u", syntax.pending_stage);
     if (!p.failed && p.lex.kind != NMF_TOKEN_END)
         fail_found(&p, "Expected the end of the expression but found %s");
     if (!p.failed && arena->failed)
