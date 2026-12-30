@@ -2979,7 +2979,8 @@ static nmf_ast_item_t *slot_link(elaboration_t *e, nmf_ast_name_t owner, const n
                                  nmf_ast_expr_t *other)
 {
     nmf_ast_item_t *link = new_item(e, NMF_ITEM_CONNECT, port->span);
-    nmf_ast_expr_t *slot = slot_path(e, owner, port);
+    nmf_ast_expr_t *slot = owner.text.data ? slot_path(e, owner, port)
+                                          : new_path(e, port->as.port.name, port->span);
     if (!link || !slot)
         return NULL;
     bool pin = port->as.port.lane == NMF_PORT_IN || port->as.port.lane == NMF_PORT_TARGET;
@@ -3053,11 +3054,98 @@ static bool connectable(const nmf_ast_item_t *port)
            (port->as.port.lane == NMF_PORT_IN || port->as.port.lane == NMF_PORT_OUT ||
             (port->as.port.lane == NMF_PORT_TARGET && !port->as.port.override_index));
 }
-/* `pin x: T = e` says where x's value comes from, everywhere: a constant
- * is its value, the name of a parameter is its source. `pout x: T -> p`
- * says where x writes, and `= e` only ever its value. In a node's body,
- * and in a graph's declaration of its own pins and outputs, a pin's source
- * and an output's destinations in the graph around become links. */
+/* Bind in the scope that owns the clause. In particular the body of a
+ * graph is never searched from the parent to find a source by spelling.
+ * Exposures are links to the underlying slot, not forwarding parameters. */
+static void bind_data(elaboration_t *e, nmf_static_scope_t *env, const symbols_t *syms,
+                      item_list_t *links, nmf_ast_name_t owner, const nmf_ast_item_t *port,
+                      nmf_ast_expr_t *end)
+{
+    bool publish = port->as.port.lane == NMF_PORT_OUT;
+    if (end->kind == NMF_EXPR_LIST) {
+        for (size_t i = 0; !e->st.failed && i < end->as.list.count; ++i)
+            bind_data(e, env, syms, links, owner, port, end->as.list.items[i]);
+        return;
+    }
+    bool remote = qualified_slot(e, env, syms, end);
+    nmf_ast_item_t *link = slot_link(e, owner, port, end);
+    if (!link)
+        return;
+    link->span = end->span;
+    link->as.connect.remote_from = !publish && remote;
+    link->as.connect.remote_to = publish && remote;
+    append(e, links, link);
+}
+
+static const nmf_ast_item_t *own_bindings(elaboration_t *e, nmf_static_scope_t *env,
+                                           const symbols_t *syms, const nmf_ast_item_t *v,
+                                           item_list_t *links)
+{
+    nmf_ast_name_t here = {0};
+    if (connectable(v)) {
+        bool out = v->as.port.lane == NMF_PORT_OUT;
+        nmf_ast_expr_t *x = out ? v->as.port.destination : v->as.port.value;
+        if (!x || (!out && x->mode != NMF_ARG_FROM && !named_slot(env, syms, x) &&
+                   !qualified_slot(e, env, syms, x)))
+            return v;
+        bind_data(e, env, syms, links, here, v, x);
+        nmf_ast_item_t *bare = clone(e, v);
+        if (bare) {
+            if (out)
+                bare->as.port.destination = NULL;
+            else {
+                bare->as.port.value = NULL;
+                bare->as.port.given = false;
+            }
+        }
+        return bare;
+    }
+    if (v->kind == NMF_ITEM_EXPOSE && v->as.expose.binding) {
+        nmf_ast_item_t slot = {.kind = NMF_ITEM_PORT, .span = v->span};
+        slot.as.port.lane = v->as.expose.output ? NMF_PORT_OUT : NMF_PORT_IN;
+        slot.as.port.name = v->as.expose.name;
+        bind_data(e, env, syms, links, here, &slot, v->as.expose.binding);
+        nmf_ast_item_t *bare = clone(e, v);
+        if (bare)
+            bare->as.expose.binding = NULL;
+        return bare;
+    }
+    if (v->kind == NMF_ITEM_OPERATION && v->as.operation.bindings.count) {
+        nmf_ast_items_t bindings = v->as.operation.bindings;
+        bool used[3] = {false};
+        for (size_t i = 0; i < bindings.count && !e->st.failed; ++i) {
+            const nmf_ast_item_t *p = bindings.data[i];
+            const nmf_ast_expr_t *key = p->as.port.override_index;
+            bool out = p->as.port.lane == NMF_PORT_OUT;
+            int64_t index = -1;
+            nmf_text_t name;
+            if (nmf_static_string(key, &name)) {
+                if (nmf_text_is(name, out ? "Pout 0" : "Pin 0"))
+                    index = 0;
+                else if (!out && nmf_text_is(name, "Pin 1"))
+                    index = 1;
+            } else
+                nmf_static_int(key, &index);
+            if (index < 0 || (size_t)index >= (out ? 1 : v->as.operation.function.input_count)) {
+                fail(e, key->span, "Unknown operation slot on '%s'", v->as.operation.name.text.data);
+                break;
+            }
+            if (used[out ? 2 : index]) {
+                fail(e, key->span, "Duplicate operation slot binding");
+                break;
+            }
+            used[out ? 2 : index] = true;
+            bind_data(e, env, syms, links, v->as.operation.name, p,
+                      out ? p->as.port.destination : p->as.port.value);
+        }
+        nmf_ast_item_t *bare = clone(e, v);
+        if (bare)
+            bare->as.operation.bindings = (nmf_ast_items_t){0};
+        return bare;
+    }
+    return v;
+}
+
 static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env, const symbols_t *syms,
                                        nmf_ast_items_t input)
 {
@@ -3066,36 +3154,20 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
     for (size_t i = 0; i < input.count && !e->st.failed; i++) {
         const nmf_ast_item_t *v = input.data[i];
         bool node = v->kind == NMF_ITEM_NODE;
-        nmf_ast_items_t slots = node ? v->as.node.body : v->kind == NMF_ITEM_GRAPH ? v->as.graph.items : (nmf_ast_items_t){0};
-        nmf_ast_name_t owner = node ? v->as.node.name : v->kind == NMF_ITEM_GRAPH ? v->as.graph.name : (nmf_ast_name_t){0};
+        if (!node) {
+            const nmf_ast_item_t *item = own_bindings(e, env, syms, v, &links);
+            changed |= v != item;
+            append(e, &out, item);
+            continue;
+        }
+        nmf_ast_items_t slots = v->as.node.body;
+        nmf_ast_name_t owner = v->as.node.name;
         item_list_t kept = {0};
         bool edited = false;
-        dependency_frame_t child = {0};
         for (size_t j = 0; j < slots.count && !e->st.failed; j++) {
             const nmf_ast_item_t *port = slots.data[j];
-            /* Pin sources and publication targets on a graph are linked
-             * here, before expanding its body. Resolve the graph's own
-             * formals first, including aliases passed through its parent. */
-            if (!node && e->frame && connectable(port) &&
-                (port->as.port.value || port->as.port.destination)) {
-                if (!child.parent && (!dependency_child(e, e->frame, v, &child) ||
-                                      !bind_graph(e, &child, v->as.graph.bindings)))
-                    break;
-                e->frame = &child;
-                port = dependency_port(e, port);
-                e->frame = child.parent;
-                if (!port || e->st.failed)
-                    break;
-            }
             bool out = port->kind == NMF_ITEM_PORT && port->as.port.lane == NMF_PORT_OUT;
             const nmf_ast_expr_t *value = connectable(port) ? port->as.port.value : NULL;
-            if (!node && e->frame && value && value->kind == NMF_EXPR_PATH &&
-                !value->as.path.base && !value->as.path.bound_slot &&
-                (named_slot(env, syms, value) ||
-                 (value->as.path.count && find_symbol(syms, value->as.path.name.text)))) {
-                fail(e, value->span, "Pass '%s' as an explicit graph dependency", value->as.path.name.text.data);
-                break;
-            }
             if (out && value && (named_slot(env, syms, value) ||
                                  (value->kind == NMF_EXPR_PATH && value->as.path.bound_slot))) {
                 fail(e, port->as.port.value->span,
@@ -3117,11 +3189,6 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
                             break;
                     }
                     const nmf_ast_item_t *place = named_slot(env, syms, one);
-                    if (!node && e->frame && one->kind == NMF_EXPR_PATH && !one->as.path.base &&
-                        !one->as.path.bound_slot && (place || find_symbol(syms, one->as.path.name.text))) {
-                        fail(e, one->span, "Pass '%s' as an explicit graph dependency", one->as.path.name.text.data);
-                        break;
-                    }
                     if (place && place->kind == NMF_ITEM_REG) {
                         fail(e, one->span, "Only the handlers write register '%s'; a local is written by "
                                            "nodes and handlers", place->as.variable.name.text.data);
@@ -3145,7 +3212,7 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
                 edited = true;
                 /* A with body lists only what it changes: a value, or a
                  * type or a saved name the slot is given. */
-                if (node && v->as.node.with_values && !port->as.port.value &&
+                if (v->as.node.with_values && !port->as.port.value &&
                     !port->as.port.type.name.text.data && !port->as.port.label.text.data)
                     continue;
                 nmf_ast_item_t *kept_port = clone(e, port);
@@ -3173,18 +3240,18 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
                           source->as.path.count && source->as.path.postfix[source->as.path.count - 1].kind == NMF_POSTFIX_PORT;
             bool remote = !direct && !read && !out && connectable(port) &&
                           qualified_slot(e, env, syms, port->as.port.value);
-            if (!read && !remote && !direct) {
+            if (!read && !remote && !direct && (!source || source->mode != NMF_ARG_FROM)) {
                 append(e, &kept, port);
                 continue;
             }
             nmf_ast_item_t *link = slot_link(e, owner, port,
-                                             remote || direct ? port->as.port.value
+                                             remote || direct || !read ? port->as.port.value
                                                       : alias_path(e, read, port->as.port.value));
             if (link)
                 link->as.connect.remote_from = remote;
             append(e, &links, link);
             edited = true;
-            if (node && v->as.node.with_values && !port->as.port.type.name.text.data &&
+            if (v->as.node.with_values && !port->as.port.type.name.text.data &&
                 !port->as.port.label.text.data && !port->as.port.disabled)
                 continue;
             nmf_ast_item_t *bare = clone(e, port);
@@ -3198,10 +3265,7 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
             nmf_ast_item_t *copy = clone(e, v);
             if (copy) {
                 nmf_ast_items_t items = {kept.items, kept.count};
-                if (node)
-                    copy->as.node.body = items;
-                else
-                    copy->as.graph.items = items;
+                copy->as.node.body = items;
             }
             append(e, &out, copy);
             changed = true;

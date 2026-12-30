@@ -823,6 +823,10 @@ static bool item(const nmf_ast_item_t *v, void *user)
         shadow(l, v->as.port.alias, true);
         type(l, v->as.port.type, TYPE, public);
         break;
+    case NMF_ITEM_EXPOSE:
+        if (v->as.expose.output)
+            publication(l, v->as.expose.binding);
+        break;
     case NMF_ITEM_OPERATION:
         type(l, v->as.operation.operation, OPERATION, false);
         function(l, v->as.operation.function, false);

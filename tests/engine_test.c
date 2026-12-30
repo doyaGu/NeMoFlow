@@ -5197,11 +5197,40 @@ static bool check_forward(nmo_context_t *ctx, const char *file)
     return ok;
 }
 
+/* Read the physical graph after serialization. Do not use compiler
+ * symbols or effect summaries to infer sources or destination order. */
+static bool data_edges(nmo_context_t *ctx, const char *file)
+{
+    nmo_document_t *doc = NULL;
+    if (nmo_document_load_file(ctx, file, NULL, &doc) != NMO_OK)
+        return false;
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    for (size_t i = 0; i < nmo_object_repository_get_count(repo); ++i) {
+        const nmo_object_t *o = nmo_object_repository_get_by_index(repo, i);
+        printf("%u\t%s\t", o->id, o->name ? o->name : "");
+        if (o->state && o->class_id == NMO_CID_PARAMETERIN)
+            printf("input\t%u", nmo_parameterin_source_id(o->state));
+        else if (o->state && o->class_id == NMO_CID_PARAMETEROUT) {
+            const nmo_parameterout_state_t *out = o->state;
+            printf("output");
+            for (size_t j = 0; j < out->destination_count; ++j)
+                printf("\t%u", nmo_parameterout_destination_id(out, j));
+        } else if (o->state && o->class_id == NMO_CID_PARAMETEROPERATION)
+            printf("operation\t%u\t%u\t%u", nmo_parameteroperation_in1_id(o->state),
+                   nmo_parameteroperation_in2_id(o->state), nmo_parameteroperation_out_id(o->state));
+        else
+            printf("object");
+        putchar('\n');
+    }
+    nmo_document_release(doc);
+    return true;
+}
+
 int main(int argc, char **argv)
 {
-    if (argc == 4 && !strcmp(argv[2], "--forward")) {
+    if (argc == 4 && (!strcmp(argv[2], "--forward") || !strcmp(argv[2], "--data-edges"))) {
         nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
-        bool ok = ctx && check_forward(ctx, argv[3]);
+        bool ok = ctx && (!strcmp(argv[2], "--data-edges") ? data_edges(ctx, argv[3]) : check_forward(ctx, argv[3]));
         if (ctx)
             nmo_context_release(ctx);
         return ok ? EXIT_SUCCESS : EXIT_FAILURE;

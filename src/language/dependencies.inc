@@ -610,6 +610,7 @@ static nmf_ast_expr_t *dependency_use(elaboration_t *e, nmf_ast_expr_t *x, bool 
                 return x;
             }
             *out = *p.source;
+            out->mode = x->mode;
             out->span = x->span;
             return out;
         }
@@ -635,6 +636,7 @@ static nmf_ast_expr_t *dependency_use(elaboration_t *e, nmf_ast_expr_t *x, bool 
                 return x;
             }
             *out = *p.source;
+            out->mode = x->mode;
             out->span = x->span;
             return out;
         }
@@ -776,6 +778,19 @@ static nmf_ast_items_t dependency_uses(elaboration_t *e, nmf_ast_items_t items)
             v->as.node.body = (nmf_ast_items_t){body.items, body.count};
         } else if (a->kind == NMF_ITEM_PORT)
             v = dependency_port(e, a);
+        else if (a->kind == NMF_ITEM_OPERATION && a->as.operation.bindings.count) {
+            v = clone(e, a);
+            if (!v)
+                break;
+            item_list_t bindings = {0};
+            for (size_t j = 0; j < a->as.operation.bindings.count && !e->st.failed; ++j)
+                append(e, &bindings, dependency_port(e, a->as.operation.bindings.data[j]));
+            v->as.operation.bindings = (nmf_ast_items_t){bindings.items, bindings.count};
+        } else if (a->kind == NMF_ITEM_EXPOSE && a->as.expose.binding) {
+            v = clone(e, a);
+            if (v)
+                v->as.expose.binding = dependency_use(e, a->as.expose.binding, a->as.expose.output);
+        }
         else if (a->kind == NMF_ITEM_WIRE) {
             v = clone(e, a);
             if (v)

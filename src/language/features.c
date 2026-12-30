@@ -459,7 +459,11 @@ bool nmf_ast_search_items(const nmf_ast_search_t *s, nmf_ast_items_t items)
                     nmf_ast_search_expr(s, v->as.connect.to);
             break;
         case NMF_ITEM_EXPOSE:
-            found = nmf_ast_search_expr(s, v->as.expose.parameter);
+            found = nmf_ast_search_expr(s, v->as.expose.parameter) ||
+                    nmf_ast_search_expr(s, v->as.expose.binding);
+            break;
+        case NMF_ITEM_OPERATION:
+            found = nmf_ast_search_items(s, v->as.operation.bindings);
             break;
         case NMF_ITEM_WIRE:
             found = nmf_ast_search_expr(s, v->as.wire.value);

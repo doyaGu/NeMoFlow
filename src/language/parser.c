@@ -1825,7 +1825,6 @@ static void saved_connection(parser_t *p, nmf_ast_item_t *item)
  * function; the caller takes what follows. */
 static void operation_bindings(parser_t *p, nmf_ast_item_t *item)
 {
-    pending(p, 2, "Operation port bindings");
     advance(p);
     if (!need(p, '{'))
         return;
@@ -2354,7 +2353,6 @@ static bool slot(parser_t *p, nmf_ast_item_t *item, nmf_port_kind_t lane, bool p
         if (take(p, '='))
             item->as.port.value = p->lex.kind == '{' ? record_literal(p) : selector(p, 0);
         else if (at_word(p, "from") && (lane == NMF_PORT_IN || lane == NMF_PORT_TARGET)) {
-            pending(p, 2, "Port sources");
             advance(p);
             item->as.port.value = selector(p, 0);
             validate_actual(p, item->as.port.value, NMF_ARG_FROM);
@@ -2565,7 +2563,6 @@ static void exposure(parser_t *p, nmf_ast_item_t *item)
         need_word(p, "pin");
     structural_name(p, &item->as.expose.name);
     if (at_word(p, item->as.expose.output ? "writes" : "from")) {
-        pending(p, 2, "Exposed port bindings");
         advance(p);
         item->as.expose.binding = selector(p, 0);
         validate_actual(p, item->as.expose.binding, item->as.expose.output ? NMF_ARG_WRITES : NMF_ARG_FROM);
