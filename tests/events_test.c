@@ -66,16 +66,24 @@ static void reset(fixture_t f)
     else
         nmf_runtime_instance_reset(f.instance);
 }
-static bool visit(fixture_t f, unsigned bits)
+static bool access_count(fixture_t f, unsigned bits, unsigned *pulses)
 {
     if (f.model) {
         nmf_visit_result_t result;
         CHECK(nmf_interpreter_visit(f.model, bits, 1, 1, &result) == NMF_OK);
+        if (pulses)
+            *pulses = result.pulses;
         return result.fault;
     }
     nmf_runtime_visit_result_t result;
     CHECK(nmf_runtime_visit(f.instance, bits, 1, 1, NULL, &result) == NMF_OK);
+    if (pulses)
+        *pulses = result.pulses;
     return result.fault;
+}
+static bool visit(fixture_t f, unsigned bits)
+{
+    return access_count(f, bits, NULL);
 }
 static void offer(fixture_t f, unsigned slot, int32_t value)
 {
@@ -335,6 +343,87 @@ static void paths(bool rt)
     nmf_program_destroy(p);
 }
 
+static void phases(bool rt)
+{
+    for (unsigned reverse = 0; reverse < 2; ++reverse) {
+        char source[512];
+        snprintf(source, sizeof source,
+                 "script G {in go;in data:int;out y:int;out done;"
+                 "on go as bit {emit y(0);emit done;}"
+                 "on data(let n) as value {emit y(n);emit done;emit done;}%s}",
+                 reverse ? "order value < bit;" : "");
+        nmf_program_t *p = analyze(source, NULL);
+        fixture_t f = create(p, 0, rt);
+        offer(f, 1, 3);
+        unsigned pulses;
+        CHECK(!access_count(f, 1, &pulses) && pulses == 3);
+        take(f, reverse ? 3 : 0);
+        take(f, reverse ? 0 : 3);
+        empty(f);
+        destroy(f);
+        nmf_program_destroy(p);
+    }
+    nmf_program_t *p =
+        analyze("script G {in start;in stop;in item:int;out y:int;lifecycle(start:start,stop:stop);"
+                "on item(let n){emit y(n);} fsm Mode(initial: Ready) {"
+                "state Ready {on item(let n){emit y(n+1);goto Done;}} state Done {} } }",
+                NULL);
+    fixture_t f = create(p, 0, rt);
+    offer(f, 2, 3);
+    offer(f, 2, 5);
+    CHECK(!visit(f, 1));
+    take(f, 3);
+    take(f, 4);
+    CHECK(!visit(f, 0));
+    take(f, 5);
+    empty(f);
+    CHECK(nmf_events_stats(f.q).consumed == 2);
+    destroy(f);
+    nmf_program_destroy(p);
+}
+
+static void returns(bool rt)
+{
+    nmf_program_t *p =
+        analyze("script G {in item:int;out a:int;out b:int;on item(let n){emit b(n);emit a(n+10);}}", NULL);
+    fixture_t f = create(p, 0, rt);
+    offer(f, 0, 3);
+    offer(f, 0, 5);
+    drive_set_t set = {&f, 1, 0};
+    CHECK(nmf_events_run(f.q, drive, &set, NULL) == NMF_OK);
+    CHECK(take(f, 13).slot == 0 && take(f, 15).slot == 0);
+    CHECK(take(f, 3).slot == 1 && take(f, 5).slot == 1);
+    destroy(f);
+    nmf_program_destroy(p);
+
+    p = analyze("script G {in go;out result:int; graph c {in x:int;out y:int; on x(let n) {emit y(n);} }"
+                "on go {emit c.x(3);} on c.y(let n) {emit result(n);} }",
+                NULL);
+    fixture_t pair[] = {create(p, 0, rt), create(p, 1, rt)};
+    set = (drive_set_t){pair, 2, 1};
+    CHECK(nmf_events_assemble(pair[0].q, &pair[1].q, 1, NULL) == NMF_OK);
+    CHECK(nmf_events_run(pair[0].q, drive, &set, NULL) == NMF_OK);
+    take(pair[0], 3);
+    destroy(pair[0]);
+    destroy(pair[1]);
+    nmf_program_destroy(p);
+
+    // A due right transfers ownership, even with all other records held.
+    p = analyze("script G {in x:int;in go;out y:int;x->y delay visits(2);on go {emit y(5);}}", NULL);
+    f = create(p, 0, rt);
+    nmf_event_limits_t cap = generous;
+    cap.records = 2;
+    CHECK(nmf_events_limit(f.q, cap, cap) == NMF_OK);
+    offer(f, 0, 3);
+    CHECK(!visit(f, 0));
+    CHECK(!visit(f, 2));
+    take(f, 5);
+    take(f, 3);
+    CHECK(nmf_events_stats(f.q).held.records == 0);
+    destroy(f);
+    nmf_program_destroy(p);
+}
+
 static void protocol(bool rt)
 {
     nmf_program_t *p = analyze("refine Chapter=int[1..=10];variant Lesson {Text(Chapter);Done();}"
@@ -364,7 +453,8 @@ int main(void)
     CHECK(nmf_program_behavior_count(declaration) == 0);
     nmf_program_destroy(declaration);
     analyze("script S {in go; graph c {in x;out y:int;on x { emit y(3); }} "
-            "on any(go,c.y) {} }", "any/all cannot receive");
+            "on any(go,c.y) {} }",
+            "any/all cannot receive");
     for (int i = 0; i < 2; i++) {
         lifecycle(i);
         repeat(i);
@@ -372,6 +462,8 @@ int main(void)
         budgets(i);
         feedback(i);
         paths(i);
+        phases(i);
+        returns(i);
         protocol(i);
         composition(i);
     }

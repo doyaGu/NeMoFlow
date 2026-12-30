@@ -72,6 +72,18 @@ static void release(nmf_event_limits_t *used, bool delay)
     used->delays -= delay;
 }
 
+static void charge(nmf_events_t *q, nmf_event_limits_t local)
+{
+    q->stats.held = local;
+    nmf_event_limits_t *peak = &q->stats.peak;
+    if (local.records > peak->records)
+        peak->records = local.records;
+    if (local.bytes > peak->bytes)
+        peak->bytes = local.bytes;
+    if (local.delays > peak->delays)
+        peak->delays = local.delays;
+}
+
 static record_t *reserve(nmf_events_t *q, stage_t stage)
 {
     bool delay = stage == WAIT;
@@ -83,15 +95,8 @@ static record_t *reserve(nmf_events_t *q, stage_t stage)
         return NULL;
     r->owner = q;
     r->stage = stage;
-    q->stats.held = local;
     q->domain->used = all;
-    nmf_event_limits_t *peak = &q->stats.peak;
-    if (local.records > peak->records)
-        peak->records = local.records;
-    if (local.bytes > peak->bytes)
-        peak->bytes = local.bytes;
-    if (local.delays > peak->delays)
-        peak->delays = local.delays;
+    charge(q, local);
     return r;
 }
 
@@ -116,7 +121,7 @@ static void append(record_t *r)
         q->wake = ++q->domain->wake;
 }
 
-static void erase(nmf_events_t *q, record_t *r, record_t *prev)
+static void detach(nmf_events_t *q, record_t *r, record_t *prev)
 {
     if (prev)
         prev->next = r->next;
@@ -124,6 +129,11 @@ static void erase(nmf_events_t *q, record_t *r, record_t *prev)
         q->head = r->next;
     if (q->tail == r)
         q->tail = prev;
+}
+
+static void erase(nmf_events_t *q, record_t *r, record_t *prev)
+{
+    detach(q, r, prev);
     discard(r);
 }
 
@@ -194,7 +204,8 @@ nmf_event_stats_t nmf_events_stats(const nmf_events_t *q)
 }
 bool nmf_events_admissible(nmf_events_t *q)
 {
-    if (!q) return true;
+    if (!q)
+        return true;
     if (!q->busy && q->limit.activations && q->domain->limit.activations)
         return true;
     q->stats.exhausted++;
@@ -479,6 +490,13 @@ static bool flush(nmf_events_t *q, stage_t stage, unsigned slot)
             if (!spread(q, r))
                 ok = false;
             next = r->next;
+            if (r->stage == OUTPUT) {
+                /* A terminal return joins the host's output FIFO here, not
+                 * where the handler originally created its request. */
+                detach(q, r, prev);
+                append(r);
+                continue;
+            }
             if (r->stage == stage) {
                 erase(q, r, prev);
                 continue;
@@ -496,14 +514,27 @@ static bool tick(nmf_events_t *q)
     bool ok = true;
     for (record_t *r = q->head; r; r = next) {
         if (r->stage == WAIT && !--r->remaining) {
-            record_t *due = reserve(r->destination, (r->data.slot & OUT) ? REQUEST : ARRIVAL);
-            if (due) {
-                due->data = r->data;
-                append(due);
-            } else
-                ok = false;
             next = r->next;
-            erase(q, r, prev);
+            nmf_events_t *to = r->destination;
+            /* The in-flight record is already charged to the domain.
+             * Only a change of owner can exhaust destination space. */
+            if (to != q) {
+                nmf_event_limits_t local = to->stats.held;
+                if (!acquire(&local, to->limit, false)) {
+                    ok = false;
+                    erase(q, r, prev);
+                    continue;
+                }
+                charge(to, local);
+                release(&q->stats.held, true);
+            } else
+                q->stats.held.delays--;
+            q->domain->used.delays--;
+            detach(q, r, prev);
+            r->owner = to;
+            r->destination = NULL;
+            r->stage = (r->data.slot & OUT) ? REQUEST : ARRIVAL;
+            append(r);
             continue;
         }
         next = r->next;
@@ -594,8 +625,8 @@ uint32_t nmf_events_admit(nmf_interpreter_t *in, bool restart)
         return 0;
     uint32_t bit = UINT32_C(1) << q->selected->data.slot;
     bool subscribed = false;
-    for (size_t i=0; i<in->b->reaction_count; i++) {
-        const nmf_reaction_t *r = in->b->reactions+i;
+    for (size_t i = 0; i < in->b->reaction_count; i++) {
+        const nmf_reaction_t *r = in->b->reactions + i;
         if ((r->inputs & bit) && (!r->owner || in->scopes[r->owner].epoch))
             subscribed = true;
     }
@@ -633,12 +664,17 @@ bool nmf_events_finish(nmf_events_t *q)
             next = r->next;
         prev = r;
     }
-    for (unsigned i = 0; i < q->in->b->output_count; i++)
-        ok &= flush(q, REQUEST, OUT | i);
-    if (!q->domain->running)
+    bool tail = false;
+    for (record_t *r = q->head; r; r = r->next)
+        tail |= r->stage == ARRIVAL || r->stage == INBOX;
+    if (!q->domain->running || !tail)
+        for (unsigned i = 0; i < q->in->b->output_count; i++)
+            ok &= flush(q, REQUEST, OUT | i);
+    if (!q->domain->running) {
         ok &= tick(q);
-    for (unsigned i = 0; i < q->in->b->output_count; i++)
-        ok &= flush(q, REQUEST, OUT | i);
+        for (unsigned i = 0; i < q->in->b->output_count; i++)
+            ok &= flush(q, REQUEST, OUT | i);
+    }
     if (!ok)
         q->stats.exhausted++;
     q->busy = false;
@@ -730,7 +766,8 @@ static address_t address(nmf_events_t *parent, nmf_events_t *const *children, si
     if (x->kind != NMF_EXPR_PATH || x->as.path.count != 1 || x->as.path.postfix->kind != NMF_POSTFIX_PORT ||
         nmf_scalar_literal(x->as.path.postfix->as.port.index, &index) != NMF_TYPE_INT || index < 0)
         return (address_t){0};
-    return (address_t){child_by_name(children, count, x->as.path.name.text), (unsigned)index | (dest ? 0 : OUT)};
+    return (address_t){child_by_name(children, count, x->as.path.name.text),
+                       (unsigned)index | (dest ? 0 : OUT)};
 }
 
 typedef struct link_plan {
