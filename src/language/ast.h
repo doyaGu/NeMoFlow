@@ -1122,7 +1122,6 @@ typedef struct nmf_ast_warning {
 struct nmf_ast {
     bool physical_routes; /* Closed, already ordered region IR. */
     bool linked_document; /* Assembled from independently resolved units. */
-    nmf_language_revision_t revision;
     bool extensions;
     const struct nmf_static_fact *facts;
     nmf_arena_t arena;

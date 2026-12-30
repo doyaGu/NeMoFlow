@@ -115,12 +115,9 @@ def syntax(directory, corpus):
     reject('script G { a.pin[1] -> b; }', "named arguments")
     reject('script G { a -> b -> { default -> done; } }', "intermediate")
     reject('script G { fsm M(initial: S) { state S { a -> b; } } }', "graph body")
-    reject('script G { on old(tick) {} }', "event")
     reject('script G { a -> b delay 1; }', "visits")
     reject('script G { a -> b delay visits(32768); }', "32767")
     reject('script G { on e { let v = x[i, field]; } }', "Expected ']'")
-    for word in ("link", "flow", "enqueue", "dispatch"):
-        reject(f"script G {{ {word} x -> y; }}", "bare arrow")
     for bad, message in (
         ("x -> y delay visits(0);", "32767"),
         ("a -> [x,y] -> z;", "intermediate"),

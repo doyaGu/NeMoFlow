@@ -46,7 +46,7 @@ static bool split_bundled(const char ***out, char **names, size_t *count)
 
 static void usage(FILE *out)
 {
-    fputs("Usage: nemoflow [--language core|generics|values] [--format text|json] [--data-dir DIR] [--library DIR]... COMMAND\n"
+    fputs("Usage: nemoflow [--format text|json] [--data-dir DIR] [--library DIR]... COMMAND\n"
           "\n"
           "  compile SOURCE.nmf BASE -o OUTPUT [--managed] [--emit-patch PATCH]\n"
           "  compile --new SOURCE.nmf -o OUTPUT.nms\n"
@@ -91,10 +91,8 @@ int main(int argc, char **argv)
         return 0;
     }
     nmf_cli_request_t request = {0};
-    const char *language = "values";
     const char *data_dir = NULL, *format = NULL, *target = NULL, *profile = NULL;
     struct { const char *name, *short_name; const char **value; } strings[] = {
-        {"--language", NULL, &language},
         {"--output", "-o", &request.output},
         {"--format", "-f", &format},
         {"--data-dir", NULL, &data_dir},
@@ -196,12 +194,6 @@ int main(int argc, char **argv)
         }
     }
 
-    if (!strcmp(language, "core"))
-        nmf_language_select(NMF_LANGUAGE_CORE);
-    else if (!strcmp(language, "generics"))
-        nmf_language_select(NMF_LANGUAGE_GENERICS);
-    else if (strcmp(language, "values"))
-        goto invalid;
     if (!count)
         goto invalid;
     size_t command;

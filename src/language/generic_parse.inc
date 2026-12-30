@@ -29,8 +29,6 @@ static nmf_type_args_t *type_list(parser_t *p, bool nested, unsigned depth)
         if (!qualified_type(p, &t))
             return NULL;
         if (nested && p->lex.kind == '<') {
-            if (revision < NMF_LANGUAGE_VALUES)
-                fail(p, "Nested value types require --language values");
             t.args = type_list(p, true, depth + 1);
         }
         PUSH(p, list, t);
@@ -55,8 +53,6 @@ static bool value_type(parser_t *p, nmf_ast_type_ref_t *t)
         return false;
     if (p->lex.kind == '<') {
         p->extensions = true;
-        if (revision < NMF_LANGUAGE_VALUES)
-            fail(p, "Parameterized value types require --language values");
         t->args = type_list(p, true, 0);
     }
     return !p->failed;
@@ -112,10 +108,6 @@ static int64_t endpoint_integer(parser_t *p)
 static bool value_declaration(parser_t *p, nmf_ast_root_t *r)
 {
     p->extensions = true;
-    if (revision < NMF_LANGUAGE_VALUES) {
-        fail(p, "Nominal types require --language values");
-        return false;
-    }
     r->kind = NMF_ROOT_TYPE;
     if (r->attribute_count)
         fail(p, "A variant or refinement cannot have attributes");
@@ -254,10 +246,6 @@ static bool value_head(parser_t *p, bool make)
 static nmf_ast_expr_t *algebraic(parser_t *p, unsigned depth, bool make)
 {
     p->extensions = true;
-    if (revision < NMF_LANGUAGE_VALUES) {
-        fail(p, "Constructors and matching require --language values");
-        return NULL;
-    }
     size_t begin = p->lex.span.begin;
     advance(p);
     nmf_value_expr_t *v = allocate(p, sizeof(*v));

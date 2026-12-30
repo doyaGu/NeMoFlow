@@ -1416,8 +1416,6 @@ const nmf_sources_t *nmf_specialize(const nmf_frontend_catalog_t *catalog, const
     for (i = 0; i < n; ++i) {
         const nmf_ast_t *tree = sources->units[i].tree;
         extensions |= tree->extensions;
-        if (tree->revision == NMF_LANGUAGE_CORE)
-            continue;
         for (size_t j = 0; j < tree->root_count; j++) {
             const root_t *r = tree->roots[j];
             overloaded |= r->kind == NMF_ROOT_OPERATION_DEFINITION && r->as.operation_definition.count > 1;

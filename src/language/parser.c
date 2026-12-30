@@ -26,16 +26,6 @@ enum {
     BLOCK_DEPTH = NMF_GRAPH_DEPTH_MAX /* Nested statements, and nested graph bodies. */
 };
 
-static _Thread_local nmf_language_revision_t revision = NMF_LANGUAGE_VALUES;
-
-nmf_language_revision_t nmf_language_select(nmf_language_revision_t selected)
-{
-    nmf_language_revision_t previous = revision;
-    if (selected >= NMF_LANGUAGE_CORE && selected <= NMF_LANGUAGE_VALUES)
-        revision = selected;
-    return previous;
-}
-
 typedef struct parser {
     nmf_ast_t *tree;
     const nmf_source_t *source; /* Stable source identity for AST spans. */
@@ -2896,9 +2886,6 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
                 fail(p, "Pulse connections belong in a graph body");
             else if (p->tree->physical_routes && operand && word(p, "physical"))
                 physical_route(p, &item);
-            else if (at_word(p, "link") || (operand &&
-                     (at_word(p, "flow") || at_word(p, "enqueue") || at_word(p, "dispatch"))))
-                fail(p, "Use a bare arrow for pulses, named arguments for data or 'on' for handlers");
             else if (at_word(p, "activation") && operand)
                 activation(p, &item);
             else
@@ -4450,7 +4437,6 @@ nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics,
     }
     /* The tree keeps its own copy of the text so that spans stay meaningful. */
     ast->physical_routes = physical_routes;
-    ast->revision = revision;
     ast->source = (nmf_source_t){path, text.data, text.size};
     parser_t p = {.tree = ast, .source = &ast->source, .arena = &arena, .diagnostics = diagnostics};
     p.resource_tail = &ast->resources;
@@ -4473,10 +4459,6 @@ nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics,
             const nmf_ast_root_t *last = roots.items[roots.count - 1];
             if (last->kind != NMF_ROOT_IMPORT || last->as.import.mount)
                 fail_at(&p, span_from(&p, begin), "Imports must precede other declarations");
-        }
-        if (p.extensions && ast->revision == NMF_LANGUAGE_CORE) {
-            fail(&p, "Type arguments and generic declarations require --language generics or values");
-            break;
         }
         declaration->span = span_from(&p, begin);
         declaration->origin = p.source;

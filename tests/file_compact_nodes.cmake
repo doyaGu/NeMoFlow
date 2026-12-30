@@ -214,7 +214,6 @@ set(pre "${pre} graph hud { export inout local total: int; }")
 equivalent(actionRemote "node copy: Identity(score) writes hud.total; Run -> copy;"
                         "node copy: Identity(score) writes hud.total; Run -> copy.in[0];")
 reject(actionScope "on Run { let n = lives; n = 1; }" "register that can be assigned")
-reject(removedAction "flow on Run as bad { if active { emit Yes; } emit No; }" "bare arrow")
 reject(actionAfterEmit "on Run { emit No; lives = true; }" "int")
 reject(actionValue "on Run { if lives { emit Yes; } }" "bool")
 reject(actionEmpty "on Run as empty {} order empty < missing;" "Unknown handler")

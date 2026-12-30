@@ -687,9 +687,6 @@ static void checks_operation_bodies(void)
         "operation F { () -> int = 1; () -> bool = true; }\n"
         "operation Pick { (x: int) -> bool = x != 0; (x: bool) -> bool = x; }\n"
         "operation G { () -> bool = Pick(F()); }";
-    nmf_language_revision_t previous = nmf_language_select(NMF_LANGUAGE_CORE);
-    rejects(ambiguous, NMF_INVALID_SOURCE, "Call to 'F' is ambiguous");
-    REQUIRE(nmf_language_select(previous) == NMF_LANGUAGE_CORE);
     rejects(ambiguous, NMF_INVALID_SOURCE, "Ambiguous operation overload after joint inference");
     rejects("operation F { () -> int = true ? 0 : F(); }", NMF_INVALID_SOURCE,
             "Recursive source operation call to 'F'");
