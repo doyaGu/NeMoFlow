@@ -27,15 +27,14 @@ function(check_roundtrip base exported rebuilt reexported)
     endif()
 endfunction()
 
-# A same-graph source replaces a declaration default just like a parent
-# connection does. No second backing local may survive serialization.
+# A component argument replaces the declaration default without a backing local.
 foreach(mode IN ITEMS implicit explicit)
     set(default "")
     if(mode STREQUAL "explicit")
         set(default " = 73")
     endif()
     set(stem "${SCRATCH}/default-${mode}")
-    file(WRITE "${stem}.nmf" "script Defaults { local v:int=2; pin x:int${default}; link v->x; }")
+    file(WRITE "${stem}.nmf" "block Input { pin x:int${default}; } script Defaults { local v:int=2; node source: Input(x: v); }")
     run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nms")
 endforeach()
 execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
@@ -92,7 +91,39 @@ script "Saved wires" {
     link "First stage".pout[0] -> "Second stage".pin[0];
 }
 ]=])
-file(WRITE "${source}" "${ordinary}")
+file(WRITE "${source}" [=[
+script "Saved wires" {
+    in Start;
+    out Done;
+    pin Direct: int from Bus;
+    pout RootResult: int = 71;
+    pout Fan: int = 39 writes "First stage"."Private state";
+    local Bus: int = 9;
+    local "Root local": int = 10;
+    graph "First stage" with (pin[0]: Fan, pout[0]: writes ["Root local", RootResult]) {
+        in Start;
+        out Done;
+        pin Value: int;
+        pin Default: int = 19;
+        pout Measured: int = 48 writes "Inner result";
+        export inout local "Private state": int = 0;
+        local "Inner result": int = 1;
+        Start -> Done;
+    }
+    graph "Second stage" with (pin[0]: "First stage".pout[0]) {
+        in Start;
+        out Done;
+        pin Input: int;
+        pout Output: int = 33 writes [Later, Earlier];
+        local Earlier: int = 1;
+        local Later: int = 2;
+        Start -> Done;
+    }
+    Start -> "First stage".in[0];
+    "First stage".out[0] -> "Second stage".in[0];
+    "Second stage".out[0] -> Done;
+}
+]=])
 run_cli(0 "" compile --new "${source}" -o "${base}")
 run_cli(0 "" decompile --no-import "${base}" -o "${exported}")
 file(READ "${exported}" actual)
@@ -155,7 +186,23 @@ script SharedPins {
     link First.pin[1] -> Second.pin[0];
 }
 ]=])
-file(WRITE "${SCRATCH}/shared.nmf" "${shared}")
+file(WRITE "${SCRATCH}/shared.nmf" [=[
+script SharedPins {
+    pin Source: int = 7;
+    pin Tap: int from Source;
+    pin FromChild: int from First.pin[1];
+    pout Feed: int = 17;
+    graph First with (pin[0]: Tap, pin[2]: Feed) {
+        pin Input: int;
+        pin Alias: int from Input;
+        pin External: int;
+        pin Forward: int from External;
+    }
+    graph Second with (pin[0]: First.pin[1]) {
+        pin Input: int;
+    }
+}
+]=])
 run_cli(0 "" compile --new "${SCRATCH}/shared.nmf" -o "${base}")
 run_cli(0 "" decompile --no-import "${base}" -o "${exported}")
 file(READ "${exported}" actual)
@@ -180,21 +227,17 @@ script StoredFeedback {
     local Total: int = 0;
     local Increment: int = 1;
     pout Snapshot: int = 0;
-    graph Relay {
+    graph Relay with (pin[0]: Snapshot) {
         pin Value: int;
-        pin Forward: int;
-        link Value -> Forward;
+        pin Forward: int from Value;
     }
     expose Relay.pin["Forward"] as pin Feed;
-    operation accumulate: O.Addition(int, int) -> int;
-    operation publish: O.Addition(int, int) -> int;
-    link Total -> accumulate.pin[0];
-    link Increment -> accumulate.pin[1];
-    link accumulate.pout[0] -> Total;
-    link Snapshot -> Relay.pin[0];
-    link Feed -> publish.pin[0];
-    link Increment -> publish.pin[1];
-    link publish.pout[0] -> Snapshot;
+    operation accumulate: O.Addition(int, int) -> int with {
+        pin[0] = Total; pin[1] = Increment; pout[0] writes Total;
+    }
+    operation publish: O.Addition(int, int) -> int with {
+        pin[0] = Feed; pin[1] = Increment; pout[0] writes Snapshot;
+    }
 }
 ]=])
 file(WRITE "${source}" "${feedback}")
@@ -203,9 +246,9 @@ run_cli(0 "" decompile --no-import "${base}" -o "${exported}")
 check_roundtrip("${base}" "${exported}" "${rebuilt}" "${SCRATCH}/stored-feedback.again.nmf")
 file(SHA256 "${base}" base_sha)
 
-string(REPLACE "link Total -> accumulate.pin[0];" "link publish.pout[0] -> accumulate.pin[0];"
+string(REPLACE "pin[0] = Total;" "pin[0] = publish.pout[0];"
     cycle "${feedback}")
-string(REPLACE "link Snapshot -> Relay.pin[0];" "link accumulate.pout[0] -> Relay.pin[0];"
+string(REPLACE "pin[0]: Snapshot" "pin[0]: accumulate.pout[0]"
     cycle "${cycle}")
 file(WRITE "${source}" "${cycle}")
 run_cli(2 "cyclic parameter reference:.*(accumulate.*Relay.*publish|Relay.*publish.*accumulate|publish.*accumulate.*Relay).*data-cycle[.]nmf:[0-9]+:[0-9]+"
@@ -213,13 +256,11 @@ run_cli(2 "cyclic parameter reference:.*(accumulate.*Relay.*publish|Relay.*publi
 
 file(WRITE "${source}" [=[
 script OutputCycle {
-    pout Result: int;
-    graph Stage { pout Result: int; }
-    link Result -> Stage.pout[0];
-    link Stage.pout[0] -> Result;
+    pout Result: int writes Stage.pout[0];
+    graph Stage with (pout[0]: writes Result) { pout Result: int; }
 }
 ]=])
-run_cli(2 "cyclic parameter output propagation:.*Stage.*data-cycle[.]nmf:5:[0-9]+"
+run_cli(2 "cyclic parameter output propagation:.*Stage.*data-cycle[.]nmf:3:[0-9]+"
     compile --new "${source}" -o "${base}")
 file(SHA256 "${base}" after)
 if(NOT after STREQUAL base_sha)
@@ -237,38 +278,32 @@ script SavedCycles {
     in Start;
     out Done;
     pin Signal: int;
-    pin Forward: int;
+    pin Forward: int from Signal;
     pin First: int;
-    pin Second: int;
-    pout Result: int;
+    pin Second: int from First;
+    pout Result: int writes Relay.pout[0];
     local Sink: int;
     local One: int = 1;
-    graph Relay { pout Return: int; }
+    graph Relay with (pout[0]: writes Sink) { pout Return: int; }
     node Source: Nop { in In; out Out; }
     graph Target {
         in In; out Out;
         node relay: Nop { in In; out Out; }
-        link In -> relay.in[0]; link relay.out[0] -> Out;
+        In -> relay.in[0]; relay.out[0] -> Out;
     }
     node Source2: Nop { in In; out Out; }
     graph Target2 {
         in In; out Out;
         node relay: Nop { in In; out Out; }
-        link In -> relay.in[0]; link relay.out[0] -> Out;
+        In -> relay.in[0]; relay.out[0] -> Out;
     }
-    operation step: O.Addition(int, int) -> int;
-    link Start -> Source.in[0];
-    link Source.out[0] -> Target.in[0];
-    link Target.out[0] -> Done;
-    link Start -> Source2.in[0];
-    link Source2.out[0] -> Target2.in[0];
-    link Target2.out[0] -> Done;
-    link Signal -> Forward;
-    link First -> Second;
-    link Forward -> step.pin[0];
-    link One -> step.pin[1];
-    link Result -> Relay.pout[0];
-    link Relay.pout[0] -> Sink;
+    operation step: O.Addition(int, int) -> int with { pin[0] = Forward; pin[1] = One; }
+    Start -> Source.in[0];
+    Source.out[0] -> Target.in[0];
+    Target.out[0] -> Done;
+    Start -> Source2.in[0];
+    Source2.out[0] -> Target2.in[0];
+    Target2.out[0] -> Done;
 }
 ]=])
 run_cli(0 "" compile --new "${source}" -o "${acyclic}")
@@ -325,23 +360,23 @@ file(MAKE_DIRECTORY "${overlay_dir}")
 set(overlay "${overlay_dir}/edit.nmf")
 set(bridge [=[
     ref src: node<Nop> = path("Source"); ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;
+    ref old: edge = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;
     graph bridge {
         in Activate; out Done;
         node hop: Nop { in In; out Out; }
-        link Activate -> hop.in[0]; link hop.out[0] -> Done;
+        Activate -> hop.in[0]; hop.out[0] -> Done;
     }
-    link src.out[0] -> bridge.in[0]; link bridge.out[0] -> dst.in[0];
+    src.out[0] -> bridge.in[0]; bridge.out[0] -> dst.in[0];
 ]=])
 set(bridge2 [=[
     ref src2: node<Nop> = path("Source2"); ref dst2: graph = path("Target2");
-    ref old2: link = edge(src2.out[0], dst2.in[0], initial_delay: 0, current_delay: 0); delete old2;
+    ref old2: edge = edge(src2.out[0], dst2.in[0], initial_delay: 0, current_delay: 0); delete old2;
     graph bridge2 {
         in Activate; out Done;
         node hop: Nop { in In; out Out; }
-        link Activate -> hop.in[0]; link hop.out[0] -> Done;
+        Activate -> hop.in[0]; hop.out[0] -> Done;
     }
-    link src2.out[0] -> bridge2.in[0]; link bridge2.out[0] -> dst2.in[0];
+    src2.out[0] -> bridge2.in[0]; bridge2.out[0] -> dst2.in[0];
 ]=])
 set(cycle_warning "W_FLOW_DATA_CYCLE: baseline lazy read.*W_FLOW_DATA_CYCLE: baseline output propagation")
 foreach(version IN ITEMS single set)
@@ -380,10 +415,8 @@ script Exposed {
         expose counter.pout[0] as pout Result;
         node counter: Counter;
     }
-    expose Stage.pin["Limit"] as pin PublicLimit;
-    expose Stage.pout[0] as pout PublicResult;
-    link Bus -> PublicLimit;
-    link PublicResult -> Sink;
+    expose Stage.pin["Limit"] as pin PublicLimit from Bus;
+    expose Stage.pout[0] as pout PublicResult writes Sink;
 }
 ]=])
 function(check_exposure file)
@@ -408,14 +441,15 @@ endforeach()
 check_roundtrip("${base}" "${exported}" "${rebuilt}" "${SCRATCH}/expose.again.nmf")
 check_exposure("${rebuilt}")
 
-string(REPLACE "link Bus -> PublicLimit;" "link Bus -> Stage.pin[1];" indexed "${exposing}")
+string(REPLACE "PublicLimit from Bus" "PublicLimit" indexed "${exposing}")
+string(REPLACE "graph Stage {" "graph Stage with (pin[1]: Bus) {" indexed "${indexed}")
 file(WRITE "${source}" "${indexed}")
 run_cli(0 "" compile --new "${source}" -o "${SCRATCH}/expose-indexed.nms")
 check_exposure("${SCRATCH}/expose-indexed.nms")
 
 file(SHA256 "${base}" base_sha)
-string(REPLACE "    expose Stage.pout[0] as pout PublicResult;"
-    "    expose Stage.pout[0] as pout PublicResult;\n    expose Stage.pout[0] as pout Again;"
+string(REPLACE "    expose Stage.pout[0] as pout PublicResult writes Sink;"
+    "    expose Stage.pout[0] as pout PublicResult writes Sink;\n    expose Stage.pout[0] as pout Again;"
     duplicate "${exposing}")
 file(WRITE "${source}" "${duplicate}")
 run_cli(2 "expose a parameter only once" compile --new "${source}" -o "${base}")
@@ -446,17 +480,14 @@ script ExposedGraphs {
         graph Leaf {
             pin Value: int;
             pin Fallback: int = 2;
-            pout Result: int = 21;
+            pout Result: int = 21 writes Internal;
             local Internal: int = 0;
-            link Result -> Internal;
         }
         expose Leaf.pin[0] as pin StageValue;
         expose Leaf.pout[0] as pout StageResult;
     }
-    expose Stage.pin[1] as pin PublicValue;
-    expose Stage.pout[0] as pout PublicResult;
-    link Bus -> PublicValue;
-    link PublicResult -> Sink;
+    expose Stage.pin[1] as pin PublicValue from Bus;
+    expose Stage.pout[0] as pout PublicResult writes Sink;
 }
 ]=])
 file(READ "${source}" structured_source)
@@ -491,7 +522,7 @@ foreach(mode IN ITEMS linked unconnected)
     # are still visible through two levels of exposures.
     string(REPLACE "Internal" "\"$flow.retained\"" retained_source "${structured_source}")
     if(mode STREQUAL unconnected)
-        string(REPLACE "    link Bus -> PublicValue;\n" "" retained_source "${retained_source}")
+        string(REPLACE "PublicValue from Bus;" "PublicValue;" retained_source "${retained_source}")
         string(REPLACE "    link PublicResult -> Sink;\n" "" retained_source "${retained_source}")
     endif()
     file(WRITE "${source}" "${retained_source}")
@@ -541,16 +572,13 @@ script NativeExposure {
     local Sink: int = 0;
     local Copied: float = 0.0;
     node "Native counter": Counter;
-    node Copy: Identity with { pin "pIn 0" = 6.25; }
-    expose "Native counter".pin[0] as pin Limit;
-    expose "Native counter".pout[0] as pout Result;
-    link Bus -> Limit;
-    link Result -> Sink;
-    link Copy.pout[0] -> Copied;
-    link Start -> "Native counter".in[0];
-    link "Native counter".out[0] -> Done;
-    link "Native counter".out[1] -> Copy.in[0];
-    link Copy.out[0] -> Done;
+    node Copy: Identity(pout[0]: writes Copied) with { pin "pIn 0" = 6.25; }
+    expose "Native counter".pin[0] as pin Limit from Bus;
+    expose "Native counter".pout[0] as pout Result writes Sink;
+    Start -> "Native counter".in[0];
+    "Native counter".out[0] -> Done;
+    "Native counter".out[1] -> Copy.in[0];
+    Copy.out[0] -> Done;
 }
 ]=])
 run_cli(0 "" compile --new "${source}" -o "${base}")
@@ -601,9 +629,8 @@ set(publishing [=[
     in Publish;
     in Reset;
     out Done;
-    pout Value: int = 42;
+    pout Value: int = 42 writes Sink;
     local Sink: int;
-    link Value -> Sink;
     on Publish as write { update { Value = 19; } Value += 1; emit Done; }
     on Reset as clear { Value = 0; }
     order write < clear;
@@ -633,13 +660,12 @@ run_cli(2 "needs an int data output" compile --new "${source}" -o "${rebuilt}")
 
 file(WRITE "${source}" [=[
 script ExternalWriter {
-    graph Values { pout External: int = 27; }
+    graph Values with (pout[0]: writes Child.pout[0]) { pout External: int = 27; }
     graph Child {
         in Go;
         pout Result: int;
         on Go as publish { Result = 1; }
     }
-    link Values.pout[0] -> Child.pout[0];
 }
 ]=])
 run_cli(2 "only the handlers write a behavior's data outputs" compile --new "${source}" -o "${rebuilt}")
@@ -656,15 +682,13 @@ script Lazy {
     wire Remainder: int = Value % (Value / 2147483647 + 2);
     wire Bounded: int = (Value % 3) + 2147483645;
     wire Zero: int = Half % -1;
-    graph Child {
+    graph Child with (pin[0]: Remainder) {
         pin Input: int;
-        graph Sink { pin Flag: bool = false; }
+        graph Sink with (pin[0]: from lane[0].Match) { pin Flag: bool = false; }
         generate lane for i in 0..1 {
             wire Match: bool = !(Input + 1 < i);
         }
-        link lane[0].Match -> Sink.pin[0];
     }
-    link Remainder -> Child.pin[0];
 }
 ]=])
 file(WRITE "${source}" "${lazy}")
@@ -683,24 +707,22 @@ run_cli(0 "" compile "${SCRATCH}/lazy.quoted.nmf" "${base}" -o "${SCRATCH}/lazy.
 execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files "${base}" "${SCRATCH}/lazy.quoted.nms"
                 COMMAND_ERROR_IS_FATAL ANY)
 
-string(REPLACE "    link Remainder -> Child.pin[0];\n" "" unbound "${lazy}")
+string(REPLACE " with (pin[0]: Remainder)" "" unbound "${lazy}")
 file(WRITE "${source}" "${unbound}")
 run_cli(2 "wire reads an input without a bound source" compile --new "${source}" -o "${rebuilt}")
 
 file(WRITE "${source}" [=[
 script Lazy {
-    pin Input: bool;
+    pin Input: bool from Reply;
     wire Reply: bool = !Input;
-    link Reply -> Input;
 }
 ]=])
 run_cli(2 "cyclic wire dependency" compile --new "${source}" -o "${rebuilt}")
 
 file(WRITE "${source}" [=[
 script Lazy {
-    pin Input: int;
+    pin Input: int from Reply;
     wire Reply: int = Input % 3;
-    link Reply -> Input;
 }
 ]=])
 run_cli(2 "cyclic wire dependency" compile --new "${source}" -o "${rebuilt}")
@@ -716,9 +738,8 @@ run_cli(2 "cyclic wire dependency" compile --new "${source}" -o "${rebuilt}")
 file(WRITE "${source}" [=[
 import operations as O;
 script Lazy {
-    pin Input: bool;
+    pin Input: bool from random.pout[0];
     operation random: O.Random() -> bool;
-    link random.pout[0] -> Input;
     wire Reply: bool = !Input;
 }
 ]=])
@@ -726,9 +747,8 @@ run_cli(2 "operation whose lazy evaluation is not verified" compile --new "${sou
 
 file(WRITE "${source}" [=[
 script Lazy {
-    local Value: int = 8;
+    pout Value: int = 8 writes Alias;
     wire Alias: int = Value;
-    link Value -> Alias;
 }
 ]=])
 run_cli(2 "a wire is read-only" compile --new "${source}" -o "${rebuilt}")
@@ -768,12 +788,10 @@ file(WRITE "${source}" [=[
 script ShortCircuit {
     local Gate: bool = true;
     local Value: int = 10;
-    graph Sink { pin Match: bool; pin Either: bool; }
+    graph Sink with (pin[0]: Match, pin[1]: Either) { pin Match: bool; pin Either: bool; }
     wire IsZero: bool = Value == 0;
     wire Match: bool = Gate && !IsZero;
     wire Either: bool = IsZero || Match;
-    link Match -> Sink.pin[0];
-    link Either -> Sink.pin[1];
 }
 ]=])
 run_cli(0 "" compile --new "${source}" -o "${base}")
@@ -837,38 +855,24 @@ file(WRITE "${stem}.nmf" [=[
 import operations as operations;
 script SharedInputs {
     local Value: int = 12;
-    pin Source: int;
-    pin Alias: int;
-    pin Divisor: int;
+    pin Source: int from Value;
+    pin Alias: int from Source;
+    pin Divisor: int from Positive;
     pin Unbound: int;
-    pin Sample: int;
-    link Value -> Source;
-    link Source -> Alias;
+    pin Sample: int from random.pout[0];
     wire Positive: int = Value / 2147483647 + 2;
-    link Positive -> Divisor;
     wire Half: int = Alias / 2;
     wire Quotient: int = Alias / Divisor;
     wire Rest: int = Alias % -3;
-    operation unbound: operations.Division(int, int) -> int;
-    link Value -> unbound.pin[0];
-    link Unbound -> unbound.pin[1];
-    operation unsafe: operations.Division(int, int) -> int;
-    link Value -> unsafe.pin[0];
-    link Alias -> unsafe.pin[1];
-    operation random: operations.Random(int, int) -> int;
-    link Value -> random.pin[0];
-    link Value -> random.pin[1];
-    link random.pout[0] -> Sample;
-    operation effectful: operations.Superior(int, int) -> bool;
-    link Sample -> effectful.pin[0];
-    link Value -> effectful.pin[1];
-    graph Child {
+    operation unbound: operations.Division(int, int) -> int with { pin[0] = Value; pin[1] = Unbound; }
+    operation unsafe: operations.Division(int, int) -> int with { pin[0] = Value; pin[1] = Alias; }
+    operation random: operations.Random(int, int) -> int with { pin[0] = Value; pin[1] = Value; }
+    operation effectful: operations.Superior(int, int) -> bool with { pin[0] = Sample; pin[1] = Value; }
+    graph Child with (pin[0]: Alias, pin[1]: Divisor) {
         pin Argument: int;
         pin Denominator: int;
         wire Ratio: int = Argument / Denominator;
     }
-    link Alias -> Child.pin[0];
-    link Divisor -> Child.pin[1];
 }
 ]=])
 run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nms")
@@ -904,22 +908,15 @@ script LiftEffects {
     local Value: int = 5;
     local Divisor: int = 1;
     local Published: bool;
-    operation safe: O.Equal(int, int) -> bool;
-    link Value -> safe.pin[0]; link Divisor -> safe.pin[1];
-    operation publisher: O.Not(bool) -> bool;
-    link safe.pout[0] -> publisher.pin[0];
-    link publisher.pout[0] -> Published;
+    operation safe: O.Equal(int, int) -> bool with { pin[0] = Value; pin[1] = Divisor; }
+    operation publisher: O.Not(bool) -> bool with { pin[0] = safe.pout[0]; pout[0] writes Published; }
     operation random: O.Random() -> bool;
-    operation guarded: O.And(bool, bool) -> bool;
-    link Gate -> guarded.pin[0]; link random.pout[0] -> guarded.pin[1];
-    operation division: O.Division(int, int) -> int;
-    link Value -> division.pin[0]; link Divisor -> division.pin[1];
-    operation comparison: O.Equal(int, int) -> bool;
-    link division.pout[0] -> comparison.pin[0]; link Value -> comparison.pin[1];
+    operation guarded: O.And(bool, bool) -> bool with { pin[0] = Gate; pin[1] = random.pout[0]; }
+    operation division: O.Division(int, int) -> int with { pin[0] = Value; pin[1] = Divisor; }
+    operation comparison: O.Equal(int, int) -> bool with { pin[0] = division.pout[0]; pin[1] = Value; }
     graph Nested {
         local A: bool;
-        operation invert: O.Not(bool) -> bool;
-        link A -> invert.pin[0];
+        operation invert: O.Not(bool) -> bool with { pin[0] = A; }
     }
 }
 ]=])
@@ -958,23 +955,18 @@ script Arithmetic {
     graph ZeroDivisor {
         local A: int = 5;
         local "$wire.literal": int = 0;
-        operation unsafe: O.Division(int, int) -> int;
-        link A -> unsafe.pin[0]; link "$wire.literal" -> unsafe.pin[1];
+        operation unsafe: O.Division(int, int) -> int with { pin[0] = A; pin[1] = "$wire.literal"; }
     }
     graph Overflow {
         local A: int = 5;
         local "$wire.literal": int = -1;
-        operation unsafe: O.Division(int, int) -> int;
-        link A -> unsafe.pin[0]; link "$wire.literal" -> unsafe.pin[1];
+        operation unsafe: O.Division(int, int) -> int with { pin[0] = A; pin[1] = "$wire.literal"; }
     }
     graph WrittenSlot {
         local A: int = 5;
         local "$wire.literal": int = 2;
-        operation writer: O.Addition(int, int) -> int;
-        link A -> writer.pin[0]; link A -> writer.pin[1];
-        link writer.pout[0] -> "$wire.literal";
-        operation unsafe: O.Division(int, int) -> int;
-        link A -> unsafe.pin[0]; link "$wire.literal" -> unsafe.pin[1];
+        operation writer: O.Addition(int, int) -> int with { pin[0] = A; pin[1] = A; pout[0] writes "$wire.literal"; }
+        operation unsafe: O.Division(int, int) -> int with { pin[0] = A; pin[1] = "$wire.literal"; }
     }
 }
 ]=])
@@ -1021,45 +1013,43 @@ script Remainder {
     local Other: int = -7;
     local "$wire.literal": int = -3;
     graph Observer { pin Number: int; }
-    operation quotient: O.Division(int, int) -> int;
-    operation product: O.Multiplication(int, int) -> int;
-    operation difference: O.Subtraction(int, int) -> int;
-    link Value -> quotient.pin[0]; link "$wire.literal" -> quotient.pin[1];
-    link quotient.pout[0] -> product.pin[0]; link "$wire.literal" -> product.pin[1];
-    link Value -> difference.pin[0]; link product.pout[0] -> difference.pin[1];
-    // observe
+    operation quotient: O.Division(int, int) -> int with {
+        pin[0] = Value; pin[1] = "$wire.literal"; // publish
+    }
+    operation product: O.Multiplication(int, int) -> int with { pin[0] = quotient.pout[0]; pin[1] = "$wire.literal"; }
+    operation difference: O.Subtraction(int, int) -> int with { pin[0] = Value; pin[1] = product.pout[0]; }
 }
 ]=])
 foreach(case IN ITEMS share_quotient share_product share_input bounded_product different_dividend different_divisor
                       share_subtraction_input publishing_helper legacy_modulo zero overflow)
     set(fixture "${native_remainder}")
     if(case STREQUAL share_quotient)
-        string(REPLACE "// observe" "link quotient.pout[0] -> Observer.pin[0];" fixture "${fixture}")
+        string(REPLACE "graph Observer {" "graph Observer with (pin[0]: quotient.pout[0]) {" fixture "${fixture}")
     elseif(case STREQUAL share_product)
-        string(REPLACE "// observe" "link product.pout[0] -> Observer.pin[0];" fixture "${fixture}")
+        string(REPLACE "graph Observer {" "graph Observer with (pin[0]: product.pout[0]) {" fixture "${fixture}")
     elseif(case STREQUAL share_input)
-        string(REPLACE "// observe" "link quotient.pin[0] -> Observer.pin[0];" fixture "${fixture}")
+        string(REPLACE "graph Observer {" "graph Observer with (pin[0]: quotient.pin[0]) {" fixture "${fixture}")
     elseif(case STREQUAL share_subtraction_input)
-        string(REPLACE "// observe" "link difference.pin[1] -> Observer.pin[0];" fixture "${fixture}")
+        string(REPLACE "graph Observer {" "graph Observer with (pin[0]: difference.pin[1]) {" fixture "${fixture}")
     elseif(case STREQUAL bounded_product)
         string(REPLACE "local \"$wire.literal\": int = -3;" "wire Divisor: int = Value / 2147483647 + 2;"
                fixture "${fixture}")
-        string(REPLACE "\"$wire.literal\" ->" "Divisor ->" fixture "${fixture}")
-        string(REPLACE "// observe" "link product.pout[0] -> Observer.pin[0];" fixture "${fixture}")
+        string(REPLACE "= \"$wire.literal\";" "= Divisor;" fixture "${fixture}")
+        string(REPLACE "graph Observer {" "graph Observer with (pin[0]: product.pout[0]) {" fixture "${fixture}")
     elseif(case STREQUAL different_dividend)
-        string(REPLACE "Value -> difference.pin[0]" "Other -> difference.pin[0]" fixture "${fixture}")
+        string(REPLACE "Value; pin[1] = product" "Other; pin[1] = product" fixture "${fixture}")
     elseif(case STREQUAL different_divisor)
-        string(REPLACE "\"$wire.literal\" -> product.pin[1]" "Other -> product.pin[1]" fixture "${fixture}")
+        string(REPLACE "quotient.pout[0]; pin[1] = \"$wire.literal\"" "quotient.pout[0]; pin[1] = Other" fixture "${fixture}")
     elseif(case STREQUAL publishing_helper)
-        string(REPLACE "// observe" "local Published: int; link quotient.pout[0] -> Published;" fixture "${fixture}")
+        string(REPLACE "// publish" "pout[0] writes Published;" fixture "${fixture}")
+        string(REPLACE "local Value:" "local Published: int; local Value:" fixture "${fixture}")
     elseif(case STREQUAL legacy_modulo)
         set(fixture [=[
 import operations as O;
 script Remainder {
     local Value: int = -7;
     local "$wire.literal": int = -3;
-    operation legacy: O.Modulo(int, int) -> int;
-    link Value -> legacy.pin[0]; link "$wire.literal" -> legacy.pin[1];
+    operation legacy: O.Modulo(int, int) -> int with { pin[0] = Value; pin[1] = "$wire.literal"; }
 }
 ]=])
     elseif(case STREQUAL zero)

@@ -28,6 +28,12 @@ static bool data_endpoint(const nmf_ast_expr_t *e, bool place_only)
         const nmf_ast_postfix_t *s = e->as.path.postfix + i;
         if (s->kind == NMF_POSTFIX_MEMBER)
             continue;
+        /* A generated scope can qualify a source, e.g. lane[0].Match.
+         * A subscript alone does not grant access to a storage slot. */
+        if (!place_only && s->kind == NMF_POSTFIX_INDEX && i + 1 < e->as.path.count &&
+            slot_index(s->as.index) && s->as.index->as.value->kind == NMF_VALUE_UNSIGNED &&
+            (s[1].kind == NMF_POSTFIX_MEMBER || s[1].kind == NMF_POSTFIX_PORT))
+            continue;
         return !place_only && i + 1 == e->as.path.count && s->kind == NMF_POSTFIX_PORT &&
                !nmf_text_is(s->as.port.lane.text, "in") && !nmf_text_is(s->as.port.lane.text, "out") &&
                slot_index(s->as.port.index);

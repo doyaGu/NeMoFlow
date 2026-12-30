@@ -152,6 +152,13 @@ static nmf_ast_expr_t *flow_end(elaboration_t *e, nmf_ast_items_t items, nmf_ast
         fail(e, x->span, "Expected a graph pulse or direct child. Bind data with named arguments");
         return NULL;
     }
+    /* In source-only analysis a native prototype may not be loaded.
+     * Keep the explicit lane for the catalog pass. Never infer a default
+     * from an unknown schema or defer an index on a known empty one. */
+    if (!bare && !e->catalog && child->kind == NMF_ITEM_NODE && !child->as.node.exact &&
+        !child->as.node.declared_ports && !child->as.node.prototype && !child->as.node.body.count &&
+        port_path(x, from ? "out" : "in"))
+        return x;
     slots_t ports = pulse_slots(e, child, from ? NMF_PORT_OUT : NMF_PORT_IN);
     if (bare && ports.count != 1) {
         fail(e, x->span, "A bare child requires one pulse %s, '%s' has %zu",
