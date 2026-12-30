@@ -1795,7 +1795,10 @@ static nmf_status_t resolve_remotes(declaring_t *c)
 {
     nmf_structure_t *s = c->s;
     nmf_status_t status = NMF_OK;
-    size_t inserted = 0;
+    size_t inserted = 0, counted = 0;
+    size_t *ordinals = c->remote_count ? calloc(s->count, sizeof(*ordinals)) : NULL;
+    if (c->remote_count && !ordinals)
+        status = NMF_OUT_OF_MEMORY;
     for (size_t i = 0; status == NMF_OK && i < c->remote_count; i++) {
         const pending_remote_t *r = &c->remotes[i];
         const nmf_ast_expr_t *e = r->path;
@@ -1854,9 +1857,18 @@ static nmf_status_t resolve_remotes(declaring_t *c)
             if (!grown)
                 status = NMF_OUT_OF_MEMORY;
             else {
+                /* Qualified endpoints are visited in emission order. Include
+                 * earlier local publications, excluding pulls of the same output. */
+                while (counted < r->wire_position + inserted) {
+                    nmf_wire_t wire = s->wires[counted++];
+                    if (s->roles[wire.to].kind == NMF_ROLE_LOCAL || s->roles[wire.to].kind == NMF_ROLE_POUT)
+                        ++ordinals[wire.from];
+                }
+                size_t ordinal = r->reads ? 0 : ordinals[r->role]++;
                 s->remotes = grown;
                 s->remotes[s->remote_count++] =
                     (nmf_remote_t){.role = r->role, .reads = r->reads, .path = path, .count = n,
+                                   .ordinal = ordinal, .parameter = n == 1 && e->as.path.bound_slot,
                                    .local_source = e->as.path.bound_slot &&
                                        e->as.path.bound_slot->as.port.lane == NMF_PORT_LOCAL,
                                    .site = site(c)};
@@ -1867,6 +1879,7 @@ static nmf_status_t resolve_remotes(declaring_t *c)
             free(path[k]);
         free(path);
     }
+    free(ordinals);
     /* The last writer cached by nmf_structure_wire follows the final
      * publication order, including the links that were already present. */
     if (inserted && status == NMF_OK)

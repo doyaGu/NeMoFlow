@@ -540,7 +540,7 @@ nmo_status_t nmf_create_objects(nmo_behavior_execution_t *execution, const nmf_a
         for (size_t i = 0; i < n; ++i)
             linked |= tree->roots[i]->site != NULL;
         st = nmf_structure_connect_remotes(tx, (const nmf_structure_t *const *)c.graphs, n,
-                                            linked ? tree : NULL, c.ids, report);
+                                            linked ? tree : NULL, c.ids, storage, report);
     }
     if (st != NMO_OK) goto done;
     size_t count = nmo_object_repository_get_count(c.repo);

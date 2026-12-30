@@ -32,6 +32,8 @@ typedef struct nmf_remote {
     /* The role holds the script `path` names, which it reads or writes
      * nothing of. */
     bool object;
+    bool parameter; /* A direct document Parameter, not a script's member. */
+    size_t ordinal; /* Position among this output's immediate publications. */
     bool local_source; /* A linked document local, checked by the declaration binder. */
     char **path; /* The script's name, its graphs' and the slot's. */
     size_t count;

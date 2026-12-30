@@ -3150,6 +3150,11 @@ static void bind_data(elaboration_t *e, nmf_static_scope_t *env, const symbols_t
             bind_data(e, env, syms, links, owner, port, end->as.list.items[i]);
         return;
     }
+    if (end->kind == NMF_EXPR_VALUE && end->as.value->kind == NMF_VALUE_REF) {
+        end = document_position(e, end).source;
+        if (!end)
+            return;
+    }
     bool remote = qualified_slot(e, env, syms, end);
     nmf_ast_item_t *link = slot_link(e, owner, port, end);
     if (!link)
@@ -3272,6 +3277,11 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
                         nmf_text_t name;
                         if (nmf_ast_endpoint_name(one, &name))
                             one = new_path(e, (nmf_ast_name_t){.text = name, .span = one->span, .quoted = true}, one->span);
+                        if (!one)
+                            break;
+                    }
+                    if (one->kind == NMF_EXPR_VALUE && one->as.value->kind == NMF_VALUE_REF) {
+                        one = document_position(e, one).source;
                         if (!one)
                             break;
                     }

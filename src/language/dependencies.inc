@@ -140,6 +140,41 @@ static dependency_value_t dependency_identity(elaboration_t *e, dependency_frame
     return (dependency_value_t){0};
 }
 
+/* In a position context &p denotes the payload of the one assembled
+ * Parameter. In an identity context it still denotes the object itself.
+ * This descriptor is for checking and address resolution, never a new slot. */
+static dependency_value_t document_position(elaboration_t *e, const nmf_ast_expr_t *x)
+{
+    const nmf_ast_root_t *r = dependency_instance(e, x->as.value->as.text);
+    nmf_guid_t type = {0};
+    if (!e->documents || !e->documents->parameter_class ||
+        instance_class(e, r) != e->documents->parameter_class ||
+        !nmf_ast_guid(nmf_ast_record_field(r->as.object.fields, "guid"), &type)) {
+        fail(e, x->span, "Expected an assembled Parameter with a declared payload type");
+        return (dependency_value_t){0};
+    }
+    const nmf_word_t *word = nmf_word_of_guid(type);
+    const nmf_catalog_t *catalog = e->catalog ? e->catalog->native_catalog : NULL;
+    const char *name = word ? word->word : catalog && catalog->type_name
+        ? catalog->type_name(catalog->user, type) : NULL;
+    if (!name) {
+        fail(e, x->span, "No registered representation for this Parameter payload");
+        return (dependency_value_t){0};
+    }
+    nmf_ast_item_t *slot = new_item(e, NMF_ITEM_PORT, x->span);
+    nmf_ast_expr_t *path = new_path(e, r->name, x->span);
+    if (!slot || !path)
+        return (dependency_value_t){0};
+    slot->as.port.name = r->name;
+    slot->as.port.lane = NMF_PORT_LOCAL;
+    slot->as.port.type.name = (nmf_ast_name_t){.text = literal(name), .span = x->span};
+    slot->as.port.host_type = type;
+    path->as.path.script_site = r->site;
+    path->as.path.bound_slot = slot;
+    return (dependency_value_t){.role = NMF_DEP_INOUT, .source = path, .slot = slot,
+                                .scope = nmf_scopes_top_of(&e->blocks.scopes, r->site->unit)};
+}
+
 static bool dependency_type(elaboration_t *e, dependency_value_t v, size_t scope, const nmf_dependency_t *d,
                             nmf_span_t site)
 {
@@ -320,6 +355,8 @@ static dependency_value_t dependency_place(elaboration_t *e, dependency_frame_t 
                                            bool forward, size_t hops)
 {
     nmf_text_t quoted;
+    if (x && x->kind == NMF_EXPR_VALUE && x->as.value->kind == NMF_VALUE_REF)
+        return document_position(e, x);
     if (x && nmf_static_string(x, &quoted))
         x = new_path(e, (nmf_ast_name_t){.text = quoted, .span = x->span, .quoted = true}, x->span);
     if (!x || x->kind != NMF_EXPR_PATH || x->as.path.base || hops > NESTING) {
@@ -578,6 +615,11 @@ static nmf_ast_arguments_t dependency_arguments(elaboration_t *e, nmf_ast_argume
 
 static nmf_ast_expr_t *dependency_use(elaboration_t *e, nmf_ast_expr_t *x, bool write)
 {
+    if (x && !e->st.failed && x->kind == NMF_EXPR_VALUE && x->as.value->kind == NMF_VALUE_REF &&
+        (write || x->mode == NMF_ARG_FROM)) {
+        dependency_value_t p = document_position(e, x);
+        return p.source ? p.source : x;
+    }
     if (!x || e->st.failed || x->kind == NMF_EXPR_VALUE)
         return x;
     nmf_ast_expr_t *out = nmf_static_alloc(&e->st, sizeof(*out));

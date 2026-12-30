@@ -199,6 +199,40 @@ def contracts(directory, cli, unit, engine, data):
     }"""))
     assert [r[2] for r in clear.values() if r[1] == "output"] == [list(ids(clear, "b", "a", "d", "c"))]
 
+    parameter = """object store: Parameter {name:"Value";guid:guid"5a5716fd-44e276d7";value:"0";}"""
+    joint = """block Reader(read n:int){pin borrowed:int from n;}
+    block Writer(write dst:int){local initial:int=5;node cp:Identity(initial) writes dst;}
+    script S {local x:int;local y:int;
+    pin direct:int from &store;
+    node r: Reader(n:&store);
+    node w: Writer(dst:write &store);
+    pout published:int writes [x,&store,y];
+    }"""
+    rows = edges(build("parameter", parameter + joint))
+    store, direct, borrowed, out, x, y, published = ids(
+        rows, "Value", "direct", "borrowed", "pOut 0", "x", "y", "published")
+    assert rows[direct][2] == rows[borrowed][2] == rows[out][2] == [store]
+    assert rows[published][2] == [x, store, y]
+    imported = directory / "positions.nmf"
+    imported.write_text("export " + parameter)
+    use = 'import "./positions.nmf" as P; ' + joint.replace("&store", "&P.store")
+    build("notMounted", use, "not mounted")
+    linked = edges(build("mounted", use.replace("import", "mount")))
+    assert linked == rows
+    mixed = edges(build("mixed", parameter + """
+        script W {export inout local x:int;}
+        script S {local y:int; pout v:int writes [W.x,&store,y];}"""))
+    v, = ids(mixed, "v")
+    assert mixed[v][2] == list(ids(mixed, "x", "Value", "y"))
+    build("repeated", parameter + """script S {export write sink:int=&store;
+          local x:int; node n:Identity(x) writes [sink,&store];}""", "duplicate publication")
+    build("ordinary", "object g:Group {} script S {pout x:int writes &g;}", "assembled Parameter")
+    build("payload", parameter + "script S {pout x:bool writes &store;}", "payload type")
+    build("exclusive", """script S {local x:int; graph C {pout v:int; in tick;on tick {v=0;}}
+          node n:Identity(x) writes C.v;}""", "only the handlers")
+    build("deadArm", "script S {wire v:bool=false && (8/0==4);}", "divide by zero")
+    build("overflow", "script S {local a:int; local b:int; wire v:int=a+b;}", "overflow int32")
+
     for name, text in (
         ("member", """script Forward {in tick;out done;graph n { export local a:int=42;} on tick {let v=n.a; if v==42 && v>1 {emit done;}}}"""),
         ("inout", """block B(inout n:int) {in tick; out done; on tick {let v=n; if v==42 {emit done;} } } script Forward {in tick; out done;local a:int=42;node b:B(n:inout a);tick -> b -> done;}"""),

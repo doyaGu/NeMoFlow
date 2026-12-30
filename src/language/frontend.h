@@ -122,6 +122,7 @@ typedef struct nmf_document_hooks {
     bool (*indexed)(const nmf_ast_t *);
     unsigned (*class_id)(const nmf_sources_t *, size_t unit, nmf_ast_type_ref_t);
     bool (*derives)(unsigned, unsigned);
+    unsigned parameter_class; /* Document-owned, value-bearing Parameter. */
     void (*check)(struct nmf_static *, const nmf_sources_t *, nmf_ast_t *);
 } nmf_document_hooks_t;
 struct nmf_blocks;

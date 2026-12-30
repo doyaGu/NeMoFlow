@@ -1156,9 +1156,55 @@ static bool bind_interface(nmf_structure_t *s, const nmo_object_repository_t *re
     return true;
 }
 
+/* Document Parameters have no behavior owner. Resolve their identities
+ * after the document is assembled, using the same arena as other references
+ * stored until save. Script-owned slots still go through the graph editor. */
+static nmo_status_t bind_parameter(nmo_script_edit_tx_t *tx, nmo_arena_t *arena,
+                                   const nmf_role_t *role, const nmf_remote_t *remote,
+                                   nmo_object_id_t target, nmf_report_t *report)
+{
+    const nmo_object_repository_t *repo = nmo_document_get_repository(nmo_script_edit_document(tx));
+    const nmo_object_t *p = nmo_object_repository_find_by_id(repo, target);
+    const nmo_object_t *port = nmo_object_repository_find_by_id(repo, role->id);
+    if (!arena || !p || p->class_id != NMO_CID_PARAMETER || !p->state || !port || !port->state)
+        return nmf_error(report, NMO_ERR_INVALID_STATE, "E_FLOW_OBJECT: unresolved document Parameter");
+    const nmo_parameter_state_t *value = p->state;
+    if (!nmo_guid_equals(value->type_guid, nmf_libnmo_guid(role->type)))
+        return nmf_error(report, NMO_ERR_INVALID_ARGUMENT, "E_FLOW_STATIC: Parameter payload type mismatch");
+    if (remote->reads && port->class_id == NMO_CID_PARAMETERIN) {
+        nmo_parameterin_state_t *input = port->state;
+        if (nmo_parameterin_source_id(input))
+            return nmf_error(report, NMO_ERR_INVALID_STATE, "E_FLOW_STATIC: input already has a source");
+        input->is_shared = false;
+        nmo_parameterin_set_source_id(input, target);
+    } else if (!remote->reads && port->class_id == NMO_CID_PARAMETEROUT) {
+        nmo_parameterout_state_t *output = port->state;
+        size_t n = output->destination_count, at = remote->ordinal;
+        if (at > n || n == UINT32_MAX)
+            return NMO_ERR_INVALID_STATE;
+        for (uint32_t j = 0; j < n; ++j)
+            if (nmo_parameterout_destination_id(output, j) == target)
+                return nmf_error(report, NMO_ERR_INVALID_ARGUMENT,
+                                 "E_FLOW_STATIC: duplicate publication destination");
+        nmo_ref_t *ids = allocated(arena, n + 1, sizeof(*ids), _Alignof(nmo_ref_t));
+        if (!ids)
+            return NMO_ERR_NOMEM;
+        for (size_t j = 0; j < n; ++j)
+            ids[j + (j >= at)] = output->destination_ids[j];
+        ids[at] = nmo_ref_from_id(target);
+        output->destination_ids = ids;
+        output->destination_count++;
+        output->has_destinations = true;
+    } else
+        return NMO_ERR_INVALID_ARGUMENT;
+    nmo_document_edit_mark(nmo_script_edit_document_edit(tx),
+                           NMO_DOCUMENT_EDIT_REFERENCES | NMO_DOCUMENT_EDIT_OBJECT_STATE);
+    return NMO_OK;
+}
+
 nmo_status_t nmf_structure_connect_remotes(nmo_script_edit_tx_t *tx, const nmf_structure_t *const *graphs,
                                            size_t count, const nmf_ast_t *document,
-                                           const nmo_object_id_t *ids, nmf_report_t *r)
+                                           const nmo_object_id_t *ids, nmo_arena_t *storage, nmf_report_t *r)
 {
     for (size_t i = 0; i < count; i++) {
         const nmf_structure_t *s = graphs[i];
@@ -1190,6 +1236,12 @@ nmo_status_t nmf_structure_connect_remotes(nmo_script_edit_tx_t *tx, const nmf_s
                 other = t;
                 target = t->roles[t->root].id;
             }
+            if (remote->parameter) {
+                nmo_status_t status = bind_parameter(tx, storage, &s->roles[remote->role], remote, target, r);
+                if (status != NMO_OK)
+                    return status;
+                continue;
+            }
             if (remote->object) {
                 /* A parameter holding a concrete document object or script. */
                 nmo_status_t st = target ? nmo_script_edit_set_parameter_object(
@@ -1218,12 +1270,33 @@ nmo_status_t nmf_structure_connect_remotes(nmo_script_edit_tx_t *tx, const nmf_s
                 return nmf_error(r, NMO_ERR_INVALID_STATE,
                                  "E_FLOW_STATIC: a qualified path's slot in '%s' has another type",
                                  remote->path[0]);
+            if (!remote->reads && theirs->kind == NMF_ROLE_POUT && theirs->parent >= 0 &&
+                other->roles[theirs->parent].native_rtl)
+                return nmf_error(r, NMO_ERR_INVALID_STATE,
+                                 "E_FLOW_STATIC: only the handlers write a behavior's data outputs");
             nmo_status_t st = remote->reads
                                   ? nmo_script_edit_connect_parameter(tx, theirs->id, mine->id)
                                   : nmo_script_edit_connect_parameter(tx, mine->id, theirs->id);
             if (st != NMO_OK)
                 return nmf_error(r, st, "E_FLOW_OBJECT: cannot connect a qualified path in '%s': %s",
                                  remote->path[0], nmo_error_string(st));
+            if (!remote->reads) {
+                /* The graph editor appends. Place this edge back between
+                 * neighboring local and document destinations. */
+                const nmo_object_repository_t *repo = nmo_document_get_repository(nmo_script_edit_document(tx));
+                const nmo_object_t *o = nmo_object_repository_find_by_id(repo, mine->id);
+                nmo_parameterout_state_t *out = o && o->class_id == NMO_CID_PARAMETEROUT ? o->state : NULL;
+                size_t at = remote->ordinal;
+                if (!out || at >= out->destination_count ||
+                    nmo_parameterout_destination_id(out, out->destination_count - 1) != theirs->id)
+                    return nmf_error(r, NMO_ERR_INVALID_STATE, "E_FLOW_STATIC: invalid publication order");
+                size_t last = out->destination_count - 1;
+                nmo_ref_t saved = out->destination_ids[last];
+                if (at < last)
+                    memmove(out->destination_ids + at + 1, out->destination_ids + at,
+                            (last - at) * sizeof(saved));
+                out->destination_ids[at] = saved;
+            }
         }
     }
     return NMO_OK;
