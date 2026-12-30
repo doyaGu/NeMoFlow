@@ -1,6 +1,7 @@
 #ifndef NMF_RUNTIME_H
 #define NMF_RUNTIME_H
 
+#include "events.h"
 #include "block.h"
 #include "steps.h"
 #include "effects.h"
@@ -21,6 +22,7 @@ extern "C" {
 typedef struct nmf_runtime_library nmf_runtime_library_t;
 typedef struct nmf_runtime_block nmf_runtime_block_t;
 typedef struct nmf_runtime_instance nmf_runtime_instance_t;
+nmf_events_t *nmf_runtime_events(nmf_runtime_instance_t *);
 
 /* A slot of a registered block prototype, ready to declare on any host. */
 typedef struct nmf_runtime_slot {

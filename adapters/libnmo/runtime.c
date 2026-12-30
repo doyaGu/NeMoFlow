@@ -905,6 +905,11 @@ nmo_status_t nmf_libnmo_runtime_create(const nmf_runtime_library_t *library,
     if (!library)
         return NMO_ERR_INVALID_ARGUMENT;
 
+    /* The engine callback ABI has pulse bits only. Never register a
+     * general queued behavior as a lossy native prototype. */
+    for (size_t i = 0; i < nmf_runtime_library_count(library); i++)
+        if (nmf_behavior_has_events(nmf_runtime_block_behavior(nmf_runtime_library_block(library, i))))
+            return NMO_ERR_NOT_SUPPORTED;
     nmf_libnmo_runtime_t *rt = calloc(1, sizeof(*rt));
     if (!rt)
         return NMO_ERR_NOMEM;

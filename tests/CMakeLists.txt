@@ -182,6 +182,11 @@ target_link_libraries(test_nmf_temporal PRIVATE nmf::runtime)
 target_compile_features(test_nmf_temporal PRIVATE c_std_17)
 add_test(NAME nmf_temporal COMMAND test_nmf_temporal)
 
+add_executable(test_nmf_events events_test.c)
+target_link_libraries(test_nmf_events PRIVATE nmf::runtime)
+target_compile_features(test_nmf_events PRIVATE c_std_17)
+add_test(NAME nmf_events COMMAND test_nmf_events)
+
 add_executable(test_nmf_runtime runtime_test.c)
 target_link_libraries(test_nmf_runtime PRIVATE nmf::runtime nmf::build)
 target_compile_features(test_nmf_runtime PRIVATE c_std_17)

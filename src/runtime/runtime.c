@@ -881,6 +881,11 @@ void nmf_runtime_observe(nmf_runtime_instance_t *instance, const nmf_observer_t 
         nmf_interpreter_observe(instance->in, observer);
 }
 
+nmf_events_t *nmf_runtime_events(nmf_runtime_instance_t *instance)
+{
+    return instance ? nmf_interpreter_events(instance->in) : NULL;
+}
+
 void nmf_runtime_instance_reset(nmf_runtime_instance_t *instance)
 {
     if (instance && instance->in) {

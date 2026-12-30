@@ -119,7 +119,7 @@ def main():
     if [len(old), digest] != expected:
         raise SystemExit("Unverified H0 suite inventory")
     pending = PENDING_CORE | (PENDING_FILES if files else set())
-    required = {"nmf_contracts_syntax"}
+    required = {"nmf_contracts_syntax", "nmf_events"}
     if files:
         required.update(("nmf_contracts_runtime", "nmf_assembly", "nmf_actions", "nmf_resources", "nmf_pulses", "nmf_pulse_scenarios"))
     if not pending.issubset(old) or not set(old).union(required).issubset(actual):
