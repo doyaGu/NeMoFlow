@@ -31,6 +31,8 @@ typedef struct nmf_static_binding {
     const nmf_source_t *source;       /* Where the definition was written. */
     nmf_span_t span;
     bool resolving;
+    bool is_bank;
+    size_t bank_count;
     /* Imported constant. Index survives growth of the declaring scope. */
     struct nmf_static_scope *provider;
     size_t index;
@@ -85,6 +87,8 @@ bool nmf_static_charge(nmf_static_t *, nmf_span_t);
  * A name can be bound once per scope. */
 bool nmf_static_bind(nmf_static_t *, nmf_static_scope_t *, nmf_text_t name, nmf_span_t,
                       const nmf_ast_expr_t *value);
+bool nmf_static_bind_bank(nmf_static_t *, nmf_static_scope_t *, nmf_text_t name, nmf_span_t,
+                          size_t count);
 bool nmf_static_define(nmf_static_t *, nmf_static_scope_t *, nmf_ast_name_t name,
                         nmf_ast_name_t type, const nmf_ast_expr_t *definition);
 nmf_static_binding_t *nmf_static_find(nmf_static_scope_t *, nmf_text_t name);

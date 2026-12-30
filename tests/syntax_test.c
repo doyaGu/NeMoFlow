@@ -1282,11 +1282,47 @@ static void object_syntax(void)
         "overlay E for object(\"x\") {set members = [{object: &x}];}",
         "overlay E for object(\"x\") {set members = [{p: vec3(1, &x, 2)}];}",
         "overlay E for object(\"x\") {set position = vec3(1, none, 2);}",
+        "const Bad = { Base with };",
+        "const Bad = { Base with a: 1, \"a\": 2 };",
+        "block Bad(host owners[]: Entity3D) {}",
+        "inline block Bad(source ins[]) {}",
+        "inline block Bad(sink outs[2]) {}",
+        "bundle Bad { object walls[]: Entity3D; }",
+        "action Bad(write outs[]: int) {}",
+        "script S { @[layout: {Base with x: 1.0}] graph G {} }",
     };
     for (size_t i = 0; i < sizeof(rejected) / sizeof(*rejected); ++i) {
         tree = NULL;
         REQUIRE(nmf_ast_parse(rejected[i], strlen(rejected[i]), &tree, NULL) == NMF_INVALID_SOURCE && !tree);
     }
+
+    const char step2[] =
+        "const Base = {\"with\": 1, \"mass\": 2.0, \"friction\": 0.4};\n"
+        "const Heavy = { Base with \"mass\": 4.0, \"friction\": 0.8 };\n"
+        "bundle Spec { object mesh: Mesh; write dest: int; }\n"
+        "block Chain(object walls[]: Entity3D, bundle parts[2]: Spec, write outs[]: int, inout slots[2]: int) {\n"
+        "    node body: Physicalize with {\n"
+        "        generate extra for i in 1..len(walls) {\n"
+        "            add pin (\"convex \" + str(i + 1)): Mesh = parts[0].mesh;\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+        "script Main {\n"
+        "    local a: int = 0;\n"
+        "    local b: int = 0;\n"
+        "    node c: Chain(walls: [&w1, &w2], parts: [p0, {\"mesh\": &m1, \"dest\": write a}], "
+        "outs: [write a, write b], slots: [inout a, inout b]);\n"
+        "}\n";
+    char *fmt1 = NULL, *fmt2 = NULL;
+    size_t sz1 = 0, sz2 = 0;
+    REQUIRE(nmf_ast_format(step2, sizeof(step2) - 1, &fmt1, &sz1, NULL) == NMF_OK);
+    REQUIRE(strstr(fmt1, "{ Base with") && strstr(fmt1, "object walls[]: Entity3D") &&
+            strstr(fmt1, "bundle parts[2]: Spec") && strstr(fmt1, "outs: [write a, write b]") &&
+            strstr(fmt1, "add pin (\"convex \" + str(i + 1)): Mesh"));
+    REQUIRE(nmf_ast_format(fmt1, sz1, &fmt2, &sz2, NULL) == NMF_OK);
+    REQUIRE(sz1 == sz2 && !strcmp(fmt1, fmt2));
+    nmf_free(fmt1);
+    nmf_free(fmt2);
 }
 
 int main(int argc, char **argv)

@@ -231,6 +231,11 @@ static void value(out_t *b, const nmf_ast_value_t *v, unsigned depth)
         break;
     case NMF_VALUE_RECORD:
         text(b, "{");
+        if (v->record_base) {
+            text(b, " ");
+            expression(b, v->record_base);
+            text(b, " with");
+        }
         for (size_t i = 0; i < v->as.record.count; i++) {
             text(b, "\n");
             indent(b, depth);
@@ -983,6 +988,8 @@ static bool object_edit_value(const nmf_ast_value_t *v)
                 return false;
         return true;
     case NMF_VALUE_RECORD:
+        if (v->record_base)
+            return false;
         for (size_t i = 0; i < v->as.record.count; i++)
             if (!object_edit_value(v->as.record.fields[i].value))
                 return false;
@@ -1012,6 +1019,12 @@ static void dependency(out_t *b, const nmf_dependency_t *d)
     text(b, nmf_dep_word(d->kind));
     text(b, " ");
     raw(b, d->name);
+    if (d->is_bank) {
+        text(b, "[");
+        if (d->bank_length)
+            expression(b, d->bank_length);
+        text(b, "]");
+    }
     if (d->type.name.text.data) {
         text(b, ": ");
         type_reference(b, d->type);
@@ -1430,6 +1443,10 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
             text(b, "[");
             expression(b, v->as.port.override_index);
             text(b, "]");
+        } else if (v->as.port.added_name) {
+            text(b, " (");
+            expression(b, v->as.port.added_name);
+            text(b, ")");
         } else if (v->as.port.absent && v->as.port.lane == NMF_PORT_TARGET) {
         } else {
             text(b, " ");

@@ -1556,6 +1556,236 @@ export script toggle for &World.level {
         self.assertEqual(verdicts[('pout-snapshot', 'prog.Value')], 'DOMINATED')
         self.assertNotIn(('pout-snapshot', 'seq.Current'), verdicts)
 
+    def test_role_banks_preset_override_and_dynamic_convex_pins(self):
+        world = '''export object level: Level { name: "Level"; scene: &scene; }
+object scene: Scene { members: [{object: &wall0}, {object: &wall1}, {object: &gate}]; }
+export object wall0: Entity3D { name: "Wall0"; }
+export object wall1: Entity3D { name: "Wall1"; }
+export object gate: Entity3D { name: "Gate"; }
+export object meshWall: Mesh { name: "MeshWall"; }
+export object meshGate1: Mesh { name: "MeshGate1"; }
+export object meshGate2: Mesh { name: "MeshGate2"; }
+export object meshGate3: Mesh { name: "MeshGate3"; }
+'''
+        self.put('world.nmf', world)
+        physics = '''export const WallPreset = {
+    fixed: false,
+    friction: 0.4,
+    elasticity: 0.01,
+    mass: 2,
+    group: "",
+    frozen: true,
+    collision: true,
+    autoCenter: false,
+    linearDamp: 0.5,
+    rotDamp: 1.5,
+    surface: "Wood",
+};
+
+export bundle BodyPart {
+    object entity: Entity3D;
+    object mesh: Mesh;
+}
+
+export inline block RigidBody(
+    object targetEntity: Entity3D,
+    object convexes[]: Mesh,
+    fixed: bool = false,
+    friction: float = 0.4,
+    elasticity: float = 0.01,
+    mass: float = 2.0,
+    surface: str = "Wood",
+) {
+    const count: int = len(convexes);
+    export node body: Physicalize with {
+        target Target: CK3dEntity = targetEntity;
+        pin "Fixed ?": bool = fixed;
+        pin Friction: float = friction;
+        pin Elasticity: float = elasticity;
+        pin Mass: float = mass;
+        pin "Collision Group": str = "";
+        pin "Start Frozen": bool = true;
+        pin "Enable Collision": bool = true;
+        pin "Automatic Calculate Mass Center": bool = false;
+        pin "Linear Speed Dampening": float = 0.5;
+        pin "Rot Speed Dampening": float = 1.5;
+        pin "Collision Surface": str = surface;
+        generate single for k in 0..(count == 1 ? 1 : 0) {
+            pin Convex: CKMesh = convexes[0];
+        }
+        generate multiFirst for k in 0..(count > 1 ? 1 : 0) {
+            @[raw_name: "convex 1"] pin Convex: CKMesh = convexes[0];
+        }
+        generate extra for i in 1..count {
+            add pin ("convex " + str(i + 1)): CKMesh = convexes[i];
+        }
+        setting "Convex Count": int = count;
+    }
+}
+
+export block RigidChain(
+    bundle parts[]: BodyPart,
+    mass: float = WallPreset.mass,
+    friction: float = WallPreset.friction,
+    elasticity: float = WallPreset.elasticity,
+    surface: str = WallPreset.surface,
+) {
+    in physicalize;
+    in unphysicalize;
+    out physicalizeOut;
+    out unphysicalizeOut;
+    const n: int = len(parts);
+    generate item for i in 0..n {
+        node body: Physicalize with {
+            target Target: CK3dEntity = parts[i].entity;
+            pin "Fixed ?": bool = false;
+            pin Friction: float = friction;
+            pin Elasticity: float = elasticity;
+            pin Mass: float = mass;
+            pin "Collision Group": str = "";
+            pin "Start Frozen": bool = true;
+            pin "Enable Collision": bool = true;
+            pin "Automatic Calculate Mass Center": bool = false;
+            pin "Linear Speed Dampening": float = 0.5;
+            pin "Rot Speed Dampening": float = 1.5;
+            pin "Collision Surface": str = surface;
+            pin Convex: CKMesh = parts[i].mesh;
+        }
+    }
+    physicalize -> item[0].body.Physicalize;
+    unphysicalize -> item[0].body.Unphysicalize;
+    generate links for i in 0..(n - 1) {
+        item[i].body.Out1 -> item[i + 1].body.Physicalize;
+        item[i].body.Out2 -> item[i + 1].body.Unphysicalize;
+    }
+    item[n - 1].body.Out1 -> physicalizeOut;
+    item[n - 1].body.Out2 -> unphysicalizeOut;
+}'''
+        self.put('physics.nmf', physics)
+        authored = '''import "./world.nmf" as World;
+import "./physics.nmf" as Phys;
+const GatePreset = { Phys.WallPreset with mass: 4.5, friction: 0.8, elasticity: 0 };
+export script gateWalls for &World.level {
+    in start;
+    out done;
+    node walls: Phys.RigidChain(
+        parts: [
+            {entity: &World.wall0, mesh: &World.meshWall},
+            {entity: &World.wall1, mesh: &World.meshWall},
+        ],
+    );
+    inline gateBody: Phys.RigidBody(
+        targetEntity: &World.gate,
+        convexes: [&World.meshGate1, &World.meshGate2, &World.meshGate3],
+        mass: GatePreset.mass,
+        friction: GatePreset.friction,
+        elasticity: GatePreset.elasticity,
+        surface: GatePreset.surface,
+    );
+    start -> walls.physicalize;
+    walls.physicalizeOut -> gateBody.body.Physicalize;
+    gateBody.body.Out1 -> done;
+}'''
+        self.put('scripts.nmf', authored)
+        entry = 'mount "./scripts.nmf" as Scripts; mount "./world.nmf" as World; document {}'
+        bank_bytes = self.build(entry, check=True)
+
+        unrolled = '''import "./world.nmf" as World;
+export script gateWalls for &World.level {
+    in start;
+    out done;
+    graph walls {
+        in physicalize;
+        in unphysicalize;
+        out physicalizeOut;
+        out unphysicalizeOut;
+        node "item[0].body": Physicalize with {
+            target Target: CK3dEntity = &World.wall0;
+            pin "Fixed ?": bool = false;
+            pin Friction: float = 0.4;
+            pin Elasticity: float = 0.01;
+            pin Mass: float = 2.0;
+            pin "Collision Group": str = "";
+            pin "Start Frozen": bool = true;
+            pin "Enable Collision": bool = true;
+            pin "Automatic Calculate Mass Center": bool = false;
+            pin "Linear Speed Dampening": float = 0.5;
+            pin "Rot Speed Dampening": float = 1.5;
+            pin "Collision Surface": str = "Wood";
+            pin Convex: CKMesh = &World.meshWall;
+        }
+        node "item[1].body": Physicalize with {
+            target Target: CK3dEntity = &World.wall1;
+            pin "Fixed ?": bool = false;
+            pin Friction: float = 0.4;
+            pin Elasticity: float = 0.01;
+            pin Mass: float = 2.0;
+            pin "Collision Group": str = "";
+            pin "Start Frozen": bool = true;
+            pin "Enable Collision": bool = true;
+            pin "Automatic Calculate Mass Center": bool = false;
+            pin "Linear Speed Dampening": float = 0.5;
+            pin "Rot Speed Dampening": float = 1.5;
+            pin "Collision Surface": str = "Wood";
+            pin Convex: CKMesh = &World.meshWall;
+        }
+        physicalize -> "item[0].body".Physicalize;
+        unphysicalize -> "item[0].body".Unphysicalize;
+        "item[0].body".Out1 -> "item[1].body".Physicalize;
+        "item[0].body".Out2 -> "item[1].body".Unphysicalize;
+        "item[1].body".Out1 -> physicalizeOut;
+        "item[1].body".Out2 -> unphysicalizeOut;
+    }
+    node "gateBody.body": Physicalize with {
+        target Target: CK3dEntity = &World.gate;
+        pin "Fixed ?": bool = false;
+        pin Friction: float = 0.8;
+        pin Elasticity: float = 0.0;
+        pin Mass: float = 4.5;
+        pin "Collision Group": str = "";
+        pin "Start Frozen": bool = true;
+        pin "Enable Collision": bool = true;
+        pin "Automatic Calculate Mass Center": bool = false;
+        pin "Linear Speed Dampening": float = 0.5;
+        pin "Rot Speed Dampening": float = 1.5;
+        pin "Collision Surface": str = "Wood";
+        @[raw_name: "convex 1"] pin Convex: CKMesh = &World.meshGate1;
+        add pin "convex 2": CKMesh = &World.meshGate2;
+        add pin "convex 3": CKMesh = &World.meshGate3;
+        setting "Convex Count": int = 3;
+    }
+    start -> walls.physicalize;
+    walls.physicalizeOut -> "gateBody.body".Physicalize;
+    "gateBody.body".Out1 -> done;
+}'''
+        self.put('scripts.nmf', unrolled)
+        self.out.unlink()
+        self.assertEqual(bank_bytes, self.build(entry, check=True))
+
+    @unittest.skipUnless(ENGINE, 'requires native engine and Virtools prototypes')
+    def test_role_bank_position_execution(self):
+        prog = '''block Scatter(read srcs[]: int, write dsts[]: int) {
+    in go; out done;
+    const n: int = len(srcs);
+    generate item for i in 0..n {
+        node copy: Identity(srcs[i]) writes dsts[i];
+    }
+    go -> item[0].copy;
+    generate links for i in 0..(n - 1) {
+        item[i].copy -> item[i + 1].copy;
+    }
+    item[n - 1].copy -> done;
+}
+script Main {
+    in go; out done;
+    local s0: int = 11; local s1: int = 22; local s2: int = 33;
+    local d0: int = 0; local d1: int = 0; local d2: int = 0;
+    node scatter: Scatter(srcs: [s0, s1, s2], dsts: [write d0, write d1, write d2]);
+    go -> scatter -> done;
+}'''
+        self.build(prog)
+        self.expect_locals('Main', d0=11, d1=22, d2=33)
+
 
 if __name__ == '__main__':
     unittest.main()

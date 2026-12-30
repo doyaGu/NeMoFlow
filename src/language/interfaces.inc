@@ -11,7 +11,8 @@ static bool same_slot(env_t *a, ref_t x, env_t *b, ref_t y)
 
 static bool same_role(env_t *a, const nmf_dependency_t *x, env_t *b, const nmf_dependency_t *y)
 {
-    if (!x || !y || x->kind != y->kind)
+    if (!x || !y || x->kind != y->kind || x->is_bank != y->is_bank ||
+        !nmf_ast_expr_equal(x->bank_length, y->bank_length))
         return false;
     if (x->schema || y->schema || x->kind == NMF_DEP_BUNDLE)
         return x->schema && x->schema == y->schema;

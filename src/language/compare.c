@@ -29,7 +29,7 @@ static bool integer(const nmf_ast_value_t *v, bool *negative, uint64_t *magnitud
 
 const nmf_ast_value_t *nmf_ast_record_field(const nmf_ast_value_t *record, const char *key)
 {
-    if (!record || record->kind != NMF_VALUE_RECORD)
+    if (!record || record->kind != NMF_VALUE_RECORD || record->record_base)
         return NULL;
     size_t size = strlen(key);
     for (size_t i = 0; i < record->as.record.count; i++) {
@@ -82,7 +82,8 @@ bool nmf_ast_value_equal(const nmf_ast_value_t *a, const nmf_ast_value_t *b)
                 return false;
         return true;
     case NMF_VALUE_RECORD:
-        if (a->as.record.count != b->as.record.count)
+        if (!nmf_ast_expr_equal(a->record_base, b->record_base) ||
+            a->as.record.count != b->as.record.count)
             return false;
         for (size_t i = 0; i < a->as.record.count; i++) {
             const nmf_ast_field_t *field = &a->as.record.fields[i];

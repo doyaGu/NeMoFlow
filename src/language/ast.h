@@ -160,6 +160,8 @@ struct nmf_ast_value {
     /* Optional object literal syntax, independent of the stored value. */
     bool vector_literal;
     bool degree_suffix;
+    nmf_ast_expr_t *record_base;
+    const nmf_span_t *record_key_spans;
     /* A REAL or TIME holding a 32-bit float, written as the shortest
      * decimal that names that float; equality still compares the double. */
     bool single;
@@ -343,6 +345,8 @@ typedef struct nmf_dependency {
     const struct nmf_ast_root *schema; /* Definition identity, independent of import alias. */
     size_t schema_unit;
     bool establishes_view;
+    bool is_bank;
+    nmf_ast_expr_t *bank_length;
     nmf_ast_name_t name;
     nmf_ast_type_ref_t type;
     nmf_ast_expr_t *argument;
@@ -665,6 +669,7 @@ struct nmf_ast_item {
              * holds nothing. Its type names the host's None type. */
             bool typeless;
             nmf_ast_expr_t *override_index; /* In a with body, instead of a name. */
+            nmf_ast_expr_t *added_name; /* Dynamic slot name expression in add pin (expr): T. */
             /* The value was written for one instance, in a node's body, and
              * is not its declaration's default: a data link to a pin
              * replaces a default but not a value written for it. */

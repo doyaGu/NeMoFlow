@@ -28,6 +28,10 @@ static bool data_endpoint(const nmf_ast_expr_t *e, bool place_only)
         const nmf_ast_postfix_t *s = e->as.path.postfix + i;
         if (s->kind == NMF_POSTFIX_MEMBER)
             continue;
+        if (!i && s->kind == NMF_POSTFIX_INDEX && !s->column.text.size &&
+            (e->as.path.count == 1 ||
+             (e->as.path.count == 2 && s[1].kind == NMF_POSTFIX_MEMBER)))
+            continue;
         /* A generated scope can qualify a source, e.g. lane[0].Match.
          * A subscript alone does not grant access to a storage slot. */
         if (!place_only && s->kind == NMF_POSTFIX_INDEX && i + 1 < e->as.path.count &&
@@ -74,6 +78,37 @@ static bool publication_list(nmf_lexer_t look)
 
 static nmf_ast_expr_t *actual(parser_t *p, unsigned depth, arg_site_t site)
 {
+    if ((site == COMPONENT_ARGS || site == BUNDLE_ARGS) && p->lex.kind == '[') {
+        size_t begin = p->lex.span.begin;
+        advance(p);
+        struct {
+            nmf_ast_expr_t **items;
+            size_t count, capacity;
+        } list = {0};
+        bool has_modes = false;
+        ++p->bundle_arg_depth;
+        while (!p->failed && p->lex.kind != ']') {
+            nmf_ast_expr_t *item = actual(p, depth + 1, BUNDLE_ARGS);
+            if (item) {
+                has_modes |= item->mode != NMF_ARG_VALUE;
+                PUSH(p, list, item);
+            }
+            if (!take(p, ','))
+                break;
+        }
+        --p->bundle_arg_depth;
+        need(p, ']');
+        nmf_ast_expr_t *e = new_expr(p, NMF_EXPR_LIST, begin);
+        if (e) {
+            e->as.list.items = list.items;
+            e->as.list.count = list.count;
+        }
+        if (e && !has_modes && !p->failed && (p->lex.kind == '.' || p->lex.kind == '[')) {
+            nmf_ast_name_t head = {.text = {"", 0}, .span = e->span};
+            e = path(p, depth + 1, head, e, true);
+        }
+        return e;
+    }
     nmf_arg_mode_t mode = NMF_ARG_VALUE;
     if (site != VALUE_ARGS && site != CELL_ARGS && p->lex.kind == NMF_TOKEN_IDENTIFIER) {
         nmf_lexer_t look = p->lex;
@@ -84,14 +119,27 @@ static nmf_ast_expr_t *actual(parser_t *p, unsigned depth, arg_site_t site)
             mode = NMF_ARG_WRITES;
         else if (target && site == COMPONENT_ARGS && at_word(p, "from"))
             mode = NMF_ARG_FROM;
-        else if (target && at_word(p, "write"))
+        else if ((target || (look.kind == '[' && publication_list(look))) && at_word(p, "write"))
             mode = NMF_ARG_WRITE;
-        else if (target && at_word(p, "inout"))
+        else if ((target || (look.kind == '[' && publication_list(look))) && at_word(p, "inout"))
             mode = NMF_ARG_INOUT;
     }
-    if (!mode)
-        return selector(p, depth);
+    if (!mode) {
+        bool allow_bundle = site == COMPONENT_ARGS || site == BUNDLE_ARGS;
+        if (allow_bundle)
+            ++p->bundle_arg_depth;
+        nmf_ast_expr_t *e = selector(p, depth);
+        if (allow_bundle)
+            --p->bundle_arg_depth;
+        return e;
+    }
+    nmf_span_t prefix_span = p->lex.span;
     advance(p);
+    if (mode != NMF_ARG_WRITES && p->lex.kind == '[') {
+        fail_at(p, prefix_span, "Write '%s' on each element of '[...]', not before '['",
+                nmf_arg_prefix(mode));
+        return NULL;
+    }
     nmf_ast_expr_t *e = selector(p, depth);
     validate_actual(p, e, mode);
     if (e)

@@ -59,12 +59,30 @@ static ref_t position_field(nmf_ast_items_t items, name_t n)
 
 static type_t *position_evidence(env_t *e, const expr_t *x, position_cell_t *target)
 {
-    if (!x || x->kind != NMF_EXPR_PATH || x->as.path.base)
+    if (!x)
+        return NULL;
+    if (x->kind == NMF_EXPR_LIST) {
+        type_t *found = NULL;
+        for (size_t i = 0; i < x->as.list.count; ++i) {
+            type_t *item = position_evidence(e, x->as.list.items[i], target);
+            if (!item)
+                continue;
+            if (found && !equate(e, found, item, x->as.list.items[i]->span))
+                mismatch(e, x->as.list.items[i]->span, "Conflicting evidence for type parameter");
+            found = item;
+        }
+        return found;
+    }
+    if (x->kind != NMF_EXPR_PATH || x->as.path.base)
         return NULL;
     const nmf_dependency_t *field = x->as.path.field;
     if (field)
         return typed_position(field) ? slot_type(&e->c->units[field->schema_unit], field->type) : NULL;
     name_t name = x->as.path.name;
+    if (x->as.path.count == 1 && x->as.path.postfix->kind == NMF_POSTFIX_INDEX) {
+        binding_t *b = find(e, name, false);
+        return b && b->is_bank && !b->stable ? b->value.type : NULL;
+    }
     if (!x->as.path.count) {
         binding_t *b = find(e, name, false);
         if (b && !b->stable)

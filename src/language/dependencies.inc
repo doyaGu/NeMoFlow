@@ -14,6 +14,8 @@ typedef struct dependency_value {
 typedef struct dependency_entry {
     const nmf_dependency_t *formal;
     dependency_value_t value;
+    size_t count;
+    dependency_value_t *elements;
     struct dependency_entry *next;
 } dependency_entry_t;
 
@@ -32,7 +34,7 @@ typedef struct dependency_frame {
     const nmf_ast_root_t *definition;
     size_t unit, scope;
     dependency_entry_t *entries;
-    nmf_static_scope_t *caller;
+    nmf_static_scope_t *caller, *env;
     symbols_t *symbols;
     pulse_argument_t *pulses;
     nmf_text_t prefix, display;
@@ -113,15 +115,82 @@ static unsigned instance_class(elaboration_t *e, const nmf_ast_root_t *r)
 static dependency_value_t project_field(elaboration_t *, dependency_frame_t *, const nmf_ast_expr_t *,
                                         const nmf_ast_root_t *, const nmf_dependency_t *);
 
+static bool dependency_eval_int(elaboration_t *e, dependency_frame_t *f,
+                                const nmf_ast_expr_t *expr, int64_t *out)
+{
+    nmf_static_scope_t *base = (f == e->frame && e->active && e->active->env)
+                                   ? e->active->env
+                                   : (f->env ? f->env : &e->globals[f->unit]);
+    nmf_static_scope_t local = {.parent = base};
+    for (size_t i = 0; i < f->items.count; ++i) {
+        const nmf_ast_item_t *item = f->items.data[i];
+        if (item->kind == NMF_ITEM_CONST && !nmf_static_find(&local, item->as.variable.name.text))
+            nmf_static_define(&e->st, &local, item->as.variable.name, item->as.variable.type,
+                              item->as.variable.value);
+    }
+    size_t outer_unit = e->unit;
+    if (f->unit != outer_unit)
+        enter(e, f->unit);
+    const nmf_ast_expr_t *val = nmf_static_eval(&e->st, &local, expr, 0);
+    if (f->unit != outer_unit)
+        enter(e, outer_unit);
+    return val && nmf_static_int(val, out);
+}
+
+static bool dependency_bank_element(elaboration_t *e, dependency_frame_t *f,
+                                    const dependency_entry_t *entry,
+                                    const nmf_ast_expr_t *index_expr, nmf_span_t site,
+                                    dependency_value_t *out)
+{
+    if (!index_expr) {
+        fail(e, site, "Index dependency bank '%s' with a static integer",
+             entry->formal->name.text.data);
+        return false;
+    }
+    int64_t idx = -1;
+    if (!dependency_eval_int(e, f, index_expr, &idx)) {
+        if (!e->st.failed)
+            fail(e, index_expr->span, "Dependency bank '%s' index must be a static integer",
+                 entry->formal->name.text.data);
+        return false;
+    }
+    if (idx < 0 || (size_t)idx >= entry->count) {
+        fail(e, index_expr->span,
+             "Dependency bank '%s' index %lld is out of bounds for length %zu",
+             entry->formal->name.text.data, (long long)idx, entry->count);
+        return false;
+    }
+    *out = entry->elements[(size_t)idx];
+    return true;
+}
+
 static dependency_value_t dependency_identity(elaboration_t *e, dependency_frame_t *f, nmf_ast_expr_t *x)
 {
     if (x->kind == NMF_EXPR_PATH && x->as.path.field)
         return project_field(e, f, x, NULL, x->as.path.field);
+    if (x->kind == NMF_EXPR_PATH && !x->as.path.base && x->as.path.count == 1 &&
+        x->as.path.postfix[0].kind == NMF_POSTFIX_INDEX) {
+        dependency_entry_t *p = dependency_entry(f, x->as.path.name.text);
+        if (p) {
+            if (!p->formal->is_bank) {
+                fail(e, x->span, "'%s' is a single dependency, not a bank", x->as.path.name.text.data);
+                return (dependency_value_t){0};
+            }
+            dependency_value_t elem = {0};
+            dependency_bank_element(e, f, p, x->as.path.postfix[0].as.index, x->span, &elem);
+            return elem;
+        }
+    }
     if (x->kind == NMF_EXPR_PATH && !x->as.path.base && !x->as.path.count) {
         nmf_text_t n = x->as.path.name.text;
         dependency_entry_t *p = dependency_entry(f, n);
-        if (p)
+        if (p) {
+            if (p->formal->is_bank) {
+                fail(e, x->span, "Index dependency bank '%s' with a static integer", n.data);
+                return (dependency_value_t){0};
+            }
             return p->value;
+        }
         const nmf_ast_item_t *item = dependency_item(f->items, n);
         if (item && item->kind == NMF_ITEM_BINDING) {
             const nmf_dependency_t *d = &item->as.binding.declaration;
@@ -284,7 +353,8 @@ static dependency_value_t dependency_place(elaboration_t *, dependency_frame_t *
 
 /* Keep the path to the original slot for identity and a separate,
  * per-use chain of interface names for permission and conflict errors. */
-static void dependency_view(elaboration_t *e, dependency_value_t *v, const nmf_dependency_t *d)
+static void dependency_view_at(elaboration_t *e, dependency_value_t *v, const nmf_dependency_t *d,
+                               int64_t bank_index)
 {
     nmf_ast_expr_t *path = nmf_static_alloc(&e->st, sizeof(*path));
     if (!path)
@@ -293,9 +363,17 @@ static void dependency_view(elaboration_t *e, dependency_value_t *v, const nmf_d
     const char *origin = path->as.path.binding_chain;
     if (!origin)
         origin = v->slot->as.port.name.text.data;
-    path->as.path.binding_chain = formatted(e, "%s -> %s", d->name.text.data, origin).data;
+    path->as.path.binding_chain = bank_index >= 0
+                                      ? formatted(e, "%s[%lld] -> %s", d->name.text.data,
+                                                  (long long)bank_index, origin).data
+                                      : formatted(e, "%s -> %s", d->name.text.data, origin).data;
     v->source = path;
     v->role = d->kind;
+}
+
+static void dependency_view(elaboration_t *e, dependency_value_t *v, const nmf_dependency_t *d)
+{
+    dependency_view_at(e, v, d, -1);
 }
 
 static dependency_value_t dependency_alias(elaboration_t *e, dependency_frame_t *f, nmf_ast_items_t items,
@@ -406,10 +484,52 @@ static dependency_value_t dependency_place(elaboration_t *e, dependency_frame_t 
         return v;
     }
     nmf_ast_name_t name = x->as.path.name;
+    if (x->as.path.count == 1 && x->as.path.postfix->kind == NMF_POSTFIX_INDEX) {
+        dependency_entry_t *p = dependency_entry(f, name.text);
+        if (p) {
+            if (!p->formal->is_bank) {
+                fail(e, x->span, "'%s' is a single dependency, not a bank", name.text.data);
+                return (dependency_value_t){0};
+            }
+            dependency_value_t elem = {0};
+            dependency_bank_element(e, f, p, x->as.path.postfix->as.index, x->span, &elem);
+            return elem;
+        }
+        if (forward && f->parent && f->provider) {
+            nmf_ast_expr_t *actual = NULL;
+            const nmf_dependency_t *d = provider_input(f, name.text, &actual);
+            if (d && d->is_bank && nmf_is_position_role(d->kind) && actual &&
+                actual->kind == NMF_EXPR_LIST) {
+                int64_t idx = -1;
+                if (!dependency_eval_int(e, f, x->as.path.postfix->as.index, &idx)) {
+                    if (!e->st.failed)
+                        fail(e, x->as.path.postfix->as.index->span,
+                             "Dependency bank '%s' index must be a static integer", name.text.data);
+                    return (dependency_value_t){0};
+                }
+                if (idx < 0 || (size_t)idx >= actual->as.list.count) {
+                    fail(e, x->as.path.postfix->as.index->span,
+                         "Dependency bank '%s' index %lld is out of bounds for length %zu",
+                         name.text.data, (long long)idx, actual->as.list.count);
+                    return (dependency_value_t){0};
+                }
+                dependency_value_t v =
+                    dependency_place(e, f->parent, actual->as.list.items[idx], false, hops + 1);
+                if (v.slot && dependency_type(e, v, f->scope, d, x->span))
+                    dependency_view_at(e, &v, d, idx);
+                return v;
+            }
+        }
+    }
     if (!x->as.path.count) {
         dependency_entry_t *p = dependency_entry(f, name.text);
-        if (p)
+        if (p) {
+            if (p->formal->is_bank) {
+                fail(e, x->span, "Index dependency bank '%s' with a static integer", name.text.data);
+                return (dependency_value_t){0};
+            }
             return p->value;
+        }
         /* A consumer can precede this provider. Resolve just the one
          * forwarded formal, preserving every intermediate restriction. */
         if (forward && f->parent && f->provider) {
@@ -508,18 +628,55 @@ static nmf_ast_expr_t *route_endpoint(elaboration_t *e, nmf_static_scope_t *env,
     return endpoint(e, env, syms, &copy);
 }
 
-static bool bind_dependency(elaboration_t *e, dependency_frame_t *child, const nmf_dependency_t *d,
-                            nmf_ast_expr_t *x, nmf_span_t site)
+static bool validate_dependency_value(elaboration_t *e, dependency_frame_t *child,
+                                      const nmf_dependency_t *d, dependency_value_t *v,
+                                      nmf_span_t span, int64_t bank_index)
 {
     const char *name = d->name.text.data;
-    if (!x) {
-        fail(e, site, "Missing required %s dependency '%s'", nmf_dep_word(d->kind), name);
+    if (d->kind == NMF_DEP_HOST || d->kind == NMF_DEP_OBJECT || d->kind == NMF_DEP_SCRIPT) {
+        if (v->schema != d->schema) {
+            fail(e, span, "Expected the same resource schema for '%s'", name);
+            return false;
+        }
+        if (v->role != d->kind) {
+            fail(e, span, "Expected %s identity for '%s', found %s", nmf_dep_word(d->kind), name,
+                 v->role ? nmf_dep_word(v->role) : "a value or location");
+            return false;
+        }
+        if (v->role == NMF_DEP_HOST && child->host) {
+            fail(e, span, "Only one host dependency is permitted");
+            return false;
+        }
+        if (v->role != NMF_DEP_SCRIPT) {
+            unsigned want = dependency_class(e, child->unit, d->type);
+            if (!want || !e->documents->derives(v->class_id, want)) {
+                fail(e, span, "Incompatible %s class for '%s', expected %s",
+                     nmf_dep_word(d->kind), name, d->type.name.text.data);
+                return false;
+            }
+            v->class_id = want; /* A forwarded base contract cannot narrow again. */
+            child->host |= v->role == NMF_DEP_HOST;
+        }
+    } else if (nmf_is_position_role(d->kind)) {
+        if (!v->slot) {
+            fail(e, span, "Expected a position for '%s'", name);
+            return false;
+        }
+        if (!dependency_type(e, *v, child->scope, d, span))
+            return false;
+        dependency_view_at(e, v, d, bank_index);
+    } else if (d->kind != NMF_DEP_BUNDLE && !v->source) {
+        fail(e, span, "Dependency '%s' cannot be lowered by this target", name);
         return false;
     }
-    if (dependency_entry(child, d->name.text) || dependency_item(child->items, d->name.text)) {
-        fail(e, site, "Duplicate or shadowed dependency '%s'", name);
-        return false;
-    }
+    return true;
+}
+
+static bool resolve_dependency_element(elaboration_t *e, dependency_frame_t *child,
+                                       const nmf_dependency_t *d, nmf_ast_expr_t *x,
+                                       dependency_value_t *out, int64_t bank_index)
+{
+    const char *name = d->name.text.data;
     dependency_value_t v = {0};
     if (d->kind == NMF_DEP_BUNDLE) {
         if (!check_bundle(e, e->frame, d, x))
@@ -543,54 +700,137 @@ static bool bind_dependency(elaboration_t *e, dependency_frame_t *child, const n
             return false;
         *check = (pulse_argument_t){v.source, from, owner->pulses};
         owner->pulses = check;
-    } else if (!nmf_is_position_role(d->kind))
-        v = dependency_identity(e, e->frame, x);
-    if (e->st.failed)
-        return false;
-    if (d->kind == NMF_DEP_HOST || d->kind == NMF_DEP_OBJECT || d->kind == NMF_DEP_SCRIPT) {
-        if (v.schema != d->schema) {
-            fail(e, x->span, "Expected the same resource schema for '%s'", name);
-            return false;
-        }
-        if (v.role != d->kind) {
-            fail(e, x->span, "Expected %s identity for '%s', found %s", nmf_dep_word(d->kind), name,
-                 v.role ? nmf_dep_word(v.role) : "a value or location");
-            return false;
-        }
-        if (v.role == NMF_DEP_HOST && child->host) {
-            fail(e, x->span, "Only one host dependency is permitted");
-            return false;
-        }
-        if (v.role != NMF_DEP_SCRIPT) {
-            unsigned want = dependency_class(e, child->unit, d->type);
-            if (!want || !e->documents->derives(v.class_id, want)) {
-                fail(e, x->span, "Incompatible %s class for '%s', expected %s",
-                     nmf_dep_word(d->kind), name, d->type.name.text.data);
-                return false;
-            }
-            v.class_id = want; /* A forwarded base contract cannot narrow again. */
-            child->host |= v.role == NMF_DEP_HOST;
-        }
-    } else if (nmf_is_position_role(d->kind)) {
+    } else if (nmf_is_position_role(d->kind))
         v = dependency_place(e, e->frame, x, false, 0);
-        if (e->st.failed)
-            return false;
-        if (!v.slot) {
-            fail(e, x->span, "Expected a position for '%s'", name);
-            return false;
-        }
-        if (!dependency_type(e, v, child->scope, d, x->span))
-            return false;
-        dependency_view(e, &v, d);
-    } else if (d->kind != NMF_DEP_BUNDLE && !v.source) {
-        fail(e, x->span, "Dependency '%s' cannot be lowered by this target", name);
+    else
+        v = dependency_identity(e, e->frame, x);
+    if (e->st.failed || !validate_dependency_value(e, child, d, &v, x->span, bank_index))
+        return false;
+    *out = v;
+    return true;
+}
+
+static bool bind_dependency(elaboration_t *e, dependency_frame_t *child, const nmf_dependency_t *d,
+                            nmf_ast_expr_t *x, nmf_span_t site)
+{
+    const char *name = d->name.text.data;
+    if (!x) {
+        fail(e, site, "Missing required %s dependency '%s'", nmf_dep_word(d->kind), name);
         return false;
     }
+    if (dependency_entry(child, d->name.text) || dependency_item(child->items, d->name.text)) {
+        fail(e, site, "Duplicate or shadowed dependency '%s'", name);
+        return false;
+    }
+    if (d->is_bank) {
+        nmf_arg_mode_t want_mode = nmf_position_mode(d->kind);
+        size_t count = 0;
+        dependency_value_t *elements = NULL;
+        if (x->kind == NMF_EXPR_LIST && !x->grouping) {
+            if (x->mode != NMF_ARG_VALUE) {
+                fail(e, x->span, "Write '%s' on each element of '[...]' for dependency bank '%s'",
+                     nmf_arg_prefix(x->mode), name);
+                return false;
+            }
+            count = x->as.list.count;
+            elements = nmf_static_alloc(&e->st, (count + 1) * sizeof(*elements));
+            if (!elements)
+                return false;
+            for (size_t k = 0; k < count; ++k) {
+                nmf_ast_expr_t *item = x->as.list.items[k];
+                if (item->mode != want_mode) {
+                    fail(e, item->span, "Element %zu of '%s' requires %s binding", k, name,
+                         nmf_dep_word(d->kind));
+                    return false;
+                }
+                if (!resolve_dependency_element(e, child, d, item, &elements[k], (int64_t)k))
+                    return false;
+            }
+        } else if (x->kind == NMF_EXPR_PATH && !x->as.path.base && !x->as.path.count) {
+            dependency_entry_t *src = e->frame ? dependency_entry(e->frame, x->as.path.name.text) : NULL;
+            if (!src || !src->formal->is_bank) {
+                fail(e, x->span, "Dependency bank '%s' requires a '[...]' list or another dependency bank",
+                     name);
+                return false;
+            }
+            if (x->mode != want_mode) {
+                fail(e, x->span, "Argument '%s' requires %s binding", name, nmf_dep_word(d->kind));
+                return false;
+            }
+            count = src->count;
+            elements = nmf_static_alloc(&e->st, (count + 1) * sizeof(*elements));
+            if (!elements)
+                return false;
+            if (d->kind == NMF_DEP_BUNDLE) {
+                if (src->formal->kind != NMF_DEP_BUNDLE || src->formal->schema != d->schema) {
+                    fail(e, x->span, "Expected %s bundle bank for '%s'",
+                         d->schema ? d->schema->name.text.data : "matching", name);
+                    return false;
+                }
+                for (size_t k = 0; k < count; ++k)
+                    elements[k] = src->elements[k];
+            } else {
+                for (size_t k = 0; k < count; ++k) {
+                    elements[k] = src->elements[k];
+                    if (!validate_dependency_value(e, child, d, &elements[k], x->span, (int64_t)k))
+                        return false;
+                }
+            }
+        } else {
+            fail(e, x->span, "Dependency bank '%s' requires a '[...]' list or another dependency bank",
+                 name);
+            return false;
+        }
+        dependency_entry_t *entry = nmf_static_alloc(&e->st, sizeof(*entry));
+        if (!entry)
+            return false;
+        *entry = (dependency_entry_t){.formal = d,
+                                      .value = {.role = d->kind},
+                                      .count = count,
+                                      .elements = elements,
+                                      .next = child->entries};
+        child->entries = entry;
+        return true;
+    }
+    dependency_value_t v = {0};
+    if (!resolve_dependency_element(e, child, d, x, &v, -1))
+        return false;
     dependency_entry_t *entry = nmf_static_alloc(&e->st, sizeof(*entry));
     if (!entry)
         return false;
-    *entry = (dependency_entry_t){d, v, child->entries};
+    *entry = (dependency_entry_t){.formal = d, .value = v, .next = child->entries};
     child->entries = entry;
+    return true;
+}
+
+static bool check_bank_lengths(elaboration_t *e, dependency_frame_t *child,
+                               nmf_static_scope_t *def_env, nmf_span_t site)
+{
+    for (const dependency_entry_t *entry = child->entries; entry; entry = entry->next) {
+        const nmf_dependency_t *d = entry->formal;
+        if (!d->is_bank || !d->bank_length)
+            continue;
+        size_t outer_unit = e->unit;
+        if (child->unit != outer_unit)
+            enter(e, child->unit);
+        const nmf_ast_expr_t *len_val = nmf_static_eval(&e->st, def_env, d->bank_length, 0);
+        if (child->unit != outer_unit)
+            enter(e, outer_unit);
+        if (!len_val)
+            return false;
+        int64_t expected = -1;
+        if (!nmf_static_int(len_val, &expected) || expected < 0) {
+            fail(e, d->bank_length->span,
+                 "Dependency bank '%s' length must be a nonnegative static integer",
+                 d->name.text.data);
+            return false;
+        }
+        if ((size_t)expected != entry->count) {
+            fail(e, site, "Dependency bank '%s' expects %lld elements, got %zu",
+                 d->name.text.data, (long long)expected, entry->count);
+            return false;
+        }
+    }
     return true;
 }
 
@@ -619,7 +859,7 @@ static bool bind_parameters(elaboration_t *e, dependency_frame_t *child, const n
             }
             actual = args.items[j].value;
         }
-        if (actual && actual->mode != nmf_position_mode(d->kind)) {
+        if (!d->is_bank && actual && actual->mode != nmf_position_mode(d->kind)) {
             fail(e, actual->span, "Argument '%s' requires %s binding", d->name.text.data, nmf_dep_word(d->kind));
             return false;
         }
@@ -708,6 +948,52 @@ static nmf_ast_expr_t *dependency_use(elaboration_t *e, nmf_ast_expr_t *x, bool 
             out->span = x->span;
             return out;
         }
+        if (entry && entry->formal->is_bank) {
+            if (!x->as.path.count) {
+                fail(e, x->span, "Index dependency bank '%s' with a static integer", key.data);
+                return x;
+            }
+            if (entry->formal->kind == NMF_DEP_BUNDLE) {
+                fail(e, x->span, "Select a member of bundle '%s'", key.data);
+                return x;
+            }
+            if (x->as.path.count != 1 || x->as.path.postfix[0].kind != NMF_POSTFIX_INDEX) {
+                fail(e, x->span, "Invalid use of %s dependency bank '%s'",
+                     nmf_dep_word(entry->formal->kind), key.data);
+                return x;
+            }
+            if (nmf_is_position_role(entry->formal->kind)) {
+                dependency_value_t p = dependency_place(e, e->frame, x, false, 0);
+                if (!p.slot || e->st.failed)
+                    return x;
+                if (!write && p.role == NMF_DEP_WRITE) {
+                    fail(e, x->span, "Cannot read through write-only '%s'", key.data);
+                    return x;
+                }
+                if (write && p.role != NMF_DEP_INOUT && p.role != NMF_DEP_WRITE) {
+                    fail(e, x->span, "Cannot publish through read-only '%s' to '%s'", key.data,
+                         p.slot->as.port.name.text.data);
+                    return x;
+                }
+                *out = *p.source;
+                out->mode = x->mode;
+                out->span = x->span;
+                return out;
+            }
+            if (write) {
+                fail(e, x->span, "Invalid use of %s dependency '%s'",
+                     nmf_dep_word(entry->formal->kind), key.data);
+                return x;
+            }
+            dependency_value_t elem = {0};
+            if (!dependency_bank_element(e, e->frame, entry, x->as.path.postfix[0].as.index,
+                                         x->span, &elem) ||
+                !elem.source)
+                return x;
+            *out = *elem.source;
+            out->span = x->span;
+            return out;
+        }
         if (entry && (entry->value.role == NMF_DEP_SOURCE || entry->value.role == NMF_DEP_SINK)) {
             fail(e, x->span, "Pulse endpoint '%s' cannot be used as data", key.data);
             return x;
@@ -745,6 +1031,15 @@ static nmf_ast_expr_t *dependency_use(elaboration_t *e, nmf_ast_expr_t *x, bool 
         }
         size_t n = x->as.path.count;
         if (n && x->as.path.postfix[n - 1].kind == NMF_POSTFIX_CALL) {
+            if (!x->as.path.base && n == 1 && nmf_text_is(key, "len") &&
+                x->as.path.postfix[0].as.call.count == 1) {
+                const nmf_ast_expr_t *arg = x->as.path.postfix[0].as.call.items[0].value;
+                if (arg && arg->kind == NMF_EXPR_PATH && !arg->as.path.base && !arg->as.path.count) {
+                    dependency_entry_t *bank = dependency_entry(e->frame, arg->as.path.name.text);
+                    if (bank && bank->formal->is_bank)
+                        return x;
+                }
+            }
             nmf_ast_postfix_t *steps = nmf_static_alloc(&e->st, n * sizeof(*steps));
             if (!steps)
                 return x;
@@ -785,7 +1080,10 @@ static nmf_ast_expr_t *dependency_use(elaboration_t *e, nmf_ast_expr_t *x, bool 
 static void dependency_contract(elaboration_t *e, const nmf_ast_item_t *a)
 {
     nmf_ast_expr_t *x = a->as.port.value;
-    if (!x || x->kind != NMF_EXPR_PATH || x->as.path.base || (x->as.path.count && !x->as.path.field))
+    bool bank_index = x && x->kind == NMF_EXPR_PATH && !x->as.path.base && x->as.path.count == 1 &&
+                      x->as.path.postfix[0].kind == NMF_POSTFIX_INDEX;
+    if (!x || x->kind != NMF_EXPR_PATH || x->as.path.base ||
+        (x->as.path.count && !x->as.path.field && !bank_index))
         return;
     dependency_value_t value = dependency_identity(e, e->frame, x);
     if (!value.role || value.slot || e->st.failed)

@@ -226,6 +226,104 @@ static const sample_t standalone[] = {
     BAD("@[guid: guid\"11111111-22223333\", version: 1, host_effects: [{domain: \"ui\", access: \"write\"}],"
         "cancel_inputs: [\"Stop\"]] extern block Custom {in Run; in Stop;}"
         SCRIPT "in go; node a: Custom; node b: Custom; go -> [a.Run, \vb.Run];}", "interface state"),
+    /* Static len() and strict record override { Base with field: val }. */
+    OK("const Items=[10,20,30]; const Empty=[];"
+       "const Base={mass:2,friction:0.4,surface:\"Wood\",extra:none};"
+       "const Heavy={Base with mass:4.5,friction:0,extra:object(\"Box\")};"
+       SCRIPT "local n:int=len(Items); local z:int=len(Empty);"
+       "local m:float=Heavy.mass; local f:float=Heavy.friction; local s:str=Heavy.surface;}"),
+    BAD("const Bad=len(\v42);" SCRIPT "local n:int=Bad;}", "len takes a list"),
+    BAD("const Bad=\vlen([1],[2]);" SCRIPT "local n:int=Bad;}", "one unnamed argument"),
+    BAD("const Bad={\v42 with a:1};" SCRIPT "local n:int=Bad.a;}", "record value before 'with'"),
+    BAD("const Base={mass:2.0}; const Bad={Base with \vfriciton:0.8};"
+        SCRIPT "local m:float=Bad.mass;}", "No record field 'friciton'"),
+    BAD("const Base={mass:2.0}; const Bad={Base with mass:\v\"heavy\"};"
+        SCRIPT "local m:float=Bad.mass;}", "Incompatible override value"),
+    /* Role Banks across block, inline block, generic block, graph, and bundle[]. */
+    OK("@[guid:guid\"15151652-aeefffd5\",version:65536,variable:[\"pin\"],creates:[\"pin\",\"pout\"],host_effects:[]]"
+       "extern block Copy {in In; out Out; pin \"pIn 0\":int; pout \"pOut 0\":int;}"
+       "bundle Lane {read src:int; write dst:int;}"
+       "inline block PipeLanes(bundle lanes[]:Lane, source go, sink done) {"
+       "const n:int=len(lanes);"
+       "generate step for i in 0..n {"
+       "node c:Copy with {pin \"pIn 0\":int=lanes[i].src; pout \"pOut 0\":int writes lanes[i].dst;}}"
+       "go->step[0].c.In;"
+       "generate links for i in 0..(n-1) {step[i].c.Out->step[i+1].c.In;}"
+       "step[n-1].c.Out->done;}"
+       "block ForwardAll<T>(read ins[]:T, write outs[2]:T) {"
+       "in go; out done; const outCount:int=len(outs);"
+       "node c0:Copy with {pin \"pIn 0\":T=ins[0]; pout \"pOut 0\":T writes outs[0];}"
+       "node c1:Copy with {pin \"pIn 0\":T=ins[outCount-1]; pout \"pOut 0\":T writes outs[1];}"
+       "go->c0.In; c0.Out->c1.In; c1.Out->done;}"
+       "block BumpAll(inout slots[]:int) {"
+       "in go; out done;"
+       "node fwd:ForwardAll(ins:slots, outs:write slots);"
+       "go->fwd.go; fwd.done->done;}"
+       SCRIPT "in start; out finish;"
+       "local a:int=1; local b:int=2; local x:int=0; local y:int=0;"
+       "bundle l0:Lane={src:a,dst:write x};"
+       "inline p:PipeLanes(lanes:[l0,{src:b,dst:write y}],go:start,done:mid.go);"
+       "node mid:BumpAll(slots:[inout x,inout y]);"
+       "mid.done->finish;}"),
+    /* Dynamic generate + add pin (expr) inside node ... with { ... }. */
+    OK("@[guid:guid\"15151652-aeefffd5\",version:65536,creates:[\"pin\"],host_effects:[]]"
+       "extern block MultiPin {in In; out Out; pin \"pIn 0\":int;}"
+       "block UseMulti(read vals[]:int) {"
+       "in go; out done;"
+       "node m:MultiPin with {"
+       "pin \"pIn 0\":int=vals[0];"
+       "generate extra for i in 1..len(vals) {add pin (\"pIn \"+str(i)):int=vals[i];}}"
+       "go->m.In; m.Out->done;}"
+       SCRIPT "local v0:int=1; local v1:int=2; local v2:int=3; node u:UseMulti(vals:[v0,v1,v2]);}"),
+    /* Role Bank negative invariants. */
+    BAD("block B(read ins[]:int) {local x:int=ins[\v2];}"
+        SCRIPT "local a:int=1; local b:int=2; node n:B(ins:[a,b]);}", "out of bounds"),
+    BAD("block B(read ins[]:int) {local x:int=ins[\v-1];}"
+        SCRIPT "local a:int=1; node n:B(ins:[a]);}", "out of bounds"),
+    BAD("block B(read ins[]:int) {in go; reg idx:int=0; on go as h {let v=ins[\vidx];}}"
+        SCRIPT "local a:int=1; node n:B(ins:[a]);}", "not a constant"),
+    BAD("block B(read ins[]:int) {const k:int=\vins;}"
+        SCRIPT "local a:int=1; node n:B(ins:[a]);}", "dependency bank"),
+    BAD("block B(read ins:int) {local x:int=\vins[0];}"
+        SCRIPT "local a:int=1; node n:B(ins:a);}", "single dependency"),
+    BAD("@[guid:guid\"15151652-aeefffd5\",version:65536,host_effects:[]]"
+        "extern block Copy {in In; out Out; pin \"pIn 0\":int; pout \"pOut 0\":int;}"
+        "block B(write outs[]:int) {node c:Copy with {pin \"pIn 0\":int=1; pout \"pOut 0\":int writes outs[0];}}"
+        SCRIPT "local a:int=0; local b:int=0; node n:B(outs:[write a,\vb]);}", "requires write binding"),
+    {"@[guid:guid\"15151652-aeefffd5\",version:65536,host_effects:[]]"
+     "extern block Copy {in In; out Out; pin \"pIn 0\":int; pout \"pOut 0\":int;}"
+     "block B(write outs[]:int) {node c:Copy with {pin \"pIn 0\":int=1; pout \"pOut 0\":int writes outs[0];}}"
+     SCRIPT "local a:int=0; local b:int=0; node n:B(outs:\vwrite [a,b]);}",
+     "E_FLOW_SYNTAX", "on each element of '[...]'"},
+    BAD("@[guid:guid\"15151652-aeefffd5\",version:65536,host_effects:[]]"
+        "extern block Copy {in In; out Out; pin \"pIn 0\":int; pout \"pOut 0\":int;}"
+        "block B(inout slots[]:int) {node c:Copy with {pin \"pIn 0\":int=slots[0]; pout \"pOut 0\":int writes slots[0];}}"
+        SCRIPT "local a:int=0; local b:int=0; node n:B(slots:[\va,inout b]);}", "requires inout binding"),
+    BAD("block B(read ins[3]:int) {local x:int=ins[0];}"
+        SCRIPT "local a:int=1; local b:int=2; \vnode n:B(ins:[a,b]);}", "expects 3 elements, got 2"),
+    {"block B(write outs[]:int) {local x:int=\vouts[0];}"
+     SCRIPT "local a:int=1; node n:B(outs:[write a]);}",
+     "E_FLOW_NAME", "write-only"},
+    {"@[guid:guid\"15151652-aeefffd5\",version:65536,host_effects:[]]"
+     "extern block Copy {in In; out Out; pin \"pIn 0\":int; pout \"pOut 0\":int;}"
+     "block B(read ins[]:int) {node c:Copy with {pin \"pIn 0\":int=1; pout \"pOut 0\":int writes \vins[0];}}"
+     SCRIPT "local a:int=1; node n:B(ins:[a]);}",
+     "E_FLOW_NAME", "read-only"},
+    /* Concurrent writes to aliased elements [write a, write a] trigger pulse conflict checking. */
+    BAD("@[guid:guid\"15151652-aeefffd5\",version:65536,host_effects:[]]"
+        "extern block Copy {in In; out Out; pin \"pIn 0\":int; pout \"pOut 0\":int;}"
+        "block DualWrite(write outs[2]:int) {"
+        "in go;"
+        "node c0:Copy with {pin \"pIn 0\":int=1; pout \"pOut 0\":int writes outs[0];}"
+        "node c1:Copy with {pin \"pIn 0\":int=2; pout \"pOut 0\":int writes outs[1];}"
+        "go->[c0.In,\vc1.In];}"
+        SCRIPT "in go; local a:int=0; node d:DualWrite(outs:[write a,write a]); go->d.go;}",
+        "via outs[0] -> a and 'c1' via outs[1] -> a"),
+    /* Structural blocks accept float parameters; behavior blocks still reject unspecialized float. */
+    OK("block Scale(gain:float=0.5) {local g:float=gain;}"
+       SCRIPT "node s:Scale(gain:1.25); node d:Scale;}"),
+    BAD("block BadBehavior(gain:\vfloat=0.5) {in go; reg count:int=0; on go as h {count=count+1;}}"
+        SCRIPT "node b:BadBehavior;}", "A block parameter is int, bool, string or time"),
 };
 
 static const sample_t managed[] = {

@@ -130,7 +130,8 @@ static bool invalid_default(const expr_t *x, void *user)
         ref_t ref;
         args_t args;
         if (nmf_operation_call_name(x, &ref, &args))
-            return !is(ref.name, "str") && !is(ref.name, "vec3") && !is(ref.name, "rgba") && !definition(e, ref, NMF_ROOT_TYPE);
+            return !is(ref.name, "str") && !is(ref.name, "len") && !is(ref.name, "vec3") &&
+                   !is(ref.name, "rgba") && !definition(e, ref, NMF_ROOT_TYPE);
         if (x->as.path.postfix[0].kind == NMF_POSTFIX_MEMBER && qualified(e, x->as.path.name))
             return false;
         return !find(e, x->as.path.name, false);
@@ -177,6 +178,8 @@ static void check_block(def_t *d)
         const nmf_ast_search_t test = {.expression = invalid_default, .user = &scope, .values_only = true};
         if (p->fallback && nmf_ast_search_expr(&test, p->fallback))
             error(e, p->fallback->span, "Invalid static default or unknown parameter", p->name.text.data);
+        if (p->dependency && p->dependency->is_bank && p->dependency->bank_length)
+            solve(&scope, p->dependency->bank_length, e->c->integer);
         type_t *t = !p->dependency ? simple(&scope, p->type)
                    : !p->dependency->schema && nmf_is_position_role(p->dependency->kind)
                          ? resolve(&scope, p->dependency->type) : NULL;

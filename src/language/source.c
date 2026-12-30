@@ -194,6 +194,23 @@ static void saved_field(saved_fields_t *s, nmf_ast_value_t **field)
         for (size_t i = 0; i < v->as.array.count; ++i)
             saved_field(s, &v->as.array.items[i]);
     } else if (v->kind == NMF_VALUE_RECORD) {
+        if (v->record_base) {
+            if (s->tree) {
+                for (size_t i = 0; i < s->tree->root_count; ++i) {
+                    const nmf_ast_root_t *r = s->tree->roots[i];
+                    if (r->kind == NMF_ROOT_CONST &&
+                        !nmf_static_define(&s->st, &s->constants, r->name, r->as.constant.type,
+                                           r->as.constant.value))
+                        return;
+                }
+                s->tree = NULL;
+            }
+            nmf_ast_expr_t carrier = {.kind = NMF_EXPR_VALUE, .span = v->span, .as.value = v};
+            const nmf_ast_expr_t *x = nmf_static_eval(&s->st, &s->constants, &carrier, 0);
+            if (x && x->kind == NMF_EXPR_VALUE)
+                *field = x->as.value;
+            return;
+        }
         for (size_t i = 0; i < v->as.record.count; ++i)
             saved_field(s, &v->as.record.fields[i].value);
     } else if (v->kind == NMF_VALUE_EXPRESSION) {

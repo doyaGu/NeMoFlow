@@ -1160,8 +1160,11 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
             bind(e, a->as.wire.name, term(storage(e, &a->as.wire.type), NULL), false, false);
             break;
         case NMF_ITEM_PORT:
-            if (!a->as.port.pulse)
-                bind(e, a->as.port.name, term(storage(e, &a->as.port.type), NULL), false, false);
+            if (!a->as.port.pulse) {
+                type_t *t = storage(e, &a->as.port.type);
+                if (!overrides)
+                    bind(e, a->as.port.name, term(t, NULL), false, false);
+            }
             break;
         case NMF_ITEM_OPERATION: {
             nmf_ast_function_t *f = &a->as.operation.function;
@@ -1220,6 +1223,8 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
             deps->items = copy(c, deps->items, deps->count * sizeof(*deps->items));
             for (size_t j = 0; j < deps->count; ++j) {
                 nmf_dependency_t *d = deps->items + j;
+                if (e->symbolic && d->is_bank && d->bank_length)
+                    solve(e, d->bank_length, c->integer);
                 type_t *t = typed_position(d) ? storage(e, &d->type) : NULL;
                 bind(&nested, d->name, term(t, NULL), false, false);
                 authorize(&nested, d);
@@ -1230,7 +1235,7 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
         case NMF_ITEM_GENERATE: {
             env_t generated = child(e);
             bind(&generated, a->as.generate.variable, term(c->integer, NULL), true, false);
-            a->as.generate.items = graph(&generated, a->as.generate.items);
+            a->as.generate.items = graph_body(&generated, a->as.generate.items, overrides);
             break;
         }
         case NMF_ITEM_FSM:

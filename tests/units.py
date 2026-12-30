@@ -538,6 +538,46 @@ script Main {
         self.assertEqual(by_key[('pout-snapshot', 't.Elapsed Time')][0], 'UNREFERENCED')
         self.assertEqual(by_key[('pout-snapshot', 't.Delta Time')][0], 'UNREFERENCED')
 
+    def test_role_banks_preset_override_and_audit(self):
+        self.put('presets.nmf', '''export const WallPreset = {
+    mass: 2.0,
+    friction: 0.4,
+    elasticity: 0.01,
+};''')
+        self.put('chains.nmf', '''import "./presets.nmf" as P;
+@[guid: guid"15151652-aeefffd5", version: 65536, variable: ["pin"], creates: ["pout"], host_effects: []]
+export extern block Identity { in In; out Out; pin "pIn 0": int; pout "pOut 0": int; }
+
+export const HeavyPreset = { P.WallPreset with mass: 4.0, elasticity: 0 };
+
+export block FillBank(inout onlyWrittenBank[]: int, inout onlyReadBank[]: int) {
+    in go; out done;
+    const n: int = len(onlyWrittenBank);
+    generate item for i in 0..n {
+        node copy: Identity(onlyReadBank[i]) writes onlyWrittenBank[i];
+    }
+    go -> item[0].copy.In;
+    generate links for i in 0..(n - 1) {
+        item[i].copy.Out -> item[i + 1].copy.In;
+    }
+    item[n - 1].copy.Out -> done;
+}''')
+        self.entry.write_text('''import "./chains.nmf" as C;
+script Main {
+    in start; out finish;
+    local s0: int = 10; local s1: int = 20;
+    local d0: int = 0; local d1: int = 0;
+    local massCheck: float = C.HeavyPreset.mass;
+    node fill: C.FillBank(onlyWrittenBank: [inout d0, inout d1], onlyReadBank: [inout s0, inout s1]);
+    start -> fill.go;
+    fill.done -> finish;
+}''')
+        out = self.invoke('audit', self.entry)
+        rows = [line.split('\t') for line in out.splitlines()[1:]]
+        by_key = {(r[0], r[3]): r[1] for r in rows}
+        self.assertEqual(by_key[('inout', 'FillBank.onlyWrittenBank')], 'NARROW_WRITE')
+        self.assertEqual(by_key[('inout', 'FillBank.onlyReadBank')], 'NARROW_READ')
+
 
 if __name__ == '__main__':
     unittest.main()

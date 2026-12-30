@@ -198,13 +198,32 @@ static bool arguments_use(nmf_ast_arguments_t args, nmf_text_t name)
             return true;
     return false;
 }
+static bool value_uses(const nmf_ast_value_t *v, nmf_text_t name)
+{
+    if (!v)
+        return false;
+    if (v->kind == NMF_VALUE_EXPRESSION)
+        return expr_uses(v->as.expression, name);
+    if (v->kind == NMF_VALUE_ARRAY) {
+        for (size_t i = 0; i < v->as.array.count; i++)
+            if (value_uses(v->as.array.items[i], name))
+                return true;
+    } else if (v->kind == NMF_VALUE_RECORD) {
+        if (expr_uses(v->record_base, name))
+            return true;
+        for (size_t i = 0; i < v->as.record.count; i++)
+            if (value_uses(v->as.record.fields[i].value, name))
+                return true;
+    }
+    return false;
+}
 static bool expr_uses(const nmf_ast_expr_t *e, nmf_text_t name)
 {
     if (!e)
         return false;
     switch (e->kind) {
     case NMF_EXPR_VALUE:
-        return false;
+        return value_uses(e->as.value, name);
     case NMF_EXPR_LIST:
         for (size_t i = 0; i < e->as.list.count; i++)
             if (expr_uses(e->as.list.items[i], name))
@@ -325,8 +344,8 @@ static bool items_use(nmf_ast_items_t items, nmf_text_t name)
         const nmf_ast_item_t *v = items.data[i];
         switch (v->kind) {
         case NMF_ITEM_PORT:
-            if (expr_uses(v->as.port.override_index, name) || expr_uses(v->as.port.value, name) ||
-                expr_uses(v->as.port.destination, name))
+            if (expr_uses(v->as.port.override_index, name) || expr_uses(v->as.port.added_name, name) ||
+                expr_uses(v->as.port.value, name) || expr_uses(v->as.port.destination, name))
                 return true;
             break;
         case NMF_ITEM_REG:
@@ -413,7 +432,7 @@ static void dependencies(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_item
                 continue; /* Each handler carries its own substituted iteration value. */
             nmf_static_binding_t *b = &scope->bindings[i];
             nmf_text_t name = b->name;
-            if (!USED(name) || TAKEN(name))
+            if (b->is_bank || !USED(name) || TAKEN(name))
                 continue;
             nmf_span_t span = b->span;
             const nmf_ast_expr_t *value = nmf_static_value(&e->st, scope, b, span);
@@ -891,6 +910,10 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, symbols_t 
     if (!bind_parameters(e, &frame, root, args, site, definition))
         return false;
     nmf_static_scope_t actual = {0}, env = {.parent = around};
+    for (const dependency_entry_t *p = frame.entries; p; p = p->next)
+        if (p->formal->is_bank &&
+            !nmf_static_bind_bank(&e->st, &env, p->formal->name.text, p->formal->name.span, p->count))
+            return false;
     for (size_t i = 0; i < args.count; i++) {
         const nmf_ast_expr_t *key = args.items[i].key;
         nmf_text_t name;
@@ -948,6 +971,9 @@ static bool instantiate(elaboration_t *e, nmf_static_scope_t *caller, symbols_t 
         nmf_static_bind(&e->st, &env, parameter->name.text, parameter->name.span, value);
     }
     if (e->st.failed)
+        return false;
+    frame.env = &env;
+    if (!check_bank_lengths(e, &frame, &env, site))
         return false;
     if (e->st.facts && env.count) {
         nmf_static_scope_t *closed = nmf_static_alloc(&e->st, sizeof(*closed));
@@ -1011,8 +1037,11 @@ static nmf_ast_expr_t *behavior_pulse(elaboration_t *e, nmf_static_scope_t *env,
         if (from && (nmf_text_is(v->as.path.name.text, "lifecycle") ||
                      (!v->as.path.count && nmf_text_is(v->as.path.name.text, "frame"))))
             return (nmf_ast_expr_t *)v;
+        dependency_entry_t *dep = (!v->as.path.count && e->frame)
+                                      ? dependency_entry(e->frame, v->as.path.name.text)
+                                      : NULL;
         if ((v->as.path.count && v->as.path.postfix[v->as.path.count - 1].kind == NMF_POSTFIX_MEMBER) ||
-            (!v->as.path.count && e->frame && dependency_entry(e->frame, v->as.path.name.text)))
+            (dep && !dep->formal->is_bank))
             return route_endpoint(e, env, syms, v, from);
     }
     nmf_ast_name_t name;
@@ -1094,6 +1123,11 @@ static nmf_ast_expr_t *behavior_value(elaboration_t *e, symbols_t *syms, nmf_ast
 {
     if (!v || !syms || e->st.failed)
         return v;
+    if (v->kind == NMF_EXPR_PATH && !v->as.path.base && v->as.path.count == 1 &&
+        nmf_text_is(nmf_ast_callee(v), "len") && e->active && e->active->env) {
+        const nmf_ast_expr_t *folded = nmf_static_eval(&e->st, e->active->env, v, 0);
+        return folded ? (nmf_ast_expr_t *)folded : v;
+    }
     if ((v->resource_table || (v->resource_operation && v->kind == NMF_EXPR_PATH)) && e->frame) {
         nmf_ast_expr_t *table = v->resource_table;
         dependency_value_t source = {0};
@@ -1127,9 +1161,26 @@ static nmf_ast_expr_t *behavior_value(elaboration_t *e, symbols_t *syms, nmf_ast
         bool member = v->as.path.count == 1 && v->as.path.postfix->kind == NMF_POSTFIX_MEMBER &&
                       (v->as.path.script_site || (item && (item->kind == NMF_ITEM_GRAPH ||
                                                           item->kind == NMF_ITEM_NODE)));
-        if (member || v->as.path.field || (!v->as.path.count && (alias || (entry && entry->value.slot) ||
-                                            (item && item->kind == NMF_ITEM_BINDING)))) {
-            dependency_value_t place = dependency_place(e, e->frame, v, false, 0);
+        bool bank_slot = entry && entry->formal->is_bank &&
+                         nmf_is_position_role(entry->formal->kind) && v->as.path.count == 1 &&
+                         v->as.path.postfix->kind == NMF_POSTFIX_INDEX;
+        if (member || v->as.path.field || bank_slot ||
+            (!v->as.path.count && (alias || (entry && entry->value.slot) ||
+                                   (item && item->kind == NMF_ITEM_BINDING)))) {
+            nmf_ast_expr_t *query = v;
+            if (bank_slot || (v->as.path.field && v->as.path.count == 2 &&
+                              v->as.path.postfix[0].kind == NMF_POSTFIX_INDEX)) {
+                query = nmf_static_alloc(&e->st, sizeof(*query));
+                nmf_ast_postfix_t *steps =
+                    query ? nmf_static_alloc(&e->st, v->as.path.count * sizeof(*steps)) : NULL;
+                if (!steps)
+                    return v;
+                *query = *v;
+                memcpy(steps, v->as.path.postfix, v->as.path.count * sizeof(*steps));
+                steps[0].as.index = behavior_value(e, syms, steps[0].as.index);
+                query->as.path.postfix = steps;
+            }
+            dependency_value_t place = dependency_place(e, e->frame, query, false, 0);
             if (e->st.failed)
                 return v;
             if (!place.slot || place.role == NMF_DEP_WRITE) {
@@ -4328,6 +4379,267 @@ static const nmf_ast_item_t *flow_target(nmf_ast_items_t items, const nmf_ast_ex
 
 #include "forwarding.inc"
 
+static nmf_ast_expr_t *substitute_var(elaboration_t *e, const nmf_ast_expr_t *x,
+                                      nmf_text_t var, const nmf_ast_expr_t *val)
+{
+    if (!x)
+        return NULL;
+    if (x->kind == NMF_EXPR_VALUE) {
+        const nmf_ast_value_t *v = x->as.value;
+        if (v->kind == NMF_VALUE_EXPRESSION) {
+            nmf_ast_expr_t *inner = substitute_var(e, v->as.expression, var, val);
+            if (inner == v->as.expression)
+                return (nmf_ast_expr_t *)x;
+            nmf_ast_value_t *vc = nmf_static_alloc(&e->st, sizeof(*vc));
+            nmf_ast_expr_t *ec = vc ? nmf_static_alloc(&e->st, sizeof(*ec)) : NULL;
+            if (!ec)
+                return (nmf_ast_expr_t *)x;
+            *vc = *v;
+            vc->as.expression = inner;
+            *ec = *x;
+            ec->as.value = vc;
+            return ec;
+        }
+        if (v->kind == NMF_VALUE_RECORD) {
+            nmf_ast_expr_t *base = substitute_var(e, v->record_base, var, val);
+            bool changed = base != v->record_base;
+            nmf_ast_field_t *fields =
+                nmf_static_alloc(&e->st, (v->as.record.count + 1) * sizeof(*fields));
+            if (!fields)
+                return (nmf_ast_expr_t *)x;
+            for (size_t i = 0; i < v->as.record.count; ++i) {
+                fields[i] = v->as.record.fields[i];
+                nmf_ast_expr_t carrier = {.kind = NMF_EXPR_VALUE,
+                                          .span = fields[i].value->span,
+                                          .as.value = fields[i].value};
+                nmf_ast_expr_t *sub = substitute_var(e, &carrier, var, val);
+                if (sub->kind == NMF_EXPR_VALUE && sub->as.value != fields[i].value) {
+                    fields[i].value = sub->as.value;
+                    changed = true;
+                }
+            }
+            if (!changed)
+                return (nmf_ast_expr_t *)x;
+            nmf_ast_value_t *vc = nmf_static_alloc(&e->st, sizeof(*vc));
+            nmf_ast_expr_t *ec = vc ? nmf_static_alloc(&e->st, sizeof(*ec)) : NULL;
+            if (!ec)
+                return (nmf_ast_expr_t *)x;
+            *vc = *v;
+            vc->record_base = base;
+            vc->as.record.fields = fields;
+            *ec = *x;
+            ec->as.value = vc;
+            return ec;
+        }
+        return (nmf_ast_expr_t *)x;
+    }
+    if (x->kind == NMF_EXPR_PATH && !x->as.path.base && !x->as.path.count &&
+        !nmf_ast_callee(x).data && nmf_text_equal(x->as.path.name.text, var)) {
+        nmf_ast_expr_t *copy = nmf_static_alloc(&e->st, sizeof(*copy));
+        if (!copy)
+            return (nmf_ast_expr_t *)x;
+        *copy = *val;
+        copy->mode = x->mode;
+        copy->span = x->span;
+        return copy;
+    }
+    nmf_ast_expr_t *out = nmf_static_alloc(&e->st, sizeof(*out));
+    if (!out)
+        return (nmf_ast_expr_t *)x;
+    *out = *x;
+    switch (x->kind) {
+    case NMF_EXPR_UNARY:
+        out->as.unary.operand = substitute_var(e, x->as.unary.operand, var, val);
+        break;
+    case NMF_EXPR_BINARY:
+        out->as.binary.left = substitute_var(e, x->as.binary.left, var, val);
+        out->as.binary.right = substitute_var(e, x->as.binary.right, var, val);
+        break;
+    case NMF_EXPR_CONDITIONAL:
+        out->as.conditional.condition = substitute_var(e, x->as.conditional.condition, var, val);
+        out->as.conditional.then = substitute_var(e, x->as.conditional.then, var, val);
+        out->as.conditional.otherwise = substitute_var(e, x->as.conditional.otherwise, var, val);
+        break;
+    case NMF_EXPR_LIST: {
+        nmf_ast_expr_t **items =
+            nmf_static_alloc(&e->st, (x->as.list.count + 1) * sizeof(*items));
+        if (!items)
+            return (nmf_ast_expr_t *)x;
+        for (size_t i = 0; i < x->as.list.count; ++i)
+            items[i] = substitute_var(e, x->as.list.items[i], var, val);
+        out->as.list.items = items;
+        break;
+    }
+    case NMF_EXPR_PATH: {
+        if (x->as.path.base)
+            out->as.path.base = substitute_var(e, x->as.path.base, var, val);
+        if (x->as.path.count) {
+            nmf_ast_postfix_t *steps =
+                nmf_static_alloc(&e->st, x->as.path.count * sizeof(*steps));
+            if (!steps)
+                return (nmf_ast_expr_t *)x;
+            memcpy(steps, x->as.path.postfix, x->as.path.count * sizeof(*steps));
+            for (size_t i = 0; i < x->as.path.count; ++i) {
+                if (steps[i].kind == NMF_POSTFIX_INDEX)
+                    steps[i].as.index = substitute_var(e, steps[i].as.index, var, val);
+                else if (steps[i].kind == NMF_POSTFIX_PORT)
+                    steps[i].as.port.index = substitute_var(e, steps[i].as.port.index, var, val);
+                else if (steps[i].kind == NMF_POSTFIX_CALL) {
+                    nmf_ast_arguments_t args = steps[i].as.call;
+                    nmf_ast_argument_t *items =
+                        nmf_static_alloc(&e->st, (args.count + 1) * sizeof(*items));
+                    if (!items)
+                        return (nmf_ast_expr_t *)x;
+                    for (size_t j = 0; j < args.count; ++j) {
+                        items[j] = args.items[j];
+                        items[j].value = substitute_var(e, args.items[j].value, var, val);
+                    }
+                    steps[i].as.call.items = items;
+                }
+            }
+            out->as.path.postfix = steps;
+        }
+        break;
+    }
+    case NMF_EXPR_VALUE:
+        break;
+    }
+    return out;
+}
+
+static bool has_dynamic_overrides(nmf_ast_items_t body)
+{
+    for (size_t i = 0; i < body.count; ++i) {
+        const nmf_ast_item_t *v = body.data[i];
+        if (v->kind == NMF_ITEM_GENERATE || (v->kind == NMF_ITEM_PORT && v->as.port.added_name))
+            return true;
+    }
+    return false;
+}
+
+static void unroll_override_items(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_items_t body,
+                                  nmf_text_t var, const nmf_ast_expr_t *var_val, item_list_t *out)
+{
+    for (size_t i = 0; i < body.count && !e->st.failed; ++i) {
+        const nmf_ast_item_t *v = body.data[i];
+        if (v->kind == NMF_ITEM_GENERATE) {
+            nmf_ast_range_t r = v->as.generate.range;
+            const nmf_ast_expr_t *rs = var.size ? substitute_var(e, r.start, var, var_val) : r.start;
+            const nmf_ast_expr_t *re = var.size ? substitute_var(e, r.end, var, var_val) : r.end;
+            const nmf_ast_expr_t *rst =
+                (r.step && var.size) ? substitute_var(e, r.step, var, var_val) : r.step;
+            int64_t start = 0, end = 0, step = 1;
+            const nmf_ast_expr_t *a = nmf_static_eval(&e->st, env, rs, 0),
+                                 *b = nmf_static_eval(&e->st, env, re, 0),
+                                 *c = rst ? nmf_static_eval(&e->st, env, rst, 0) : NULL;
+            if (e->st.failed)
+                return;
+            if (!nmf_static_int(a, &start) || !nmf_static_int(b, &end) ||
+                (c && !nmf_static_int(c, &step)) || !step) {
+                fail(e, v->span, "A generator needs integer bounds and a nonzero integer step");
+                return;
+            }
+            size_t count = 0;
+            for (int64_t idx = start;
+                 step > 0 ? (r.inclusive ? idx <= end : idx < end)
+                          : (r.inclusive ? idx >= end : idx > end);
+                 idx += step) {
+                if (++count > GENERATE_INSTANCES) {
+                    fail(e, v->span, "Generator '%s' has more than %d instances",
+                         v->as.generate.name.text.data, GENERATE_INSTANCES);
+                    return;
+                }
+                if (!nmf_static_charge(&e->st, v->span))
+                    return;
+                nmf_static_scope_t loop = {.parent = env};
+                const nmf_ast_expr_t *iv = nmf_static_make_int(&e->st, idx, v->span);
+                if (!iv || !nmf_static_bind(&e->st, &loop, v->as.generate.variable.text,
+                                            v->as.generate.variable.span, iv))
+                    return;
+                item_list_t inner = {0};
+                unroll_override_items(e, &loop, v->as.generate.items, v->as.generate.variable.text,
+                                      iv, &inner);
+                for (size_t j = 0; j < inner.count; ++j) {
+                    nmf_ast_item_t *p = inner.items[j];
+                    if (var.size && p->kind == NMF_ITEM_PORT) {
+                        p = clone(e, p);
+                        if (!p)
+                            return;
+                        p->as.port.override_index =
+                            substitute_var(e, p->as.port.override_index, var, var_val);
+                        p->as.port.value = substitute_var(e, p->as.port.value, var, var_val);
+                        p->as.port.destination =
+                            substitute_var(e, p->as.port.destination, var, var_val);
+                    }
+                    append(e, out, p);
+                }
+            }
+            continue;
+        }
+        nmf_ast_item_t *p = clone(e, v);
+        if (!p)
+            return;
+        if (var.size) {
+            p->as.port.override_index = substitute_var(e, p->as.port.override_index, var, var_val);
+            p->as.port.added_name = substitute_var(e, p->as.port.added_name, var, var_val);
+            p->as.port.value = substitute_var(e, p->as.port.value, var, var_val);
+            p->as.port.destination = substitute_var(e, p->as.port.destination, var, var_val);
+        }
+        if (p->as.port.added_name) {
+            const nmf_ast_expr_t * evaluated =
+                nmf_static_eval(&e->st, env, p->as.port.added_name, 0);
+            nmf_text_t slot_name = {0};
+            if (!evaluated)
+                return;
+            if (!nmf_static_string(evaluated, &slot_name) ||
+                (slot_name.size && memchr(slot_name.data, 0, slot_name.size))) {
+                fail(e, p->as.port.added_name->span,
+                     "An added slot name expression must evaluate to a string without NUL");
+                return;
+            }
+            p->as.port.name =
+                (nmf_ast_name_t){.text = slot_name, .quoted = true, .span = p->as.port.added_name->span};
+            p->as.port.added_name = NULL;
+        }
+        append(e, out, p);
+    }
+}
+
+static nmf_ast_items_t expand_node_overrides(elaboration_t *e, nmf_static_scope_t *env,
+                                             nmf_ast_items_t input)
+{
+    bool any = false;
+    for (size_t i = 0; i < input.count && !any; ++i)
+        any = input.data[i]->kind == NMF_ITEM_NODE && input.data[i]->as.node.with_values &&
+              has_dynamic_overrides(input.data[i]->as.node.body);
+    if (!any)
+        return input;
+    nmf_static_scope_t local = {.parent = env};
+    for (size_t i = 0; i < input.count; ++i) {
+        const nmf_ast_item_t *v = input.data[i];
+        if (v->kind == NMF_ITEM_CONST && !nmf_static_find(&local, v->as.variable.name.text))
+            nmf_static_define(&e->st, &local, v->as.variable.name, v->as.variable.type,
+                              v->as.variable.value);
+    }
+    item_list_t out = {0};
+    for (size_t i = 0; i < input.count && !e->st.failed; ++i) {
+        const nmf_ast_item_t *v = input.data[i];
+        if (v->kind != NMF_ITEM_NODE || !v->as.node.with_values ||
+            !has_dynamic_overrides(v->as.node.body)) {
+            append(e, &out, v);
+            continue;
+        }
+        nmf_ast_item_t *copy = clone(e, v);
+        if (!copy)
+            break;
+        item_list_t flat = {0};
+        unroll_override_items(e, &local, v->as.node.body, (nmf_text_t){0}, NULL, &flat);
+        copy->as.node.body = (nmf_ast_items_t){flat.items, flat.count};
+        append(e, &out, copy);
+    }
+    return (nmf_ast_items_t){out.items, out.count};
+}
+
 static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *outer,
                          nmf_ast_items_t input, item_list_t *output, nmf_text_t prefix,
                          unsigned depth, bool overlay)
@@ -4338,6 +4650,9 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         return;
     }
     native_math_t *math = NULL;
+    input = expand_node_overrides(e, env, input);
+    if (e->st.failed)
+        return;
     if (e->frame && !e->st.failed)
         input = dependency_uses(e, input);
     if (e->st.failed)
@@ -4541,7 +4856,8 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
                 if (e->frame) {
                     child.script = e->frame->script;
                     child.scope = dependency_scope(e, &child);
-                    if (!bind_graph(e, &child, v->as.graph.bindings))
+                    if (!bind_graph(e, &child, v->as.graph.bindings) ||
+                        !check_bank_lengths(e, &child, env, v->span))
                         return;
                     e->frame = &child;
                     o->as.graph.bindings = (nmf_dependencies_t){0};
@@ -4665,6 +4981,14 @@ static void expand(elaboration_t *e, nmf_static_scope_t *parent, symbols_t *oute
                    bool overlay)
 {
     nmf_static_scope_t env = {.parent = parent};
+    if (e->frame && !e->frame->env && !outer) {
+        for (const dependency_entry_t *p = e->frame->entries; p; p = p->next)
+            if (p->formal->is_bank &&
+                !nmf_static_bind_bank(&e->st, &env, p->formal->name.text, p->formal->name.span,
+                                      p->count))
+                return;
+        e->frame->env = &env;
+    }
     /* Items an earlier pass rewrote are no scope of their own; they see the
      * names of the scope around them. */
     size_t scope = nmf_scopes_locate(&e->blocks.scopes, input);

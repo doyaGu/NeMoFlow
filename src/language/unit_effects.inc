@@ -12,6 +12,7 @@ typedef struct {
     linker_t *link;
     nmf_effects_t *out;
     const char *module, *definition;
+    const expr_t *len_operand;
     size_t work, limit;
     bool synchronous, events;
 } summary_t;
@@ -196,6 +197,19 @@ static effect_target_t effect_resolve(const effect_scope_t *f, const expr_t *x, 
     if (!f || !x || depth > 4 * NMF_GRAPH_DEPTH_MAX)
         return unknown; /* Invalid/cyclic projections are diagnosed by binding. */
     summary_t *s = f->summary;
+    if (x->kind == NMF_EXPR_VALUE && x->as.value->kind == NMF_VALUE_RECORD &&
+        !x->as.value->record_base && field.size) {
+        for (size_t i = 0; i < x->as.value->as.record.count; ++i) {
+            const nmf_ast_field_t *entry = &x->as.value->as.record.fields[i];
+            if (!nmf_text_equal(entry->key, field))
+                continue;
+            if (entry->value->kind == NMF_VALUE_EXPRESSION)
+                return effect_resolve(f, entry->value->as.expression, (nmf_text_t){0}, depth + 1);
+            expr_t carrier = {.kind = NMF_EXPR_VALUE, .span = entry->value->span, .as.value = entry->value};
+            return effect_resolve(f, &carrier, (nmf_text_t){0}, depth + 1);
+        }
+        return unknown;
+    }
     if (x->kind == NMF_EXPR_VALUE && x->as.value->kind == NMF_VALUE_REF) {
         const root_t *r = effect_identity(s, x->as.value->as.text);
         if (!r)
@@ -261,8 +275,22 @@ static effect_target_t effect_resolve(const effect_scope_t *f, const expr_t *x, 
     }
     const nmf_dependency_t *d;
     const expr_t *actual = effect_actual(f, key, &d);
-    if (actual)
+    if (actual) {
+        if (d && d->is_bank && actual->kind == NMF_EXPR_LIST) {
+            if (x->as.path.count && x->as.path.postfix[0].kind == NMF_POSTFIX_INDEX) {
+                const expr_t *idx = x->as.path.postfix[0].as.index;
+                if (idx && idx->kind == NMF_EXPR_VALUE && idx->as.value->kind == NMF_VALUE_UNSIGNED &&
+                    idx->as.value->as.unsigned_integer < actual->as.list.count)
+                    return effect_resolve(f->parent,
+                                          actual->as.list.items[idx->as.value->as.unsigned_integer],
+                                          field, depth + 1);
+            }
+            if (actual->as.list.count == 1)
+                return effect_resolve(f->parent, actual->as.list.items[0], field, depth + 1);
+            return unknown;
+        }
         return effect_resolve(f->parent, actual, field, depth + 1);
+    }
     if (d && field.size && d->schema && d->schema->kind == NMF_ROOT_BUNDLE)
         d = field_named(d->schema->as.bundle, field);
     if (d && (d->kind == NMF_DEP_SOURCE || d->kind == NMF_DEP_SINK))
@@ -334,11 +362,15 @@ static void effect_access(effect_use_t *use, const expr_t *x, const char *access
 static bool effect_read(const expr_t *x, void *user)
 {
     effect_use_t *use = user;
+    summary_t *s = use->scope->summary;
+    if (x->kind == NMF_EXPR_PATH && !x->as.path.base && x->as.path.count == 1 &&
+        nmf_text_is(nmf_ast_callee(x), "len") && x->as.path.postfix[0].as.call.count == 1)
+        s->len_operand = x->as.path.postfix[0].as.call.items[0].value;
     bool call = x->kind == NMF_EXPR_PATH && x->as.path.count &&
                 x->as.path.postfix[x->as.path.count - 1].kind == NMF_POSTFIX_CALL;
-    if (x != use->destination && !call && x->kind != NMF_EXPR_LIST)
+    if (x != use->destination && x != s->len_operand && !call && x->kind != NMF_EXPR_LIST)
         effect_access(use, x, "read", false);
-    return use->scope->summary->link->status != NMF_OK;
+    return s->link->status != NMF_OK;
 }
 
 static bool effect_statement(const nmf_ast_stmt_t *v, void *user)
@@ -361,7 +393,7 @@ static bool effect_statement(const nmf_ast_stmt_t *v, void *user)
  * scheduler, which must still check them against other host effects. */
 static bool parse_ast_effect(const nmf_ast_value_t *item, nmf_host_effect_t *eff)
 {
-    if (!item || item->kind != NMF_VALUE_RECORD)
+    if (!item || item->kind != NMF_VALUE_RECORD || item->record_base)
         return false;
     *eff = (nmf_host_effect_t){0};
     bool has_dom = false, has_acc = false;

@@ -62,6 +62,8 @@ void nmf_fact_arguments(nmf_static_t *st, size_t owner, const nmf_static_scope_t
 {
     for (size_t i = 0; i < instance->count; ++i) {
         const nmf_static_binding_t *b = &instance->bindings[i];
+        if (b->is_bank)
+            continue;
         nmf_static_fact_t *f = nmf_fact(st, owner, NMF_FACT_ARGUMENT, b->name.data, b->source, b->span);
         if (!f)
             return;

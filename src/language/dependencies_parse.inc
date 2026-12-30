@@ -1,6 +1,6 @@
 /* Role keywords are contextual. In particular 'read: int' remains an
  * ordinary static parameter, regardless of other parameters in the list. */
-typedef enum { DEP_PARAM, DEP_FIELD, DEP_GRAPH } dependency_site_t;
+typedef enum { DEP_PARAM, DEP_FIELD, DEP_GRAPH, DEP_LOCAL } dependency_site_t;
 
 static nmf_dep_kind_t dependency_kind(const parser_t *p)
 {
@@ -28,6 +28,25 @@ static bool dependency(parser_t *p, nmf_dependency_t *d, dependency_site_t site,
     advance(p);
     if (!identifier(p, &d->name))
         return false;
+    if (take(p, '[')) {
+        if (site != DEP_PARAM && site != DEP_GRAPH) {
+            fail(p, "A dependency bank is only allowed in a block or graph parameter list");
+            return false;
+        }
+        if (d->kind == NMF_DEP_HOST) {
+            fail(p, "A host dependency is a single owner, not a bank");
+            return false;
+        }
+        if (d->kind == NMF_DEP_SOURCE || d->kind == NMF_DEP_SINK) {
+            fail(p, "Pulse endpoints cannot form a dependency bank");
+            return false;
+        }
+        d->is_bank = true;
+        if (p->lex.kind != ']')
+            d->bank_length = selector(p, 0);
+        if (!need(p, ']'))
+            return false;
+    }
     if (d->kind == NMF_DEP_SCRIPT || d->kind == NMF_DEP_SOURCE || d->kind == NMF_DEP_SINK)
         return true;
     if (!need(p, ':'))
@@ -53,8 +72,8 @@ static nmf_dependencies_t dependencies(parser_t *p, bool graph)
         if (!dependency(p, &d, graph ? DEP_GRAPH : DEP_FIELD, false))
             break;
         if (graph && need(p, '='))
-            d.argument = selector(p, 0);
-        if (d.kind == NMF_DEP_WRITE)
+            d.argument = d.is_bank ? actual(p, 0, COMPONENT_ARGS) : selector(p, 0);
+        if (d.kind == NMF_DEP_WRITE && !d.is_bank)
             validate_actual(p, d.argument, NMF_ARG_WRITE);
         PUSH(p, list, d);
         if (graph) {
@@ -72,14 +91,19 @@ static nmf_ast_expr_t *place(parser_t *p)
     nmf_ast_name_t first;
     if (!structural_name(p, &first))
         return NULL;
-    nmf_ast_expr_t *e = path(p, 0, first, NULL, false);
+    nmf_ast_expr_t *e = path(p, 0, first, NULL, true);
     if (!e || p->failed)
         return NULL;
     if (first.quoted && !e->as.path.count)
         fail_at(p, first.span, "A standalone position must be an identifier");
-    for (size_t i = 0; i < e->as.path.count; ++i)
-        if (e->as.path.postfix[i].kind != NMF_POSTFIX_MEMBER)
-            fail_at(p, e->span, "Expected a position path");
+    bool bank_index = e->as.path.count >= 1 && e->as.path.postfix[0].kind == NMF_POSTFIX_INDEX &&
+                      !e->as.path.postfix[0].column.text.size &&
+                      (e->as.path.count == 1 ||
+                       (e->as.path.count == 2 && e->as.path.postfix[1].kind == NMF_POSTFIX_MEMBER));
+    if (!bank_index)
+        for (size_t i = 0; i < e->as.path.count; ++i)
+            if (e->as.path.postfix[i].kind != NMF_POSTFIX_MEMBER)
+                fail_at(p, e->span, "Expected a position path");
     return e;
 }
 
@@ -87,7 +111,7 @@ static void binding_item(parser_t *p, nmf_ast_item_t *item)
 {
     item->kind = NMF_ITEM_BINDING;
     nmf_dependency_t *d = &item->as.binding.declaration;
-    if (!dependency(p, d, DEP_GRAPH, false) || !need(p, '='))
+    if (!dependency(p, d, DEP_LOCAL, false) || !need(p, '='))
         return;
     if (d->kind == NMF_DEP_BUNDLE && take(p, '{')) {
         struct { nmf_dependency_t *items; size_t count, capacity; } fields = {0};

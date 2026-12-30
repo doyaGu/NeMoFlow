@@ -82,6 +82,17 @@ bool nmf_static_bind(nmf_static_t *c, nmf_static_scope_t *scope, nmf_text_t name
     return b != NULL;
 }
 
+bool nmf_static_bind_bank(nmf_static_t *c, nmf_static_scope_t *scope, nmf_text_t name,
+                          nmf_span_t span, size_t count)
+{
+    nmf_static_binding_t *b = add(c, scope, name, span);
+    if (b) {
+        b->is_bank = true;
+        b->bank_count = count;
+    }
+    return b != NULL;
+}
+
 bool nmf_static_define(nmf_static_t *c, nmf_static_scope_t *scope, nmf_ast_name_t name,
                         nmf_ast_name_t type, const nmf_ast_expr_t *definition)
 {
@@ -117,6 +128,11 @@ static const nmf_ast_expr_t *static_value_at(nmf_static_t *c, nmf_static_scope_t
 {
     if (b->provider)
         return static_value_at(c, b->provider, &b->provider->bindings[b->index], use, depth);
+    if (b->is_bank) {
+        nmf_static_fail(c, use, "'%s' is a dependency bank; write len(%s) for its length",
+                        b->name.data, b->name.data);
+        return NULL;
+    }
     if (b->value)
         return b->value;
     if (b->resolving) {
@@ -599,14 +615,14 @@ static bool constructor(nmf_text_t name)
            nmf_text_is(name, "dependencies") || nmf_text_is(name, "objects");
 }
 
-/* A constructor of stored data, an object name, or str(). */
+/* A constructor of stored data, an object name, str() or len(). */
 static const nmf_ast_expr_t *call(nmf_static_t *c, nmf_static_scope_t *scope,
                                    const nmf_ast_expr_t *e, unsigned depth)
 {
     nmf_ast_name_t name = e->as.path.name;
     nmf_ast_arguments_t args = e->as.path.postfix[0].as.call;
-    bool text = nmf_text_is(name.text, "str");
-    if (!text && !constructor(name.text)) {
+    bool text = nmf_text_is(name.text, "str"), length = nmf_text_is(name.text, "len");
+    if (!text && !length && !constructor(name.text)) {
         nmf_static_fail(c, name.span, "'%s' is not a static function", name.text.data);
         return NULL;
     }
@@ -624,6 +640,21 @@ static const nmf_ast_expr_t *call(nmf_static_t *c, nmf_static_scope_t *scope,
         return NULL;
     }
     const nmf_ast_expr_t *argument = args.items[0].value;
+    if (length) {
+        if (argument->kind == NMF_EXPR_PATH && !argument->as.path.base && !argument->as.path.count) {
+            nmf_static_binding_t *bank = nmf_static_find(scope, argument->as.path.name.text);
+            if (bank && bank->is_bank)
+                return nmf_static_make_int(c, (int64_t)bank->bank_count, e->span);
+        }
+        const nmf_ast_expr_t *list = nmf_static_eval(c, scope, argument, depth + 1);
+        if (!list)
+            return NULL;
+        if (list->kind != NMF_EXPR_LIST) {
+            nmf_static_fail(c, argument->span, "len takes a list or a dependency bank");
+            return NULL;
+        }
+        return nmf_static_make_int(c, (int64_t)list->as.list.count, e->span);
+    }
     /* A literal file ID can exceed the range of a static int. */
     bool literal_id = by_id && argument->kind == NMF_EXPR_VALUE &&
                       argument->as.value->kind == NMF_VALUE_UNSIGNED;
@@ -882,8 +913,13 @@ static const nmf_ast_expr_t *construct(nmf_static_t *c, nmf_static_scope_t *scop
 static const nmf_ast_expr_t *field_value(nmf_static_t *c, nmf_static_scope_t *scope,
                                          const nmf_ast_value_t *v, unsigned depth)
 {
-    if (v->kind == NMF_VALUE_EXPRESSION)
+    if (v->kind == NMF_VALUE_EXPRESSION) {
+        if (v->as.expression && v->as.expression->mode != NMF_ARG_VALUE) {
+            nmf_static_fail(c, v->span, "A position binding is not a static record value");
+            return NULL;
+        }
         return nmf_static_eval(c, scope, v->as.expression, depth);
+    }
     nmf_ast_expr_t *out = nmf_static_alloc(c, sizeof(*out));
     if (!out)
         return NULL;
@@ -911,12 +947,92 @@ static const nmf_ast_expr_t *field_value(nmf_static_t *c, nmf_static_scope_t *sc
     return out;
 }
 
+static bool nullable_object_value(const nmf_ast_expr_t *e)
+{
+    return (e->kind == NMF_EXPR_VALUE &&
+            (e->as.value->kind == NMF_VALUE_NONE || e->as.value->kind == NMF_VALUE_REF)) ||
+           nmf_text_is(nmf_ast_callee(e), "object");
+}
+
+static bool record_override_compatible(const nmf_ast_expr_t *base_val,
+                                       const nmf_ast_expr_t *new_val)
+{
+    double a, b;
+    if (nmf_static_number(base_val, &a) && nmf_static_number(new_val, &b))
+        return true;
+    if (nullable_object_value(base_val) && nullable_object_value(new_val))
+        return true;
+    if (base_val->kind == NMF_EXPR_VALUE && base_val->as.value->kind == NMF_VALUE_RECORD &&
+        new_val->kind == NMF_EXPR_VALUE && new_val->as.value->kind == NMF_VALUE_RECORD)
+        return true;
+    return same_type(base_val, new_val);
+}
+
+static nmf_ast_value_t *wrap_field_value(nmf_static_t *c, const nmf_ast_expr_t *x)
+{
+    if (x->kind == NMF_EXPR_VALUE)
+        return x->as.value;
+    nmf_ast_value_t *wrapped = nmf_static_alloc(c, sizeof(*wrapped));
+    if (!wrapped)
+        return NULL;
+    wrapped->kind = NMF_VALUE_EXPRESSION;
+    wrapped->span = x->span;
+    wrapped->as.expression = (nmf_ast_expr_t *)x;
+    return wrapped;
+}
+
 static const nmf_ast_expr_t *record_value(nmf_static_t *c, nmf_static_scope_t *scope,
                                           const nmf_ast_value_t *v, unsigned depth)
 {
     nmf_ast_expr_t *out = make(c, NMF_VALUE_RECORD, v->span);
+    if (!out)
+        return NULL;
+    if (v->record_base) {
+        const nmf_ast_expr_t *base_expr = nmf_static_eval(c, scope, v->record_base, depth + 1);
+        if (!base_expr)
+            return NULL;
+        if (base_expr->kind != NMF_EXPR_VALUE || base_expr->as.value->kind != NMF_VALUE_RECORD) {
+            nmf_static_fail(c, v->record_base->span, "Expected a record value before 'with'");
+            return NULL;
+        }
+        const nmf_ast_value_t *base_rec = base_expr->as.value;
+        size_t base_count = base_rec->as.record.count;
+        nmf_ast_field_t *fields = nmf_static_alloc(c, (base_count + 1) * sizeof(*fields));
+        if (!fields)
+            return NULL;
+        if (base_count)
+            memcpy(fields, base_rec->as.record.fields, base_count * sizeof(*fields));
+        for (size_t i = 0; i < v->as.record.count; ++i) {
+            const nmf_ast_field_t *f = &v->as.record.fields[i];
+            nmf_span_t key_span = v->record_key_spans ? v->record_key_spans[i] : f->value->span;
+            size_t idx = 0;
+            while (idx < base_count && !nmf_text_equal(fields[idx].key, f->key))
+                ++idx;
+            if (idx == base_count) {
+                nmf_static_fail(c, key_span, "No record field '%s'", f->key.data);
+                return NULL;
+            }
+            const nmf_ast_expr_t *old_x = field_value(c, scope, fields[idx].value, depth + 1);
+            if (!old_x)
+                return NULL;
+            const nmf_ast_expr_t *new_x = field_value(c, scope, f->value, depth + 1);
+            if (!new_x)
+                return NULL;
+            if (!record_override_compatible(old_x, new_x)) {
+                nmf_static_fail(c, f->value->span,
+                                "Incompatible override value for record field '%s'", f->key.data);
+                return NULL;
+            }
+            fields[idx].value = wrap_field_value(c, new_x);
+            if (!fields[idx].value)
+                return NULL;
+        }
+        out->as.value->as.record.fields = fields;
+        out->as.value->as.record.count = base_count;
+        return out;
+    }
     nmf_ast_field_t *fields = nmf_static_alloc(c, (v->as.record.count + 1) * sizeof(*fields));
-    if (!out || !fields)
+    if (!fields)
         return NULL;
     for (size_t i = 0; i < v->as.record.count; ++i) {
         const nmf_ast_field_t *f = &v->as.record.fields[i];
@@ -924,17 +1040,9 @@ static const nmf_ast_expr_t *record_value(nmf_static_t *c, nmf_static_scope_t *s
         if (!x)
             return NULL;
         fields[i].key = f->key;
-        if (x->kind == NMF_EXPR_VALUE)
-            fields[i].value = x->as.value;
-        else {
-            nmf_ast_value_t *wrapped = nmf_static_alloc(c, sizeof(*wrapped));
-            if (!wrapped)
-                return NULL;
-            wrapped->kind = NMF_VALUE_EXPRESSION;
-            wrapped->span = x->span;
-            wrapped->as.expression = (nmf_ast_expr_t *)x;
-            fields[i].value = wrapped;
-        }
+        fields[i].value = wrap_field_value(c, x);
+        if (!fields[i].value)
+            return NULL;
     }
     out->as.value->as.record.fields = fields;
     out->as.value->as.record.count = v->as.record.count;
@@ -1009,7 +1117,8 @@ const nmf_ast_expr_t *nmf_static_eval(nmf_static_t *c, nmf_static_scope_t *scope
     }
     nmf_text_t callee = nmf_ast_callee(e);
     nmf_ast_type_ref_t reference;
-    if (c->types && !(callee.data && (nmf_text_is(callee, "str") || constructor(callee))) &&
+    if (c->types &&
+        !(callee.data && (nmf_text_is(callee, "str") || nmf_text_is(callee, "len") || constructor(callee))) &&
         constructor_reference(e, &reference)) {
         const nmf_extern_type_t *type = c->types->named(c->types->user, reference);
         if (c->failed)
@@ -1017,7 +1126,8 @@ const nmf_ast_expr_t *nmf_static_eval(nmf_static_t *c, nmf_static_scope_t *scope
         if (type)
             return construct(c, scope, e, type, depth);
     }
-    if (callee.data && !constructor(callee) && !nmf_text_is(callee, "str") && e->as.path.count == 1 &&
+    if (callee.data && !constructor(callee) && !nmf_text_is(callee, "str") &&
+        !nmf_text_is(callee, "len") && e->as.path.count == 1 &&
         (native_composite(c, callee, &(nmf_guid_t){0}) || native_structure(c, callee, &(nmf_guid_t){0})))
         return composite(c, scope, e, depth);
     if (callee.data)

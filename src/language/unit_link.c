@@ -32,6 +32,7 @@ typedef struct linker {
     size_t graph_depth;
     bool slot_overrides;
     const nmf_ast_item_t *saved_line;
+    const expr_t *len_operand;
     size_t unit;
     bool mounted[NMF_SOURCE_UNITS];
     nmf_instance_view_t *plan;
@@ -187,7 +188,7 @@ static void require_publication(linker_t *l, name_t n)
         bad(l, n, "cannot rebind an identity");
 }
 
-static void member_publication(linker_t *, const expr_t *);
+static void member_publication(linker_t *, const expr_t *, size_t);
 
 static void publication(linker_t *l, const expr_t *x)
 {
@@ -200,8 +201,15 @@ static void publication(linker_t *l, const expr_t *x)
     } else if (x->kind == NMF_EXPR_PATH && !x->as.path.base && !x->as.path.count)
         require_publication(l, x->as.path.name);
     else if (x->kind == NMF_EXPR_PATH && !x->as.path.base && x->as.path.count == 1 &&
+             x->as.path.postfix->kind == NMF_POSTFIX_INDEX)
+        require_publication(l, x->as.path.name);
+    else if (x->kind == NMF_EXPR_PATH && !x->as.path.base && x->as.path.count == 1 &&
              x->as.path.postfix->kind == NMF_POSTFIX_MEMBER)
-        member_publication(l, x);
+        member_publication(l, x, 0);
+    else if (x->kind == NMF_EXPR_PATH && !x->as.path.base && x->as.path.count == 2 &&
+             x->as.path.postfix[0].kind == NMF_POSTFIX_INDEX &&
+             x->as.path.postfix[1].kind == NMF_POSTFIX_MEMBER)
+        member_publication(l, x, 1);
 }
 
 static void local(const name_t *name, void *user)
@@ -438,6 +446,7 @@ static void dependency(linker_t *l, nmf_dependency_t *decl, bool public)
     type(l, d.type, kind, public);
     if (kind == BUNDLE && !decl->schema)
         bad(l, d.type.name, "expected a bundle declaration for");
+    nmf_ast_search_expr(&l->walk, d.bank_length);
     nmf_ast_search_expr(&l->walk, d.argument);
 }
 
@@ -561,9 +570,11 @@ static void fields(linker_t *l, value_t *v, bool public)
     else if (v->kind == NMF_VALUE_ARRAY)
         for (size_t i = 0; i < v->as.array.count; ++i)
             fields(l, v->as.array.items[i], public);
-    else if (v->kind == NMF_VALUE_RECORD)
+    else if (v->kind == NMF_VALUE_RECORD) {
+        nmf_ast_search_expr(&l->walk, v->record_base);
         for (size_t i = 0; i < v->as.record.count; ++i)
             fields(l, v->as.record.fields[i].value, public);
+    }
     else if (v->kind == NMF_VALUE_EXPRESSION)
         nmf_ast_search_expr(&l->walk, v->as.expression);
     else if (v->kind == NMF_VALUE_TYPE)
@@ -626,16 +637,16 @@ static void check_fields(linker_t *l, const nmf_ast_item_t *v)
 }
 
 /* Check the declared right even if the definition is never instantiated. */
-static void member_publication(linker_t *l, const expr_t *x)
+static void member_publication(linker_t *l, const expr_t *x, size_t offset)
 {
     nmf_text_t key = x->as.path.name.text;
     const nmf_ast_item_t *v = lexical_item(l, key);
     const nmf_dependency_t *d = v && v->kind == NMF_ITEM_BINDING
         ? &v->as.binding.declaration : formal(l, key);
     const root_t *schema = bundle_schema(l, l->unit, (nmf_dependency_t *)d);
-    if (!schema)
+    if (!schema || offset >= x->as.path.count)
         return;
-    name_t name = x->as.path.postfix->as.member;
+    name_t name = x->as.path.postfix[offset].as.member;
     const nmf_dependency_t *field = field_named(schema->as.bundle, name.text);
     if (field && field->kind != NMF_DEP_INOUT && field->kind != NMF_DEP_WRITE)
         bad(l, name, field->kind == NMF_DEP_READ ? "cannot publish through read-only view of" :
@@ -658,7 +669,7 @@ static void select_field(linker_t *l, expr_t *x, size_t u, const nmf_dependency_
     if (!field)
         bad(l, p->as.member, "unknown bundle member");
     else if (x->as.path.count != offset + 1 &&
-             (offset || !field->schema || field->schema->kind != NMF_ROOT_SCHEMA))
+             (offset > (size_t)(d && d->is_bank) || !field->schema || field->schema->kind != NMF_ROOT_SCHEMA))
         bad(l, x->as.path.name, "expected exactly one bundle member of");
     else
         x->as.path.field = field;
@@ -672,6 +683,18 @@ static void child_path(linker_t *l, expr_t *e)
         return;
     size_t at;
     const nmf_ast_item_t *v = nmf_ast_generated_head(lexical_item(l, e->as.path.name.text), e, &at);
+    if (!v || v->kind == NMF_ITEM_BINDING) {
+        const nmf_dependency_t *d = v ? &v->as.binding.declaration : formal(l, e->as.path.name.text);
+        if (d && d->is_bank) {
+            if (e->as.path.postfix[0].kind != NMF_POSTFIX_INDEX) {
+                bad(l, e->as.path.name, "index dependency bank before selecting a member of");
+                return;
+            }
+            if (e->as.path.count > 1 && e->as.path.postfix[1].kind == NMF_POSTFIX_MEMBER)
+                select_field(l, e, l->unit, d, 1);
+            return;
+        }
+    }
     if (at >= e->as.path.count || e->as.path.postfix[at].kind != NMF_POSTFIX_MEMBER)
         return;
     size_t u = l->unit;
@@ -762,6 +785,15 @@ static bool expression(const expr_t *expr, void *user)
         type(l, e->value_expr->make, TYPE, false);
     if (e->kind != NMF_EXPR_PATH || e->as.path.base || !e->as.path.name.text.size)
         return l->status != NMF_OK;
+    if (e->as.path.count == 1 && nmf_text_is(nmf_ast_callee(e), "len") &&
+        e->as.path.postfix[0].as.call.count == 1) {
+        const expr_t *arg = e->as.path.postfix[0].as.call.items[0].value;
+        if (arg && arg->kind == NMF_EXPR_PATH && !arg->as.path.base && !arg->as.path.count) {
+            const nmf_dependency_t *bank = formal(l, arg->as.path.name.text);
+            if (bank && bank->is_bank)
+                l->len_operand = arg;
+        }
+    }
     name_t first = e->as.path.name;
     if (!l->saved_line && e->as.path.count) {
         const nmf_ast_postfix_t *end = &e->as.path.postfix[e->as.path.count - 1];
@@ -784,7 +816,7 @@ static bool expression(const expr_t *expr, void *user)
             script_path(l, e, l->unit, r, 0);
         else
             child_path(l, e);
-        if (!l->status && !e->publishing) {
+        if (!l->status && !e->publishing && e != l->len_operand) {
             const nmf_dependency_t *d = e->as.path.field ? e->as.path.field : formal(l, first.text);
             if (d && d->kind == NMF_DEP_WRITE)
                 bad(l, first, "cannot read through write-only dependency");
@@ -808,17 +840,20 @@ static bool expression(const expr_t *expr, void *user)
         return true;
     if (script(r))
         script_path(l, e, u, r, 1);
-    else if (r->kind == NMF_ROOT_CONST && e->as.path.count == 1) {
+    else if (r->kind == NMF_ROOT_CONST &&
+             (e->as.path.count == 1 || e->as.path.postfix[1].kind != NMF_POSTFIX_CALL)) {
         /* A qualified constant has an identity distinct from any bare
          * identifier. Its evaluation still uses the declaring file's scope. */
-        char *p = nmf_arena_alloc(l->arena, first.text.size + n.text.size + 2);
+        size_t len = first.text.size + n.text.size + 1;
+        char *p = nmf_arena_alloc(l->arena, len + 1);
         if (!p) {
             l->status = NMF_OUT_OF_MEMORY;
             return true;
         }
-        sprintf(p, "%s.%s", first.text.data, n.text.data);
-        e->as.path.name.text = (nmf_text_t){p, strlen(p)};
-        e->as.path.count = 0;
+        snprintf(p, len + 1, "%s.%s", first.text.data, n.text.data);
+        e->as.path.name.text = (nmf_text_t){p, len};
+        e->as.path.postfix += 1;
+        e->as.path.count -= 1;
     } else if (!belongs(r, OPERATION) && !belongs(r, TYPE) && r->kind != NMF_ROOT_ACTION)
         return bad(l, n, "not a value or operation, use '&' for an instance");
     else if (e->as.path.count > 1 && e->as.path.postfix[1].kind == NMF_POSTFIX_MEMBER && !belongs(r, TYPE))
@@ -1011,12 +1046,17 @@ static void check_root(linker_t *l, root_t *r)
             type(l, r->as.object.type, CLASS, public);
             fields(l, r->as.object.fields, public && r->kind == NMF_ROOT_CLASS);
             break;
-        case NMF_ROOT_CONST:
-            if (public && !r->as.constant.type.text.size)
+        case NMF_ROOT_CONST: {
+            const expr_t *cv = r->as.constant.value;
+            bool aggregate_literal =
+                cv && (cv->kind == NMF_EXPR_LIST ||
+                       (cv->kind == NMF_EXPR_VALUE && cv->as.value->kind == NMF_VALUE_RECORD));
+            if (public && !r->as.constant.type.text.size && !aggregate_literal)
                 bad(l, r->name, "public constant requires an explicit type");
             type(l, (type_t){.name = r->as.constant.type}, TYPE, public);
             nmf_ast_search_expr(&l->walk, r->as.constant.value);
             break;
+        }
         case NMF_ROOT_SCHEMA:
             check_schema(l, r);
             break;

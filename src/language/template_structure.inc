@@ -18,8 +18,13 @@ static void template_endpoint(env_t *e, const expr_t *x, bool source, bool flow)
     const item_t *a = graph_item(e, (name_t){.text = name});
     if (!a && template_pulse(e, name, source))
         return;
-    if (!a && !flow && find(e, (name_t){.text = name}, false))
+    binding_t *b = !a && !flow ? find(e, (name_t){.text = name}, false) : NULL;
+    if (b) {
+        if (b->is_bank && x->kind == NMF_EXPR_PATH && x->as.path.count &&
+            x->as.path.postfix[0].kind == NMF_POSTFIX_INDEX)
+            solve(e, x->as.path.postfix[0].as.index, e->c->integer);
         return; /* Position rights are checked at the dependency boundary. */
+    }
     if (!a)
         error(e, x->span, "Unknown graph endpoint in generic block", name.data);
     if (a->kind == NMF_ITEM_NODE || a->kind == NMF_ITEM_GRAPH || a->kind == NMF_ITEM_GENERATE ||
@@ -45,11 +50,15 @@ static bool template_reference(const expr_t *x, void *user)
         if (definition(e, ref, NMF_ROOT_TYPE) || definition(e, ref, NMF_ROOT_OPERATION_DEFINITION))
             return false;
         if (!ref.qualifier.text.data && (is(name, "vec3") || is(name, "rgba") || is(name, "str") ||
+            is(name, "len") ||
             is(name, "message") || is(name, "attribute") || is(name, "key") || is(name, "object")))
             return false;
         error(e, x->span, "Unknown constructor in generic block", ref.name.text.data);
     }
-    if (!find(e, name, false) && !graph_item(e, name) && !qualified(e, name) && !is(name, "self"))
+    binding_t *b = find(e, name, false);
+    if (b && b->is_bank && x->as.path.count && x->as.path.postfix[0].kind == NMF_POSTFIX_INDEX)
+        solve(e, x->as.path.postfix[0].as.index, e->c->integer);
+    if (!b && !graph_item(e, name) && !qualified(e, name) && !is(name, "self"))
         error(e, name.span, "Unknown value in generic block", name.text.data);
     return false;
 }
@@ -163,8 +172,12 @@ static void template_structure(env_t *e, bool overrides)
             template_value(e, a->as.variable.value, slot_type(e, (ref_t){.name = a->as.variable.type}), false);
             break;
         case NMF_ITEM_PORT:
+            if (a->as.port.added_name) {
+                const nmf_ast_search_t names = {.expression = template_reference, .user = e, .values_only = true};
+                nmf_ast_search_expr(&names, a->as.port.added_name);
+            }
             if (!a->as.port.pulse)
-                template_value(overrides ? e->parent : e, a->as.port.value, slot_type(e, a->as.port.type), false);
+                template_value(e, a->as.port.value, slot_type(e, a->as.port.type), false);
             template_endpoint(e, a->as.port.destination, false, false);
             break;
         case NMF_ITEM_NODE: {

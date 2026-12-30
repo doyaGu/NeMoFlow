@@ -695,8 +695,10 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
     }
     case NMF_EXPR_PATH: {
         if (x->as.path.count && x->as.path.postfix[0].kind == NMF_POSTFIX_MEMBER &&
-            (x->as.path.base || (find(e, x->as.path.name, false) &&
-             record(find(e, x->as.path.name, false)->value.type))))
+            ((x->as.path.base && x->as.path.base->kind != NMF_EXPR_VALUE &&
+              x->as.path.base->kind != NMF_EXPR_LIST) ||
+             (find(e, x->as.path.name, false) &&
+              record(find(e, x->as.path.name, false)->value.type))))
             return projection(e, x, 0);
         for (size_t i = 1; i < x->as.path.count; ++i)
             if (x->as.path.postfix[i-1].kind == NMF_POSTFIX_CALL &&
@@ -706,6 +708,8 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
         if (!b && e->action)
             b = position_member(e, x);
         if (b) {
+            if (b->is_bank)
+                mismatch(e, x->span, "A dependency bank cannot be used as a scalar value");
             if (b->access == NMF_DEP_OBJECT)
                 mismatch(e, x->span, "A resource view cannot be used as a value");
             if (b->borrowed_from)
@@ -739,6 +743,39 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
                 return array_call(e, x, args);
             if (!name.qualifier.text.data && !x->type_args && is(name.name, "vec3"))
                 return term(simple(e, name.name), x);
+            if (!name.qualifier.text.data && !x->type_args && is(name.name, "len")) {
+                if (args.count != 1 || args.items[0].key)
+                    mismatch(e, x->span, "len takes one unnamed argument");
+                expr_t *arg = args.items[0].value;
+                binding_t *bank = bare(e, arg);
+                if (bank && bank->is_bank) {
+                    term_t v = term(c->integer, x);
+                    v.range = bank->has_bank_count
+                                  ? bounds((int64_t)bank->bank_count, (int64_t)bank->bank_count)
+                                  : bounds(0, INT32_MAX);
+                    return v;
+                }
+                if (arg->kind == NMF_EXPR_LIST) {
+                    int64_t n = (int64_t)arg->as.list.count;
+                    term_t v = term(c->integer, committing(e) ? literal(c, (int32_t)n, false, x->span) : x);
+                    v.range = bounds(n, n);
+                    return v;
+                }
+                if (!bank || bank->stable) {
+                    nmf_diagnostics_t quiet = {.quiet = true};
+                    nmf_static_t st = {.arena = c->st.arena, .diagnostics = &quiet};
+                    const expr_t *folded = nmf_static_eval(&st, &e->constants, x, 0);
+                    int64_t n;
+                    if (folded && nmf_static_int(folded, &n)) {
+                        term_t v = term(c->integer, committing(e) ? literal(c, (int32_t)n, false, x->span) : x);
+                        v.range = bounds(n, n);
+                        return v;
+                    }
+                    if (e->symbolic && bank && bank->stable)
+                        return term(c->integer, x);
+                }
+                mismatch(e, arg->span, "len takes a list or a dependency bank");
+            }
             if ((e->symbolic || e->private_scope) && !e->pure &&
                 (name.qualifier.text.data || !is(name.name, "position")))
                 mismatch(e, name.name.span, "Unknown operation in generic block");

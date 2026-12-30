@@ -77,6 +77,8 @@ struct binding {
     binding_t *borrowed_from;
     binding_t *projections; /* Stable origin for repeated borrows of a bundle member. */
     bool consumed;
+    bool is_bank, has_bank_count;
+    size_t bank_count;
     const root_t *schema;
     nmf_dependencies_t fields;
 };
@@ -510,6 +512,17 @@ static void authorize(env_t *e, const nmf_dependency_t *d)
         error(e, d->name.span, "A dependency needs a name", NULL);
     e->names->access = d->kind;
     e->names->schema = d->schema;
+    e->names->is_bank = d->is_bank;
+    if (d->is_bank && d->bank_length) {
+        nmf_diagnostics_t quiet = {.quiet = true};
+        nmf_static_t st = {.arena = e->c->st.arena, .diagnostics = &quiet};
+        const expr_t *len = nmf_static_eval(&st, &e->constants, d->bank_length, 0);
+        int64_t n;
+        if (len && nmf_static_int(len, &n) && n >= 0) {
+            e->names->has_bank_count = true;
+            e->names->bank_count = (size_t)n;
+        }
+    }
     if (table_role(d))
         e->names->value.type = intern(e->c, d->type.name, NULL, NULL);
 }

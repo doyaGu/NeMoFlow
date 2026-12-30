@@ -85,6 +85,84 @@ static dependency_value_t follow_field(elaboration_t *e, dependency_frame_t *f,
                                         const nmf_dependency_t *field)
 {
     dependency_value_t none = {0};
+    if (expected && x && f && x->kind == NMF_EXPR_VALUE && x->as.value->kind == NMF_VALUE_RECORD &&
+        !x->as.value->record_base) {
+        const nmf_ast_value_t *rec = x->as.value;
+        for (size_t i = 0; i < rec->as.record.count; ++i) {
+            nmf_text_t k = rec->as.record.fields[i].key;
+            bool known = false;
+            for (size_t j = 0; j < expected->as.bundle.count && !known; ++j)
+                known = nmf_text_equal(k, expected->as.bundle.items[j].name.text);
+            if (!known) {
+                nmf_span_t span = rec->record_key_spans ? rec->record_key_spans[i]
+                                                        : rec->as.record.fields[i].value->span;
+                fail(e, span, "Unknown bundle member '%s' for '%s'", k.data,
+                     expected->name.text.data);
+                return none;
+            }
+        }
+        for (size_t i = 0; i < rec->as.record.count; ++i) {
+            if (!nmf_text_equal(rec->as.record.fields[i].key, field->name.text))
+                continue;
+            nmf_ast_value_t *val = rec->as.record.fields[i].value;
+            nmf_ast_expr_t *arg_expr = NULL;
+            if (val->kind == NMF_VALUE_EXPRESSION)
+                arg_expr = val->as.expression;
+            else {
+                arg_expr = nmf_static_alloc(&e->st, sizeof(*arg_expr));
+                if (!arg_expr)
+                    return none;
+                *arg_expr = (nmf_ast_expr_t){.kind = NMF_EXPR_VALUE, .span = val->span, .as.value = val};
+            }
+            if (arg_expr->mode != nmf_position_mode(field->kind)) {
+                fail(e, arg_expr->span, "Wrong binding mode for bundle member '%s'",
+                     field->name.text.data);
+                return none;
+            }
+            return field_source(e, f, arg_expr, field);
+        }
+        fail(e, x->span, "Missing bundle member '%s'", field->name.text.data);
+        return none;
+    }
+    if (x && f && x->kind == NMF_EXPR_PATH && !x->as.path.base &&
+        x->as.path.count == (expected ? 1u : 2u) &&
+        x->as.path.postfix[0].kind == NMF_POSTFIX_INDEX &&
+        (expected || x->as.path.postfix[1].kind == NMF_POSTFIX_MEMBER)) {
+        dependency_entry_t *bank = dependency_entry(f, x->as.path.name.text);
+        if (bank && bank->formal->is_bank && bank->formal->kind == NMF_DEP_BUNDLE) {
+            if (!bank->formal->schema || (expected && bank->formal->schema != expected)) {
+                fail(e, x->span, "Expected %s bundle at '%s'",
+                     expected ? expected->name.text.data : "a visible", x->as.path.name.text.data);
+                return none;
+            }
+            dependency_value_t elem = {0};
+            if (!dependency_bank_element(e, f, bank, x->as.path.postfix[0].as.index, x->span, &elem))
+                return none;
+            return project_field(e, f->parent, elem.source, bank->formal->schema, field);
+        }
+        if (!bank && f->provider) {
+            nmf_ast_expr_t *arg_list = NULL;
+            const nmf_dependency_t *dep = provider_input(f, x->as.path.name.text, &arg_list);
+            if (dep && dep->is_bank && dep->kind == NMF_DEP_BUNDLE && arg_list &&
+                arg_list->kind == NMF_EXPR_LIST) {
+                if (!dep->schema || (expected && dep->schema != expected)) {
+                    fail(e, x->span, "Expected %s bundle at '%s'",
+                         expected ? expected->name.text.data : "a visible",
+                         x->as.path.name.text.data);
+                    return none;
+                }
+                int64_t idx = -1;
+                if (!dependency_eval_int(e, f, x->as.path.postfix[0].as.index, &idx) || idx < 0 ||
+                    (size_t)idx >= arg_list->as.list.count) {
+                    if (!e->st.failed)
+                        fail(e, x->as.path.postfix[0].as.index->span,
+                             "Invalid bundle bank index on '%s'", x->as.path.name.text.data);
+                    return none;
+                }
+                return project_field(e, f->parent, arg_list->as.list.items[idx], dep->schema, field);
+            }
+        }
+    }
     if (!x || !f || x->kind != NMF_EXPR_PATH || x->as.path.base ||
         x->as.path.count < (size_t)!expected || x->as.path.count > 1 + (size_t)!expected) {
         fail(e, x ? x->span : field->name.span, "Expected a bundle path for '%s'", field->name.text.data);

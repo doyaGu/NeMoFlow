@@ -297,10 +297,13 @@ static bool search_value(const nmf_ast_search_t *s, const nmf_ast_value_t *v)
         for (size_t i = 0; i < v->as.array.count; i++)
             if (search_value(s, v->as.array.items[i]))
                 return true;
-    } else if (v->kind == NMF_VALUE_RECORD)
+    } else if (v->kind == NMF_VALUE_RECORD) {
+        if (nmf_ast_search_expr(s, v->record_base))
+            return true;
         for (size_t i = 0; i < v->as.record.count; i++)
             if (search_value(s, v->as.record.fields[i].value))
                 return true;
+    }
     return false;
 }
 
@@ -488,6 +491,7 @@ bool nmf_ast_search_items(const nmf_ast_search_t *s, nmf_ast_items_t items)
         switch (v->kind) {
         case NMF_ITEM_PORT:
             found = nmf_ast_search_expr(s, v->as.port.override_index) ||
+                    nmf_ast_search_expr(s, v->as.port.added_name) ||
                     nmf_ast_search_expr(s, v->as.port.value) ||
                     nmf_ast_search_expr(s, v->as.port.destination);
             break;

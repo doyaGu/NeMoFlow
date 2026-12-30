@@ -43,6 +43,7 @@ typedef struct parser {
     bool identified; /* Hosted script with declaration-local object IDs. */
     bool hosted; /* Inside a script for a named document object. */
     nmf_resource_t **resource_tail;
+    unsigned bundle_arg_depth;
     bool flat, node_slots;
     bool external; /* In an extern block's body. */
     bool failed;
@@ -535,7 +536,10 @@ static nmf_ast_value_t *array_value(parser_t *p, unsigned depth, size_t begin)
     return v;
 }
 
+typedef enum { VALUE_ARGS, COMPONENT_ARGS, ACTION_ARGS, BUNDLE_ARGS, CELL_ARGS } arg_site_t;
+
 static nmf_ast_expr_t *selector(parser_t *p, unsigned depth);
+static nmf_ast_expr_t *actual(parser_t *p, unsigned depth, arg_site_t site);
 
 /* Keep the literal representation for saved records, including nested
  * arrays. An expression is evaluated later in the declaration's scope. */
@@ -543,23 +547,28 @@ static nmf_ast_value_t *as_field(parser_t *p, nmf_ast_expr_t *e)
 {
     if (!e || p->failed)
         return NULL;
-    if (e->kind == NMF_EXPR_VALUE)
+    if (e->kind == NMF_EXPR_VALUE && !e->mode)
         return e->as.value;
-    if (e->kind == NMF_EXPR_LIST) {
-        nmf_ast_value_t *list = new_value(p, NMF_VALUE_ARRAY, e->span.begin);
-        if (!list)
-            return NULL;
-        list->span = e->span;
-        list->as.array.count = e->as.list.count;
-        if (e->as.list.count) {
-            list->as.array.items = allocate(p, sizeof(*list->as.array.items) * e->as.list.count);
-            if (!list->as.array.items)
+    if (e->kind == NMF_EXPR_LIST && !e->mode) {
+        bool any_mode = false;
+        for (size_t i = 0; i < e->as.list.count; ++i)
+            any_mode |= e->as.list.items[i] && e->as.list.items[i]->mode != NMF_ARG_VALUE;
+        if (!any_mode) {
+            nmf_ast_value_t *list = new_value(p, NMF_VALUE_ARRAY, e->span.begin);
+            if (!list)
                 return NULL;
-            for (size_t i = 0; i < e->as.list.count; ++i)
-                if (!(list->as.array.items[i] = as_field(p, e->as.list.items[i])))
+            list->span = e->span;
+            list->as.array.count = e->as.list.count;
+            if (e->as.list.count) {
+                list->as.array.items = allocate(p, sizeof(*list->as.array.items) * e->as.list.count);
+                if (!list->as.array.items)
                     return NULL;
+                for (size_t i = 0; i < e->as.list.count; ++i)
+                    if (!(list->as.array.items[i] = as_field(p, e->as.list.items[i])))
+                        return NULL;
+            }
+            return list;
         }
-        return list;
     }
     nmf_ast_value_t *v = new_value(p, NMF_VALUE_EXPRESSION, e->span.begin);
     if (v)
@@ -574,7 +583,7 @@ static nmf_ast_value_t *field_expression(parser_t *p, unsigned depth)
         return NULL;
     }
     ++p->field_depth;
-    nmf_ast_value_t *v = as_field(p, selector(p, 0));
+    nmf_ast_value_t *v = as_field(p, p->bundle_arg_depth ? actual(p, 0, BUNDLE_ARGS) : selector(p, 0));
     --p->field_depth;
     return v;
 }
@@ -599,13 +608,47 @@ static bool unique_field(parser_t *p, nmf_set_t *keys, nmf_ast_name_t key, bool 
     return entry == text;
 }
 
+static bool record_has_with(nmf_lexer_t look)
+{
+    unsigned nesting = 0;
+    bool any = false;
+    while (!look.error && look.kind != NMF_TOKEN_END) {
+        if (!nesting && (look.kind == '}' || look.kind == ':' || look.kind == ',' || look.kind == ';'))
+            return false;
+        if (!nesting && any && nmf_lexer_is(&look, "with"))
+            return true;
+        if (look.kind == '[' || look.kind == '(' || look.kind == '{')
+            ++nesting;
+        else if (look.kind == ']' || look.kind == ')' || look.kind == '}') {
+            if (!nesting)
+                return false;
+            --nesting;
+        }
+        any = true;
+        nmf_lexer_next(&look);
+    }
+    return false;
+}
+
 static nmf_ast_value_t *record_value(parser_t *p, unsigned depth, size_t begin)
 {
+    nmf_ast_expr_t *base = NULL;
+    if (record_has_with(p->lex)) {
+        ++p->field_depth;
+        base = selector(p, 0);
+        --p->field_depth;
+        if (!base || !need_word(p, "with"))
+            return NULL;
+    }
     nmf_set_t keys = {.arena = p->arena, .same = nmf_set_same_text};
     struct {
         nmf_ast_field_t *items;
         size_t count, capacity;
     } fields = {0};
+    struct {
+        nmf_span_t *items;
+        size_t count, capacity;
+    } spans = {0};
     while (!p->failed && p->lex.kind != '}') {
         nmf_ast_name_t key = {0};
         bool have = false;
@@ -631,13 +674,18 @@ static nmf_ast_value_t *record_value(parser_t *p, unsigned depth, size_t begin)
             break;
         nmf_ast_field_t field = {key.text, item};
         PUSH(p, fields, field);
+        PUSH(p, spans, key.span);
         if (!take(p, ','))
             break;
     }
+    if (base && !fields.count && !p->failed)
+        fail(p, "Expected at least one record field override after 'with'");
     if (!need(p, '}'))
         return NULL;
     nmf_ast_value_t *v = new_value(p, NMF_VALUE_RECORD, begin);
     if (v) {
+        v->record_base = base;
+        v->record_key_spans = spans.items;
         v->as.record.fields = fields.items;
         v->as.record.count = fields.count;
     }
@@ -716,8 +764,8 @@ static nmf_ast_expr_t *value_expr(parser_t *p, nmf_ast_value_t *v)
     return e;
 }
 static nmf_ast_expr_t *record_literal(parser_t *p);
-
-typedef enum { VALUE_ARGS, COMPONENT_ARGS, ACTION_ARGS, BUNDLE_ARGS, CELL_ARGS } arg_site_t;
+static nmf_ast_expr_t *path(parser_t *p, unsigned depth, nmf_ast_name_t name, nmf_ast_expr_t *base,
+                            bool port_lanes);
 
 #include "arguments_parse.inc"
 
@@ -2323,6 +2371,9 @@ static bool slot(parser_t *p, nmf_ast_item_t *item, nmf_port_kind_t lane, bool p
         }
         item->as.port.override_index = selector(p, 0);
         need(p, ']');
+    } else if (with_values && item->as.port.added && take(p, '(')) {
+        item->as.port.added_name = selector(p, 0);
+        need(p, ')');
     } else {
         /* A quoted label may be empty; an identifier may not. */
         bool have = p->lex.kind == NMF_TOKEN_STRING ? string(p, &item->as.port.name)
@@ -2348,8 +2399,13 @@ static bool slot(parser_t *p, nmf_ast_item_t *item, nmf_port_kind_t lane, bool p
             }
         } else if (typed)
             qualified_type(p, &item->as.port.type);
-        if (take(p, '='))
-            item->as.port.value = p->lex.kind == '{' ? record_literal(p) : selector(p, 0);
+        if (take(p, '=')) {
+            nmf_lexer_t brace = p->lex;
+            if (brace.kind == '{')
+                nmf_lexer_next(&brace);
+            item->as.port.value =
+                (p->lex.kind == '{' && !record_has_with(brace)) ? record_literal(p) : selector(p, 0);
+        }
         else if (at_word(p, "from") && (lane == NMF_PORT_IN || lane == NMF_PORT_TARGET)) {
             advance(p);
             item->as.port.value = selector(p, 0);
@@ -2396,6 +2452,22 @@ static nmf_ast_items_t node_overrides(parser_t *p)
         nmf_ast_name_t raw_name = {0};
         size_t begin = p->lex.span.begin;
         const nmf_ast_item_attributes_t *spelling = NULL;
+        if (p->lex.kind != '@' && word(p, "generate")) {
+            nmf_ast_item_t *gen = allocate(p, sizeof(*gen));
+            if (!gen)
+                break;
+            gen->kind = NMF_ITEM_GENERATE;
+            identifier(p, &gen->as.generate.name);
+            need_word(p, "for");
+            identifier(p, &gen->as.generate.variable);
+            need_word(p, "in");
+            gen->as.generate.range = range(p);
+            gen->as.generate.items = node_overrides(p);
+            gen->span = span_from(p, begin);
+            gen->origin = p->source;
+            PUSH(p, list, gen);
+            continue;
+        }
         if (p->lex.kind == '@' && !port_attributes(p, &saved_active, &disabled, &raw_name, &spelling))
             break;
         /* `without pin NAME;` names a slot of its block the node lacks,
@@ -2668,7 +2740,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             advance(p);
             item.kind = NMF_ITEM_VIEW;
             nmf_dependency_t *d = &item.as.binding.declaration;
-            if (!dependency(p, d, DEP_GRAPH, false) || !need(p, '='))
+            if (!dependency(p, d, DEP_LOCAL, false) || !need(p, '='))
                 break;
             d->argument = d->kind == NMF_DEP_OBJECT ? value_expr(p, identity_ref(p)) : place(p);
             need(p, ';');
@@ -3082,7 +3154,7 @@ static bool set_layout(parser_t *p, const nmf_ast_value_t *v, nmf_layout_rect_t 
 {
     if (!v)
         return false;
-    if (v->kind != NMF_VALUE_RECORD || !v->as.record.count) {
+    if (v->kind != NMF_VALUE_RECORD || v->record_base || !v->as.record.count) {
         fail_at(p, v->span, "layout needs a nonempty record of editor rectangle fields");
         return false;
     }
@@ -3271,7 +3343,9 @@ static void parameters(parser_t *p, nmf_ast_root_t *root)
             if (!parameter.dependency || !dependency(p, parameter.dependency, DEP_PARAM, root->flat))
                 break;
             parameter.name = parameter.dependency->name;
-            if (root->kind == NMF_ROOT_ACTION && parameter.dependency->kind == NMF_DEP_SCRIPT)
+            if (root->kind == NMF_ROOT_ACTION && parameter.dependency->is_bank)
+                fail_at(p, parameter.name.span, "An action cannot bind a dependency bank");
+            else if (root->kind == NMF_ROOT_ACTION && parameter.dependency->kind == NMF_DEP_SCRIPT)
                 fail_at(p, parameter.name.span, "An action cannot bind a script");
         } else {
             identifier(p, &parameter.name);
@@ -3324,7 +3398,7 @@ static bool saved_behavior_state(parser_t *p, const nmf_ast_value_t *state)
 {
     if (!state)
         return false;
-    if (state->kind != NMF_VALUE_RECORD || !state->as.record.count) {
+    if (state->kind != NMF_VALUE_RECORD || state->record_base || !state->as.record.count) {
         fail_at(p, state->span, "behavior_state must be a nonempty record");
         return false;
     }
