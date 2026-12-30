@@ -5,6 +5,10 @@ typedef struct continuation {
     env_t *scope;
     body_t rest;
     struct continuation *next;
+    /* Early exits bypass the remaining iterations and the loop suffix. */
+    body_t prepare;
+    expr_t *within;
+    struct continuation *done;
 } continuation_t;
 
 typedef struct invocation {
@@ -60,7 +64,29 @@ static bool leaves(body_t b)
 
 static body_t resume(continuation_t *k)
 {
-    return sequence(k->scope, k->rest, false, k->next);
+    body_t body = sequence(k->scope, k->rest, false, k->next);
+    if (!k->within && !k->prepare.count)
+        return body;
+    env_t scope = child(k->scope);
+    body_t out = {0};
+    size_t cap = 0;
+    scope.prefix = &out;
+    scope.prefix_capacity = &cap;
+    splice(&scope, k->prepare);
+    splice(&scope, body);
+    if (!k->within)
+        return out;
+    stmt_t *test = NEW(scope.c, stmt_t, 1);
+    test->kind = NMF_STMT_IF;
+    test->span = k->within->span;
+    test->as.branch.condition = k->within;
+    test->as.branch.then = out;
+    test->as.branch.has_else = true;
+    test->as.branch.otherwise = resume(k->done);
+    body_t guarded = {0};
+    size_t capacity = 0;
+    push_stmt(&scope, &guarded, &capacity, test);
+    return guarded;
 }
 
 static body_t if_answer(env_t *e, stmt_t *s, answer_t *a, continuation_t *k)
@@ -350,4 +376,101 @@ static void match_statement(env_t *e, stmt_t *s, continuation_t *k)
         splice(e, select->as.select.fallback);
     else
         push_stmt(e, e->prefix, e->prefix_capacity, select);
+}
+
+static bool action_exit(const stmt_t *s, void *unused)
+{
+    (void)unused;
+    return s->kind == NMF_STMT_REJECT || s->kind == NMF_STMT_RETURN;
+}
+
+static int64_t action_trips(env_t *e, stmt_t *s, interval_t a, interval_t b, interval_t step)
+{
+    if (bottom(a) || bottom(b) || bottom(step))
+        return 0;
+    if (step.lo <= 0 && step.hi >= 0)
+        error(e, s->span, "An action loop needs a provably nonzero step of fixed sign", NULL);
+    bool inc = s->as.loop.range.inclusive;
+    int64_t n =
+        step.lo > 0 ? nmf_range_count(a.lo, b.hi, step.lo, inc) : nmf_range_count(a.hi, b.lo, step.hi, inc);
+    if (n > NMF_LOOP_ITERATIONS)
+        error(e, s->span, "An action loop must be provably at most 64 iterations", NULL);
+    return n;
+}
+
+static expr_t *loop_expr(context_t *c, const char *op, expr_t *a, expr_t *b, nmf_span_t at)
+{
+    expr_t *x = NEW(c, expr_t, 1);
+    x->span = at;
+    x->kind = NMF_EXPR_BINARY;
+    x->as.binary.op = op;
+    x->as.binary.left = a;
+    x->as.binary.right = b;
+    return x;
+}
+
+/* Keep ordinary loops compact. A loop that can finish an invocation has
+ * two continuations: advance after fallthrough, or resume the caller.
+ * Range operands have already been sampled once, in lexical order. */
+static void expand_loop(env_t *e, stmt_t *s, continuation_t *rest, env_t *loop, term_t a, term_t b,
+                        interval_t step, term_t variable, size_t count)
+{
+    context_t *c = e->c;
+    nmf_span_t at = s->span;
+    nmf_ast_range_t r = s->as.loop.range;
+    bool up = step.lo > 0;
+    if (e->symbolic) {
+        /* Check the body even for an empty range. No proof may rely on
+         * specializing an unknown index to a particular trip. */
+        sequence(loop, s->as.loop.body, false, rest);
+        if (!count || (up ? a.range.hi - b.range.lo : b.range.hi - a.range.lo) >= r.inclusive)
+            resume(rest);
+        return;
+    }
+    if (!count) {
+        splice(e, resume(rest));
+        return;
+    }
+    continuation_t *steps = NEW(c, continuation_t, count);
+    env_t *scopes = NEW(c, env_t, count);
+    expr_t *delta = r.step ? r.step : literal(c, 1, false, at);
+    expr_t *index = a.expr;
+    bool exact = a.range.lo == a.range.hi && step.lo == step.hi;
+    const char *op = up ? (r.inclusive ? "<=" : "<") : (r.inclusive ? ">=" : ">");
+    for (size_t i = 0; i < count; ++i) {
+        env_t *scope = &scopes[i];
+        *scope = child(e);
+        continuation_t *k = &steps[i];
+        *k = (continuation_t){
+            .scope = scope, .rest = s->as.loop.body, .next = i + 1 == count ? rest : k + 1, .done = rest};
+        term_t current = variable;
+        expr_t *safe = NULL;
+        if (exact) {
+            int64_t n = a.range.lo + (int64_t)i * step.lo;
+            current.range = bounds(n, n);
+            current.expr = literal(c, (int32_t)n, false, at);
+        } else if (i) {
+            /* A step outside int32 passes every representable endpoint.
+             * Short-circuit before attempting the overflowing addition. */
+            expr_t *edge = literal(c, up ? INT32_MAX : INT32_MIN, false, at);
+            safe = loop_expr(c, up ? "<=" : ">=", index, loop_expr(c, "-", edge, delta, at), at);
+            current.expr = loop_expr(c, "+", index, delta, at);
+        } else
+            current.expr = index;
+        if (!exact || b.range.lo != b.range.hi) {
+            k->within = loop_expr(c, op, current.expr, b.expr, at);
+            if (safe)
+                k->within = loop_expr(c, "&&", safe, k->within, at);
+        }
+        if (safe) {
+            env_t setup = child(scope);
+            size_t cap = 0;
+            setup.prefix = &k->prepare;
+            setup.prefix_capacity = &cap;
+            current = capture_value(&setup, current, at);
+        }
+        index = current.expr;
+        bind(scope, s->as.loop.name, current, true, false);
+    }
+    splice(e, resume(steps));
 }

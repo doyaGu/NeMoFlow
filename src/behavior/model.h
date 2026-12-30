@@ -402,6 +402,6 @@ const char *nmf_loop_bounds(const nmf_value_t *start, const nmf_value_t *end,
                              const nmf_value_t *step, bool inclusive, unsigned *iterations,
                              nmf_interval_t *index);
 
-enum { NMF_LOOP_ITERATIONS = 64, NMF_BEHAVIOR_INPUT_LIMIT = 32 };
+enum { NMF_BEHAVIOR_INPUT_LIMIT = 32 };
 
 #endif

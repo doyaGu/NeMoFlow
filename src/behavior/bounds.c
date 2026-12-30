@@ -156,10 +156,8 @@ const char *nmf_loop_bounds(const nmf_value_t *first, const nmf_value_t *last,
     if (step.low <= 0 && step.high >= 0)
         return "The step of a for loop must be provably positive or provably negative";
     bool up = step.low > 0;
-    int64_t stride = up ? step.low : -(int64_t)step.high;
-    int64_t distance = up ? (int64_t)end.high - start.low : (int64_t)start.high - end.low;
-    int64_t width = distance + inclusive;
-    int64_t trips = width > 0 ? 1 + (width - 1) / stride : 0;
+    int64_t trips = up ? nmf_range_count(start.low, end.high, step.low, inclusive)
+                       : nmf_range_count(start.high, end.low, step.high, inclusive);
     if (trips > NMF_LOOP_ITERATIONS)
         return "The range of a for loop must be provably at most 64 iterations";
     *iterations = (unsigned)trips;

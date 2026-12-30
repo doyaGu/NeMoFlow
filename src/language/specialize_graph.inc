@@ -694,7 +694,8 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
     for (size_t i = 0; i < input.count; i++) {
         stmt_t *s = COPY(c, input.items[i]);
         charge(e, s->span);
-        continuation_t rest = {e, {input.items + i + 1, input.count - i - 1, false}, tail};
+        continuation_t rest = {.scope = e, .rest = {input.items + i + 1, input.count - i - 1, false},
+                               .next = tail};
         bool split = e->action && !e->action_loop;
         if (s->kind == NMF_STMT_CALL || s->action_call) {
             expr_t *x = s->kind == NMF_STMT_CALL ? s->as.call :
@@ -910,13 +911,21 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
         }
         case NMF_STMT_FOR: {
             nmf_ast_range_t *r = &s->as.loop.range;
+            const nmf_ast_search_t exits = {.statement = action_exit};
+            bool escapes = e->action && nmf_ast_search_block(&exits, s->as.loop.body);
             term_t a = solve(e, r->start, c->integer);
+            if (escapes && !e->symbolic)
+                a = capture_value(e, a, r->start->span);
             e->unreachable |= bottom(a.range);
             term_t b = solve(e, r->end, c->integer);
+            if (escapes && !e->symbolic)
+                b = capture_value(e, b, r->end->span);
             e->unreachable |= bottom(b.range);
             interval_t step = {1, 1};
             if (r->step) {
                 term_t v = solve(e, r->step, c->integer);
+                if (escapes && !e->symbolic)
+                    v = capture_value(e, v, r->step->span);
                 step = v.range;
                 r->step = v.expr;
             }
@@ -932,8 +941,14 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
             loop.unreachable |= bottom(index.range);
             local_name(e, s->as.loop.name);
             bind(&loop, s->as.loop.name, index, true, false);
-            if (e->action)
+            if (e->action) {
+                int64_t count = action_trips(e, s, a.range, b.range, step);
+                if (escapes) {
+                    expand_loop(e, s, &rest, &loop, a, b, step, index, (size_t)count);
+                    goto complete;
+                }
                 loop.action_loop++;
+            }
             s->as.loop.body = statements(&loop, s->as.loop.body);
             break;
         }

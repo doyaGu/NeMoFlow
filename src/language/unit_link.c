@@ -2,6 +2,7 @@
  * namespace. Only the entry's ordered mount sites give document membership.
  * No recursive expansion of imports or textual substitution is involved. */
 #include "unit_link.h"
+#include "static.h"
 #include "../model/set.h"
 #include <stdio.h>
 

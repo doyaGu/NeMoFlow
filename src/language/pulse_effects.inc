@@ -572,8 +572,8 @@ static int trips(const nmf_ast_range_t *range)
     if (!nmf_static_int(range->start, &first) || !nmf_static_int(range->end, &last) ||
         (range->step && !nmf_static_int(range->step, &step)) || !step)
         return -1;
-    int64_t width = (step > 0 ? last - first : first - last) + range->inclusive;
-    return width <= 0 ? 0 : width <= (step > 0 ? step : -step) ? 1 : 2;
+    int64_t count = nmf_range_count(first, last, step, range->inclusive);
+    return count > 1 ? 2 : (int)count;
 }
 
 /* All case labels must be known before excluding any arm. */

@@ -96,6 +96,18 @@ action forward(inout counter:int) -> Pair<int> rejects {
           "action sum(x:int,y:int)->int{return x+y;}"), scenario="expect reg n 12")
     build("ignored", script("call zero(dst:write n);", "action zero(write dst:int){dst=0;}"),
           scenario="expect reg n 0")
+    build("loop", script("call sum(dst:inout n);",
+          "action sum(inout dst:int){for i in 1..=4 {dst=dst+i;}}"),
+          scenario="expect emits done\nexpect reg n 13")
+    build("early", script("let v=call seek(dst:inout n,x:other); other=v;", """
+action seek(inout dst:int,x:int)->int {
+    if x<7||x>10 {return 0;}
+    for i in x..=10 {dst=dst+1; if i==9 {return dst;}}
+    return 10;
+}"""), scenario="expect emits done\nexpect reg n 4\nexpect reg other 4")
+    build("reverse", script("call seek(dst:inout n) else {emit missed;return;};",
+          "action seek(inout dst:int) rejects {for i in 3..0 step -1 {dst=dst+i;if i==2 {reject;}}}"),
+          scenario="expect emits missed\nexpect reg n 8")
     build("unhandled", script("call fails(dst:write n,x:n) else {emit missed;return;};",
           "action fails(write dst:int,x:int) rejects {dst=x+1; dst=x/(x-x);}"),
           scenario="expect fault yes\nexpect emits\nexpect reg n 4")
@@ -107,6 +119,8 @@ action forward(inout counter:int) -> Pair<int> rejects {
         ("noReturn", "action A(x:int)->int{if x>0 {return x;}}", "", "Missing action return"),
         ("cell", "action A(){let x=read(Missing[0].Id) else {return;};}", "", "Unknown extern array"),
         ("update", "action A(write x:int){x=0;}", "update {call A(x:write n);}", "assignments and if"),
+        ("unbounded", "action A(x:int){for i in 0..x {return;}}", "", "at most 64"),
+        ("zeroStep", "action A(){for i in 0..1 step 0 {}}", "", "nonzero step"),
         ("cycleCall", "action A(){call B();} action B(){call A();}", "", "Recursive"),
         ("implicit", change, f"{call};", "Result binding"),
         ("lost", change, f"let r={call};", "must be matched"),
@@ -256,6 +270,11 @@ start->[a.start,b.start]; left->a.tick;right->b.tick; a.first->newItem; b.first-
     assert events.index("may-fault") < events.index("assign") < events.index("reject"), events
     assert events.count("read") == 3 and all(r[5].endswith("#Example.n") for r in rows if r[2]=="read"), rows
     assert rows[-2][2] == "cost" and int(rows[-2][3]) > 0
+    before.write_text(script("call sum(dst:inout n);",
+          "action sum(inout dst:int){for i in 1..=4 {dst=dst+i;}}"))
+    summary = invoke(unit, "effects", "--library", library, before)
+    assert "\trepeat\t4\t" in summary and "\tcost\tunknown" not in summary
+    replace(before.read_text().replace("..=4", "..=5"), "repeat")
     scratch = directory / "engine"
     scratch.mkdir()
     listing = directory / "run.list"

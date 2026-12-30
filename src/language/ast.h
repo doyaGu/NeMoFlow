@@ -343,6 +343,18 @@ typedef struct nmf_dependencies {
     size_t count;
 } nmf_dependencies_t;
 
+enum { NMF_LOOP_ITERATIONS = 64 };
+
+/* Monotone int32 ranges. Select the extreme endpoints and smallest
+ * absolute stride for an upper bound. All differences fit in int64. */
+static inline int64_t nmf_range_count(int64_t first, int64_t last, int64_t step, bool inclusive)
+{
+    if (!step)
+        return -1;
+    int64_t width = (step > 0 ? last - first : first - last) + inclusive;
+    return width <= 0 ? 0 : 1 + (width - 1) / (step > 0 ? step : -step);
+}
+
 typedef struct nmf_ast_range {
     nmf_ast_expr_t *start, *end, *step; /* step is optional */
     bool inclusive;

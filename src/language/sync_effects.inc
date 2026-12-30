@@ -57,7 +57,7 @@ static bool sync_step(sync_t *p, nmf_span_t at)
     summary_t *s = p->use.scope->summary;
     if (s->link->status)
         return false;
-    if (++s->work > s->limit || p->depth > NMF_GRAPH_DEPTH_MAX) {
+    if (p->cost == SIZE_MAX || ++s->work > s->limit || p->depth > NMF_GRAPH_DEPTH_MAX) {
         s->link->unit = p->use.scope->unit;
         fail(s->link, at, "EFFECT", "synchronous summary budget exceeded in",
              (nmf_text_t){s->definition, strlen(s->definition)});
@@ -316,13 +316,32 @@ static void sync_body(sync_t *p, nmf_ast_block_t b)
             sync_body(p, v->as.select.fallback);
             event(p, "join", "case", v->span);
             break;
-        case NMF_STMT_FOR:
-            sync_expr(p, v->as.loop.range.start);
-            sync_expr(p, v->as.loop.range.end);
-            sync_expr(p, v->as.loop.range.step);
-            unknown_sync(p, v->span);
+        case NMF_STMT_FOR: {
+            const nmf_ast_range_t *range = &v->as.loop.range;
+            sync_expr(p, range->start);
+            sync_expr(p, range->end);
+            sync_expr(p, range->step);
+            int64_t first, last, step = 1, count = -1;
+            if (nmf_static_int(range->start, &first) && nmf_static_int(range->end, &last) &&
+                (!range->step || nmf_static_int(range->step, &step)))
+                count = nmf_range_count(first, last, step, range->inclusive);
+            if (count < 0 || count > NMF_LOOP_ITERATIONS) {
+                unknown_sync(p, v->span);
+                break;
+            }
+            event(p, "repeat", effect_text(p->use.scope->summary, "%lld", (long long)count), v->span);
+            size_t base = p->cost;
+            sync_local_t *prior = p->locals;
+            sync_binding(p, v->as.loop.name, NULL);
             sync_body(p, v->as.loop.body);
+            p->locals = prior;
+            if (count && p->cost - base > (SIZE_MAX - base) / (size_t)count)
+                unknown_sync(p, v->span);
+            else
+                p->cost = base + (p->cost - base) * (size_t)count;
+            event(p, "join", "repeat", v->span);
             break;
+        }
         case NMF_STMT_UPDATE:
             event(p, "sample", "update", v->span);
             sync_body(p, v->as.update);
