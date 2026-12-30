@@ -74,12 +74,20 @@ static bool refused(const char *source, const char *reason)
 }
 /* The same for declarations that are read as they are written, without the
  * checks a source goes through first. */
+static nmf_ast_t *physical(const char *text)
+{
+    nmf_diagnostics_t diagnostics = {0};
+    nmf_ast_t *tree = nmf_syntax_parse((nmf_source_t){"internal", text, strlen(text)}, &diagnostics, true);
+    nmf_diagnostics_release(&diagnostics);
+    return tree;
+}
+
 static bool refused_unchecked(const char *source, const char *reason)
 {
     made_t m;
     made_open(&m);
     nmf_ast_t *tree = NULL;
-    nmf_ast_parse(source, strlen(source), &tree, &m.d);
+    tree = physical(source);
     bool ok = tree &&
               nmf_structure_declare_script(&m.s, tree->roots[0], NULL, &m.d) == NMF_INVALID_SOURCE &&
               strstr(detail(&m.d), reason);
@@ -121,14 +129,12 @@ static const char counting[] =
     " local latest: int = -1;\n"
     " node counter: Counter {\n"
     "  in In; in \"Loop In\"; out Out; out \"Loop Out\";\n"
-    "  pin Count: int; pin \"Start Index\": int = 1; pin Step: int = 1; pout Value: int = 0;\n"
+    "  pin Count: int from limit; pin \"Start Index\": int = 1; pin Step: int = 1; pout Value: int = 0 writes latest;\n"
     " }\n"
     " node relay: Nop { in In; out Out; }\n"
-    " link Start -> counter.in[0];\n"
-    " link counter.out[0] -> relay.in[\"In\"];\n"
-    " link relay.out[0] -> Done;\n"
-    " link limit -> counter.pin[\"Count\"];\n"
-    " link counter.pout[0] -> latest;\n"
+    " Start -> counter.in[0];\n"
+    " counter.out[0] -> relay.in[\"In\"];\n"
+    " relay.out[0] -> Done;\n"
     "}\n";
 /* What the builder is asked for it: objects in the order declared, an input
  * with a value reading a local made for it, then pulse links, then data. */
@@ -206,15 +212,15 @@ static void test_roles(void)
     m.host.fail_with = 42;
     CHECK(emit(&m, 0, &out) == NMF_HOST_FAILED && out.host_status == 42 && !out.created &&
           !strcmp(detail(&m.d), "E_FLOW_NATIVE: cannot allocate role graph") &&
-          !m.d.path && m.d.line == 1 && m.d.column == 1 && m.d.end_line == 16 &&
+          !m.d.path && m.d.line == 1 && m.d.column == 1 && m.d.end_line == 14 &&
           m.d.end_column == 2);
     m.host.fail_at = 28; /* The first pulse link, after 21 objects and 6 values. */
     CHECK(emit(&m, 0, &out) == NMF_HOST_FAILED && out.host_status == 42 && out.created == 21 &&
-          strstr(detail(&m.d), "cannot build pulse link") && m.d.line == 11 && m.d.column == 2 &&
+          strstr(detail(&m.d), "cannot build pulse link") && m.d.line == 11 && m.d.column == 11 &&
           !calls(&m.host, "link"));
     m.host.fail_at = 34; /* The explicit wire, after three pulse links and three defaults. */
     CHECK(emit(&m, 0, &out) == NMF_HOST_FAILED && out.host_status == 42 && out.created == 24 &&
-          strstr(detail(&m.d), "cannot connect") && m.d.line == 14 && m.d.column == 2);
+          strstr(detail(&m.d), "cannot connect") && m.d.line == 8 && m.d.column == 3);
     m.host.fail_at = 0;
 
     /* Declared again without the relay: the roles keep their places, and
@@ -228,8 +234,8 @@ static void test_roles(void)
                       "  out \"Loop Out\";\n"
                       "  pin Count: int; pin \"Start Index\": int; pin Step: int; pout Value: int;\n"
                       " }\n"
-                      " link Start -> counter.in[0];\n"
-                      " link counter.out[1] -> Done;\n"
+                      " Start -> counter.in[0];\n"
+                      " counter.out[1] -> Done;\n"
                       "}\n"));
     CHECK(nmf_structure_find(&m.s, "graph/node:7:counter/998f000f-f000f899") == counter_at &&
           m.s.roles[counter_at].present && m.s.roles[counter_at].file_id == 77);
@@ -286,9 +292,9 @@ static void test_roles(void)
                       " graph inner {\n"
                       "  in Go; out Done;\n"
                       "  node relay: Nop { in In; out Out; }\n"
-                      "  link Go -> relay.in[0]; link relay.out[0] -> Done;\n"
+                      "  Go -> relay.in[0]; relay.out[0] -> Done;\n"
                       " }\n"
-                      " link Go -> inner.in[0]; link inner.out[\"Done\"] -> Done;\n"
+                      " Go -> inner.in[0]; inner.out[\"Done\"] -> Done;\n"
                       "}\n"));
     CHECK(role_of(&m.s, "graph/graph:5:inner/input:2:Go") && role_of(&m.s, "graph/input:2:Go"));
     CHECK(emit(&m, 0, &out) == NMF_OK && out.created == 13 && calls(&m.host, "link") == 4 &&
@@ -366,28 +372,28 @@ static void test_refusals(void)
     CHECK(refused_unchecked("script S { target t: int; }", "requires an object reference type"));
     CHECK(refused_unchecked("script S { target t: \"Behavioral Object\";"
                   " target u: \"Behavioral Object\"; }", "only one target"));
-    CHECK(refused_unchecked("script S { in a; out b; link b -> a; }",
+    CHECK(refused_unchecked("script S { in a; out b; physical data b -> a; }",
                   "unbound/ambiguous data endpoint"));
-    CHECK(refused_unchecked("script S { local a: int = 0; pin c: bool; link a -> c; }",
+    CHECK(refused_unchecked("script S { local a: int = 0; pin c: bool; physical data a -> c; }",
                   "of a type derived from it"));
     CHECK(refused_unchecked("script S { local a: int = 0; pin b: int = 1;"
-                  " link a -> b; link a -> b; }",
+                  " physical data a -> b; physical data a -> b; }",
                   "multiple producers"));
     CHECK(refused_unchecked("script S { pin a: int; pin b: int;"
-                  " link a -> b; link b -> a; }",
+                  " physical data a -> b; physical data b -> a; }",
                   "cyclic parameter reference"));
     CHECK(refused_unchecked("script S { local a: int = 0; local b: int = 0;"
-                  " link a -> b; }",
+                  " physical data a -> b; }",
                   "unsupported data source/destination direction"));
     CHECK(refused_unchecked("script S {"
                   " node a: Nop { in In; out Out; }"
                   " node b: Nop { in In; out Out; }"
-                  " link a.out[0] -> b.in[0]; link a.out[0] -> b.in[0]; }",
+                  " physical pulse a.out[0] -> b.in[0]; physical pulse a.out[0] -> b.in[0]; }",
                   "duplicate role path"));
     CHECK(refused_unchecked("script S {"
                   " node a: Nop { in In; out Out; }"
                   " node b: Nop { in In; out Out; }"
-                  " link a.out[1] -> b.in[0]; }",
+                  " physical pulse a.out[1] -> b.in[0]; }",
                   "unbound/ambiguous data endpoint"));
 }
 
@@ -556,17 +562,17 @@ static void test_regions(void)
     /* A region: one graph in the place of a link, with a pulse in and out. */
     static const char unit[] =
         "overlay Probe for script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "
-        "dst:graph=path(\"Target\");ref old:link="
+        "dst:graph=path(\"Target\");ref old:edge="
         "edge(src.out[0],dst.in[0],initial_delay:0,current_delay:0);delete old;graph bridge {in "
         "Activate;out Done;node relay:Nop {in Activate;out "
-        "Done;}link Activate -> relay.in[0];link relay.out[0] -> Done;}link "
-        "src.out[0] -> bridge.in[0];link bridge.out[0] -> dst.in[0];}";
+        "Done;}physical pulse Activate -> relay.in[0];physical pulse relay.out[0] -> Done;}"
+        "physical pulse src.out[0] -> bridge.in[0];physical pulse bridge.out[0] -> dst.in[0];}";
     made_t m;
     nmf_emitted_t out;
     made_open(&m);
     const nmf_objects_t objects = fake_objects(&m.host);
     nmf_ast_t *region = NULL;
-    nmf_ast_parse(unit, strlen(unit), &region, &m.d);
+    region = physical(unit);
     CHECK(region != NULL);
     if (region) {
         CHECK(nmf_structure_declare_region(&m.s, &objects, region, &m.d) == NMF_OK);
@@ -587,12 +593,12 @@ static void test_regions(void)
     }
     static const char cyclic[] =
         "overlay Probe for script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "
-        "dst:graph=path(\"Target\");ref old:link="
+        "dst:graph=path(\"Target\");ref old:edge="
         "edge(src.out[0],dst.in[0],initial_delay:0,current_delay:0);delete old;graph bridge {in "
-        "Activate;out Done;pin First: int;pin Second: int;link First -> Second; "
-        "link Second -> First;link Activate -> Done;}link src.out[0] -> bridge.in[0];link "
-        "bridge.out[0] -> dst.in[0];}";
-    nmf_ast_parse(cyclic, strlen(cyclic), &region, &m.d);
+        "Activate;out Done;pin First: int;pin Second: int;physical data First -> Second; "
+        "physical data Second -> First;physical pulse Activate -> Done;}physical pulse src.out[0] -> bridge.in[0];"
+        "physical pulse bridge.out[0] -> dst.in[0];}";
+    region = physical(cyclic);
     CHECK(region && nmf_structure_declare_region(&m.s, &objects, region, &m.d) ==
                         NMF_INVALID_SOURCE &&
           m.d.line == 1 && strstr(detail(&m.d), "cyclic parameter reference"));
@@ -600,14 +606,14 @@ static void test_regions(void)
     /* A message is addressed to the one saved object of the name written. */
     static const char listening[] =
         "overlay Probe for script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "
-        "dst:graph=path(\"Target\");ref old:link="
+        "dst:graph=path(\"Target\");ref old:edge="
         "edge(src.out[0],dst.in[0],initial_delay:0,current_delay:0);delete old;graph bridge {in "
         "Activate;out Done;graph listener {in Start;in Stop;out "
         "Done;lifecycle(start: Start, stop: Stop);on message(\"Custom Ping\", target: "
-        "object(\"Door\")) as heard {emit Done;}}link Activate -> listener.in[\"Start\"];link "
-        "listener.out[\"Done\"] -> Done;}link src.out[0] -> bridge.in[0];link "
-        "bridge.out[0] -> dst.in[0];}";
-    nmf_ast_parse(listening, strlen(listening), &region, &m.d);
+        "object(\"Door\")) as heard {emit Done;}}physical pulse Activate -> listener.in[\"Start\"];"
+        "physical pulse listener.out[\"Done\"] -> Done;}physical pulse src.out[0] -> bridge.in[0];"
+        "physical pulse bridge.out[0] -> dst.in[0];}";
+    region = physical(listening);
     CHECK(region != NULL);
     if (region) {
         CHECK(nmf_structure_declare_region(&m.s, &objects, region, &m.d) == NMF_UNSUPPORTED &&
@@ -625,7 +631,7 @@ static void test_regions(void)
     /* Anything else is not a region. */
     static const char loose[] = "overlay Probe for script(\"Script\") {graph bridge {in "
                                 "Activate;out Done;}}";
-    nmf_ast_parse(loose, strlen(loose), &region, &m.d);
+    region = physical(loose);
     CHECK(region && nmf_structure_declare_region(&m.s, &objects, region, &m.d) ==
                         NMF_INVALID_SOURCE &&
           strstr(detail(&m.d), "anchored graph or native node"));
@@ -641,10 +647,10 @@ static void test_scale(void)
     nmf_printf(&source, "script Chain {\n in Start; out Done;\n");
     for (int i = 0; i < CHAIN; i++)
         nmf_printf(&source, " node n%d: Nop { in In; out Out; }\n", i);
-    nmf_printf(&source, " link Start -> n0.in[0];\n");
+    nmf_printf(&source, " physical pulse Start -> n0.in[0];\n");
     for (int i = 1; i < CHAIN; i++)
-        nmf_printf(&source, " link n%d.out[0] -> n%d.in[0];\n", i - 1, i);
-    nmf_printf(&source, " link n%d.out[0] -> Done;\n}\n", CHAIN - 1);
+        nmf_printf(&source, " physical pulse n%d.out[0] -> n%d.in[0];\n", i - 1, i);
+    nmf_printf(&source, " physical pulse n%d.out[0] -> Done;\n}\n", CHAIN - 1);
     made_t m;
     nmf_emitted_t out;
     made_open(&m);
@@ -652,7 +658,7 @@ static void test_scale(void)
      * they are written. */
     nmf_ast_t *tree = NULL;
     if (!source.failed)
-        nmf_ast_parse(source.data, source.size, &tree, &m.d);
+        tree = physical(source.data);
     CHECK(tree != NULL);
     if (tree) {
         const size_t roles = 3 + 3 * (size_t)CHAIN + CHAIN + 1;
@@ -677,16 +683,16 @@ static void test_scale(void)
         nmf_printf(&source,
                    " graph g%d { in Go; out Done;"
                    " node relay: Nop { in In; out Out; }"
-                   " link Go -> relay.in[0]; link relay.out[0] -> Done; }\n",
+                   " physical pulse Go -> relay.in[0]; physical pulse relay.out[0] -> Done; }\n",
                    i);
-    nmf_printf(&source, " link Go -> g0.in[0];\n");
+    nmf_printf(&source, " physical pulse Go -> g0.in[0];\n");
     for (int i = 1; i < GRAPHS; i++)
-        nmf_printf(&source, " link g%d.out[0] -> g%d.in[0];\n", i - 1, i);
-    nmf_printf(&source, " link g%d.out[0] -> Done;\n}\n", GRAPHS - 1);
+        nmf_printf(&source, " physical pulse g%d.out[0] -> g%d.in[0];\n", i - 1, i);
+    nmf_printf(&source, " physical pulse g%d.out[0] -> Done;\n}\n", GRAPHS - 1);
     made_open(&m);
     tree = NULL;
     if (!source.failed)
-        nmf_ast_parse(source.data, source.size, &tree, &m.d);
+        tree = physical(source.data);
     CHECK(tree != NULL);
     if (tree) {
         CHECK(nmf_structure_declare_script(&m.s, tree->roots[0], NULL, &m.d) == NMF_OK);
@@ -791,8 +797,8 @@ static void test_native_overrides(void)
          "Slot 'Value' is overridden twice"},
         {"script S { node e: \"Bool Event\" with { pin[0]: Integer = 1; } }",
          "The override type differs from slot 'Value'"},
-        {"script S { local Feed: bool = false; node e: \"Bool Event\" with { pin[0] = true; }"
-         " link Feed -> e.pin[0]; }", "cannot have an explicit data source"},
+        {"script S { local Feed: bool = false; node e: \"Bool Event\"(pin[0]: Feed) with { pin[0] = true; }"
+         " }", "Duplicate binding of port"},
     };
     for (size_t i = 0; i < sizeof(rejected) / sizeof(*rejected); i++) {
         const nmf_source_t input = {"bad-native-values.nmf", rejected[i].text, strlen(rejected[i].text)};
@@ -921,12 +927,12 @@ static void test_script(void)
 
     static const char delayed[] =
         "script S { in Start; out Done;"
-        " link queued = Start -> Done { current_delay: 0, initial_delay: 2 }; }";
+        " Start -> Done delay visits(2) as queued; }";
     static const char delayed_with_message[] =
         "script S { in Start; in Stop; in Kick; out Done; out Heard;"
         " lifecycle(start: Start, stop: Stop);"
         " on message(\"Ping\") as heard { emit Heard; }"
-        " link queued = Kick -> Done { current_delay: 0, initial_delay: 2 }; }";
+        " Kick -> Done delay visits(2) as queued; }";
     const nmf_source_t delay[] = {{"main.nmf", delayed, sizeof(delayed) - 1},
                                   {"main.nmf", delayed_with_message,
                                    sizeof(delayed_with_message) - 1}};
@@ -1090,23 +1096,23 @@ static void test_script(void)
      * instance stays, and a link to it as well is refused. */
     static const char *const linked[][2] = {
         {"import Logics as L;\nscript S { in In; local lit: bool = false;\n"
-         " node gate: L.\"Binary Switch\"; link In -> gate.in[0];\n"
-         " link lit -> gate.pin[0]; }\n",
+         " node gate: L.\"Binary Switch\"(pin[0]: lit); In -> gate.in[0];\n"
+         " }\n",
          "import Logics as L;\nscript S { in In; local lit: bool = false;\n"
-         " node gate: L.\"Binary Switch\" { in In; out True; out False; pin Condition: bool; }\n"
-         " link In -> gate.in[0]; link lit -> gate.pin[0]; }\n"},
+         " node gate: L.\"Binary Switch\" { in In; out True; out False; pin Condition: bool from lit; }\n"
+         " In -> gate.in[0]; }\n"},
         {"import Logics as L;\nscript S { in In; local lit: bool = false;\n"
-         " node gate: L.\"Binary Switch\"; link In -> gate.in[0];\n"
-         " link lit -> gate.pin[\"Condition\"]; }\n",
+         " node gate: L.\"Binary Switch\"(pin[\"Condition\"]: lit); In -> gate.in[0];\n"
+         " }\n",
          "import Logics as L;\nscript S { in In; local lit: bool = false;\n"
-         " node gate: L.\"Binary Switch\"; link In -> gate.in[0];\n"
-         " link lit -> gate.pin[0]; }\n"},
-        {"block M { in In; pin P: int = 4; node n: Nop; link In -> n.in[0]; }\n"
-         "script S { in In; local v: int = 1; node m: M; link In -> m.in[0];\n"
-         " link v -> m.pin[0]; }\n",
-         "block M { in In; pin P: int; node n: Nop; link In -> n.in[0]; }\n"
-         "script S { in In; local v: int = 1; node m: M; link In -> m.in[0];\n"
-         " link v -> m.pin[0]; }\n"},
+         " node gate: L.\"Binary Switch\"(pin[0]: lit); In -> gate.in[0];\n"
+         " }\n"},
+        {"block M { in In; pin P: int = 4; node n: Nop; In -> n.in[0]; }\n"
+         "script S { in In; local v: int = 1; node m: M(pin[0]: v); In -> m.in[0];\n"
+         " }\n",
+         "block M { in In; pin P: int; node n: Nop; In -> n.in[0]; }\n"
+         "script S { in In; local v: int = 1; node m: M(pin[0]: v); In -> m.in[0];\n"
+         " }\n"},
     };
     for (size_t i = 0; i < sizeof(linked) / sizeof(*linked); i++) {
         const nmf_source_t a_source[] = {{"main.nmf", linked[i][0], strlen(linked[i][0])}};
@@ -1144,13 +1150,13 @@ static void test_script(void)
     }
     static const char given[] =
         "import Logics as L;\nscript S { in In; local lit: bool = false;\n"
-        " node gate: L.\"Binary Switch\" { in In; out True; out False;\n"
+        " node gate: L.\"Binary Switch\"(pin[0]: lit) { in In; out True; out False;\n"
         " pin Condition: bool = true; }\n"
-        " link In -> gate.in[0]; link lit -> gate.pin[0]; }\n";
+        " In -> gate.in[0]; }\n";
     const nmf_source_t given_source[] = {{"main.nmf", given, sizeof(given) - 1}};
     CHECK(script(&host, given_source, 1, NULL, NULL, &out, &d) == NMF_INVALID_SOURCE &&
-          strstr(detail(&d), "a value plus an explicit source") && !host.log.size &&
-          d.path && !strcmp(d.path, "main.nmf") && d.line == 5 && d.column == 25);
+          strstr(detail(&d), "Duplicate binding") && !host.log.size &&
+          d.path && !strcmp(d.path, "main.nmf") && d.line == 3 && d.column == 39);
     CHECK(script(&host, given_source, 1, NULL, NULL, &out, NULL) == NMF_INVALID_SOURCE &&
           !host.log.size);
     fake_host_release(&host);
@@ -1420,7 +1426,7 @@ static void test_catalog(void)
           !strcmp(level.value, "0.25") && nmf_guid_equal(level.type, NMF_GUID_PERCENTAGE));
     /* A node made from it stores the default the literal writes: a quarter,
      * where a host's own text "0.25" would be a quarter of a percent. */
-    static const char user_source[] = "script S { in In; node e: E; link In -> e.in[0]; }\n";
+    static const char user_source[] = "script S { in In; node e: E; In -> e.in[0]; }\n";
     const nmf_source_t using = {"main.nmf", user_source, sizeof(user_source) - 1};
     const nmf_objects_t objects = fake_objects(&host);
     const nmf_builder_t builder = fake_builder(&host);
@@ -1459,7 +1465,7 @@ static void test_catalog(void)
     /* A node of an extern block is the host's prototype of its guid. */
     static const char missing[] =
         "@[guid: guid\"4E4D4601-00000009\", version: 1] extern block Missing { in In; }\n"
-        "script S { in In; node m: Missing; link In -> m.in[0]; }\n";
+        "script S { in In; node m: Missing; In -> m.in[0]; }\n";
     const nmf_source_t absent = {"main.nmf", missing, sizeof(missing) - 1};
     nmf_script_t built;
     CHECK(script(&host, &absent, 1, NULL, NULL, &built, &d) == NMF_INVALID_SOURCE &&
@@ -1470,7 +1476,7 @@ static void test_catalog(void)
     static const char present[] =
         "@[guid: guid\"302561C4-0D282980\", version: 0x00010000, variable: [\"in\", \"out\"]]\n"
         "extern block Nop { in \"In 0\"; out \"Out 0\"; }\n"
-        "script S { in In; node m: Nop; link In -> m.in[0]; }\n";
+        "script S { in In; node m: Nop; In -> m.in[0]; }\n";
     const nmf_source_t there = {"main.nmf", present, sizeof(present) - 1};
     CHECK(script(&host, &there, 1, NULL, NULL, &built, &d) == NMF_OK && built.graph);
     fake_host_release(&host);
@@ -1488,7 +1494,7 @@ static void test_catalog(void)
         "    local Band: Buffer;\n"
         "    target Target: \"Wave Sound\";\n"
         "}\n"
-        "script S { in In; node s: \"Get Sound Spectrum\"; link In -> s.in[0]; }\n";
+        "script S { in In; node s: \"Get Sound Spectrum\"; In -> s.in[0]; }\n";
     static const struct {
         const char *from, *to, *reported;
     } changes[] = {
@@ -1634,7 +1640,7 @@ static void test_catalog(void)
         "@[guid: guid\"55BC3115-1DFE1E40\", version: 0x00010000]\n"
         "extern block \"Mini Calculator\" { in In; out Out; pin Operator: Op = 1;\n"
         "    pin a: float; pin b: float; pout x: float; }\n"
-        "script S { in In; node c: \"Mini Calculator\"; link In -> c.in[0]; }\n";
+        "script S { in In; node c: \"Mini Calculator\"; In -> c.in[0]; }\n";
     const nmf_source_t calculator = {"main.nmf", calculating, sizeof(calculating) - 1};
     nmf_status_t calculated = script(&host, &calculator, 1, NULL, NULL, &built, &d);
     if (calculated != NMF_OK)
@@ -1663,7 +1669,7 @@ static void test_catalog(void)
         "    pout Value: Integer = 0;\n"
         "}\n"
         "script S { in In; node n: Nop; node c: Counter;\n"
-        "  link In -> n.in[0]; link n.out[0] -> c.in[0]; }\n";
+        "  In -> n.in[0]; n.out[0] -> c.in[0]; }\n";
     const nmf_source_t both = {"main.nmf", counted, sizeof(counted) - 1};
     const bool asked = fake_declared;
     for (int declared = 0; declared < 2; declared++) {
@@ -1705,11 +1711,9 @@ static void test_operations(void)
         "import operations as O;\n"
         "script Ops {\n"
         " local a: time = 1.5s; local b: float = 2.0; pout total: float;\n"
-        " operation sum: O.Addition(time, float) -> time;\n"
-        " operation root: O.\"Square Root\"(float) -> float;\n"
+        " operation sum: O.Addition(time, float) -> time with {pin[0]=a; pin[\"Pin 1\"]=b;}\n"
+        " operation root: O.\"Square Root\"(float) -> float with {pin[0]=b; pout[0] writes total;}\n"
         " operation mouse: O.\"Get Mouse X\"() -> int;\n"
-        " link a -> sum.pin[0]; link b -> sum.pin[\"Pin 1\"];\n"
-        " link b -> root.pin[0]; link root.pout[0] -> total;\n"
         "}\n";
     static const char expected[] =
         "graph #1 in #0 \"Ops\"\n"
@@ -1745,12 +1749,11 @@ static void test_operations(void)
     static const char unlinked[] = "import operations as O;\n"
                                    "script Ops {\n"
                                    " local b: float = 2.0;\n"
-                                   " operation root: O.\"Square Root\"(float) -> float;\n"
-                                   " link b -> root.pin[1];\n"
+                                   " operation root: O.\"Square Root\"(float) -> float with {pin[1]=b;}\n"
                                    "}\n";
     const nmf_source_t one[] = {{"main.nmf", unlinked, sizeof(unlinked) - 1}};
-    CHECK(script(&host, one, 1, NULL, NULL, &out, &d) == NMF_INVALID_SOURCE &&
-          strstr(detail(&d), "unbound/ambiguous data endpoint"));
+    CHECK(script(&host, one, 1, NULL, NULL, &out, &d) == NMF_INVALID_SOURCE);
+    CHECK(strstr(detail(&d), "Unknown operation slot"));
     fake_host_release(&host);
 
     nmf_builder_t limited = fake_builder(&host);
@@ -1765,14 +1768,14 @@ static void test_operations(void)
         static const char masked[] =
             "script Masked {\n"
             "    in Start; out Done;\n"
-            "    graph a { in A; out B; link A -> B; }\n"
-            "    graph b { in A; out B; link A -> B; }\n"
-            "    graph c { in A; out B; link A -> B; }\n"
-            "    link Start -> a.in[0];\n"
-            "    link a.out[0] -> b.in[0];\n"
-            "    link back = b.out[0] -> a.in[0] { current_delay: 0, initial_delay: 0, loops: true };\n"
-            "    link b.out[0] -> c.in[0];\n"
-            "    link c.out[0] -> b.in[0];\n"
+            "    graph a { in A; out B; A -> B; }\n"
+            "    graph b { in A; out B; A -> B; }\n"
+            "    graph c { in A; out B; A -> B; }\n"
+            "    Start -> a.in[0];\n"
+            "    a.out[0] -> b.in[0];\n"
+            "    b.out[0] -> a.in[0] loops as back;\n"
+            "    b.out[0] -> c.in[0];\n"
+            "    c.out[0] -> b.in[0];\n"
             "}\n";
         const nmf_source_t input = {"masked.nmf", masked, sizeof(masked) - 1};
         nmf_status_t st = script(&host, &input, 1, NULL, NULL, &out, &d);

@@ -140,7 +140,7 @@ static const sample_t standalone[] = {
     BAD(SCRIPT "const x:bool=false && \vMissing; }", "not a constant"),
     BAD(SCRIPT "const x:int=true ? 1 : \vfalse; }", "same type"),
     OK(SCRIPT "generate bank for i in 0..2 {in I; out O; on I as h{emit O;} } }"),
-    OK(SCRIPT "in Go; out Done; generate bank for i in 0..1 {in I; out O; link I->O;"
+    OK(SCRIPT "in Go; out Done; generate bank for i in 0..1 {in I; out O; I->O;"
               "on Go as h{emit Done;} } }"),
     OK(SCRIPT "generate bank for i in 0..2 {generate row for j in 0..2 {"
               "in I; out O; on I as h{emit O;} }} }"),
@@ -148,27 +148,26 @@ static const sample_t standalone[] = {
        "on A as h{emit bank[1].P;} on bank[1].P as g{emit B;} } script S=T;"),
     BAD("block T(k:int=1){in \vk; out B; on k as h{emit B;}} script S=T;", "parameter"),
     BAD(SCRIPT "in Go; const \vGo=\"str\"; on Go as h{} }", "declared twice"),
-    BAD(SCRIPT "in A; graph \"self\" {in I;} link A->\vself.in[0];}", "reserved"),
-    OK(SCRIPT "in A; graph \"self\" {in I;} link A->\"self\".in[0];}"),
+    {SCRIPT "in A; graph \"self\" {in I;} A->\vself.in[0];}", "E_FLOW_SYNTAX", "pulse in endpoint"},
+    OK(SCRIPT "in A; graph \"self\" {in I;} A->\"self\".in[0];}"),
     OK(SCRIPT "in \"self\"; out \"_\"; on \"self\" as h{emit \"_\";} }"),
     OK(SCRIPT "in A; in B; lifecycle(start:A, stop:B); timer t(v:int):frames {} "
               "on message(\"Hi\", \"target\":self) as h{after t(1,\"v\":2);} }"),
-    RTL(SCRIPT "in A; graph G {in I;} on A as h{emit G.in[\v7];} }", "pulse index"),
-    RTL(SCRIPT "graph G {out O;} on G.out[\v1] as h{} }", "pulse index"),
+    BAD(SCRIPT "in A; graph G {in I;} on A as h{emit \vG.in[7];} }", "out-of-range pulse"),
+    BAD(SCRIPT "graph G {out O;} on \vG.out[1] as h{} }", "out-of-range pulse"),
     BAD("block T {in A; on \vframe.out[0] as h{} } script S{}", "Unknown pulse"),
     BAD("block T {local l:int; on \vl as h{} } script S{}", "Unknown pulse"),
-    OK(SCRIPT "pin x:int=1; local v:int=2; link v->x;}"),
-    OK(SCRIPT "graph A {pin p:int;} graph B {pin p:int;} local v:int; "
-              "link v->A.pin[0]; link v->B.pin[\"p\"]; }"),
+    OK(SCRIPT "pin x:int from v; local v:int=2;}"),
+    OK(SCRIPT "graph A with (p:v) {pin p:int;} graph B with (p:v) {pin p:int;} local v:int; }"),
     OK(SCRIPT "graph A {graph B {pin p:int;} expose B.pin[0] as pin y;}"
-              "expose A.pin[0] as pin z; local v:int; link v->z;}"),
-    OK(SCRIPT "node A:HostOnly; local v:int; link v->A.pin[0];}"),
-    OK(SCRIPT "pout v:int=1; local x:int; pin p:int; link v->x; link x->p;}"),
-    OK(OP SCRIPT INV "local x:bool; link x->inv.pin[0]; link inv.pout[0]->x;}"),
-    BAD("block Unused(k:int) {in A; link A->\vMissing.in[k];}", "not declared"),
+              "expose A.pin[0] as pin z from v; local v:int;}"),
+    OK(SCRIPT "node A:HostOnly {pin p:int from v;} local v:int;}"),
+    OK(SCRIPT "pout v:int=1 writes x; local x:int; pin p:int from x;}"),
+    OK(OP SCRIPT "local x:bool; operation inv:Not(bool)->bool with {pin[0]=x; pout[0] writes x;}}"),
+    BAD("block Unused(k:int) {in A; A->\vMissing.in[k];}", "not declared"),
     BAD("block Unused {expose \vMissing.pin[0] as pin p;}", "not declared"),
     BAD("const Bad=true; " SCRIPT "local v:int=\vBad;}", "int32"),
-    BAD(SCRIPT "in A; graph G {in I;} link A->G.in[0]; \vlink A->G.in[\"I\"];}", "duplicate role"),
+    BAD(SCRIPT "in A; graph G {in I;} A->\vG.in[0]; A->G.in[\"I\"];}", "distinct name"),
     BAD(SCRIPT "pin v:int=\vtrue;}", "int32"),
     BAD(SCRIPT "local v:int=\vmessage(\"Hello\");}", "manager constructor"),
     BAD(SCRIPT "local v:int=\vobject(file_id:1);}", "object reference type"),
@@ -180,63 +179,55 @@ static const sample_t standalone[] = {
     BAD(SCRIPT "local v:float=\v3000000000+1;}", "32-bit integer"),
     BAD(SCRIPT "local v:float=\v1ms;}", "number"),
     BAD(SCRIPT "local v:int=\vbytes\"00\";}", "exact type width"),
-    BAD(SCRIPT "graph A {pin p:int;} local v:int; link v->A.pin[0];\n"
-               "\vlink v->A.pin[\"p\"];}", "multiple producers"),
-    BAD(SCRIPT "node A:Nop {pin p:int=1;} local v:int; \vlink v->A.pin[0];}", "explicit source"),
-    BAD(SCRIPT "node A:HostOnly; local v:int; link v->A.pin[1];\n"
-               "\vlink v->A.pin[1];}", "multiple producers"),
+    BAD(SCRIPT "local v:int; graph A with (p:v, \vp:v) {pin p:int;}}", "Duplicate"),
+    BAD(SCRIPT "local v:int; \vnode A:Nop(pin[0]:v) {pin p:int=1;}}", "exact body"),
+    BAD(SCRIPT "local v:int; graph A with (p:v,\vp:v) {pin p:int;}}", "Duplicate"),
     BAD(SCRIPT "graph A {pin p:int;} expose A.pin[0] as pin x;\n"
                "expose \vA.pin[\"p\"] as pin y;}", "only once"),
     BAD(SCRIPT "graph A {pout p:int;} expose \vA.pout[0] as pin x;}", "same lane"),
     BAD(SCRIPT "graph A {pin p:int;} expose \vA.pin[2] as pin x;}", "missing or ambiguous"),
-    BAD(SCRIPT "graph A {pin p:int;} expose A.pin[0] as pin x; \vlink x->A.pin[0];}", "self-reference"),
-    BAD(SCRIPT "graph A {pin p:int;} expose A.pin[0] as pin x; local b:bool;\n"
-               "\vlink b->x;}", "of a type derived from it"),
-    BAD(SCRIPT "graph A {pin p:int; local v:int; link v->p;} local x:int;\n"
-               "\vlink x->A.pin[0];}", "multiple producers"),
-    BAD(SCRIPT "pin p:int; pin q:int; link p->q; \vlink q->p;}", "cyclic parameter reference"),
-    BAD(SCRIPT "pout a:int; pout b:int; link a->b; \vlink b->a;}", "output propagation"),
-    OK(SCRIPT "pout a:int; pout b:int; pout c:int; link a->b; link c->b;}"),
-    BAD(SCRIPT "pout a:int; pout b:int; pout c:int; link a->b; \vlink b->a; link c->a;}",
-        "output propagation"),
-    BAD(SCRIPT "pout x:int; graph g {pout a:int; pout b:int; link a->b;}"
-               "expose g.pout[0] as pout p; expose g.pout[1] as pout q; \vlink q->p; link x->p;}",
-        "output propagation"),
-    BAD(OP SCRIPT INV "\vlink inv.pout[0]->inv.pin[\"Pin 0\"];}", "cyclic parameter reference"),
-    BAD(OP SCRIPT INV "pin x:bool; \vlink x->inv.pin[\"Unknown\"];}", "unbound"),
-    BAD(SCRIPT "graph A {pin p:int;} expose A.pin[0] as pin x; "
-               "\vwire w:int=x+1; link w->A.pin[0];}", "cyclic wire"),
-    BAD(SCRIPT "in a; out b; link L=a->b {current_delay:0,initial_delay:1};\n"
-               "link \vL=a->b {current_delay:0,initial_delay:2};}", "duplicate role path"),
+    BAD(SCRIPT "graph A {pin p:int;} expose A.pin[0] as pin x from \vx;}", "self-reference"),
+    BAD(SCRIPT "graph A {pin p:int;} local b:bool; expose A.pin[0] as pin x from \vb;}", "of a type derived from it"),
+    BAD(SCRIPT "graph A with (p:\vx) {pin p:int from v; local v:int;} local x:int;}", "explicit source"),
+    BAD(SCRIPT "pin p:int from \vq; pin q:int from p;}", "cyclic parameter reference"),
+    BAD(SCRIPT "pout a:int writes b; pout b:int writes \va;}", "output propagation"),
+    OK(SCRIPT "pout a:int writes b; pout b:int; pout c:int writes b;}"),
+    BAD(SCRIPT "pout a:int writes b; pout b:int writes \va; pout c:int writes a;}", "output propagation"),
+    BAD(SCRIPT "pout x:int writes p; graph g {pout a:int writes b; pout b:int;}"
+               "expose g.pout[0] as pout p; expose g.pout[1] as pout q writes \vp;}", "output propagation"),
+    BAD(OP SCRIPT "operation inv:Not(bool)->bool with {pin[\"Pin 0\"]=\vinv.pout[0];}}", "cyclic parameter reference"),
+    BAD(OP SCRIPT "pin x:bool; operation inv:Not(bool)->bool with {pin[\v\"Unknown\"]=x;}}", "Unknown operation slot"),
+    BAD(SCRIPT "graph A {pin p:int;} expose A.pin[0] as pin x from w; \vwire w:int=x+1;}", "cyclic wire"),
+    BAD(SCRIPT "in a; out b; a->b delay visits(1) as L;\n"
+               "a->b delay visits(2) as \vL;}", "Duplicate pulse path"),
 };
 
 static const sample_t managed[] = {
     BAD(EDIT "generate empty for i in 0..0 {graph G{pin x:int=\vunknown;}}}", "not a constant"),
     RTL(EDIT "graph G {in A; on A as go{let p=\vGetPosition(3);}}}", "Unknown operation 'GetPosition'"),
     OK(BASE EDIT "ref p:parameter<int>=parameter(\"file_id\":2); graph G {local v:int=p;}}"),
-    OK(EDIT REFS "ref old:link=edge(a.out[0],b.in[0],current_delay:-32768,initial_delay:32767);"
-                 "delete old; graph G {in A; out B; link A->B;} link a.out[0]->G.in[0];"
-                 "link G.out[0]->b.in[0];}"),
+    OK(EDIT REFS "ref old:edge=edge(a.out[0],b.in[0],current_delay:-32768,initial_delay:32767);"
+                 "delete old; graph G {in A; out B; A->B;} a.out[0]->G.in[0];"
+                 "G.out[0]->b.in[0];}"),
     OK(BASE EDIT "ref p:parameter<int>=parameter(file_id:2); graph G {local v:int=p;}}"),
     BAD(EDIT "\vref p:parameter<int>=parameter(file_id:2);}", "origin base_sha256"),
     BAD(BASE EDIT "ref p:parameter<int>=parameter(file_id:2); graph G {local v:bool=\vp;}}",
         "exact type GUID"),
-    {EDIT REFS "ref e:link=edge(a.out[0],b.in[0]\v);}", "E_FLOW_SYNTAX", "Missing initial_delay"},
-    {EDIT REFS "ref e:link=edge(a.out[0],b.in[0],initial_delay:0,\vinitial_delay:0);}",
-     "E_FLOW_SYNTAX", "exactly once"},
-    BAD(EDIT REFS "ref e:link=\vedge(a.out[0],b.in[0],initial_delay:32768,current_delay:0);}", "signed 16-bit"),
-    BAD(EDIT REFS "ref e:link=edge(\va.in[0],b.in[0],initial_delay:1,current_delay:2);}", "saved child output"),
+    OK(EDIT REFS "ref e:edge=edge(a.out[0],b.in[0]);}"),
+    {EDIT REFS "ref e:edge=edge(a.out[0],b.in[0],initial_delay:0,\vinitial_delay:0);}",
+     "E_FLOW_SYNTAX", "repeated edge assertion"},
+    {EDIT REFS "ref e:edge=edge(a.out[0],b.in[0],initial_delay:\v32768,current_delay:0); delete e;}", "E_FLOW_SYNTAX", "signed 16-bit"},
+    {EDIT REFS "ref e:edge=edge(\va.in[0],b.in[0],initial_delay:1,current_delay:2); delete e;}", "E_FLOW_SYNTAX", "pulse out"},
     BAD(EDIT "ref a:graph=path([\"G\",\"A\"]); ref b:graph=path([\"H\",\"B\"]);"
-             "ref e:link=\vedge(a.out[0],b.in[0],initial_delay:0,current_delay:0);}", "same parent"),
+             "ref e:edge=\vedge(a.out[0],b.in[0],initial_delay:0,current_delay:0);}", "same parent"),
     BAD(EDIT REFS "delete a; \vdelete a;}", "deleted twice"),
     BAD(EDIT "graph G {} \vdelete G;}", "saved reference"),
-    OK(EDIT REFS "graph G {in A; in B; out C; out D;} link a.out[0]->G.in[\"B\"];"
-                 "link G.out[1]->b.in[0];}"),
-    BAD(EDIT REFS "graph G {in A;} link a.out[0]->\vG.in[1];}", "region pulse input"),
-    BAD(EDIT REFS "graph G {out B;} link \vG.out[\"missing\"]->b.in[0];}", "region pulse output"),
-    BAD(EDIT "graph G {pin a:int; pin b:int; link a->b; \vlink b->a;}}", "cyclic parameter"),
-    BAD(EDIT "graph G {graph N {pin p:bool;} expose N.pin[0] as pin x; "
-             "wire w:int=1; \vlink w->x;}}", "of a type derived from it"),
+    OK(EDIT REFS "graph G {in A; in B; out C; out D;} a.out[0]->G.in[\"B\"];"
+                 "G.out[1]->b.in[0];}"),
+    BAD(EDIT REFS "graph G {in A;} a.out[0]->\vG.in[1];}", "out-of-range pulse input"),
+    BAD(EDIT REFS "graph G {out B;} \vG.out[\"missing\"]->b.in[0];}", "out-of-range pulse output"),
+    BAD(EDIT "graph G {pin a:int from \vb; pin b:int from a;}}", "cyclic parameter"),
+    BAD(EDIT "graph G {graph N {pin p:bool;} expose N.pin[0] as pin x from \vw; wire w:int=1;}}", "of a type derived from it"),
 };
 
 static const sample_t anchored[] = {

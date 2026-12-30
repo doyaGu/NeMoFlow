@@ -39,13 +39,13 @@ static const nmf_ast_expr_t *selector(const nmf_ast_t *tree, size_t i)
 static void compares_expressions(void)
 {
     nmf_ast_t *tree = parsed("overlay O for script(\"S\") {\n"
-                              " ref a: link = edge(x.out[0], y.in[\"Go\"], initial_delay: 0, current_delay: 0);\n"
-                              " ref b: link = edge( \"x\".out[0],y.in[\"Go\"],initial_delay:0,current_delay:0 );\n"
-                              " ref c: link = edge(x.out[1], y.in[\"Go\"], initial_delay: 0, current_delay: 0);\n"
-                              " ref d: link = edge(x.in[0], y.in[\"Go\"], initial_delay: 0, current_delay: 0);\n"
-                              " ref e: link = edge(x.out[0], y.in[\"Go\"], initial_delay: 0, current_delay: 1);\n"
-                              " ref f: link = edge(x.out[0], y.in[\"Go\"], initial_delay: 1, current_delay: 0);\n"
-                              " ref g: link = edge(x.out[-0], y.in[\"Go\"], initial_delay: 0, current_delay: 0);\n"
+                              " ref a: edge = edge(x.out[0], y.in[\"Go\"], initial_delay: 0, current_delay: 0);\n"
+                              " ref b: edge = edge( \"x\".out[0],y.in[\"Go\"],initial_delay:0,current_delay:0 );\n"
+                              " ref c: edge = edge(x.out[1], y.in[\"Go\"], initial_delay: 0, current_delay: 0);\n"
+                              " ref d: edge = edge(z.out[0], y.in[\"Go\"], initial_delay: 0, current_delay: 0);\n"
+                              " ref e: edge = edge(x.out[0], y.in[\"Go\"], initial_delay: 0, current_delay: 1);\n"
+                              " ref f: edge = edge(x.out[0], y.in[\"Go\"], initial_delay: 1, current_delay: 0);\n"
+                              " ref g: edge = edge(x.out[-0], y.in[\"Go\"], initial_delay: 0, current_delay: 0);\n"
                               " ref h: node = path(\"a\" + \"b\");\n"
                               " ref i: node = path(\"a\" + \"b\");\n"
                               " ref j: node = path(\"a\" + \"c\");\n"
@@ -115,15 +115,15 @@ static void compares_values(void)
     before "overlay Probe for script(\"Script\") {\n"                                              \
            " ref src: node<Nop> = path(\"Source\");\n"                                            \
            " ref dst: graph = path(\"Target\");\n"                                                \
-           " ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);\n"          \
+           " ref old: edge = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);\n"          \
            " delete old;\n"                                                                       \
            " graph bridge {\n" graph " }\n"                                                       \
-           " link src.out[0] -> bridge.in[0];\n"                                               \
-           " link bridge.out[0] -> dst.in[0];\n" after "}\n"
+           " src.out[0] -> bridge.in[0];\n"                                               \
+           " bridge.out[0] -> dst.in[0];\n" after "}\n"
 #define RELAY                                                                                     \
     "  in Activate;\n  out Done;\n"                                                 \
     "  node relay: Nop { in Activate; out Done; }\n"                          \
-    "  link Activate -> relay.in[0];\n  link relay.out[0] -> Done;\n"
+    "  Activate -> relay.in[0];\n  relay.out[0] -> Done;\n"
 
 static void uses(const char *text, bool imports, bool behavior)
 {
@@ -150,7 +150,7 @@ static void finds_features(void)
     uses(BRIDGE("", RELAY "  node other: Nop;\n", ""), false, false);
     uses(BRIDGE("", RELAY "  node test: Test { in In; }\n", ""), false, false);
     /* Anything that has to be computed or expanded. */
-    uses(BRIDGE("", RELAY, " link src.out[1 + 0] -> bridge.in[0];\n"), false, false);
+    uses(BRIDGE("", RELAY, " src.out[1 + 0] -> bridge.in[0];\n"), false, false);
     uses(BRIDGE("", RELAY, " ref more: node<Nop> = path(str(\"S\", 1));\n"), false, false);
     uses(BRIDGE("", RELAY, " ref more: node<Nop> = path(names[0]);\n"), false, false);
     uses(BRIDGE("", RELAY, " ref more: node<Nop> = path(lib.name);\n"), false, false);
@@ -677,7 +677,7 @@ static void formats_slot_overrides(void)
                           "    @[saved_active: true, raw_name: \"Saved Pulse\"] add in \"In 2\";\n"
                           "    without target;\n"
                           "}\n"
-                          "flow x.out[0] -> x.in[0];\n"
+                          "x.out[0] -> x.in[0];\n"
                           "}";
     char *out = NULL, *again = NULL;
     size_t size = 0, second = 0;
@@ -690,7 +690,7 @@ static void formats_slot_overrides(void)
     REQUIRE(strstr(out, "@[saved_active: /* state */ true, raw_name: /* label */ \"P\"] in P;"));
     REQUIRE(strstr(out, "@[disabled: true, raw_name: \"Y\"] pin B: int; // tail"));
     REQUIRE(strstr(out, "@[saved_active: true, raw_name: \"Saved Pulse\"] add in \"In 2\";"));
-    REQUIRE(strstr(out, "flow x.out[0] ->"));
+    REQUIRE(strstr(out, "x.out[0] ->"));
     REQUIRE(nmf_ast_format(out, size, &again, &second, NULL) == NMF_OK);
     REQUIRE(size == second && !memcmp(out, again, size));
     nmf_free(out);
@@ -718,11 +718,11 @@ static void formats_saved_items(void)
     const char identified[] =
         "@[id:20] script Pass for &world { @[id:23] in Start; @[id:26] out Finish; "
         "@[id:28] node relay:Nop { @[id:29] in trigger; } "
-        "@[id:39] link delayed=Start -> Finish { current_delay:2, initial_delay:7 }; }";
+        "Start -> Finish delay visits(7) as delayed; }";
     char *formatted = NULL, *second_pass = NULL;
     REQUIRE(nmf_ast_format(identified, sizeof(identified) - 1, &formatted, NULL, NULL) == NMF_OK);
     REQUIRE(strstr(formatted, "@[id: 23] in Start;") && strstr(formatted, "@[id: 29] in trigger;"));
-    REQUIRE(strstr(formatted, "@[id: 39] link delayed = Start -> Finish"));
+    REQUIRE(strstr(formatted, "Start -> Finish delay visits(7) as delayed"));
     REQUIRE(nmf_ast_format(formatted, strlen(formatted), &second_pass, NULL, NULL) == NMF_OK);
     REQUIRE(!strcmp(formatted, second_pass));
     nmf_free(formatted);
@@ -844,10 +844,10 @@ static void contextual_names(void)
         "    node complete: templates.Worker;\n"
         "    node add: flow with { pin add: int = 2; add pin add2: int = 3; }\n"
         "    in Run; in flow; out Done;\n"
-        "    flow flow -> add -> Done;\n"
+        "    flow -> add -> Done;\n"
         "    node latch: Switch with { in \"In 0\" as enable; add out \"Out 2\" as ready; }\n"
-        "    flow on door.closed as reopen { emit door.\"open door\"; }\n"
-        "    flow on Run as choose { let value = hud.score; if value > 0 { hud.score = value - 1; emit Done; } }\n"
+        "    on door.closed as reopen { emit door.\"open door\"; }\n"
+        "    on Run as choose { let value = hud.score; if value > 0 { score = value - 1; emit Done; } }\n"
         "    on Run as run { for this in step..step { emit Done; } }\n"
         "}\n";
     char *once = NULL, *twice = NULL;
@@ -858,13 +858,13 @@ static void contextual_names(void)
     REQUIRE(strstr(once, "node add: flow with {"));
     REQUIRE(strstr(once, "pin add: int = 2;"));
     REQUIRE(strstr(once, "add pin add2: int = 3;"));
-    REQUIRE(strstr(once, "flow flow ->"));
+    REQUIRE(strstr(once, "flow ->"));
     REQUIRE(strstr(once, "in \"In 0\" as enable;"));
     REQUIRE(strstr(once, "add out \"Out 2\" as ready;"));
-    REQUIRE(strstr(once, "flow on door.closed as reopen"));
+    REQUIRE(strstr(once, "on door.closed as reopen"));
     REQUIRE(strstr(once, "emit door.\"open door\";"));
-    REQUIRE(strstr(once, "flow on Run as choose"));
-    REQUIRE(strstr(once, "hud.score = value - 1;"));
+    REQUIRE(strstr(once, "on Run as choose"));
+    REQUIRE(strstr(once, "score = value - 1;"));
     REQUIRE(strstr(once, "in step - 2 ..= step /* stride */ step step"));
     REQUIRE(strstr(once, "node exact: file.module;"));
     REQUIRE(strstr(once, "node complete: templates.Worker;"));
@@ -886,13 +886,13 @@ static void contextual_names(void)
 
 static void link_spelling(void)
 {
-    const char ordinary[] = "script S { in connect; out Done; link /* pulse */ connect -> Done; }";
+    const char ordinary[] = "script S { in connect; out Done; /* pulse */ connect -> Done; }";
 #define ANCHORED "@[file_id: 1, base_sha256: " \
                  "\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"] "
     const char exact[] = ANCHORED "script S { link o_5 -> o_7.pin[0]; }";
     char *out = NULL;
     REQUIRE(nmf_ast_format(ordinary, sizeof(ordinary) - 1, &out, NULL, NULL) == NMF_OK);
-    REQUIRE(strstr(out, "in connect;") && strstr(out, "link /* pulse */ connect -> Done;"));
+    REQUIRE(strstr(out, "in connect;") && strstr(out, "/* pulse */") && strstr(out, "connect -> Done;"));
     nmf_free(out);
     REQUIRE(nmf_ast_format(exact, sizeof(exact) - 1, &out, NULL, NULL) == NMF_OK);
     REQUIRE(strstr(out, "link o_5 -> o_7.pin[0];"));
@@ -900,11 +900,11 @@ static void link_spelling(void)
 
     const char named[] =
         "script S { in Start; out Done; "
-        "link \"edge one\"= Start -> Done { current_delay: -1, initial_delay: 7 }; }";
+        "Start -> Done delay visits(7) as \"edge one\"; }";
     char *again = NULL;
     size_t size = 0;
     REQUIRE(nmf_ast_format(named, sizeof(named) - 1, &out, &size, NULL) == NMF_OK);
-    REQUIRE(strstr(out, "link \"edge one\" = Start -> Done { current_delay: -1, initial_delay: 7 };"));
+    REQUIRE(strstr(out, "Start -> Done delay visits(7) as \"edge one\";"));
     REQUIRE(nmf_ast_format(out, size, &again, NULL, NULL) == NMF_OK);
     REQUIRE(!strcmp(out, again));
     nmf_free(again);
@@ -918,14 +918,14 @@ static void link_spelling(void)
     nmf_free(out);
 
     const char relay[] = "script S { in Go; pulse \"Local Pulse\"; "
-                         "link Go -> \"Local Pulse\"; }";
+                         "Go -> \"Local Pulse\"; }";
     REQUIRE(nmf_ast_format(relay, sizeof(relay) - 1, &out, NULL, NULL) == NMF_OK);
-    REQUIRE(strstr(out, "pulse \"Local Pulse\";") && strstr(out, "link Go -> \"Local Pulse\";"));
+    REQUIRE(strstr(out, "pulse \"Local Pulse\";") && strstr(out, "Go -> \"Local Pulse\";"));
     nmf_free(out);
 
     const char *const rejected[] = {
         "script S { in Go; out Done; connect Go -> Done; }",
-        ANCHORED "script S { connect o_5 -> o_7.pin[0]; }",
+        ANCHORED "script S { connect link o_5 -> o_7.pin[0]; }",
         "script S { link retry = a.out[0] -> b.in[0] { initial_delay: 1 }; }",
     };
 #undef ANCHORED
@@ -963,7 +963,7 @@ static void parameter_refs(void)
     REQUIRE(strstr(text, "{\n    ref Ball: parameter = parameter(file_id: 91);\n"
                          "    ref \"Target (Array)\": parameter<Array> = parameter(file_id: 153);\n"
                          "    ref Box: parameter<\"3D Entity\"> = parameter(file_id: 160);\n"));
-    REQUIRE(strstr(text, "link Ball -> o_7.pin[0];") && strstr(text, "link o_8.pout[0] -> \"Target (Array)\";"));
+    REQUIRE(strstr(text, "Ball -> o_7.pin[0];") && strstr(text, "o_8.pout[0] -> \"Target (Array)\";"));
     REQUIRE(nmf_ast_format(text, size, &again, NULL, NULL) == NMF_OK);
     REQUIRE(!strcmp(text, again));
     nmf_free(again);
@@ -1217,7 +1217,7 @@ static void object_syntax(void)
         "        @[raw_name: \"Result\"] pout Selected: bool as out_val writes copied;\n"
         "        @[raw_name: \"Go\"] in \"In 0\";\n"
         "    }\n"
-        "    flow Go -> sel -> Done;\n"
+        "    Go -> sel -> Done;\n"
         "}\n";
     tree = parsed(syntax_1a_3b);
     {
@@ -1231,7 +1231,7 @@ static void object_syntax(void)
         REQUIRE(strstr(once, "@[raw_name: \"pIn 2\"] add pin pIn2_2: int = 3;"));
         REQUIRE(strstr(once, "@[raw_name: \"Result\"] pout Selected: bool as out_val writes copied;"));
         REQUIRE(strstr(once, "@[raw_name: \"Go\"] in \"In 0\";"));
-        REQUIRE(strstr(once, "flow Go ->"));
+        REQUIRE(strstr(once, "Go ->"));
         REQUIRE(nmf_ast_format(once, size, &twice, &again_size, NULL) == NMF_OK);
         REQUIRE(size == again_size && !memcmp(once, twice, size));
         nmf_free(once);
@@ -1240,7 +1240,7 @@ static void object_syntax(void)
     nmf_ast_destroy(tree);
 
     tree = parsed("script S { in Go; node a: Nop; node b: Identity(1) writes g.x;\n"
-                  "    flow Go -> a -> b; }\n");
+                  "    Go -> a -> b; }\n");
     nmf_ast_destroy(tree);
 
     const char *const rejected[] = {

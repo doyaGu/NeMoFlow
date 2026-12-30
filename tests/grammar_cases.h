@@ -86,8 +86,8 @@ static bool diagnosis(const char *marked, const char *reason)
  * into a pulse, or an error range displaced by a multibyte character. */
 static bool flow_spelling(void)
 {
-    const char *source = BODY "/* 路径 */ flow frame->frame[0].x;\n"
-        "flow sw {case -0 /* zero */ -> a -> [b, c,]; default -> _;}\n"
+    const char *source = BODY "/* 路径 */ frame->frame[0].x;\n"
+        "sw -> {case -0 /* zero */ -> a -> [b, c,]; default -> _;}\n"
         "on frame as tick {} on \"frame\" as signal {} }";
     nmf_ast_t *tree = NULL;
     char *out = NULL;
@@ -103,10 +103,10 @@ static bool flow_spelling(void)
              items[2]->kind == NMF_ITEM_HANDLER && items[3]->kind == NMF_ITEM_HANDLER &&
              items[2]->as.handler.event->kind == NMF_EXPR_PATH &&
              items[3]->as.handler.event->kind == NMF_EXPR_VALUE &&
-             source + items[0]->span.begin == strstr(source, "flow frame") &&
+             source + items[0]->span.begin == strstr(source, "frame->") &&
              source + items[1]->as.flow.choices[0].label_span.end == strstr(source, " /* zero") &&
              source + items[1]->as.flow.choices[0].path.span.begin == strstr(source, "a ->") &&
-             strstr(out, "/* 路径 */") && strstr(out, "flow \"frame\" -> frame[0].x;") &&
+             strstr(out, "/* 路径 */") && strstr(out, "\"frame\" -> frame[0].x;") &&
              strstr(out, "case 0 /* zero */ -> a -> [b, c];") && strstr(out, "default -> _;");
     }
     if (!ok)
@@ -178,13 +178,13 @@ static int grammar_cases(const char *suite)
         {"managed", "@[base_sha256:" SHA "] " EDIT
          "ref a:node<prototype<" GUID ">>=path(\"a\"); ref b:graph=path(file_id:2);\n"
          "ref p:parameter<int>=saved_value(file_id:3); ref o:object<Entity3D>=object(file_id:4);\n"
-         "ref old:link=edge(a.out[0],b.in[0],initial_delay:0,current_delay:1); delete old; delete region \"old.region\";\n"
+         "ref old:edge=edge(a.out[0],b.in[0],initial_delay:0,current_delay:1); delete old; delete region \"old.region\";\n"
          "replace old with updateOld {emit b.in[0];}\n"
          "@[layout:{x:3,y:4}] graph G {in Go;out Done;pin v:int;pout result:int;\n"
          "@[priority:-1] node relay:prototype<" GUID "> with {pin [0]=1; local x:int=2;}\n"
          "operation op:Add(int,int)->int; expose op.pin[0] as pin Input; expose op.pout[0] as pout Output;\n"
-         "wire w:bool = v>0 && v%2==1 || v<0; pulse t; link edge1=Go->t {current_delay:-2,initial_delay:1};"
-         "on t as fire{result=w?1:0; emit Done;}} link a.out[0]->G.in[0];}"},
+         "wire w:bool = v>0 && v%2==1 || v<0; pulse t; Go->t delay visits(1) as edge1;"
+         "on t as fire{result=w?1:0; emit Done;}} a.out[0]->G.in[0];}"},
         {"managed", EDIT "graph G {generate bank for i in 0..3 {node r:lib.\"名称.1\";}\n"
          "on bank[0].r.out[\"done\"] as route {emit bank[1].r.in[0];} wire k:int=(\"word\").field;} }"},
         {"standalone", BODY "in Go; out Done; local x: int = 0; node sel: \"Parameter Selector\" with {"
@@ -195,16 +195,16 @@ static int grammar_cases(const char *suite)
          " @[raw_name: \"pIn 2\"] add pin pIn2_2: int = 3;"
          " @[raw_name: \"Picked\"] pout Selected: int writes x;"
          " without target; }\n"
-         "flow Go -> sel.in[2]; flow sel.out[0] -> Done; }"},
+         "Go -> sel.in[2]; sel.out[0] -> Done; }"},
         {"standalone", BODY "in flow; out Done; node add: Nop with { add pin add: int = 1; }\n"
-         "flow flow -> add -> Done; }"},
-        {"standalone", BODY "flow frame -> x; flow frame[0].x -> \"_\"; flow \"frame\" -> y;\n"
+         "flow -> add -> Done; }"},
+        {"standalone", BODY "frame -> x; frame[0].x -> \"_\"; \"frame\" -> y;\n"
          "on frame as tick {} on \"frame\" as signal {} on Go as \"flow@1\" {} order tick < \"flow@1\"; }"},
         {"standalone", BODY "reg then:int; reg via:int; reg writes:int; in \"as\";\n"
          "on Go as h {emit Done; then += 1; via = then; writes = via;"
          "emit n.in[0] then out[0] {emit Done;} then out[\"fail\"] {return;} then += 1;}}"},
-        {"standalone", BODY "flow [a, b.out[0],] -> c -> [d, e.in[1]]; flow a -> n loops;\n"
-         "flow bank[0].sw {case -2147483648 -> chain -> [x, y]; case 2147483647 -> _;"
+        {"standalone", BODY "[a, b.out[0],] -> c -> [d, e.in[1]]; a -> n loops;\n"
+         "bank[0].sw -> {case -2147483648 -> chain -> [x, y]; case 2147483647 -> _;"
          "default -> \"_\";} }"},
         {"standalone", BODY "on A as a {let v=make \"Box\"::B(2); if (!match(v)=>{B(n)=>n>0;}) {} }}"},
         {"managed", EDIT "graph G {on A as a {for i in 0..(match(v)=>{B(n)=>n;}) {} }} }"},
@@ -214,8 +214,8 @@ static int grammar_cases(const char *suite)
          "node pick: \"Switch On Parameter\"(choice, [2, 3]); node f: Worker(n: flag ? a : b);"
          "node rec: Identity({x:1}); node op: Op<Addition> with {pout res: int writes x;}"
          "node exact: Nop {pout p: int writes x;} }"},
-        {"managed", EDIT "graph G {flow Go -> first -> second; on Go as count_go {n += 1;}"
-         "node id: Identity(x) as value writes result; flow sw {case 1 -> _; default -> done;} } }"},
+        {"managed", EDIT "graph G {Go -> first -> second; on Go as count_go {n += 1;}"
+         "node id: Identity(x) as value writes result; sw -> {case 1 -> _; default -> done;} } }"},
         {"managed", "overlay Edit for manager(" GUID ") {set chunk=bytes\"01ff\";} overlay M for document() {set mode=8;}"},
         {"anchored", SAVED "script A for object(file_id:4294967295) {raw self={};}"},
         {"anchored", SCRIPT "raw self={a:1+2, b:[1,2][0], c:(\"value\").length};"
@@ -228,7 +228,7 @@ static int grammar_cases(const char *suite)
          "timer t:frames {emit p;} on A as start{after t(1);} on p as done{emit B;}\n"
          "fsm M(initial:S){state S{enter {r=1;} exit {} }} order start < done;}"},
         {"anchored", SCRIPT "@[file_id:2,region_lift:\"events.v15\"] graph Region {"
-         "in A; out B; pulse p; link A->p; on p as work{emit B;} } }"},
+         "in A; out B; pulse p; A->p; on p as work{emit B;} } }"},
         {"anchored", SAVED "@[lift:\"wire.v5\"] script W for object(file_id: 2) {"
          "@[file_id:3] wire w:int = c ? a : b; }"},
         {"anchored", SCRIPT "@[file_id:2, operation:{guid:" GUID ",inputs:[" GUID "," GUID "],"
@@ -249,15 +249,15 @@ static int grammar_cases(const char *suite)
         {BODY "local x:float=\v18446744073709551616;}", "uint64"},
         {BODY "local x:float=-\v0x10000000000000000;}", "uint64"},
         {BODY "on h\v(Go) {}}", "pulse or event"},
-        {BODY "on Go \v{}}", "as"},
+        {BODY "on Go as \v{}}", "name"},
         {BODY "in \vas;}", "reserved"},
         {BODY "\vlet x = 1;}", "inside a handler"},
-        {BODY "flow a -> [b,\v\"b\"];}", "Duplicate endpoint"},
-        {BODY "flow [frame,\v\"frame\"] -> x;}", "Duplicate endpoint"},
-        {BODY "flow sw {case \v\"0\" -> _; default -> _;}}", "integer"},
-        {BODY "flow sw {case 0 \v+ 1 -> _; default -> _;}}", "->"},
-        {BODY "flow sw {case 0 -> \v[a,b] -> x; default -> _;}}", "intermediate"},
-        {BODY "flow sw {case 0 -> _; default -> _;}\v;}", "Expected"},
+        {BODY "a -> [b,\v\"b\"];}", "Duplicate endpoint"},
+        {BODY "[frame,\v\"frame\"] -> x;}", "Duplicate endpoint"},
+        {BODY "sw -> {case \v\"0\" -> _; default -> _;}}", "integer"},
+        {BODY "sw -> {case 0 \v+ 1 -> _; default -> _;}}", "->"},
+        {BODY "sw -> {case 0 -> \v[a,b] -> x; default -> _;}}", "intermediate"},
+        {BODY "sw -> {case 0 -> _; default -> _;}\v;}", "Expected"},
         {BODY "node n: Identity(x) as y \vas z;}", "Expected"},
         {BODY "on Go as h {x = 1 \vvia n;}}", "via"},
         {BODY "on Go as h {let y = x \vvia n;}}", "via"},
@@ -267,22 +267,22 @@ static int grammar_cases(const char *suite)
         {BODY "on Go as h {emit n.in[0] then \vother;}}", "out"},
         {BODY "on Go as h {emit n.in[0]; then \vout[0] {}}}", "Expected '='"},
         {BODY "on Go as h {x = 1 \vthen out[0] {}}}", "Expected ';'"},
-        {BODY "flow \v(Go) {emit Done;} }", "pulse name"},
-        {BODY "flow message\v(\"Go\") -> x;}", "structural pulse"},
-        {BODY "flow a -> \vn.in[0] -> b;}", "intermediate"},
-        {BODY "flow a -> \v[b,c] -> d;}", "intermediate"},
-        {BODY "flow a -> \v[b];}", "at least two"},
-        {BODY "flow a -> [b,\vb];}", "Duplicate endpoint"},
-        {BODY "flow a -> b -> c \vloops;}", "one arrow"},
-        {BODY "flow sw.out[1] \v{case 0 -> x; default -> _;} }", "switch"},
-        {BODY "flow a -> sw \v{case 0 -> x; default -> _;} }", "Expected ';'"},
-        {BODY "flow sw {\vdefault -> _;} }", "case"},
-        {BODY "flow sw {case 0 -> x; \v} }", "default"},
-        {BODY "flow sw {case 0 -> x; case \v-0 -> y; default -> _;} }", "Duplicate case"},
-        {BODY "flow sw {case \v2147483648 -> x; default -> _;} }", "int32"},
-        {BODY "flow sw {case \v-2147483649 -> x; default -> _;} }", "int32"},
-        {BODY "flow sw {case 0 -> x \vdefault -> _;} }", "Expected ';'"},
-        {BODY "flow sw {case 0 -> x; default -> _; \vcase 1 -> z;} }", "Expected '}'"},
+        {BODY "flow \v(Go) {emit Done;} }", "structural pulse endpoint"},
+        {BODY "message\v(\"Go\") -> x;}", "structural pulse"},
+        {BODY "a -> \vn.in[0] -> b;}", "intermediate"},
+        {BODY "a -> \v[b,c] -> d;}", "intermediate"},
+        {BODY "a -> \v[b];}", "at least two"},
+        {BODY "a -> [b,\vb];}", "Duplicate endpoint"},
+        {BODY "a -> b -> c \vloops;}", "single arrow"},
+        {BODY "sw.out[1] -> \v{case 0 -> x; default -> _;} }", "switch"},
+        {BODY "a -> sw \v{case 0 -> x; default -> _;} }", "Expected ';'"},
+        {BODY "sw -> {\vdefault -> _;} }", "case"},
+        {BODY "sw -> {case 0 -> x; \v} }", "default"},
+        {BODY "sw -> {case 0 -> x; case \v-0 -> y; default -> _;} }", "Duplicate case"},
+        {BODY "sw -> {case \v2147483648 -> x; default -> _;} }", "int32"},
+        {BODY "sw -> {case \v-2147483649 -> x; default -> _;} }", "int32"},
+        {BODY "sw -> {case 0 -> x \vdefault -> _;} }", "Expected ';'"},
+        {BODY "sw -> {case 0 -> x; default -> _; \vcase 1 -> z;} }", "Expected '}'"},
         {BODY "node n: Identity(\v);}", "without parentheses"},
         {BODY "node n: Identity(x, \vy:2);}", "mix"},
         {BODY "node n: B(x:1, \vy);}", "name: value"},
@@ -294,16 +294,16 @@ static int grammar_cases(const char *suite)
         {BODY "node n: Identity(x) \v{pin x:int;}}", "with"},
         {BODY "node n: N with {pout r:int \v-> x;}}", "writes"},
         {BODY "node n: N with {pin x:int \vwrites y;}}", "Expected ';'"},
-        {EDIT "ref e:link=edge(a,b,\vdelay:1,current_delay:0);}", "initial_delay"},
-        {EDIT "ref e:link=edge(a,b,initial_delay:1\v);}", "current_delay"},
-        {EDIT "ref e:link=edge(a,b,current_delay:1,\vcurrent_delay:2);}", "exactly once"},
+        {EDIT "ref e:edge=edge(a,b,\vdelay:1,current_delay:0);}", "repeated edge assertion"},
+        {EDIT "ref e:edge=edge(a,b,initial_delay:1,current_delay:\v40000);}", "signed 16-bit"},
+        {EDIT "ref e:edge=edge(a,b,current_delay:1,\vcurrent_delay:2);}", "repeated edge assertion"},
         {"extern operation Op {(int)\v- >int;}", "->"},
         {"operation Op {(x:int)\v-/* split */> int=x;}", "->"},
         {BODY "operation op:Add(int,\v)->int;}", "input"},
         {BODY "node n:lib.\v\"\";}", "empty"},
         {BODY "node n:\vself.X;}", "qualifier"},
         {BODY "wire x:int=\v\"\".value;}", "path name"},
-        {EDIT "link \v\"bad\\u0000name\".out[0]->g.in[0];}", "NUL"},
+        {EDIT "\v\"bad\\u0000name\".out[0]->g.in[0];}", "NUL"},
         {"script S = \v\"\";", "empty"},
         {EDIT "ref r:node<\v\"\">=path(\"r\");}", "empty"},
         {EDIT "graph G {on \vn.in[0] as go{}}}", "pulse or event"},
@@ -339,9 +339,9 @@ static int grammar_cases(const char *suite)
         {SCRIPT "@[file_id:3] @[\vfile_id:4] in A;}", "Duplicate"},
         {SCRIPT "raw self={a:1,\va:2};}", "Duplicate record"},
         {BODY "on \v(Go) {}}", "Expected an event"},
-        {BODY "fsm M(initial:S) {state S {flow \v(Go) {}}}}", "state holds no links"},
-        {SCRIPT "\vflow (Go) {}}", "anchored script"},
-        {EVENTS "\vflow (Go) {}}", "anchored script"},
+        {BODY "fsm M(initial:S) {state S {\vGo -> End;}}}", "Pulse connections"},
+        {SCRIPT "\vflow (Go) {}}", "Anchored edges"},
+        {EVENTS "\vflow (Go) {}}", "Anchored edges"},
         {BODY "node n: P with { pin A \v\"Saved\": int = 1; }}", "A slot override"},
         {BODY "node n: P with { \vin \"In 2\"; }}", "Write 'add in"},
         {BODY "node n: P with { \vadd target T: Entity3D; }}", "target cannot be added"},

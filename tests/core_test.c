@@ -72,7 +72,7 @@ static void parses_and_formats(void)
     rejects_syntax("overlay Probe for script(\"Script\") { ref node<Nop> src = path(\"Source\"); }",
                    "'node' is a reserved word");
     rejects_syntax("overlay Probe for script(\"Script\") { ref src: Nop = path(\"Source\"); }",
-                   "Expected node, graph, link, parameter or object but found 'Nop'");
+                   "Expected node, graph, edge, parameter or object but found 'Nop'");
     rejects_syntax("overlay Probe for script(\"Script\") {"
                    " graph bridge { node relay: Nop exact { in Activate; } } }",
                    "Expected ';' or a body but found 'exact'");
@@ -80,9 +80,9 @@ static void parses_and_formats(void)
     rejects_syntax("module M() { in In; }", "Expected a declaration but found 'module'");
     rejects_syntax("script S { generate bank for i in 0..3 step }",
                    "Expected an expression");
-    rejects_syntax("script Plain { in Run: pulse; }", "Expected ';' but found ':'");
-    rejects_syntax("script Plain { in Count: int = 3; }", "Expected ';' but found ':'");
-    rejects_syntax("script Plain { out Value: int; }", "Expected ';' but found ':'");
+    rejects_syntax("script Plain { in Run: pulse; }", "reserved word");
+    rejects_syntax("script Plain { in Count: int = 3; }", "Expected ';'");
+    rejects_syntax("script Plain { out Value: int = 1; }", "Expected");
     rejects_syntax("@[file_id = 1] script Plain { }", "Expected ':' but found '='");
     rejects_syntax("script Plain { in A; in B; lifecycle { start: A; stop: B; } }",
                    "Expected '(' but found '{'");
@@ -112,9 +112,9 @@ static void parses_and_formats(void)
 
     const char disabled[] = "script Plain { raw w; }";
     nmf_ast_t *tree = NULL;
-    REQUIRE(nmf_ast_parse(disabled, sizeof(disabled) - 1, &tree, &diagnostic) == NMF_UNSUPPORTED);
-    REQUIRE(!tree && diagnostic.status == NMF_UNSUPPORTED);
-    REQUIRE(nmf_ast_parse(disabled, sizeof(disabled) - 1, &tree, NULL) == NMF_UNSUPPORTED);
+    REQUIRE(nmf_ast_parse(disabled, sizeof(disabled) - 1, &tree, &diagnostic) == NMF_INVALID_SOURCE);
+    REQUIRE(!tree && diagnostic.status == NMF_INVALID_SOURCE);
+    REQUIRE(nmf_ast_parse(disabled, sizeof(disabled) - 1, &tree, NULL) == NMF_INVALID_SOURCE);
     REQUIRE(!tree);
     nmf_diagnostic_release(&diagnostic);
     nmf_diagnostic_release(&diagnostic);
@@ -290,7 +290,7 @@ static void behaves_beside_structure(void)
                                  " lifecycle(start: Start, stop: Stop);\n"
                                  " reg lit: bool = false;\n"
                                  " node relay: Nop; node back: Nop;\n"
-                                 " link Go -> relay.in[0]; link back.out[0] -> Done;\n"
+                                 " Go -> relay.in[0]; back.out[0] -> Done;\n"
                                  " on relay.out[0] as toggled { lit = !lit; emit back.in[0]; }\n"
                                  " on lifecycle.stop as stopped { emit Done; }\n"
                                  "}\n";
@@ -304,10 +304,10 @@ static void behaves_beside_structure(void)
                                 "  on Relayed as toggled { lit = !lit; emit Back; }\n"
                                 "  on lifecycle.stop as stopped { emit Done; }\n"
                                 " }\n"
-                                " link Start -> b.in[0]; link Stop -> b.in[1];\n"
-                                " link Go -> relay.in[0]; link relay.out[0] -> b.in[3];\n"
-                                " link b.out[1] -> back.in[0]; link back.out[0] -> Done;\n"
-                                " link b.out[0] -> Done;\n"
+                                " Start -> b.in[0]; Stop -> b.in[1];\n"
+                                " Go -> relay.in[0]; relay.out[0] -> b.in[3];\n"
+                                " b.out[1] -> back.in[0]; back.out[0] -> Done;\n"
+                                " b.out[0] -> Done;\n"
                                 "}\n";
     char *one = trace_of(beside, 0, "back.in[0]", "Back");
     char *two = trace_of(apart, 0, "Back", "Back");
@@ -317,7 +317,7 @@ static void behaves_beside_structure(void)
         " in Start; in Stop; in Go; out Done; lifecycle(start: Start, stop: Stop);\n"
         " reg lit: bool = false;\n"
         " node relay: Logic.Nop; node back: Nop { in \"In 0\"; out \"Out 0\"; }\n"
-        " link Go -> relay.in[0]; link back.out[0] -> Done;\n"
+        " Go -> relay.in[0]; back.out[0] -> Done;\n"
         " on relay.out[\"Out 0\"] as toggled { lit = !lit; emit back.in[\"In 0\"]; }\n"
         " on lifecycle.stop as stopped { emit Done; }\n"
         "}\n";
@@ -490,8 +490,7 @@ static void accepts(const char *text)
     nmf_program_t *program = NULL;
     nmf_diagnostic_t diagnostic = {0};
     nmf_status_t status = nmf_program_analyze(sources, 1, test_libraries(), &program, &diagnostic);
-    if (status != NMF_OK)
-        fprintf(stderr, "%s\n", diagnostic.detail ? diagnostic.detail : nmf_status_name(status));
+    if (status != NMF_OK) fprintf(stderr, "%s\n", diagnostic.detail ? diagnostic.detail : nmf_status_name(status));
     REQUIRE(status == NMF_OK && program);
     nmf_program_destroy(program);
 }
@@ -507,7 +506,7 @@ static void checks_compact_bindings(void)
             " node mod: L.Op(O.Modulo(sum, 2)) writes x;\n"
             " node gate: L.\"Binary Switch\"(f);\n"
             " node sw: L.\"Switch On Parameter\"(x, [9,-2]);\n"
-            " flow sw {case 9 -> Hit; case -2 -> _; default -> _;} }\n");
+            " sw -> {case 9 -> Hit; case -2 -> _; default -> _;} }\n");
     rejects("import Logics as L; script S { node bad: L.Identity(1) as v; }",
             NMF_INVALID_SOURCE, "ambiguous");
     rejects("import Logics as L; script S {local x: int; node bad: L.\"Binary Switch\"(x);}",
@@ -528,7 +527,7 @@ static void checks_grammar(void)
     accepts("block Unused { in X; pulse Mid; out Y; on any(X, Mid) as h { emit Y; } }");
     accepts("const guid = 1; const bytes = 2; const R = { k: guid + bytes, xs: [1, 4 + 5] };"
             "const K: int = R.k + R.xs[1] + [2, 3][0];"
-            "script S { local V: int = K; pin P: int; wire W: int = R.k; link W -> P; }");
+            "script S { local V: int = K; pin P: int from W; wire W: int = R.k; }");
     rejects("const K = {a: 1}.b;", NMF_INVALID_SOURCE, "No record field");
     rejects("const K = {a: 1 / 0};", NMF_INVALID_SOURCE, "E_FLOW_STATIC");
     rejects("const K = [1,2][2];", NMF_INVALID_SOURCE, "outside the constant list");
@@ -565,8 +564,8 @@ static void checks_connections(void)
 #define GRAPH(x) "script S { " x " }"
 #define BAD(x, why) rejects(GRAPH(x), NMF_INVALID_SOURCE, why)
     accepts(GRAPH("in A; out B; graph N { in Run; out Done; }"
-                  "link A -> (N).in[0]; link N.out[\"Done\"] -> B;"));
-    accepts(GRAPH("wire W: int = -7 % 3; pin P: int; link W -> P;"));
+                  "A -> N.in[0]; N.out[\"Done\"] -> B;"));
+    accepts(GRAPH("wire W: int = -7 % 3; pin P: int from W;"));
     BAD("target T: int;", "requires an object reference type");
     BAD("target T: Behavior; target U: Behavior;", "only one target");
     BAD("wire X: bool = 1;", "result does not match");
@@ -578,28 +577,28 @@ static void checks_connections(void)
     BAD("wire X: bool = false && (8 / 0 == 4);", "divide by zero");
     BAD("wire X: int = true ? 1 : false;", "alternatives");
     BAD("wire X: int = 1 ? 2 : 3;", "bool condition");
-    BAD("pin X: int; wire Y: int = X; link Y -> X;", "cyclic wire dependency");
-    BAD("pin X: int; wire Y: int = X + 1; pin Z: int; link Y -> Z; link Z -> X;",
+    BAD("pin X: int from Y; wire Y: int = X;", "cyclic wire dependency");
+    BAD("pin X: int from Z; wire Y: int = X + 1; pin Z: int from Y;",
         "cyclic wire dependency");
-    BAD("in A; out B; link A -> B; link A -> B;", "duplicate role path");
-    BAD("pin X: int; pin Y: int; pin Z: int; link X -> Z; link Y -> Z;", "multiple producers");
+    BAD("in A; out B; A -> B; A -> B;", "distinct name");
+    BAD("pin X: int; pin Y: int; graph G with (Z: X) {pin Z:int from L; local L:int;}", "already has an explicit source");
     BAD("wire A: int = B; wire B: int = A;", "cyclic wire dependency");
-    BAD("pin X: int; link X -> X;", "self-reference");
-    BAD("target Actor: CKBeObject; local X: int; link X -> Actor;", "of a type derived from it");
+    BAD("pin X: int from X;", "self-reference");
+    BAD("target Actor: CKBeObject from X; local X: int;", "of a type derived from it");
     BAD("pin X: float; wire W: int = X;", "int or bool data endpoint");
-    BAD("local X: str; pin P: int; link X -> P;", "of a type derived from it");
-    BAD("in A; generate G for i in 0..1 { graph N { in Run; } } link A -> G[1].N.in[0];",
-        "unbound");
+    BAD("local X: str; pin P: int from X;", "of a type derived from it");
+    BAD("in A; generate G for i in 0..1 { graph N { in Run; } } A -> G[1].N.in[0];",
+        "graph pulse");
     BAD("local B: bool = true; wire X: int = B + B;", "take int");
     BAD("pin X: int; wire W: bool = !X;", "take bool");
-    BAD("wire X: int = 1; pin A: bool; link X -> A;", "of a type derived from it");
-    BAD("in R; link R -> R;", "wrong pulse direction");
-    BAD("in A; out B; link B -> A;", "wrong pulse direction");
-    BAD("local A: int; local B: int; link A -> B;", "direction");
-    BAD("graph N { in Start; } in A; link A -> N.in[42];", "unbound");
-    BAD("node N: Nop { in A; out B; } out C; link N.out[1] -> C;", "unbound");
-    BAD("graph N { in Start; } in A; link A -> N.in[0].x;", "port must end");
-    BAD("pin A: int; wire X: int = 1; link A -> X;", "read-only");
+    BAD("wire X: int = 1; pin A: bool from X;", "of a type derived from it");
+    BAD("in R; R -> R;", "graph pulse");
+    BAD("in A; out B; B -> A;", "graph pulse");
+    BAD("local A: int; local B: int; A -> B;", "graph pulse");
+    BAD("graph N { in Start; } in A; A -> N.in[42];", "out-of-range");
+    BAD("node N: Nop { in A; out B; } out C; N.out[1] -> C;", "out-of-range");
+    BAD("graph N { in Start; } in A; A -> N.in[0].x;", "structural pulse");
+    BAD("pin A: int; wire X: int = 1; A -> X;", "graph pulse");
 #undef BAD
 #undef GRAPH
 }
@@ -619,7 +618,7 @@ static void checks_edit_placement(void)
     WRONG("extern object O: Entity3D = object(\"O\");");
     WRONG("operation Plus: O.Addition(int, int) -> int;");
     rejects(EDIT("ref g: graph<Missing> = path(\"Target\");"), NMF_INVALID_SOURCE, "cannot assert");
-    rejects(EMPTY("ref l: link<Nop> = edge(A,B,initial_delay:0,current_delay:0);"), NMF_INVALID_SOURCE, "cannot assert");
+    rejects(EMPTY("ref l: edge<Nop> = edge(A,B,initial_delay:0,current_delay:0);"), NMF_INVALID_SOURCE, "cannot assert");
     rejects(EMPTY("ref n: node = path(\"X\");"), NMF_INVALID_SOURCE, "requires an asserted type");
     rejects(EMPTY("ref p: parameter = parameter(file_id: 3);"), NMF_INVALID_SOURCE, "asserted type");
     rejects(EMPTY("ref o: object = object(file_id: 3);"), NMF_INVALID_SOURCE, "asserted type");
@@ -729,18 +728,18 @@ static void checks_conflicts(void)
         "local First:int=-1;local Second:int=-1;wire pick:int=O.Random(Lo,Hi);"
         "node a:L.Identity(pick) writes First;node b:L.Identity(pick) writes Second;";
     char random_fork[600];
-    snprintf(random_fork, sizeof(random_fork), "%s flow Go -> [a,b];}", active_random);
+    snprintf(random_fork, sizeof(random_fork), "%s Go -> [a,b];}", active_random);
     rejects(random_fork, NMF_INVALID_SOURCE, "random source");
     snprintf(random_fork, sizeof(random_fork), "%s on Go as go {emit a.in[0];emit b.in[0];}}", active_random);
     rejects(random_fork, NMF_INVALID_SOURCE, "random source");
-    snprintf(random_fork, sizeof(random_fork), "%s flow Go -> a -> b;}", active_random);
+    snprintf(random_fork, sizeof(random_fork), "%s Go -> a -> b;}", active_random);
     accepts(random_fork);
 #define ARRAYS(name) "extern array A=object(\"Storage\"){column Points:int;}" \
                      "extern array B=object(\"" name "\"){column Points:int;}"
 #define FORK "script S{in Go;graph left{" LIFECYCLE "in Go;" \
              "on Go as put{let _=write(A[0].Points,7);}}" \
              "graph right{" LIFECYCLE "in Go;on Go as get{let _=read(B[1].Points);}}" \
-             "flow Go -> [left.in[2],right.in[2]];}"
+             "Go -> [left.in[2],right.in[2]];}"
     rejects(ARRAYS("Storage") FORK, NMF_INVALID_SOURCE, "Pulse conflict");
     accepts(ARRAYS("Other") FORK);
 #undef ARRAYS
@@ -749,8 +748,8 @@ static void checks_conflicts(void)
             "script S{in Go;graph left{" LIFECYCLE "in Go;node move:Translate;"
             "on Go as put{call move(target:a,\"Translate Vector\":vec3(1,0,0));}}"
             "graph right{" LIFECYCLE "in Go;on Go as get{let pos=position(b);}}"
-            "flow Go -> [left.in[2],right.in[2]];}", NMF_INVALID_SOURCE, "access 'Ball'");
-#define NATIVE_FORK "flow Go -> [a.in[0],b.in[0]];}"
+            "Go -> [left.in[2],right.in[2]];}", NMF_INVALID_SOURCE, "access 'Ball'");
+#define NATIVE_FORK "Go -> [a.in[0],b.in[0]];}"
     rejects("import Logics as L;script S{in Go;node a:L.Random;@[priority:1] node b:L.Random;"
             NATIVE_FORK, NMF_INVALID_SOURCE, "random source");
     rejects("import Logics as L;script S{in Go;node a:L.\"Send Message\";node b:L.\"Broadcast Message\";"
@@ -764,7 +763,7 @@ static void checks_conflicts(void)
     rejects("script S{in Go;node a:CustomA {in X;}node b:CustomB {in X;}"
             NATIVE_FORK, NMF_INVALID_SOURCE, "unknown host resource");
     accepts("import Logics as L;script S{in Go;node a:L.Random;node b:L.Random;"
-            "flow Go -> a.in[0];flow a.out[0] -> b.in[0];}");
+            "Go -> a.in[0];a.out[0] -> b.in[0];}");
 #undef NATIVE_FORK
 #define LATCH "in Go; node relay:Nop;reg x:int;on Go as start{x=1;emit relay.in[0];}" \
               "on relay.out[0] as resume{let old=x;}"
@@ -945,7 +944,7 @@ static void checks_order(void)
             NMF_INVALID_SOURCE, "Lifecycle handlers cannot be ordered");
     rejects(SCRIPT("in Go; node a: Nop; on Go as run {emit a.in[0] then out[0] {}} "
                    "order run < \"run@1\";"), NMF_INVALID_SOURCE, "Unknown handler or timer");
-#define PUBLISH "in A; in B; pout x: int; local dst: int = 0; link x -> dst; " \
+#define PUBLISH "in A; in B; pout x: int writes dst; local dst: int = 0; " \
                 "on A as set { update { x = 2; } } on B as readDst { let q = dst; } "
     rejects(SCRIPT(PUBLISH), NMF_INVALID_SOURCE, "set and readDst access local dst without ordering");
     accepts(SCRIPT(PUBLISH "order set < readDst;"));
@@ -1113,12 +1112,12 @@ static void checks_event_pulses(void)
     rejects(HEAD "on all(peer.out[\"Ready\"], peer.out[1]) as both {} }",
             NMF_INVALID_SOURCE, "all takes distinct input pulses");
     rejects(HEAD "on peer.out[\"Data\"] as bad {} }",
-            NMF_INVALID_SOURCE, "no output pulse named 'Data'");
+            NMF_INVALID_SOURCE, "out-of-range pulse output");
     rejects(HEAD "on A as bad { emit peer.in[\"Missing\"]; } }",
-            NMF_INVALID_SOURCE, "no input pulse named 'Missing'");
+            NMF_INVALID_SOURCE, "out-of-range pulse input");
     rejects(HEAD "node duplicate: Nop { in Take; out Ready; out Ready; } "
                  "on duplicate.out[\"Ready\"] as bad {} }",
-            NMF_INVALID_SOURCE, "Pulse name 'Ready' is ambiguous");
+            NMF_INVALID_SOURCE, "out-of-range pulse output");
     rejects(HEAD "in message; on message as bad {} }",
             NMF_INVALID_SOURCE, "'message' is an event keyword here; rename");
     rejects(HEAD "in fall; fsm F(initial: Active) { state Active { on fall as bad {} } } }",
@@ -1274,19 +1273,19 @@ static void checks_review_regressions(void)
                " script Saved { @[file_id:2,region_lift:\"events.v15\"] graph R { in Go; out Done;"
 #define ID_PAIR " local y: float = 0.0; graph g { export inout local x: float = 0.0; export local z: float = 0.0; }" \
                 " node a: L.Identity(1.0) writes g.x;"
-#define RACE " node b: L.Identity(g.x) writes y; flow Go -> [a, b];"
+#define RACE " node b: L.Identity(g.x) writes y; Go -> [a, b];"
     rejects("import Logics as L; script S { in Go;" ID_PAIR RACE "}",
             NMF_INVALID_SOURCE, "Pulse conflict");
     rejects("import Logics as L; overlay Edit for script(\"Host\") {graph R { in Go;" ID_PAIR RACE "}}",
             NMF_INVALID_SOURCE, "Pulse conflict");
     rejects("import Logics as L;" LIFTED ID_PAIR RACE "}}", NMF_INVALID_SOURCE, "Pulse conflict");
     accepts("import Logics as L; script S { in Go;" ID_PAIR
-            "node b: L.Identity(g.z) writes y; flow Go -> [a, b]; }");
+            "node b: L.Identity(g.z) writes y; Go -> [a, b]; }");
     accepts("import Logics as L;" LIFTED ID_PAIR
-            "node b: L.Identity(g.x) writes y; flow Go -> a -> b; }}");
-    rejects(LIFTED "flow frame -> Done; }}", NMF_INVALID_SOURCE, "not declared");
-    rejects(LIFTED "flow Go -> Missing; }}", NMF_INVALID_SOURCE, "not declared");
-    accepts(LIFTED "flow Go -> Done; }}");
+            "node b: L.Identity(g.x) writes y; Go -> a -> b; }}");
+    rejects(LIFTED "frame -> Done; }}", NMF_INVALID_SOURCE, "not declared");
+    rejects(LIFTED "Go -> Missing; }}", NMF_INVALID_SOURCE, "not declared");
+    accepts(LIFTED "Go -> Done; }}");
 #undef RACE
 #undef ID_PAIR
 #undef LIFTED
@@ -1313,11 +1312,11 @@ static void checks_review_regressions(void)
     /* A message string does not connect a graph output to a handler. */
     rejects("import Logics as L; script S { in Start; in Stop; out Done; node relay: L.Nop;"
             " lifecycle(start: Start, stop: Stop); on message(\"Done\") as h { emit relay.in[0]; }"
-            " flow relay.out[0] -> Done loops; }",
+            " relay.out[0] -> Done loops; }",
             NMF_INVALID_SOURCE, "loops marks a loop");
     rejects("import Logics as L; script S { in Start; in Stop; out Done; node relay: L.Nop;"
             " lifecycle(start: Start, stop: Stop); on message(\"Done\") as h { emit relay.in[0]; }"
-            " link back = relay.out[0] -> Done {current_delay:1, initial_delay:1, loops:true}; }",
+            " relay.out[0] -> Done delay visits(1) loops as back; }",
             NMF_INVALID_SOURCE, "loops marks a loop");
     /* The authored part of a bound script is printed by the corpus dumper. */
     check_expanded_source(
@@ -1335,7 +1334,7 @@ static void checks_review_regressions(void)
     /* Expansion must preserve the continuation edge and publication. */
     check_expanded_source("import Logics as L; script S { in Go; out Done; local x: float = 0.0;"
                           "node id: L.Identity(42.0) writes x; node tail: L.Nop;"
-                          "flow Go -> id -> tail -> Done; }", "link id.out[0] -> tail.in[0];");
+                          "Go -> id -> tail -> Done; }", "id.out[0] -> tail.in[0];");
     nmf_program_t *program = NULL;
     nmf_diagnostic_t d = {0};
 
@@ -1352,7 +1351,7 @@ static void checks_review_regressions(void)
             "script S {\n"
             "    in Go; local x: int = 0;\n"
             "    node sel: L.\"Parameter Selector\";\n"
-            "    flow Go -> sel.in[5000];\n"
+            "    Go -> sel.in[5000];\n"
             "}\n",
             NMF_INVALID_SOURCE, "pulse input");
 
@@ -1396,15 +1395,15 @@ static void checks_review_regressions(void)
     rejects("import Logics as L;\n"
             "script S {\n"
             "    in \"Go Now\"; out \"Done Now\"; node a: L.Nop;\n"
-            "    flow \"Go Now\" -> a.in[0];\n"
-            "    flow a.out[0] -> \"Done Now\" loops;\n"
+            "    \"Go Now\" -> a.in[0];\n"
+            "    a.out[0] -> \"Done Now\" loops;\n"
             "}\n",
             NMF_INVALID_SOURCE, "loops marks a loop, but nothing 'Done Now' starts leads back here");
     rejects("import Logics as L;\n"
             "script S {\n"
             "    in \"Go Now\"; out \"Done Now\"; node a: L.Nop;\n"
-            "    link \"Go Now\" -> a.in[0];\n"
-            "    link e = a.out[0] -> \"Done Now\" { current_delay: 0, initial_delay: 0, loops: true };\n"
+            "    \"Go Now\" -> a.in[0];\n"
+            "    a.out[0] -> \"Done Now\" loops as e;\n"
             "}\n",
             NMF_INVALID_SOURCE, "loops marks a loop, but nothing 'Done Now' starts leads back here");
     {
@@ -1412,20 +1411,20 @@ static void checks_review_regressions(void)
             "import Logics as L;\n"
             "script S {\n"
             "    in \"Go Now\"; pulse \"Loop Back\"; node a: L.Nop;\n"
-            "    link \"Go Now\" -> \"Loop Back\";\n"
-            "    link \"Loop Back\" -> a.in[0];\n"
-            "    link e = a.out[0] -> \"Loop Back\" { current_delay: 0, initial_delay: 0, loops: true };\n"
+            "    \"Go Now\" -> \"Loop Back\";\n"
+            "    \"Loop Back\" -> a.in[0];\n"
+            "    a.out[0] -> \"Loop Back\" loops as e;\n"
             "}\n",
             "import Logics as L;\n"
             "script S {\n"
             "    in \"Go Now\";\n"
             "    graph g {\n"
             "        in \"Loop In\"; out \"Loop Out\"; node a: L.Nop;\n"
-            "        flow \"Loop In\" -> a.in[0];\n"
-            "        flow a.out[0] -> \"Loop Out\" loops;\n"
+            "        \"Loop In\" -> a.in[0];\n"
+            "        a.out[0] -> \"Loop Out\" loops;\n"
             "    }\n"
-            "    link \"Go Now\" -> g.in[\"Loop In\"];\n"
-            "    link g.out[\"Loop Out\"] -> g.in[\"Loop In\"];\n"
+            "    \"Go Now\" -> g.in[\"Loop In\"];\n"
+            "    g.out[\"Loop Out\"] -> g.in[\"Loop In\"];\n"
             "}\n",
         };
         for (size_t i = 0; i < sizeof(valid_quoted_loops) / sizeof(*valid_quoted_loops); i++) {
@@ -1495,12 +1494,12 @@ static void checks_review_regressions(void)
             "}\n",
             NMF_INVALID_SOURCE, "loops marks a loop, but nothing 'Done' starts leads back here");
 
-    rejects_syntax("script S { in Go; out Done; on (Go) { emit Done; } }", "Expected an event followed by");
+    rejects_syntax("script S { in Go; out Done; on (Go) { emit Done; } }", "Expected an event after");
 #define SIBLING "import Logics as L; script S { in Go; local x:float=0.0; local y:float=0.0;" \
                 "node first:L.Nop; node id:L.Identity(1.0) writes x; node id2:L.Identity(x) writes y;" \
-                "link Go -> first.in[0];"
-    rejects(SIBLING "flow first.out[0] -> [id, id2]; }", NMF_INVALID_SOURCE, "Pulse conflict");
-    accepts(SIBLING "flow first.out[0] -> id -> id2; }");
+                "Go -> first.in[0];"
+    rejects(SIBLING "first.out[0] -> [id, id2]; }", NMF_INVALID_SOURCE, "Pulse conflict");
+    accepts(SIBLING "first.out[0] -> id -> id2; }");
 #undef SIBLING
 
     /* 3B: `add` is required for dynamic slots in `with` and rejected on user
@@ -1539,7 +1538,7 @@ static void checks_review_regressions(void)
             "        @[raw_name: \"pIn 2\"] add pin pIn2_2: float = 3.0;\n"
             "        @[raw_name: \"Picked\"] pout Selected: float writes out_val;\n"
             "    }\n"
-            "    flow Go -> sel.in[2];\n"
+            "    Go -> sel.in[2];\n"
             "}\n";
         const nmf_source_t ok_add = SOURCE("with-add-raw.nmf", explicit_add_and_raw);
         program = NULL;

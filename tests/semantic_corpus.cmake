@@ -25,26 +25,26 @@ endfunction()
 
 check_repair(cli-base-001 "1:45: A saved node reference requires an asserted type"
     "node =" "node<Nop> =")
-check_repair(cli-templates-004 "2:7: 'delay' is not declared in this graph"
+check_repair(cli-templates-004 "2:2: 'delay' is not declared in this graph"
     "delay.out[0]" "Activate")
 check_repair(reject-pin-link-given
-    "9:5: parameter has multiple producers or a value plus an explicit source"
-    " = false" "")
+    "7:42: Duplicate binding of port 'Condition' in arguments and with"
+    "(pin[0]: lit)" "")
 check_repair(reject-type-contract-derives "2:34: integer storage requires an int32 value for 'p'"
     "0.5" "1")
 
 check_repair(reject-then-output-linked
     "5:36: A then requires exactly one start and no other reader of 'relay' on this outlet"
-    "link relay.out[0] -> Other;" "")
+    "relay.out[0] -> Other;" "")
 check_repair(reject-then-started-twice
     "12:36: A then requires exactly one start and no other reader of 'relay' on this outlet"
-    "flow Alt -> relay.in[0];" "")
+    "Alt -> relay.in[0];" "")
 check_repair(reject-then-own-output "6:29: then follows a statement that starts a child node"
     " then out[0] { emit Other; }" ";")
 check_repair(reject-unnamed-handler-behavior
-    "6:16: Expected a graph pulse or direct child in flow; use link for an internal pulse"
+    "6:11: Expected a graph pulse or direct child. Bind data with named arguments"
     "Go -> lit" "Go -> Done")
-check_repair(reject-unnamed-handler-event "5:10: 'all' is not declared in this graph"
-    "flow all" "flow [A, B]")
+check_repair(reject-unnamed-handler-event "5:5: 'all' is not declared in this graph"
+    "all ->" "[A, B] ->")
 check_repair(reject-unnamed-handler-order "7:11: Unknown handler or timer 'A' in order"
     "order A < h;" "" E_FLOW_RTL)

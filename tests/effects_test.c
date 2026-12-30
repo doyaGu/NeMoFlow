@@ -109,8 +109,8 @@ static void publication(const char *body, const char *order, int final, bool fau
     char text[1024];
     snprintf(text, sizeof(text),
              "script S {in Start; in Stop; in Go; in Check; lifecycle(start:Start,stop:Stop);"
-             "pin divisor:int=0; local L:int=9; local Y:int=9; pout X:int=9; reg Amount:int;"
-             "reg seen:int; link X->Y; link X->L;"
+             "pin divisor:int=0; local L:int=9; local Y:int=9; pout X:int=9 writes [Y,L]; reg Amount:int;"
+             "reg seen:int;"
              "on Go as go{Amount+=1; update{%s}} on Check as verify{seen=L;} order go < verify;}", body);
     nmf_program_t *p = analyze(text);
     const nmf_behavior_t *b = nmf_program_behavior(p, 0);

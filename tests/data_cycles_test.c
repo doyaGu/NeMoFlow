@@ -138,7 +138,7 @@ static bool lazy_read(nmo_context_t *context, nmo_arena_t *arena)
                              &order, &consumer, NULL) == NMF_OK);
     authored.roles[producer].id = after[output]->id;
     authored.roles[consumer].id = after[old_input]->id;
-    static const char text[] = "\n    link result -> input;\n";
+    static const char text[] = "\n    result -> input;\n";
     nmf_source_t source = {"boundary.nmf", text, sizeof(text) - 1};
     nmf_build_site_t site = nmf_structure_site(&authored, &source, (nmf_span_t){5, 26});
     CHECK(nmf_structure_wire(&authored, -1, producer, consumer, site));

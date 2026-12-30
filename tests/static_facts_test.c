@@ -34,11 +34,11 @@ int main(void)
     nmf_program_t *program = analyze(
         "script S {in Start; out Done; local x:int=1; local equal:int=1;"
         "graph G{pin p:int=3; pout result:int=1;}"
-        "expose G.pin[0] as pin arg; expose G.pout[0] as pout answer;"
-        "pin source:int; link x->source; link source->arg; link answer->equal; link answer->x;"
+        "expose G.pin[0] as pin arg from source; expose G.pout[0] as pout answer writes [equal,x];"
+        "pin source:int from x;"
         "wire w:int=source+1;"
-        "link fast=Start->Done {current_delay:-2,initial_delay:5};"
-        "link slow=Start->Done {current_delay:6,initial_delay:6};}", NULL);
+        "Start->Done delay visits(5) as fast;"
+        "Start->Done delay visits(6) as slow;}", NULL);
     fact_t *p = nmf_program_facts(program);
     REQUIRE(p && p->kind == NMF_FACT_SCRIPT);
     size_t ordinal = 0;
@@ -65,7 +65,7 @@ int main(void)
     a = find(p, NMF_FACT_FORWARD, "fast");
     b = find(p, NMF_FACT_FORWARD, "slow");
     REQUIRE(a && b && a->from == b->from && a->to == b->to && a->from && a->to);
-    REQUIRE(a->current_delay == -2 && a->initial_delay == 5 && b->current_delay == 6);
+    REQUIRE(a->current_delay == 5 && a->initial_delay == 5 && b->current_delay == 6);
     nmf_program_destroy(program);
 
     program = analyze("import \"./defs.nmf\" as C; script S {generate bank for i in 0..2 {node child:C.B(k:i);}}",
@@ -128,7 +128,7 @@ int main(void)
     REQUIRE(a && a->owner == b->id);
     nmf_program_destroy(program);
     program = analyze("import Logics as L; script S {in A; out B; local x:int=1; local y:int;"
-                      "node n:L.Identity(x) as v writes [y,x]; flow A -> n -> B;}", NULL);
+                      "node n:L.Identity(x) as v writes [y,x]; A -> n -> B;}", NULL);
     p = nmf_program_facts(program);
     a = find(p, NMF_FACT_FORWARD, NULL);
     REQUIRE(a && a->from && a->to);
