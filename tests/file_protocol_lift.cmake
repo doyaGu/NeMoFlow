@@ -61,7 +61,7 @@ function(check_standalone case source scenario patterns)
     # introduce a distinct declaration and preserve the public label.
     if(program MATCHES "^script ([a-zA-Z0-9_]+) ")
         set(label "${CMAKE_MATCH_1}")
-        if(program MATCHES "\n    (in|out) ${label};")
+        if(program MATCHES "\n    (in|out) ${label};" OR program MATCHES "\n    link ")
             run(0 "" decompile "${base}.nms" --objects --lift --no-import -o "${base}.independent.nmf")
             file(READ "${base}.independent.nmf" program)
         endif()
@@ -122,7 +122,7 @@ foreach(scenario IN LISTS cases)
     if(patterns)
         file(READ "${MANAGED}/${case}.lift.nmf" managed)
         string(FIND "${managed}" "graph Worker {" start)
-        string(FIND "${managed}" "\n        }\n        link Run" stop)
+        string(FIND "${managed}" "\n        }\n        Run ->" stop)
         if(start LESS 0 OR stop LESS start)
             message(FATAL_ERROR "Missing managed worker in ${case}")
         endif()
@@ -223,7 +223,7 @@ foreach(scenario IN LISTS cases)
     elseif(case STREQUAL "internal-pulses")
         reject_edit("${base}.inline.nmf" "${base}.nms" "emit Reply;" "emit Delivery;")
         reject_edit("${base}.inline.nmf" "${base}.nms" "pulse Delivery;" "pulse Replacement;")
-        reject_edit("${base}.inline.nmf" "${base}.nms" "link Go -> Delivery;" "link Go -> Reply;")
+        reject_edit("${base}.inline.nmf" "${base}.nms" "Go -> Delivery;" "Go -> Reply;")
     elseif(case STREQUAL "timer-captures")
         reject_edit("${base}.inline.nmf" "${base}.nms" "arg_0: bool" "arg_0: int")
     elseif(case STREQUAL "frame-timer")
@@ -256,7 +256,7 @@ visit 6 0 Start
 visit 7 0 Go
 ]=])
 check_standalone("beside-state" "${SCRATCH}/beside-state.nmf" "${SCRATCH}/beside-state.scn"
-                 "fsm ;link Go -> relay")
+                 "fsm ;Go -> relay")
 configure_file("${CMAKE_CURRENT_LIST_DIR}/corpus/scratch-051.nmf" "${SCRATCH}/joined-message.nmf" COPYONLY)
 file(WRITE "${SCRATCH}/joined-message.scn" [=[
 visit 1 0 Start
@@ -438,15 +438,17 @@ check_variant("case-call"
          default: { call check(actual: n, expected: 0); }
      } emit Fire; }" "case n;call ;actual: val;actual: n")
 check_variant("pulse-chain"
-    "pulse Hop; pulse Reply; link Next -> Hop; link Hop -> Reply;
+    "pulse Hop; pulse Reply; Next -> Hop; Hop -> Reply;
      on Reply as receive { n += 1; emit Fire; }"
-    "pulse Hop;pulse Reply;link Hop -> Reply" "visit 6 0 Reply\n")
+    "pulse Hop;pulse Reply;Hop -> Reply" "visit 6 0 Reply\n")
 check_variant("pulse-delays"
     "pulse Hop;
-     link Primary = Next -> Hop { current_delay: 2, initial_delay: 3 };
-     link Also = Next -> Hop { current_delay: 0, initial_delay: 0 };
+     Next -> Hop delay visits(3) as Primary;
+     Next -> Hop as Also;
      on Hop as receive { emit Fire; }"
-    "pulse Hop;current_delay: 2, initial_delay: 3;current_delay: 0, initial_delay: 0" "visit 6 0 Hop\n")
+    "pulse Hop;current_delay: 3, initial_delay: 3;current_delay: 0, initial_delay: 0" "visit 6 0 Hop\n")
+include("${CMAKE_CURRENT_LIST_DIR}/saved_countdowns.cmake")
+save_countdowns("${SCRATCH}/pulse-delays.nms" 3 2)
 decompile_inline("${SCRATCH}/pulse-delays.nms" "${SCRATCH}/delays.inline.nmf")
 reject_edit("${SCRATCH}/delays.inline.nmf" "${SCRATCH}/pulse-delays.nms" "initial_delay: 3" "initial_delay: 4")
 
@@ -455,7 +457,8 @@ reject_edit("${SCRATCH}/delays.inline.nmf" "${SCRATCH}/pulse-delays.nms" "initia
 function(check_program name source patterns)
     set(path "${SCRATCH}/${name}")
     file(WRITE "${path}.nmf" "${source}\n")
-    file(WRITE "${path}.scn" "visit 1 0 Begin\nvisit 2 0 Next\nvisit 3 0 Next\n")
+    # Inputs supply the interpreter oracle only. The engine reads the actual wire.
+    file(WRITE "${path}.scn" "${ARGN}visit 1 0 Begin\nvisit 2 0 Next\nvisit 3 0 Next\n")
     check_standalone("${name}" "${path}.nmf" "${path}.scn" "${patterns}")
 endfunction()
 
@@ -521,13 +524,12 @@ check_program("lazy-choice" [=[
 script Choice {
     in Begin; in End; in Next; out Fire;
     lifecycle(start: Begin, stop: End);
-    pin match: bool = true; pout number: int = 1;
+    pin match: bool from Which; pout number: int = 1;
     wire Selected: int = number > 0 ? number : 1;
     wire Which: bool = Selected == 1;
-    link Which -> match;
     on Next as work { if match { emit Fire; } number = -number; }
 }
-]=] "wire ;[?] number : 1;-> match;if match")
+]=] "wire ;[?] number : 1;-> match;if match" "input match 1\n")
 
 file(STRINGS "${list}" executed)
 list(FILTER executed INCLUDE REGEX "-standalone[.]scn")

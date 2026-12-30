@@ -1196,6 +1196,13 @@ static bool protocol_links(events_t *e, nmf_arena_t *a)
             v->as.connect.delays = nmf_pulse_delays(a, edge->activation_delay, edge->initial_activation_delay);
             if (!v->as.connect.delays)
                 return false;
+            /* Verification compiles a standalone root. Only a fresh
+             * countdown has an equivalent authored visit count. */
+            nmf_ast_item_t *written = nmf_arena_alloc(a, sizeof(*written));
+            if (!written)
+                return false;
+            if (nmf_detach_pulse(written, v))
+                v->as.connect.written = written;
         }
     }
     return !a->failed;
