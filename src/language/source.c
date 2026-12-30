@@ -1,10 +1,29 @@
 /* Source text to a syntax tree with one reported diagnostic, and back to
  * canonical text. */
 #include "ast.h"
+#include "catalog_header.h"
 #include "frontend.h"
 #include "static.h"
 
 #include <string.h>
+
+/* Match the generated declaration preamble independently of line endings. */
+static bool catalog_current(nmf_source_t source)
+{
+    if (source.size < sizeof(NMF_CATALOG_MARKER) - 1 ||
+        memcmp(source.text, NMF_CATALOG_MARKER, sizeof(NMF_CATALOG_MARKER) - 1))
+        return true;
+    const char *line = source.text, *end = line + source.size;
+    for (int i = 0; i < 2; ++i) {
+        const char *lf = memchr(line, '\n', (size_t)(end - line));
+        if (!lf)
+            return false;
+        line = lf + 1;
+    }
+    size_t n = sizeof(NMF_CATALOG_REVISION) - 1;
+    return (size_t)(end - line) > n && !memcmp(line, NMF_CATALOG_REVISION, n) &&
+           (line[n] == '\n' || (line[n] == '\r' && line + n + 1 < end && line[n + 1] == '\n'));
+}
 
 /* Parse into a syntax tree and report the first diagnostic on failure. */
 static nmf_status_t read_tree(nmf_source_t source, nmf_ast_t **out, nmf_diagnostic_t *report, bool physical)
@@ -12,6 +31,9 @@ static nmf_status_t read_tree(nmf_source_t source, nmf_ast_t **out, nmf_diagnost
     *out = NULL;
     if (!source.text)
         return nmf_core_error(report, NMF_INVALID_ARGUMENT, "E_FLOW_SOURCE: expected source text");
+    if (!catalog_current(source))
+        return nmf_core_error(report, NMF_INVALID_SOURCE,
+                              "E_FLOW_LIBRARY: expected NeMoFlow " NMF_LANGUAGE_REVISION " declarations");
     nmf_diagnostics_t diagnostics = {.quiet = !report};
     const char *nul = memchr(source.text, 0, source.size);
     if (nul) {

@@ -24,8 +24,11 @@ original files, maps and patches that produced it.
 
 ## Build NeMoFlow
 
-The compiler, library API and BallanceSource use
-[module syntax 0.2](docs/syntax-proposal/modules/README.md) by default.
+The CLI, library API and BallanceSource share the
+[NeMoFlow 0.4 language](docs/syntax-proposal/handwritten/README.md).
+Run `nemoflow --revision` and `nemoflow-unit --revision` to check both tools.
+Use bare arrows for pulses, named arguments for data and `on` for handlers.
+See the [module rules](docs/syntax-proposal/modules/README.md) for imports and ownership.
 Build with the [declarations](library/) from the same checkout.
 Use `nmf::units` or `nemoflow-unit` to inspect a project, verify its
 dependencies or compile an entry with an explicit project root.
