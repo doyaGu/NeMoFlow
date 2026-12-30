@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from evidence.codec import encode, decode, Decimal, Set, Float32, LIMIT, digest, key
 from evidence.contracts import live_at, inline_time, structure_capture
+from evidence.host import obligations
 from evidence.proof import Policy, Rule, Store, produce, verify, authorize, Rejected
 
 
@@ -99,6 +100,19 @@ class Verification(unittest.TestCase):
         obj = dict(self.store.record(address), **updates)
         self.store.put("records", key(obj), encode(obj))
         return key(obj)
+
+    def test_saved_resource_contract(self):
+        observer = digest(b"reload")
+        site = ["resource", 1, 0x41525204, 65536, 12, 1, 3, 5, 0, 3]
+        rules = obligations([site], self.host, observer)
+        self.assertEqual(rules["resource:1/Binding"][0].observation["selector"], 3)
+        for i, invalid in [(2, 0), (3, 65537), (4, 0), (6, 2), (7, 4), (9, 14)]:
+            changed = site.copy()
+            changed[i] = invalid
+            with self.assertRaises(ValueError):
+                obligations([changed], self.host, observer)
+        with self.assertRaises(ValueError):
+            obligations([site, site], self.host, observer)
 
     def test_live(self):
         for roots in self.static, self.guard:

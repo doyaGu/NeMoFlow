@@ -184,6 +184,19 @@ script Demo for &lvl {
 }"""
     execute("scan", scan, ["installed 0 2 drivers 1", "pass 0 12 0 3 0 0",
                            "installed 0 2 drivers 1", "pass 1 12 0 1 0 1"])
+    # The verifier reads the selectors from the reloaded graph, including
+    # both enumerations and the checked write, before authorizing a rebuild.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+    from evidence.artifacts import Target
+    from evidence.proof import Store, authorize, produce
+    target = Target(Path(cli), Path(__file__).resolve().parents[1] / "library", Path(data), ext[-1])
+    source = directory / "scan.nmf"
+    target.compile(directory, source, None)
+    store = Store(directory / "evidence")
+    policy = target.assess(directory, source, None)
+    assert sum(k.endswith("/Binding") for k in policy.rules) == 3
+    authorize(store, target.assess(directory, source, None), produce(store, policy))
+
     execute("partial", scan.replace("driver:driver", "driver:driver+1"),
             ["installed 0 8 drivers 1", "pass 0 -1 0 2 0 0",
              "installed 0 8 drivers 1", "pass 1 -1 0 1 0 1"])

@@ -2,6 +2,7 @@
  * the source obligation that requested it. Unknown use sites remain unknown.
  * This probe does not certify future callbacks or grant execution authority. */
 #include "evidence_capture.inc"
+#include "evidence_resources.inc"
 #ifdef NMF_EVIDENCE_ENGINE
 static nmo_engine_t *host_engine(nmo_context_t *ctx, const char *graph, nmo_document_t **doc) {
     nmo_engine_t *engine = NULL;
@@ -58,6 +59,8 @@ static void time_uses(nmo_engine_t *engine, size_t behavior, const nmf_behavior_
 #endif
 
 static bool host_observations(nmo_context_t *ctx, const nmf_program_t *program, const char *graph) {
+    if (!resource_sites(ctx, graph))
+        return false;
     /* Structure copying requires an observed memberwise copier. A type's
      * width, saved payload or a rebuild alone supplies no such evidence. */
     const nmo_type_registry_t *types = nmo_context_get_type_registry(ctx);

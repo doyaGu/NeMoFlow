@@ -8,6 +8,31 @@ from .contracts import live_at, inline_time, structure_capture
 from .proof import Rule
 
 
+# Closed wire ABI for the checked resource prototypes, independent of
+# compiler enum ordering. The saved selector is data, never a provider grant.
+_CELL = {1, 2, 3, 6, 16, 17}  # int, parameter int/bool, ticket, str, float
+_RESOURCE_ABI = {
+    # GUID low word: target, input slots, output slots, legal selectors
+    0x41525203: (True, 4, 1, set(range(1, 18))),
+    0x41525204: (True, 5, 0, _CELL),
+    0x41525205: (False, 4, 1, {18, *range(22, 30)}),  # log and binary32
+    0x41525206: (False, 5, 1, {19}),  # key
+    0x41525207: (False, 5, 1, {20}),  # text
+}
+
+
+def resource_contract(fields, host, observer):
+    node, guid, version, target, inputs, outputs, pins, pouts, op = map(int, fields)
+    require(node > 0 and guid in _RESOURCE_ABI, "resource prototype")
+    targeted, expected_in, expected_out, selectors = _RESOURCE_ABI[guid]
+    require(version == 0x10000 and target >= 0 and bool(target) == targeted and
+            (inputs, outputs, pins, pouts) == (1, 3, expected_in, expected_out) and
+            op in selectors, "resource ABI or contract selector")
+    site = dict(host=host, observer=observer, node=node, prototype=guid, version=version,
+                target=target, inputs=pins, outputs=pouts, selector=op)
+    return f"resource:{node}", {"Binding": (Rule("saved-contract-v1", (), site),)}
+
+
 def obligations(rows, host, observer):
     rules, roots, sites = {}, [], set()
 
@@ -29,7 +54,10 @@ def obligations(rows, host, observer):
 
     for row in rows:
         kind, *fields = row
-        if kind == "entity":
+        if kind == "resource":
+            prefix, local = resource_contract(fields, host, observer)
+            add(prefix, local, "Binding")
+        elif kind == "entity":
             behavior, resource, identity, generation, valid, retired = map(int, fields)
             prefix = f"entity:{behavior}:{resource}"
             if identity and generation and valid == 1 and retired == 1:
