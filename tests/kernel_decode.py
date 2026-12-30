@@ -65,6 +65,9 @@ def wiring(rows, serial, wrapped):
     for i, name in enumerate(drivers):
         ins, outs = node(name, ("42530844-257b6053", 131072), 2, 2)
         pairs.extend([(go[0], ins[1]), (outs[1], pulse[i])])
+    # Same-source submits enter a LIFO activation stack. H3 reverses
+    # these destinations in place, leaving interleaved returns untouched.
+    pairs[::2] = reversed(pairs[::2])
     connect("drivers", pairs)
     sink, _ = node("sink_0", ("302561c4-0d282980", 65536), 1, 1)
     if wrapped:

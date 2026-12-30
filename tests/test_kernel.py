@@ -75,8 +75,8 @@ def create(directory):
 def observe(frames, initial):
     start, run = frames
     stores = [f"10:{i}:0:{int(i == 2)}:{v}:0" for i, v in enumerate(initial)]
-    require(start == ["0:0:1:7:0:0", *stores, "21:0:0:7:0:0"], "initialization")
-    require(run[:2] == ["0:0:4:7:0:0", "1:0:0:7:0:0"], "single Run dispatch")
+    require(start == ["0:0:1:8:0:0", *stores, "21:0:0:8:0:0"], "initialization")
+    require(run[:2] == ["0:0:4:8:0:0", "1:0:0:8:0:0"], "single Run dispatch")
     out, fault, sent = [], False, False
     for item in run[2:-1]:
         kind, i, detail, ty, val, failure = map(int, item.split(":"))
@@ -89,7 +89,7 @@ def observe(frames, initial):
             require((i, ty) == (0, 0) and failure in (0, 5), "read result")
             tag = "cell"
         else:
-            require((i, ty, val) == (0, 7, 0), "control payload")
+            require((i, ty, val) == (0, 8, 0), "control payload")
             require((kind, failure) in [(13, 0), (20, 3)], "unknown control or wait")
             tag = "send" if kind == 13 else "fault"
             fault = kind == 20
@@ -98,7 +98,7 @@ def observe(frames, initial):
         out.append((tag, val))
         if failure == 5:
             out.append(("err", 0))
-    require(run[-1] == f"21:{int(sent)}:{int(fault)}:7:0:0", "terminal observation")
+    require(run[-1] == f"21:{int(sent)}:{int(fault)}:8:0:0", "terminal observation")
     return out, fault
 
 
@@ -169,6 +169,7 @@ def mutations(rows):
     code = lambda: decode(rows, (9, 3, 0), False)
     reject("delay", rows["link"][-1], 4, 1, "delay", wires)
     reject("flow merge", rows["link"][-1], 2, rows["link"][-2][2], "physical edge", wires)
+    reject("driver order", rows["link"][0], 2, rows["link"][4][2], "physical edge", wires)
     reject("prototype", rows["node"][1], 3, 2, "prototype", wires)
     reject("storage", rows["reg"][0], 1, 1, "register types and initial values", code)
     sub = next(r for r in rows["step"] if r[1] == "0" and r[7] == "2")
@@ -177,9 +178,11 @@ def mutations(rows):
     store = next(r for r in rows["step"] if r[1] == "1")
     reject("destination", store, 6, 1, "writable place", code)
     reject("cycle", sub, 2, sub[0], "success edge", code)
-    reject("extra dispatch", rows["engine"][-1], 1, "0:0:4:7:0:0", "single Run dispatch",
+    reject("extra dispatch", rows["engine"][-1], 1, "0:0:4:8:0:0", "single Run dispatch",
            lambda: observe(rows["engine"], (9, 3, 0)))
-    reject("wait", rows["engine"][-1], -2, "99:0:0:7:0:0", "unknown control or wait",
+    reject("typed dispatch", rows["engine"][-1], 0, "0:0:4:7:0:0", "single Run dispatch",
+           lambda: observe(rows["engine"], (9, 3, 0)))
+    reject("wait", rows["engine"][-1], -2, "99:0:0:8:0:0", "unknown control or wait",
            lambda: observe(rows["engine"], (9, 3, 0)))
 
 
