@@ -24,7 +24,7 @@ typedef enum nmf_effect_kind {
 typedef enum nmf_failure {
     NMF_FAILURE_NONE, NMF_FAILURE_READ, NMF_FAILURE_COPY, NMF_FAILURE_ARITHMETIC,
     NMF_FAILURE_RESOURCE, NMF_FAILURE_NOT_FOUND, NMF_FAILURE_CALL, NMF_FAILURE_CLOCK,
-    NMF_FAILURE_COUNT
+    NMF_FAILURE_BUDGET, NMF_FAILURE_COUNT
 } nmf_failure_t;
 
 typedef struct nmf_effect {

@@ -285,7 +285,8 @@ static bool run(nmf_interpreter_t *in, nmf_actions_t actions, bool update)
                 return false;
             break;
         case NMF_ACTION_EMIT:
-            nmf_runtime_emit(in, a->as.output);
+            if (!nmf_runtime_emit(in, a->as.output))
+                return false;
             break;
         case NMF_ACTION_ARM:
             if (!arm(in, a))

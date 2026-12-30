@@ -167,6 +167,8 @@ bounds_t nmf_behavior_effect_bounds(const nmf_behavior_t *model)
     if (!model)
         return b;
     b.effects = BIT(NMF_FX_VISIT) | BIT(NMF_FX_END);
+    if (model->events)
+        b.failures |= BIT(NMF_FAILURE_BUDGET);
     if (model->register_count)
         b.effects |= BIT(NMF_FX_STORE);
     if (model->publication_count)

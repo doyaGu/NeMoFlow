@@ -107,7 +107,7 @@ static bool run(nmf_interpreter_t *in, int step)
             ok = invoke(in, s);
             break;
         case NMF_STEP_EMIT:
-            nmf_runtime_emit(in, s->as.output);
+            ok = nmf_runtime_emit(in, s->as.output);
             break;
         case NMF_STEP_SUBSCRIBE: {
             nmf_reaction_state_t *r = &in->reactions[s->as.subscribe.reaction];

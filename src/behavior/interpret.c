@@ -153,13 +153,19 @@ void nmf_runtime_publish(nmf_interpreter_t *in, unsigned output, int32_t word)
         }
 }
 
-void nmf_runtime_emit(nmf_interpreter_t *in, unsigned output)
+bool nmf_runtime_emit(nmf_interpreter_t *in, unsigned output)
 {
+    bool typed = in->b->outputs[output].event != NULL;
+    if (typed && !nmf_events_send(in, output))
+        return false;
+    if (!typed && !nmf_events_plain(in->events, output))
+        return true;
     nmf_effect(in, NMF_FX_EMIT, output, 0, NMF_TYPE_INVALID, NULL, NMF_FAILURE_NONE);
     in->pulses++;
-    if (in->hooks && in->hooks->emit_output)
+    if (!typed && in->hooks && in->hooks->emit_output)
         in->hooks->emit_output(in->hook_user, output);
     note(in, "emit %s", in->b->outputs[output].name.data);
+    return true;
 }
 
 static bool sample_wall(nmf_interpreter_t *in, uint64_t *out_ns)
@@ -659,6 +665,12 @@ nmf_status_t nmf_interpreter_visit(nmf_interpreter_t *in, uint32_t pulses, uint6
     if (!in)
         return NMF_INVALID_ARGUMENT;
     const nmf_behavior_t *b = in->b;
+    if (pulses & b->valued)
+        return NMF_INVALID_ARGUMENT;
+    if (nmf_events_paused(in->events))
+        return NMF_OK;
+    if (!nmf_events_admissible(in->events))
+        return NMF_HOST_FAILED;
     bool start = b->start >= 0 && (pulses >> b->start & 1u);
     bool stop = b->stop >= 0 && (pulses >> b->stop & 1u);
     bool fresh = !in->saw_frame || frame != in->last_frame;
@@ -668,6 +680,10 @@ nmf_status_t nmf_interpreter_visit(nmf_interpreter_t *in, uint32_t pulses, uint6
     in->visit_frame = frame;
     in->failure = NMF_FAILURE_NONE;
     nmf_effect(in, NMF_FX_VISIT, 0, (int32_t)pulses, NMF_TYPE_INVALID, NULL, NMF_FAILURE_NONE);
+    if (!nmf_events_begin(in->events)) {
+        in->failure = NMF_FAILURE_BUDGET;
+        fault(in);
+    }
     in->delta = 0;
     /* A behavior that keeps time takes the duration of each frame it sees. */
     if (fresh && !stop && (in->active || start))
@@ -686,6 +702,7 @@ nmf_status_t nmf_interpreter_visit(nmf_interpreter_t *in, uint32_t pulses, uint6
         lifecycle(in, stop);
     else if (b->start < 0)
         in->active = true; /* Without a lifecycle it follows the graph it lives in. */
+    pulses |= nmf_events_admit(in, start);
     if (in->active) {
         if (fresh) {
             in->last_frame = frame;
@@ -704,6 +721,10 @@ nmf_status_t nmf_interpreter_visit(nmf_interpreter_t *in, uint32_t pulses, uint6
         freeze_events(in, pulses, fresh);
         dispatch_events(in);
         callbacks(in);
+    }
+    if (!nmf_events_finish(in->events)) {
+        in->failure = NMF_FAILURE_BUDGET;
+        fault(in);
     }
     if (result)
         *result = (nmf_visit_result_t){in->fault, in->pulses};
@@ -807,6 +828,8 @@ size_t nmf_interpreter_awaiting(const nmf_interpreter_t *in, const char *message
 
 bool nmf_interpreter_pending(const nmf_interpreter_t *in)
 {
+    if (nmf_events_pending(in->events))
+        return true;
     const nmf_behavior_t *b = in->b;
     if (!in->active)
         return false;
@@ -842,7 +865,7 @@ size_t nmf_interpreter_waiting(const nmf_interpreter_t *in)
 const int32_t *nmf_interpreter_register(const nmf_interpreter_t *in, const char *name)
 {
     for (size_t i = 0; i < in->b->register_count; i++)
-        if (is(in->b->registers[i].name, name))
+        if (!in->b->registers[i].scratch && is(in->b->registers[i].name, name))
             return in->registers[i];
     return NULL;
 }
@@ -885,7 +908,7 @@ static nmf_status_t create(const nmf_behavior_t *b, const nmf_steps_t *steps, nm
               (!b->uses.written_data || in->data);
     for (size_t i = 0; ok && i < b->timer_count; i++)
         ok = (in->timers[i].captures = zeroed(b->timers[i].parameter_words, sizeof(int32_t))) != NULL;
-    if (!ok) {
+    if (!ok || !nmf_events_init(in)) {
         nmf_interpreter_destroy(in);
         return b->machine_count > 64 ? NMF_UNSUPPORTED : NMF_OUT_OF_MEMORY;
     }
@@ -937,6 +960,7 @@ void nmf_interpreter_reset(nmf_interpreter_t *in)
 {
     if (!in)
         return;
+    nmf_events_reset(in->events);
     const nmf_behavior_t *b = in->b;
     for (size_t i = 0; in->data && i < b->parameter_count; ++i)
         in->data[i] = b->parameters[i].initial;
@@ -1021,6 +1045,7 @@ void nmf_interpreter_destroy(nmf_interpreter_t *in)
         return;
     for (size_t i = 0; in->timers && i < in->b->timer_count; i++)
         free(in->timers[i].captures);
+    nmf_events_dispose(in->events);
     free(in->registers);
     free(in->data);
     free(in->cells);

@@ -82,7 +82,20 @@ typedef struct nmf_runtime_hooks {
     bool (*call)(void *, unsigned, unsigned, const int32_t *, const int32_t *);
 } nmf_runtime_hooks_t;
 
+bool nmf_events_init(nmf_interpreter_t *);
+void nmf_events_dispose(nmf_events_t *);
+void nmf_events_reset(nmf_events_t *);
+bool nmf_events_admissible(nmf_events_t *);
+bool nmf_events_paused(const nmf_events_t *);
+bool nmf_events_plain(nmf_events_t *,unsigned);
+bool nmf_events_send(nmf_interpreter_t *, unsigned);
+bool nmf_events_begin(nmf_events_t *);
+uint32_t nmf_events_admit(nmf_interpreter_t *, bool restart);
+bool nmf_events_finish(nmf_events_t *);
+bool nmf_events_pending(const nmf_events_t *);
+
 struct nmf_interpreter {
+    nmf_events_t *events;
     const nmf_behavior_t *b;
     const nmf_engine_t *engine;
     const nmf_steps_t *steps; /* For the step engine. */
@@ -148,7 +161,7 @@ void nmf_effect(nmf_interpreter_t *, nmf_effect_kind_t, unsigned, int32_t, nmf_t
                 const int32_t *, nmf_failure_t);
 bool nmf_snapshot(nmf_interpreter_t *, nmf_effect_kind_t, unsigned, nmf_type_t, const int32_t *);
 void nmf_runtime_publish(nmf_interpreter_t *, unsigned output, int32_t word);
-void nmf_runtime_emit(nmf_interpreter_t *, unsigned output);
+bool nmf_runtime_emit(nmf_interpreter_t *, unsigned output);
 /* False when the entity is gone. */
 bool nmf_runtime_position(nmf_interpreter_t *, unsigned entity, int32_t words[3]);
 /* One array cell: a write of `*value`, or a read when it is NULL. The cell at

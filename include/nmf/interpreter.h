@@ -1,6 +1,7 @@
 #ifndef NMF_INTERPRETER_H
 #define NMF_INTERPRETER_H
 
+#include "events.h"
 #include "steps.h"
 
 #ifdef __cplusplus
@@ -66,6 +67,7 @@ nmf_status_t nmf_world_replace_array(nmf_world_t *, const char *name);
 /* ---- The interpreter --------------------------------------------------- */
 
 typedef struct nmf_interpreter nmf_interpreter_t;
+nmf_events_t *nmf_interpreter_events(nmf_interpreter_t *);
 
 /* The behavior and the world have to outlive the interpreter. */
 nmf_status_t nmf_interpreter_create(const nmf_behavior_t *behavior, nmf_world_t *world,
@@ -74,6 +76,7 @@ nmf_status_t nmf_interpreter_create(const nmf_behavior_t *behavior, nmf_world_t 
  * form instead; the step form has to outlive the interpreter as well. */
 nmf_status_t nmf_interpreter_create_steps(const nmf_steps_t *steps, nmf_world_t *world,
                                           nmf_interpreter_t **out);
+void nmf_interpreter_reset(nmf_interpreter_t *);
 void nmf_interpreter_destroy(nmf_interpreter_t *interpreter);
 
 typedef struct nmf_visit_result {

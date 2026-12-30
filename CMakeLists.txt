@@ -74,6 +74,7 @@ add_library(nmf_core_objects OBJECT
     src/behavior/bounds.c
     src/behavior/world.c
     src/behavior/interpret.c
+    src/behavior/events.c
     src/behavior/effects.c
     src/behavior/evaluate.c
     src/behavior/conflicts.c
@@ -311,7 +312,7 @@ install(FILES include/nmf/unit.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/nmf")
 install(TARGETS nmf_core nmf_build nmf_runtime nmf_regions nmf_files nmf_workflow
     EXPORT NeMoFlowTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
-install(FILES include/nmf/effects.h include/nmf/semantics.h include/nmf/common.h include/nmf/syntax.h include/nmf/behavior.h
+install(FILES include/nmf/events.h include/nmf/effects.h include/nmf/semantics.h include/nmf/common.h include/nmf/syntax.h include/nmf/behavior.h
               include/nmf/block.h include/nmf/steps.h include/nmf/interpreter.h include/nmf/native.h
               include/nmf/core.h include/nmf/host.h include/nmf/build.h include/nmf/runtime.h
               include/nmf/workflow.h include/nmf/files.h include/nmf/library.h include/nmf/export.h

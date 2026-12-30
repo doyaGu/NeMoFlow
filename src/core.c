@@ -82,6 +82,15 @@ static nmf_status_t check_behavior(nmf_program_t *program, const char *name,
     return NMF_OK;
 }
 
+/* Even a pure forwarder owns the delayed records on its routes. */
+static bool executable(nmf_ast_items_t items)
+{
+    for (size_t i = 0; i < items.count; i++)
+        if (items.data[i]->event)
+            return true;
+    return nmf_ast_behavior_items(items);
+}
+
 /* Check every behavior among the graphs of `items`. A behavior's graph may
  * hold graphs of its own beside it, with behaviors of their own. */
 static nmf_status_t check_items(nmf_program_t *program, nmf_ast_items_t items,
@@ -94,7 +103,7 @@ static nmf_status_t check_items(nmf_program_t *program, nmf_ast_items_t items,
         const nmf_source_t *written = item->origin ? item->origin : source;
         nmf_ast_items_t body = item->as.graph.items;
         nmf_status_t status =
-            nmf_ast_behavior_items(body)
+            executable(body)
                 ? check_behavior(program, item->as.graph.name.text.data, body,
                                  nmf_ast_items_origin(body, written), diagnostic)
                 : NMF_OK;
@@ -116,7 +125,7 @@ static nmf_status_t check_program(nmf_program_t *program, nmf_diagnostic_t *diag
         nmf_ast_items_t body = root->kind == NMF_ROOT_OVERLAY ? root->as.overlay.items
                                                                 : root->as.script.items;
         nmf_status_t status =
-            nmf_ast_behavior_items(body)
+            executable(body)
                 ? check_behavior(program, root->name.text.data, body,
                                  nmf_ast_items_origin(body, written), diagnostic)
                 : NMF_OK;
@@ -245,6 +254,11 @@ static nmf_slot_kind_t data_lane(const nmf_parameter_t *p)
     return p->lane == NMF_PORT_IN ? NMF_SLOT_IN
            : p->lane == NMF_PORT_OUT ? NMF_SLOT_OUT
                                      : NMF_SLOT_LOCAL;
+}
+
+bool nmf_behavior_has_events(const nmf_behavior_t *behavior)
+{
+    return behavior && behavior->events;
 }
 
 void nmf_behavior_describe(const nmf_behavior_t *b, nmf_behavior_info_t *out)

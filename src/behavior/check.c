@@ -2617,6 +2617,11 @@ nmf_behavior_t *nmf_behavior_check_bindings(nmf_ast_items_t items, const nmf_sou
     }
     if (!c.failed && c.operation_time && !lifecycle)
         fail(&c, whole, "A behavior using time in a source operation needs a lifecycle");
+    for (size_t i = 0; i < items.count && !c.failed; i++) {
+        const nmf_ast_item_t *v = items.data[i];
+        if (v->kind == NMF_ITEM_PULSE && v->event)
+            boundary_pulse(&c, v->span, v->as.pulse.text, 0, true, true);
+    }
     if (!c.failed)
         order_subscriptions(&c);
     if (!c.failed && !c.inputs.count)

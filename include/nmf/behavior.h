@@ -105,6 +105,8 @@ typedef struct nmf_behavior_info {
     size_t slots[NMF_SLOT_KINDS];
 } nmf_behavior_info_t;
 
+/* A bit-only host adapter cannot implement this protocol. */
+bool nmf_behavior_has_events(const nmf_behavior_t *);
 void nmf_behavior_describe(const nmf_behavior_t *behavior, nmf_behavior_info_t *out);
 /* False past the last member of that kind. */
 bool nmf_behavior_member(const nmf_behavior_t *behavior, nmf_member_kind_t kind, size_t index,
