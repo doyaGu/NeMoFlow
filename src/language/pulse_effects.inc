@@ -10,7 +10,7 @@ typedef struct shared_slot {
 } shared_slot_t;
 
 typedef struct {
-    dependency_t *sources;
+    dependency_t *sources, *waiting, *callbacks;
     bool native, checking;
     size_t epoch;
 } propagation_t;
@@ -89,7 +89,8 @@ static access_t *reachable(propagation_t *p, binding_t *start)
     while (work) {
         binding_t *b = work;
         work = b->work;
-        if ((b->item->kind == NMF_ITEM_NODE && !b->selector) || b->item->kind == NMF_ITEM_HANDLER)
+        if ((b->item->kind == NMF_ITEM_NODE && !b->selector) || b->item->kind == NMF_ITEM_HANDLER ||
+            b->item->kind == NMF_ITEM_TIMER || b->item->kind == NMF_ITEM_ENTER || b->item->kind == NMF_ITEM_EXIT)
             arc(&actions, b, b->item);
         for (dependency_t *d = b->fires; d; d = d->next)
             enqueue(&work, d->slot, p->epoch);
@@ -182,7 +183,8 @@ static bool shared_input(binding_t *left, binding_t *right)
     return false;
 }
 
-static void competing(access_t *left, access_t *right, binding_t *source, nmf_span_t at)
+static void competing_at(access_t *left, access_t *right, binding_t *source, nmf_span_t at,
+                         const nmf_ast_item_t *wait)
 {
     for (access_t *a = left; a; a = a->next)
         for (access_t *b = right; b; b = b->next)
@@ -211,6 +213,23 @@ static void competing(access_t *left, access_t *right, binding_t *source, nmf_sp
                     }
                     continue;
                 }
+                if (wait) {
+                    int initial = wait->as.connect.visits ? wait->as.connect.visits
+                                                         : delay_value(wait->as.connect.delays, "initial_delay");
+                    int current = wait->as.connect.visits ? initial
+                                                         : delay_value(wait->as.connect.delays, "current_delay");
+                    const nmf_ast_expr_t *to = wait->as.connect.to;
+                    bool returns = source->item->kind == NMF_ITEM_PORT &&
+                                   source->item->as.port.lane == NMF_PORT_OUT;
+                    nmf_static_fail(source->scope->st, at,
+                        "Pulse conflict on delayed %s -> %s (%s, current %d, initial %d, %s): "
+                        "'%s' and '%s' access '%s' without ordering",
+                        wait->as.connect.from->as.path.name.text.data, to->as.path.name.text.data,
+                        returns ? "owner return" : "next owner visit", current, initial,
+                        (current ? current : initial) > 1 ? "multiple visits then due" : "due at settlement",
+                        slot_name(a->action), slot_name(b->action), slot_name(a->slot));
+                    return;
+                }
                 nmf_static_fail(source->scope->st, at,
                                 "Pulse conflict on '%s': '%s'%s%s and '%s'%s%s access '%s' without ordering",
                                 slot_name(source), slot_name(a->action), a->chain ? " via " : "",
@@ -218,6 +237,11 @@ static void competing(access_t *left, access_t *right, binding_t *source, nmf_sp
                                 b->chain ? b->chain : "", slot_name(a->slot));
                 return;
             }
+}
+
+static void competing(access_t *left, access_t *right, binding_t *source, nmf_span_t at)
+{
+    competing_at(left, right, source, at, NULL);
 }
 
 static bool proximity(const nmf_ast_item_t *v)
@@ -232,9 +256,15 @@ static binding_t *activation(graph_t *g, const nmf_ast_expr_t *e)
     binding_t *owner = lookup(g, e);
     if (!owner || owner->item->kind != NMF_ITEM_NODE)
         return resolve(g, e).slot;
-    /* The Off input returns before sampling any pin or emitting. Treating
-     * it as On also invents a feedback path through EnterRange. */
-    if (proximity(owner->item) && e->as.path.count == 1 &&
+    /* In both protocols Off takes precedence, consumes only Off and
+     * returns before any pin read, publication or pulse. On, even when
+     * latched concurrently, is a separate request and keeps its effects. */
+    nmf_ast_type_name_t type = owner->item->as.node.type;
+    const native_effect_t *effect = native_effect(owner->item->as.node.guid,
+        type.count == 1 ? type.segments[0].text : (nmf_text_t){0});
+    bool cancel_first = proximity(owner->item) ||
+        (effect && nmf_guid_equal(effect->guid, (nmf_guid_t){0x1af2274b, 0x6b8c1524}));
+    if (cancel_first && e->as.path.count == 1 &&
         e->as.path.postfix->kind == NMF_POSTFIX_PORT) {
         const nmf_ast_expr_t *input = e->as.path.postfix->as.port.index;
         nmf_text_t name;
@@ -301,7 +331,27 @@ static binding_t *qualified_data(graph_t *g, const nmf_ast_expr_t *e)
         const nmf_ast_postfix_t *step = &e->as.path.postfix[i];
         if (step->kind != NMF_POSTFIX_MEMBER || !slot->child)
             return NULL;
-        slot = named(slot->child, step->as.member.text);
+        graph_t *child = slot->child;
+        slot = named(child, step->as.member.text);
+        if (child->native && i + 1 == e->as.path.count && e->as.path.bound_slot) {
+            /* Native slots do not enter the graph declaration table. A
+             * handler alias identifies the output, not its publish target. */
+            const nmf_ast_item_t *port = e->as.path.bound_slot;
+            for (size_t j = 0; j < child->count; ++j) {
+                binding_t *b = &child->bindings[j];
+                if (b->item == port)
+                    return b;
+                if (b->item->kind != NMF_ITEM_PORT || b->item->as.port.pulse ||
+                    b->item->as.port.lane != port->as.port.lane ||
+                    !nmf_text_equal(b->item->as.port.name.text, step->as.member.text))
+                    continue;
+                if (slot) {
+                    error(g, e->span, "Ambiguous native storage behind pulse subscription");
+                    return NULL;
+                }
+                slot = b;
+            }
+        }
     }
     return slot && slot->item->kind == NMF_ITEM_EXPOSE ? slot->alias.slot : slot;
 }
@@ -370,9 +420,14 @@ static void propagation(propagation_t *p, graph_t *g)
         else if (v->as.connect.remote_to && a.slot)
             arc(&a.slot->publishes, qualified_data(g, to), v);
         else if (a.kind == SEND || a.kind == RELAY) {
-            if (delayed(v))
+            binding_t *target = activation(g, to);
+            if (delayed(v)) {
+                /* The timer belongs to this graph. Keep the deferred root
+                 * separate: completion never runs a child on this stack. */
+                arc(&p->waiting, target, v);
                 continue;
-            subscribe(p, g, from, activation(g, to), v);
+            }
+            subscribe(p, g, from, target, v);
         } else if (a.kind == POUT && a.slot && (z.kind == POUT || z.kind == LOCAL))
             arc(&a.slot->publishes, z.slot, v);
     }
@@ -441,6 +496,14 @@ static void read_value(propagation_t *p, binding_t *h, access_t *pending, const 
 {
     if (!e || h->scope->st->failed)
         return;
+    if (e->read_source) {
+        const nmf_ast_expr_t *path = e->read_source;
+        binding_t *slot = qualified_data(h->scope, path);
+        if (!slot && !h->scope->st->failed)
+            nmf_static_fail(h->scope->st, e->span, "Cannot determine storage behind handler read");
+        observe(p, h, pending, slot, false, e->span);
+        return;
+    }
     bool c;
     switch (e->kind) {
     case NMF_EXPR_VALUE: {
@@ -679,13 +742,54 @@ static void dispatches(propagation_t *p, graph_t *g, binding_t *items, size_t co
                 nmf_ast_arguments_t args = e->as.path.postfix[0].as.call;
                 for (size_t j = 0; j < args.count; j++)
                     subscribe(p, g, args.items[j].value, b, v);
-            } else if (e->kind == NMF_EXPR_PATH)
+            } else if (e->kind == NMF_EXPR_PATH && resolve(g, e).slot)
                 subscribe(p, g, e, b, v);
+            else if (e->kind == NMF_EXPR_VALUE && e->as.value->kind == NMF_VALUE_STRING) {
+                nmf_ast_expr_t *path = endpoint_path(g, (nmf_ast_expr_t *)e);
+                if (path)
+                    subscribe(p, g, path, b, v);
+            } else
+                arc(&p->callbacks, b, v);
             scan_body(p, b, v->as.handler.body, &pending);
-        } else if (v->kind == NMF_ITEM_TIMER)
-            scan_body(p, b, v->as.timer.body, &pending);
-        else if (v->kind == NMF_ITEM_ENTER || v->kind == NMF_ITEM_EXIT)
-            scan_body(p, b, v->as.body, &pending);
+        } else if (v->kind == NMF_ITEM_TIMER || v->kind == NMF_ITEM_ENTER || v->kind == NMF_ITEM_EXIT) {
+            if (!p->checking)
+                arc(&p->callbacks, b, v);
+            scan_body(p, b, v->kind == NMF_ITEM_TIMER ? v->as.timer.body : v->as.body, &pending);
+        }
+    }
+}
+
+/* May analysis over graph visits. A waiting edge has no effects until
+ * settlement. From either saved or reset count it can be idle, count
+ * down without firing, then become due. With unconstrained re-entry the
+ * set of due roots is the union over all visits, not just the first one.
+ * Keep one root per physical edge. A graph output continues in the parent;
+ * a child input continues on the next visit. Neither is an immediate fork.
+ * Close each root over all zero-delay returns (including feedback) and
+ * compare it to every independent outstanding request or fresh admission. */
+static void check_pending(propagation_t *p, graph_t *g)
+{
+    access_t *live = NULL;
+    for (dependency_t *d = p->callbacks; d && !g->st->failed; d = d->next) {
+        access_t *effects = reachable(p, d->slot);
+        competing(live, effects, d->slot, d->site->span);
+        live = join_arms(effects, NULL, live);
+    }
+    for (size_t i = 0; i < g->count && !g->st->failed; ++i) {
+        binding_t *src = &g->bindings[i];
+        if (src->item->kind != NMF_ITEM_PORT || !src->item->as.port.pulse ||
+            src->item->as.port.lane != NMF_PORT_IN || !src->fires)
+            continue;
+        access_t *effects = reachable(p, src);
+        g->st->source = src->item->origin;
+        competing(live, effects, src, src->item->span);
+        live = join_arms(effects, NULL, live);
+    }
+    for (dependency_t *d = p->waiting; d && !g->st->failed; d = d->next) {
+        access_t *effects = reachable(p, d->slot);
+        g->st->source = d->site->origin;
+        competing_at(live, effects, d->slot, d->site->span, d->site);
+        live = join_arms(effects, NULL, live);
     }
 }
 
@@ -700,6 +804,7 @@ static void check_pulse_effects(graph_t *g)
     dispatches(&p, g, g->bindings, g->count);
     p.checking = true;
     dispatches(&p, g, g->bindings, g->count);
+    check_pending(&p, g);
     for (dependency_t *s = p.sources; s && !g->st->failed; s = s->next) {
         dependency_t *d = s->slot->fires;
         if (!d || !d->next)

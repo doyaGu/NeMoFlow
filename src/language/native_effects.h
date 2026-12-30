@@ -31,6 +31,8 @@ static const native_effect_t *native_effect(nmf_guid_t guid, nmf_text_t spelling
         {"Deactivate Script", {0x14367c05, 0x635b24f9}, SCRIPT_STATE, false},
         {"Bezier Progression", {0x6bb8699a, 0x29fb6a4b}, PRIVATE, false},
         {"Interpolator", {0x35503950, 0x2dde7a65}, PRIVATE, false},
+        /* Key Event reads the input snapshot. Its state is its own pout. */
+        {"Key Event", {0x1af2274b, 0x6b8c1524}, PRIVATE, true},
         {"Wait Message", {0x4587ffee, 0x4587ffdd}, PRIVATE, false}, /* per-instance subscription */
         {"Timer", {0xa2a5a63a, 0xe4e7e8e5}, PRIVATE, false},
         {"Op", {0x2d5d6d01, 0x6a353eb0}, PRIVATE, false},

@@ -102,6 +102,21 @@ def pulses(folder, cli, engine, data):
     build("anonymousOrder", root + "on go {} order go < missing;", "Unknown handler")
     build("cycle", root + "in right; on go as a {} on right as b {} order a < b; order b < a;", "cycle")
 
+    build("pending", io + "go -> peek; go -> copy delay visits(2);", "next owner visit")
+    build("differentSources", io + "go -> copy delay visits(1); alt -> peek delay visits(3);",
+          "Pulse conflict on delayed")
+    build("pendingOrder", io + fork + ordered + "alt -> peek delay visits(3);", "multiple visits then due")
+    build("outer", io + "node relay:Nop; node right:Identity(x) writes y; go -> [relay,right]; "
+          "relay -> [copy,peek]; activation relay: copy < peek;", "access 'x'")
+    child = "graph c { in start; out first; out second; start -> first; start -> second delay visits(1); }"
+    build("sameReturn", io + child + "go -> c; c.first -> copy; c.second -> peek;", "owner return")
+    build("priority", io.replace("node copy", "@[priority:100] node copy") + fork, "access 'x'")
+    build("cross", io + "graph c(read z:int=x){in run;on run {let a=z;}} go -> [c,copy];", "access 'x'")
+    build("outputAlias", io.replace("writes x", "as stored writes x") +
+          "go -> copy; on go {let a=stored;}", "access 'pOut 0'")
+    build("disjoint", io + "node branch:Test; go -> branch; branch.out[0] -> copy; branch.out[1] -> peek;")
+    build("dead", io + "go -> copy; on go {let a=false && x > 0;}")
+
 
 if __name__ == "__main__":
     with TemporaryDirectory() as temp:
