@@ -406,7 +406,7 @@ if(TARGET nmf_libnmo_engine AND TARGET nmo::bb_virtools)
     if(TARGET nmf::libnmo_engine)
         add_executable(test_nmf_libnmo_runtime libnmo_runtime_test.c kernel_probe.c libnmo_scenario.c engine_harness.c)
         target_link_libraries(test_nmf_libnmo_runtime PRIVATE nmf::libnmo_engine nmo::bb_virtools)
-        target_include_directories(test_nmf_libnmo_runtime PRIVATE "${NMF_YYJSON_DIR}/src")
+        target_include_directories(test_nmf_libnmo_runtime PRIVATE "${NMF_SOURCE_ROOT}" "${NMF_YYJSON_DIR}/src")
         target_compile_features(test_nmf_libnmo_runtime PRIVATE c_std_17)
         if(Python3_Interpreter_FOUND AND NMF_LEAN)
             add_test(NAME nmf_file_kernel_conformance COMMAND "${Python3_EXECUTABLE}" -B

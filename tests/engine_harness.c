@@ -1,6 +1,7 @@
 #include "engine_harness.h"
 
 #include "../src/language/operation.h"
+#include "../src/language/literal.h"
 #include "../src/behavior/interpret.h"
 #include "../src/behavior/runtime.h"
 #include "../src/synthesis/native.h"
@@ -362,7 +363,8 @@ static const nmf_parameter_t *pin_input(const nmf_behavior_t *b, char *const *w,
 
 /* One live source per driven pin. Before the scenario first writes the
  * source, its value is the pin's saved default. */
-static void given_pins(nmf_buffer_t *out, const nmf_behavior_t *b, const char *script_text)
+static void given_pins(nmf_buffer_t *out, nmf_buffer_t *args, const nmf_behavior_t *b,
+                       const char *script_text)
 {
     if (!script_text)
         return;
@@ -389,7 +391,10 @@ static void given_pins(nmf_buffer_t *out, const nmf_behavior_t *b, const char *s
                    p->type == NMF_TYPE_BOOL ? "bool" : p->type == NMF_TYPE_TIME ? "time" : "int");
         if (p->literal)
             nmf_printf(out, " = %s", p->literal);
-        nmf_printf(out, ";\n link given_%zu -> unit.pin[\"%s\"];\n", index, w[1]);
+        nmf_printf(out, ";\n");
+        nmf_printf(args, "pin[");
+        nmf_literal_write_string(args, p->name);
+        nmf_printf(args, "]: given_%zu, ", index);
     }
     free(given);
     free(copy);
@@ -533,9 +538,19 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b, cons
         }
         nmf_printf(&out, "}\n");
     }
-    nmf_printf(&out, "script Harness {\n in Go;\n"
-                     " node unit: FlowUnit;\n");
-    given_pins(&out, b, script_text);
+    nmf_printf(&out, "script Harness {\n in Go;\n");
+    nmf_buffer_t args = {0};
+    given_pins(&out, &args, b, script_text);
+    nmf_block_slot_t output;
+    for (size_t i = 0; nmf_behavior_slot(b, NMF_SLOT_OUT, i, &output); i++)
+        nmf_printf(&args, "pout[%zu]: writes \"$capture.output.%zu\", ", i, i);
+    if (args.failed)
+        out.failed = true;
+    else if (args.size)
+        nmf_printf(&out, " node unit: FlowUnit(%s);\n", args.data);
+    else
+        nmf_printf(&out, " node unit: FlowUnit;\n");
+    free(args.data);
     if (inputs)
         nmf_printf(&out, " node drivers: FlowDrivers;\n Go -> drivers.in[\"Go\"];\n");
     for (size_t i = 0; i < inputs; i++)
@@ -544,12 +559,11 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b, cons
     for (size_t i = 0; i < outputs; i++)
         nmf_printf(&out, " node sink_%zu: Nop;\n unit.out[\"%s\"] -> sink_%zu.in[0];\n", i,
                    b->outputs[i].name.data, i);
-    nmf_block_slot_t output;
     for (size_t i = 0; nmf_behavior_slot(b, NMF_SLOT_OUT, i, &output); i++) {
         nmf_printf(&out, " local \"$capture.output.%zu\": %s", i, output.type);
         if (output.value)
             nmf_printf(&out, " = %s", output.value);
-        nmf_printf(&out, ";\n link unit.pout[%zu] -> \"$capture.output.%zu\";\n", i, i);
+        nmf_printf(&out, ";\n");
     }
     nmf_printf(&out, "}\n");
     nmf_append(&out, "", 1);

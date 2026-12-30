@@ -48,6 +48,10 @@
  * engine groups pulses. `expect sinks` checks the physical outputs of the
  * preceding engine step, independently of the reference interpreter. */
 #include "libnmo_scenario.h"
+#include "../adapters/libnmo/internal.h"
+#include "../adapters/libnmo/structure.h"
+#include "../adapters/libnmo/expand.h"
+#include "../src/language/frontend.h"
 #include "engine_objects.h"
 #include "../src/behavior/world.h"
 #include "bb/nmo_bb_virtools.h"
@@ -271,19 +275,56 @@ typedef struct sent {
     bool taken; /* Some wait of the graph took it. */
 } sent_t;
 
-/* A standalone script cannot bind a saved DataArray or entity. For native
- * graphs put the same drivers, unit and sinks in a managed child. Registered
- * instances resolve their resources in the loaded document at execution. */
+/* Native bindings require saved object identities. Reopen the host and
+ * add the same script as a new root through the document script builder.
+ * Scenario delivery does not require replacing a saved pulse edge. */
+static nmo_status_t attach_harness(nmo_context_t *ctx, const char *source, const char *host,
+                                   const char *file, const nmf_libraries_t *libraries,
+                                   nmf_report_t *report)
+{
+    nmf_source_t input = {"harness.nmf", source, strlen(source)};
+    nmf_sources_t loaded = {0};
+    nmf_ast_t *expanded = NULL;
+    nmo_document_t *doc = NULL;
+    nmo_script_edit_tx_t *tx = NULL;
+    nmf_plan_t plan = {0};
+    nmf_diagnostic_t d = {0};
+    nmo_status_t status = nmf_core_status(report, nmf_sources_load(&input, 1, libraries, &loaded, &d), &d);
+    if (status == NMO_OK)
+        status = nmf_source_elaborate(ctx, &loaded, &expanded, report);
+    if (status == NMO_OK)
+        status = nmo_document_load_file(ctx, host, NULL, &doc);
+    if (status == NMO_OK)
+        status = nmo_script_edit_begin(doc, "Add scenario script", &tx);
+    if (status == NMO_OK) {
+        const nmf_ast_root_t *script = NULL;
+        for (size_t i = 0; i < expanded->root_count; ++i)
+            if (expanded->roots[i]->kind == NMF_ROOT_SCRIPT)
+                script = expanded->roots[i];
+        status = script ? nmf_structure_create_script(tx, script, libraries, &plan, report)
+                        : NMO_ERR_INVALID_ARGUMENT;
+        if (status == NMO_OK)
+            status = nmo_script_edit_commit(tx);
+        else
+            nmo_script_edit_rollback(tx);
+    }
+    if (status == NMO_OK)
+        status = nmo_document_save_file(doc, file, NULL);
+    nmf_structure_destroy(plan.structure);
+    nmf_plan_dispose(&plan);
+    if (doc)
+        nmo_document_release(doc);
+    nmf_ast_destroy(expanded);
+    nmf_sources_dispose(&loaded);
+    return status;
+}
+
 static nmo_status_t resource_graph(nmo_context_t *ctx, const nmf_behavior_t *b,
                                    const char *source, const char *file, const char *graph,
                                    const nmf_compile_options_t *options, nmf_report_t *report)
 {
-    static const char base[] =
-        "script Harness { in Start; out End; node Source: Nop;\n"
-        " graph Target { in In; out Out; link In -> Out; }\n"
-        " link Start -> Source.in[0]; link Source.out[0] -> Target.in[0];\n"
-        " link Target.out[0] -> End;\n";
-    nmf_buffer_t seed = {0}, origin = {0}, empty = {0}, overlay = {0};
+    static const char base[] = "script Host { in Start;\n";
+    nmf_buffer_t seed = {0}, origin = {0}, empty = {0};
     nmf_printf(&origin, "%s.origin.nmo", graph);
     nmf_printf(&empty, "%s.empty.nms", graph);
     nmf_printf(&seed, "%s", base);
@@ -340,30 +381,16 @@ static nmo_status_t resource_graph(nmo_context_t *ctx, const nmf_behavior_t *b,
         status = nmo_document_save_file(doc, options->registered ? graph : origin.data, NULL);
     if (status != NMO_OK || options->registered)
         goto done;
-    const char *header = "script Harness {";
-    const char *body = strstr(source, header);
-    if (!body) {
-        status = NMO_ERR_INVALID_ARGUMENT;
-        goto done;
-    }
-    nmf_append(&overlay, source, (size_t)(body - source));
-    nmf_printf(&overlay, "overlay Run for script(\"Harness\") {\n"
-                         " ref src: node<Nop> = path(\"Source\"); ref dst: graph = path(\"Target\");\n"
-                         " ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);\n"
-                         " delete old; graph Worker { out Done; %s\n"
-                         " link src.out[0] -> Worker.in[0]; link Worker.out[0] -> dst.in[0];\n}\n",
-                         body + strlen(header));
-    nmf_compile_options_t managed = *options;
-    managed.managed = true;
-    status = !overlay.failed && nmf_test_write_file(file, overlay.data)
-        ? nmf_libnmo_compile_ex(ctx, file, origin.data, graph, &managed, report) : NMO_ERR_INVALID_STATE;
+    if (!nmf_test_write_file(file, source))
+        status = NMO_ERR_INVALID_STATE;
+    else
+        status = attach_harness(ctx, source, origin.data, graph, options->libraries, report);
 done:
     if (edit)
         nmo_document_edit_rollback(edit);
     if (doc)
         nmo_document_release(doc);
     free(seed.data);
-    free(overlay.data);
     free(empty.data);
     free(origin.data);
     return status;
