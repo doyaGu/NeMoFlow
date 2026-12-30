@@ -2,6 +2,8 @@
 #include "nmf/unit.h"
 #include "../language/unit_link.h"
 #include "../language/host_modules.h"
+#include "../behavior/model.h"
+#include "../documents/objects.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -610,13 +612,51 @@ static const nmf_unit_effect_t *assembled_effect(const nmf_unit_plan_t *p, size_
     return NULL;
 }
 
+/* Compare actual instances as well as the guarded source trace. Source
+ * signatures alone do not identify an inferred type or an imported layout. */
+static bool protocol_item(const nmf_ast_item_t *v, void *data)
+{
+    nmf_buffer_t *out = data;
+    if (!v->event || (v->kind != NMF_ITEM_PORT && v->kind != NMF_ITEM_PULSE))
+        return false;
+    const nmf_payload_t *p = v->event;
+    nmf_printf(out, "%d/%zu/%zu:", v->kind, p->count, p->signature.size);
+    nmf_append(out, p->signature.data, p->signature.size);
+    for (size_t j = 0; j < p->count; ++j) {
+        const nmf_payload_lane_t *l = p->lanes+j;
+        nmf_printf(out, "[%d,%d,%u,%u,%d]", l->low, l->high, l->tag, l->arm, l->time);
+    }
+    return out->failed;
+}
+
+static nmf_status_t protocols(const nmf_unit_plan_t *p, nmf_buffer_t *out, nmf_diagnostic_t *d)
+{
+    const nmf_sources_t *sources = nmf_plan_sources(p);
+    nmf_diagnostics_t errors = {.quiet = !d};
+    nmf_ast_t *tree = nmf_elaborate(NULL, nmf_behavior_check_items, &nmf_document_hooks,
+                                     sources, NULL, &errors);
+    nmf_status_t status = tree ? NMF_OK :
+        nmf_diagnostics_report(&errors, nmf_sources_text(sources, 0), d);
+    nmf_diagnostics_release(&errors);
+    if (!tree)
+        return status;
+    const nmf_ast_search_t scan = {.item = protocol_item, .user = out};
+    for (size_t i = 0; i < tree->root_count; ++i) {
+        nmf_ast_items_t items;
+        if (nmf_ast_root_children(tree->roots[i], &items))
+            nmf_ast_search_items(&scan, items);
+    }
+    nmf_ast_destroy(tree);
+    return out->failed ? NMF_OUT_OF_MEMORY : NMF_OK;
+}
+
 nmf_status_t nmf_unit_check_effects(const nmf_unit_plan_t *prior, const nmf_unit_plan_t *candidate,
                                    nmf_diagnostic_t *diag)
 {
     if (!prior || !candidate)
         return NMF_INVALID_ARGUMENT;
     size_t i = 0, j = 0, entries = 0;
-    bool left = false, right = false;
+    bool left = false, right = false, events = false;
     for (;;) {
         const nmf_unit_effect_t *a = assembled_effect(prior, &i, &left);
         const nmf_unit_effect_t *b = assembled_effect(candidate, &j, &right);
@@ -628,6 +668,7 @@ nmf_status_t nmf_unit_check_effects(const nmf_unit_plan_t *prior, const nmf_unit
             return nmf_core_error(diag, NMF_INVALID_SOURCE,
                                   "E_FLOW_EFFECT: synchronous prefix differs at %s: expected %s, got %s",
                                   b ? b->instance : a->instance, a ? a->access : "end", b ? b->access : "end");
+        events |= !strcmp(a->access, "protocol");
         if (!strcmp(a->access, "unknown") || !strcmp(a->role, "dynamic"))
             return nmf_core_error(diag, NMF_INVALID_SOURCE,
                                   "E_FLOW_EFFECT: insufficient synchronous evidence at %s", a->instance);
@@ -643,5 +684,16 @@ nmf_status_t nmf_unit_check_effects(const nmf_unit_plan_t *prior, const nmf_unit
                                   "E_FLOW_EFFECT: changed %s at %s: expected %s, got %s",
                                   a->access, a->instance, a->member, b->member);
     }
-    return entries ? NMF_OK : nmf_core_error(diag, NMF_INVALID_SOURCE, "E_FLOW_EFFECT: no synchronous entry");
+    if (!events)
+        return entries ? NMF_OK : nmf_core_error(diag, NMF_INVALID_SOURCE, "E_FLOW_EFFECT: no synchronous entry");
+    nmf_buffer_t expected = {0}, actual = {0};
+    nmf_status_t status = protocols(prior, &expected, diag);
+    if (status == NMF_OK)
+        status = protocols(candidate, &actual, diag);
+    if (status == NMF_OK && (!expected.size || expected.size != actual.size ||
+                             memcmp(expected.data, actual.data, expected.size)))
+        status = nmf_core_error(diag, NMF_INVALID_SOURCE, "E_FLOW_EFFECT: specialized event layout changed");
+    free(expected.data);
+    free(actual.data);
+    return status;
 }

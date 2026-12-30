@@ -65,9 +65,9 @@ typedef struct nmf_unit_effect {
 } nmf_unit_effect_t;
 const nmf_unit_effect_t *nmf_unit_effect(const nmf_unit_plan_t *, size_t index);
 const char *nmf_unit_effect_key(const nmf_unit_plan_t *);
-/* Compare assembled synchronous effect bounds with an independent, pinned
- * plan. Both plans must undergo normal target validation. This checks effect
- * prefixes and cost, not functional equality or asynchronous delivery. */
+/* Compare guarded prefixes, roles, costs, event delivery and specialized
+ * layouts with an independently pinned plan. Both plans still require
+ * target validation and the same enforced runtime quotas. */
 nmf_status_t nmf_unit_check_effects(const nmf_unit_plan_t *prior, const nmf_unit_plan_t *candidate,
                                    nmf_diagnostic_t *);
 void nmf_unit_plan_destroy(nmf_unit_plan_t *);

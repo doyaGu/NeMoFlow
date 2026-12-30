@@ -36,6 +36,37 @@ static void event_lanes(env_t *e, term_t value, nmf_payload_t *shape, nmf_span_t
             event_lanes(e, value.parts[k++], shape, at, parent, record(t) ? arm : (unsigned)i);
 }
 
+/* An identity pointer compares only within one closure. For a separately
+ * checked replacement also pin the defining module, declaration, concrete
+ * arguments and all nested field definitions. */
+static void event_signature(env_t *e, nmf_buffer_t *out, type_t *t, size_t depth)
+{
+    if (!t || depth > DEPTH) {
+        out->failed = true;
+        return;
+    }
+    nmf_printf(out, "%zu:%s", t->name.text.size, t->name.text.data);
+    if (!t->decl)
+        return;
+    const root_t *r = t->decl->root;
+    const nmf_source_t *source = nmf_sources_text(e->c->src, t->decl->env->unit);
+    const char *module = e->c->src->units[t->decl->env->unit].path;
+    if (!module) module = "";
+    nmf_printf(out, "@%zu:%s/%zu:", strlen(module), module, r->span.end - r->span.begin);
+    if (r->span.end <= source->size && r->span.begin <= r->span.end)
+        nmf_append(out, source->text + r->span.begin, r->span.end - r->span.begin);
+    else
+        out->failed = true;
+    for (size_t i = 0; i < r->parameters.count; ++i)
+        event_signature(e, out, t->args[i], depth+1);
+}
+static void event_layout_signature(env_t *e, nmf_buffer_t *out, term_t value)
+{
+    event_signature(e, out, value.type, 0);
+    for (size_t i = 0; i < value.count; ++i)
+        event_layout_signature(e, out, value.parts[i]);
+}
+
 static event_bank_t *event_bank(env_t *e, const item_t *owner, const item_t *port, type_t *t, nmf_span_t at)
 {
     if (!t)
@@ -51,6 +82,15 @@ static event_bank_t *event_bank(env_t *e, const item_t *owner, const item_t *por
     b->owner = owner;
     b->port = port;
     b->shape.identity = t;
+    if (!e->symbolic) {
+        nmf_buffer_t buf = {0};
+        event_layout_signature(e, &buf, value);
+        if (!buf.failed)
+            b->shape.signature = nmf_arena_text(e->c->st.arena, buf.data, buf.size);
+        free(buf.data);
+        if (!b->shape.signature.data)
+            error(e, at, "Cannot construct the event layout contract", NULL);
+    }
     b->shape.lanes = NEW(e->c, nmf_payload_lane_t, n);
     event_lanes(e, value, &b->shape, at, 0, 0);
     b->next = e->events;

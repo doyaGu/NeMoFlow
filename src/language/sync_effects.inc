@@ -154,10 +154,17 @@ static void sync_expr(sync_t *p, const expr_t *x)
                     sync_expr(p, arg);
             }
             if (cell) {
+                const expr_t *place = args.items[0].value;
+                if (place->kind == NMF_EXPR_PATH) {
+                    expr_t owner = *place;
+                    owner.as.path.count = 0;
+                    effect_access(&p->use, &owner, "borrow", false);
+                }
                 const char *field = sync_source(p, args.items[0].value->span);
                 event(p, "may-fault", "array", x->span);
                 event(p, nmf_text_is(x->as.path.name.text, "read") ? "load" : "store", field, x->span);
                 event(p, "result", "NotFound", x->span);
+                event(p, "postcondition", sync_source(p, x->span), x->span);
             } else if (!x->value_expr)
                 unknown_sync(p, x->span);
         }
@@ -251,6 +258,8 @@ static void sync_body(sync_t *p, nmf_ast_block_t b)
             sync_expr(p, v->as.call);
             break;
         case NMF_STMT_LET:
+            if (p->use.scope->summary->events)
+                event(p, "binding", sync_source(p, v->span), v->span);
             if (v->action_call)
                 sync_invoke(p, v->as.let.value);
             else
@@ -265,11 +274,12 @@ static void sync_body(sync_t *p, nmf_ast_block_t b)
             if (v->as.assign.compound)
                 event(p, "may-fault", "compound", v->span);
             effect_access(&p->use, place, p->sampling ? "stage" : "assign", false);
+            event(p, "value", sync_source(p, v->span), v->span);
             break;
         }
         case NMF_STMT_RETURN:
             sync_expr(p, v->payload);
-            event(p, "return", "success", v->span);
+            event(p, "return", v->payload ? sync_source(p, v->payload->span) : "success", v->span);
             break;
         case NMF_STMT_REJECT:
             event(p, "reject", "Rejected", v->span);
@@ -284,8 +294,10 @@ static void sync_body(sync_t *p, nmf_ast_block_t b)
                 sync_expr(p, cond);
             event(p, "guard", sync_source(p, cond->span), cond->span);
             sync_local_t *prior = p->locals;
-            if (!test)
+            if (!test) {
+                event(p, "arm", v->as.if_let.err ? "Err" : "Ok", cond->span);
                 sync_binding(p, v->as.if_let.name, NULL);
+            }
             sync_body(p, test ? v->as.branch.then : v->as.if_let.then);
             p->locals = prior;
             event(p, "arm", "else", v->span);
@@ -308,7 +320,16 @@ static void sync_body(sync_t *p, nmf_ast_block_t b)
             event(p, "join", "match", v->span);
             break;
         case NMF_STMT_EMIT:
+            if (v->payload) {
+                sync_expr(p, v->payload);
+                event(p, "snapshot", sync_source(p, v->payload->span), v->payload->span);
+                event(p, "may-fault", "reserve-request", v->span);
+            }
             event(p, "emit", sync_source(p, v->as.emit->span), v->span);
+            if (v->payload) {
+                event(p, "pending", sync_source(p, v->as.emit->span), v->span);
+                event(p, "may-fault", "reserve-routes", v->span);
+            }
             if (v->then_count)
                 unknown_sync(p, v->span);
             break;
@@ -373,11 +394,18 @@ static void sync_body(sync_t *p, nmf_ast_block_t b)
     p->locals = outer;
 }
 
-static void sync_entry(effect_use_t use, const char *entry, nmf_span_t at, nmf_ast_block_t body)
+static void sync_entry(effect_use_t use, const char *entry, nmf_span_t at, nmf_ast_block_t body,
+                       const nmf_ast_item_t *handler)
 {
     use.contract = "sync-1";
     sync_t path = {.use = use};
     event(&path, "entry", entry ? entry : sync_source(&path, at), at);
+    if (handler && (handler->as.handler.payload.text.size || handler->as.handler.unpack)) {
+        nmf_span_t head = {handler->span.begin, body.count ? body.items[0]->span.begin : handler->span.end};
+        event(&path, "consume", sync_source(&path, head), at);
+        sync_binding(&path, handler->as.handler.payload, handler->as.handler.unpack);
+        event(&path, "cancel", "instance/run/state", at);
+    }
     sync_body(&path, body);
     event(&path, "cost", path.unknown ? "unknown" : effect_text(use.scope->summary, "%zu", path.cost), at);
 }

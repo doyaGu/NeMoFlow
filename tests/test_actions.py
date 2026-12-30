@@ -336,6 +336,73 @@ start->[a.start,b.start]; left->a.tick;right->b.tick; a.first->newItem; b.first-
     summary = invoke(unit, "effects", "--library", library, before)
     assert "\trepeat\t4\t" in summary and "\tcost\tunknown" not in summary
     replace(before.read_text().replace("..=4", "..=5"), "repeat")
+    # Compare independently linked plans before any target-specific transport
+    # is selected. The generic call and the actual instance both matter.
+    observe = """record Reading<T> {chapter:T;}
+interface Observe<T>(read current:T) where CaptureValue<T> {
+    in inspect:Reading<T>; out observed:Reading<T>;
+}
+block Observer<T>(read current:T) implements Observe<T> where CaptureValue<T> {
+    in inspect:Reading<T>;out observed:Reading<T>;
+    on inspect(let item) {emit observed(item);}
+}
+script G {
+    in go:Reading<int>;out done:Reading<int>;local z:int=1;local other:int=1;
+    node sink:Observer<int>(current:z);go -> sink.inspect;sink.observed -> done;
+}"""
+
+    def check_effect(source, candidate, error=None):
+        before.write_text(source)
+        after.write_text(candidate)
+        log = invoke(unit, "effects", "--library", library, "--against", before, after,
+                     success=not error)
+        if error:
+            assert error in log, log
+        return log
+
+    summary = check_effect(observe, observe.replace("Observer", "Other"))
+    assert all("\t" + key + "\t" in summary for key in
+               ("protocol", "bind", "specialize", "consume", "snapshot", "pending", "cancel"))
+    check_effect(observe, observe.replace("chapter:T", "lesson:T"), "layout")
+    check_effect(observe, observe.replace("current:z", "current:other"), "prefix")
+    check_effect(observe, observe.replace("sink.inspect;", "sink.inspect delay visits(1);"), "schedule")
+    check_effect(observe, observe.replace("observed(item);", "observed(item);emit observed(item);"), "cost")
+    check_effect(observe, observe.replace("observed(item);", "observed(make Reading<T>(chapter:current));"),
+                 "prefix")
+
+    # Same interface and success action, opposite rejection postcondition.
+    removal = """interface Display {in go;out removed;}
+action remove(row:int) rejects {if row<0 {reject;}}
+block Life implements Display {in go;out removed;
+    on go {if let Ok(_) = call remove(row:1) {emit removed;}}}
+script G=Life;"""
+    check_effect(removal, removal.replace("Life", "NewLife"))
+    check_effect(removal, removal.replace("Ok(_)", "Err(_)"), "arm")
+
+    for key, src, error in [
+        ("noValue", "script G {in x:int;on x {}}", "to receive"),
+        ("discard", "script G {in x;on x(let _) {}}", "No payload"),
+        ("noCapture", "script G {in x;out y:int;on x {emit y;}}", "requires a payload"),
+        ("extra", "script G {in x;out y;on x {emit y(1);}}", "untyped"),
+        ("typedStart", "script G {in x:int;in y;lifecycle(start:x,stop:y);}", "Lifecycle"),
+        ("typedAny", "script G {in s;in e;in x:int;in y;lifecycle(start:s,stop:e);on any(x,y) {}}", "any/all"),
+        ("typedRepeat", "script G {in x:int;on x(let _){}on x(let y) as b {}}", "already takes"),
+        ("opaque", "script G {in x:str;on x(let _) {}}", "lifetime"),
+        ("budget", "record R {" + "".join(f"f{i}:int;" for i in range(65)) +
+         "} script G {in x:R;on x(let _) {}}", "word budget"),
+        ("rawEvent", "script G {in a:int; out b; a -> b;}", "nominal payload"),
+        ("recordEvent", "record A {x:int;} record B {x:int;} script G {in a:A;out b:B;a -> b;}", "nominal payload"),
+        ("typedTemplate", "block F<T>{in a:T;out b:bool;a->b;}script G{in go;}", "nominal payload"),
+        ("typedInterface", observe.replace("in inspect:Reading<T>;out", "in inspect:Reading<bool>;out")
+         .replace("emit observed(item);", ""), "Interface port"),
+        ("queuedTarget", observe, "persistent queued"),
+        ("overlap", "script G {in go;pulse p:int;on go {emit p(1);emit p(1);}on p(let _) {}}", "single-flight"),
+        ("delayed", "script G {in go;pulse p:int;pulse r:int;on go {emit p(1);}p -> r delay visits(1);"
+         "on r(let _) {}}", "across saves"),
+    ]:
+        build("event_" + key, src, error)
+
+
     scratch = directory / "engine"
     scratch.mkdir()
     listing = directory / "run.list"

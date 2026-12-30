@@ -13,7 +13,7 @@ typedef struct {
     nmf_effects_t *out;
     const char *module, *definition;
     size_t work, limit;
-    bool synchronous;
+    bool synchronous, events;
 } summary_t;
 
 typedef struct effect_scope {
@@ -252,6 +252,8 @@ static effect_target_t effect_resolve(const effect_scope_t *f, const expr_t *x, 
         key = x->as.path.postfix->as.member.text;
         v = named_item(f->items, key);
     }
+    if (v && v->kind == NMF_ITEM_VIEW)
+        return effect_resolve(f, v->as.binding.declaration.argument, field, depth + 1);
     if (v && v->kind == NMF_ITEM_BINDING) {
         const nmf_dependency_t *a = field_named(v->as.binding.fields, field);
         return effect_resolve(f, a ? a->argument : v->as.binding.declaration.argument,
@@ -462,6 +464,32 @@ static void effect_walk(const effect_scope_t *f, size_t depth)
         }
         nmf_ast_search_t walk = {.expression = effect_read, .statement = effect_statement,
                                  .user = &use, .values_only = true, .shallow = true};
+        if (s->events && v->kind == NMF_ITEM_NODE) {
+            effect_scope_t child = effect_child(f, v);
+            sync_t site = {.use = {f, use.path, "event-1", NULL}};
+            for (size_t j = 0; j < child.args.count; j++) {
+                const nmf_ast_argument_t *arg = &child.args.items[j];
+                const expr_t *x = arg->value;
+                const nmf_dependency_t *dep = NULL;
+                if (arg->key && arg->key->kind == NMF_EXPR_PATH)
+                    effect_actual(&child, arg->key->as.path.name.text, &dep);
+                if (dep)
+                    effect_access(&site.use, x, "bind", false);
+                else
+                    event(&site, "configuration", sync_source(&site, x->span), x->span);
+            }
+        }
+        if (s->synchronous && (v->kind == NMF_ITEM_VIEW || v->kind == NMF_ITEM_PULSE ||
+                                v->kind == NMF_ITEM_TIMER || v->kind == NMF_ITEM_FSM ||
+                                v->kind == NMF_ITEM_REG || v->kind == NMF_ITEM_WIRE)) {
+            sync_t bound = {.use = {f, f->path, "sync-1", NULL}};
+            event(&bound, "contract", sync_source(&bound, v->span), v->span);
+        }
+        if (s->events && v->kind == NMF_ITEM_NODE && v->as.node.suffix) {
+            sync_t specialization = {.use = {f, use.path, "event-1", NULL}};
+            nmf_span_t at = v->as.node.suffix->span;
+            event(&specialization, "specialize", sync_source(&specialization, at), at);
+        }
         if (s->synchronous && !f->block && v->kind == NMF_ITEM_PORT && v->as.port.lane != NMF_PORT_LOCAL) {
             sync_t port = {.use = {f, f->path, "sync-1", NULL}};
             event(&port, "port", sync_source(&port, v->span), v->span);
@@ -473,7 +501,7 @@ static void effect_walk(const effect_scope_t *f, size_t depth)
             event(&route, "schedule", sync_source(&route, v->span), v->span);
         }
         if (s->synchronous && v->kind == NMF_ITEM_HANDLER) {
-            sync_entry(use, NULL, v->as.handler.event->span, v->as.handler.body);
+            sync_entry(use, NULL, v->as.handler.event->span, v->as.handler.body, v);
             continue;
         }
         switch (v->kind) {
@@ -541,12 +569,26 @@ static void effect_walk(const effect_scope_t *f, size_t depth)
     }
 }
 
+static bool typed_endpoint(const nmf_ast_item_t *v, void *user)
+{
+    (void)user;
+    return (v->kind == NMF_ITEM_PULSE && v->payload_type.name.text.size) ||
+           (v->kind == NMF_ITEM_PORT && v->as.port.pulse && v->as.port.type.name.text.size);
+}
+
 static void summarize(linker_t *l, nmf_effects_t *out)
 {
     summary_t s = {.link = l, .out = out, .limit = NMF_STATIC_WORK};
     for (size_t u = 0; u < l->files->count; ++u) {
         const nmf_ast_t *t = l->files->units[u].tree;
         s.limit += t->source.size;
+        const nmf_ast_search_t scan = {.item = typed_endpoint};
+        for (size_t i = 0; !s.events && i < t->root_count; ++i) {
+            nmf_ast_items_t items;
+            if (nmf_ast_root_children(t->roots[i], &items))
+                s.events = nmf_ast_search_items(&scan, items);
+        }
+        s.synchronous |= s.events;
         for (size_t i = 0; i < t->root_count; ++i)
             s.synchronous |= t->roots[i]->kind == NMF_ROOT_INTERFACE || t->roots[i]->kind == NMF_ROOT_ACTION ||
                              (t->roots[i]->kind == NMF_ROOT_BLOCK && t->roots[i]->exported &&
@@ -569,7 +611,7 @@ static void summarize(linker_t *l, nmf_effects_t *out)
                 f.items = r->as.block.items;
                 sync_shape(&f, r);
                 if (r->kind == NMF_ROOT_ACTION)
-                    sync_entry((effect_use_t){&f, f.path, NULL, NULL}, f.path, r->name.span, r->as.block.body);
+                    sync_entry((effect_use_t){&f, f.path, NULL, NULL}, f.path, r->name.span, r->as.block.body, NULL);
                 continue;
             }
             if (r->kind == NMF_ROOT_SCRIPT)
@@ -589,6 +631,11 @@ static void summarize(linker_t *l, nmf_effects_t *out)
             sync_t root = {.use = {&f, f.path, "sync-1", NULL}};
             if (assembled)
                 event(&root, "script", s.definition, r->name.span);
+            if (assembled && s.events) {
+                event(&root, "protocol", "ordered-event-1", r->name.span);
+                if (r->type_args)
+                    event(&root, "specialize", sync_source(&root, r->type_args->span), r->type_args->span);
+            }
             effect_walk(&f, 0);
             if (assembled)
                 event(&root, "end-script", s.definition, r->name.span);

@@ -74,7 +74,7 @@ int main(int argc, char **argv)
         for (int i = 2; i < argc - 1; i += 2) {
             if (!root && !strcmp(argv[i], "--root"))
                 root = argv[i + 1];
-            else if (build && !against && !strcmp(argv[i], "--against"))
+            else if ((build || effects) && !against && !strcmp(argv[i], "--against"))
                 against = argv[i + 1];
             else if (build && !output && !strcmp(argv[i], "-o"))
                 output = argv[i + 1];
@@ -98,6 +98,13 @@ int main(int argc, char **argv)
             } else if (build && status == NMF_OK)
                 status = nmf_unit_build(plan, getenv("NMO_DATA_DIR"), output, &d);
 #endif
+            if (effects && against && status == NMF_OK) {
+                nmf_unit_plan_t *prior = NULL;
+                status = nmf_units_link(against, root, libraries, count, &prior, &d);
+                if (status == NMF_OK)
+                    status = nmf_unit_check_effects(prior, plan, &d);
+                nmf_unit_plan_destroy(prior);
+            }
             if (effects && status == NMF_OK) {
                 printf("effects-v1 %s\n", nmf_unit_effect_key(plan));
                 const nmf_unit_effect_t *e;

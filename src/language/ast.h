@@ -597,6 +597,7 @@ typedef struct nmf_payload_lane {
 
 typedef struct nmf_payload {
     void *identity;
+    nmf_text_t signature;
     size_t count;
     nmf_payload_lane_t *lanes;
 } nmf_payload_t;
