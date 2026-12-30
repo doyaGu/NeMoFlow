@@ -112,7 +112,7 @@ static bool prepare_routes(route_table *t, bool native)
             !is(get(edge, "id"), UNSIGNED) || !get(edge, "id")->as.unsigned_integer ||
             get(edge, "id")->as.unsigned_integer > UINT32_MAX ||
             !is(idx, UNSIGNED) || idx->as.unsigned_integer >= l->count ||
-            edge->as.record.count != 6u + !!order + !!get(edge, "width") + !!name + !!cur + !!init ||
+            edge->as.record.count != 6u + !!order + !!get(edge, "width") + !!name + !!cur + !!init + !!get(edge, "pending") ||
             (name && (!is(name, STRING) || !name->as.text.size)))
             return reject(l, edge->span, "invalid route identity");
         if (!route_port(t, from, false) || !route_port(t, to, true))
@@ -159,6 +159,22 @@ static const val *path_delays(const item *x)
     return x->kind == NMF_ITEM_FLOW ? x->as.flow.visits : x->as.connect.delays;
 }
 
+static bool saved_period(lowering *l, nmf_span_t site, const val *policy,
+                         int saved, int *current, int *initial)
+{
+    if (policy) {
+        if (!is(policy, STRING) || (!nmf_text_is(policy->as.text, "keep") &&
+                                    !nmf_text_is(policy->as.text, "reset")))
+            return reject(l, policy->span, "pending policy must be keep or reset");
+        if (nmf_text_is(policy->as.text, "reset"))
+            *current = *initial;
+    } else if (*initial != (saved > 0 ? saved : 0))
+        return reject(l, site, "changing a saved period requires an explicit pending policy (keep or reset)");
+    else
+        *initial = saved;
+    return true;
+}
+
 static bool bind_edge(route_table *t, const val *src, const val *dst, nmf_text_t name,
                       const val *delays, nmf_span_t site)
 {
@@ -181,7 +197,21 @@ static bool bind_edge(route_table *t, const val *src, const val *dst, nmf_text_t
         put(row, "to", dst);
         if (name.size)
             put(row, "link_name", string_value(l->arena, name.data));
-        if (delays) {
+        const val *path = get(row, "path"), *policy = get(row, "pending");
+        if (path || policy || get(row, "current_delay") || get(row, "initial_delay")) {
+            int saved;
+            if (!is(path, STRING) || !name.size || !nmf_text_equal(path->as.text, name))
+                return reject(l, site, "saved countdown requires the matching named path");
+            if (!delay(get(row, "current_delay"), &current) || !delay(get(row, "initial_delay"), &saved))
+                return reject(l, site, "expected both signed 16-bit route delays");
+            if (!saved_period(l, site, policy, saved, &current, &initial))
+                return false;
+            drop(row, "path");
+            drop(row, "pending");
+            drop(row, "current_delay");
+            drop(row, "initial_delay");
+        }
+        if (delays || initial || current) {
             put(row, "current_delay", route_delay(l->arena, current));
             put(row, "initial_delay", route_delay(l->arena, initial));
         }
@@ -193,7 +223,19 @@ static bool bind_edge(route_table *t, const val *src, const val *dst, nmf_text_t
         if (saved ? !name.size || !nmf_text_equal(name, saved->as.text) : name.size || !pair)
             continue;
         route_row row = t->rows[i];
-        if (!pair || current != row.current || initial != row.initial)
+        /* Visits describes a positive period, never a saved countdown.
+         * A signed nonpositive period has no author-level visit spelling. */
+        const val *policy = get(edge, "pending");
+        if (policy && (!saved || !get(edge, "current_delay")))
+            return reject(l, site, "pending policy needs a named path with saved delays");
+        if (t->declaration && t->declaration->kind == NMF_ITEM_FLOW &&
+            (row.current != row.initial || row.initial < 0 || policy)) {
+            current = row.current;
+            if (!saved_period(l, site, policy, row.initial, &current, &initial))
+                return false;
+        } else if (current != row.current || initial != row.initial)
+            return reject(l, site, "route delays disagree with binding");
+        if (!pair)
             return reject(l, site, "route endpoints or delays disagree with binding");
         if (at(t->links, row.order))
             return reject(l, site, "route already consumed or retired");

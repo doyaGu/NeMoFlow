@@ -299,7 +299,10 @@ static bool load_interface(saved_file *f, const item *node, const val *spec, nmf
             const val *v = at(list, i);
             const val *key_id = is(v, UNSIGNED) ? v : get(v, "id");
             const val *name = (is(v, STRING) || is(v, BYTES)) ? v : get(v, "name");
-            if (is(v, RECORD) && v->as.record.count != !!key_id + !!name + (size_t)(k == 2 ? 0 : !!get(v, "flags")))
+            const val *current = get(v, "current_delay"), *initial = get(v, "initial_delay");
+            const val *path = get(v, "path"), *policy = get(v, "pending");
+            size_t extra = k == 2 ? !!current + !!initial + !!path + !!policy : !!get(v, "flags");
+            if (is(v, RECORD) && v->as.record.count != !!key_id + !!name + extra)
                 return false;
             if (graph && k != 2 && !key_id && first)
                 key_id = number(f->arena, first + (k ? length(get(spec, "inputs")) : 0) + i);
@@ -317,6 +320,12 @@ static bool load_interface(saved_file *f, const item *node, const val *spec, nmf
                 return false;
             if (k != 2)
                 put(row, "flags", get(v, "flags"));
+            else if (extra) {
+                put(row, "path", path);
+                put(row, "pending", policy);
+                put(row, "current_delay", current);
+                put(row, "initial_delay", initial);
+            }
             push(dest, row);
         }
     }

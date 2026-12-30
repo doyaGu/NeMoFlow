@@ -80,6 +80,56 @@ def managed(folder, cli):
     assert (folder / 'new0.nms').read_bytes() != (folder / 'new2.nms').read_bytes()
 
 
+def countdown(folder, cli):
+    def run(*args, **kw):
+        return invoke(cli, '--library', Path(__file__).resolve().parents[1] / 'library', *args, **kw)
+
+    def dump(doc, *args):
+        out = folder / 'view.nmf'
+        run('decompile', '--objects', *args, doc, '-o', out)
+        return out.read_text()
+
+    source = folder / 'two.nmf'
+    source.write_text("""script Choices {
+        in x; out y; node timer:Nop;
+        x -> timer.in[0] delay visits(2) as fast;
+        x -> timer.in[0] delay visits(4) as slow;
+        timer.out[0] -> y;
+    }""")
+    base = folder / 'two.nms'
+    run('compile', '--new', source, '-o', base)
+    original = dump(base)
+    work = folder / 'relocated'
+    work.mkdir()
+    for current, initial in [(-32768, -1), (32767, 0), (0, 1), (-2, 5), (1, 2)]:
+        source.write_text(original.replace('current_delay: 2, initial_delay: 2',
+                          f'current_delay: {current & 65535}, initial_delay: {initial & 65535}'))
+        old = folder / 'old.nms'
+        run('compile', '--new', source, '-o', old)
+        lifted = dump(old, '--lift')
+        assert 'script choices' in lifted and 'delay visits(4)' in lifted
+        expected = old.read_bytes()
+        old.unlink()
+        edit = work / 'fresh.nmf'
+        edit.write_text(lifted)
+        out = folder / 'rebuilt.nms'
+        run('compile', '--new', edit, '-o', out)
+        assert out.read_bytes() == expected
+    changed = lifted.replace('visits(2)', 'visits(6)')
+    for policy, result in [(None, None), ('guess', None), ('keep', 1), ('reset', 6)]:
+        edit.write_text(changed if not policy else changed.replace('current_delay: 1,',
+                        f'current_delay: 1, pending: "{policy}",'))
+        dest = folder / f'policy-{policy}.nms'
+        msg = run('compile', '--new', edit, '-o', dest, success=result is not None)
+        if result is None:
+            assert 'pending policy' in msg and not dest.exists(), msg
+        else:
+            raw = dump(dest)
+            assert f'current_delay: {result}, initial_delay: 6' in raw
+            assert 'current_delay: 4, initial_delay: 4' in raw
+
+
 if __name__ == '__main__':
     with TemporaryDirectory() as tmp:
         managed(Path(tmp), sys.argv[1])
+        countdown(Path(tmp), sys.argv[1])

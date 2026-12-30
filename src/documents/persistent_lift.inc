@@ -141,10 +141,20 @@ static bool write_interface(interface_writer *w, const item *node, const val *pr
                 if (rank >= length(list) || at(dest, rank) || !key)
                     return false;
                 val *edge = (val *)key;
-                if (name) {
-                    edge = make(f->arena, NMF_VALUE_RECORD, 2);
+                const val *cur = get(v, "current_delay"), *init = get(v, "initial_delay");
+                int current = 0, initial = 0;
+                if ((cur || init) && (!delay(cur, &current) || !delay(init, &initial)))
+                    return false;
+                bool residual = current != initial || initial < 0;
+                if (name || residual) {
+                    edge = make(f->arena, NMF_VALUE_RECORD, 5);
                     put(edge, "id", key);
                     put(edge, "name", name);
+                    if (residual) {
+                        put(edge, "path", get(v, "link_name"));
+                        put(edge, "current_delay", cur);
+                        put(edge, "initial_delay", init);
+                    }
                 }
                 at(dest, rank) = edge;
                 continue;
