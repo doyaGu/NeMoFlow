@@ -185,7 +185,8 @@ static nmf_status_t describe(nmf_buffer_t *m, const nmf_unit_plan_t *plan, const
     char rules[65], profile[65];
     nmf_file_protocol_hashes(rules, profile);
     nmf_printf(m,
-               "{\n\"version\":1,\"tool\":\"nemoflow/exact-v1\",\"rules\":\"%s\",\"profile\":\"%s\","
+               "{\n\"version\":2,\"tool\":\"nemoflow/exact-v2\",\"language\":\"" NMF_LANGUAGE_REVISION "\","
+               "\"rules\":\"%s\",\"profile\":\"%s\","
                "\n\"host\":\"%s\",\"component\":\"component.nmf\",\"scope\":\"document\",\"unlifted\":"
                "\"physical identity, "
                "order and layout\","

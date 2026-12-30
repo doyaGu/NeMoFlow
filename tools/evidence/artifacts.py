@@ -183,7 +183,7 @@ class Target:
         manifest = adjacent(graph, ".flow-commit.json")
         m = read(manifest)
         generation = sha(m["generation"])
-        require(m["schema"] == 2 and m["state"] == "committed" and m["logical_name"] == graph.name
+        require(m["schema"] == 3 and m["language"] == "0.4" and m["state"] == "committed" and m["logical_name"] == graph.name
                 and m["previous_manifest_sha256"] is None and sha(m["base_graph_sha256"]) == inputs["base"]
                 and (sha(m["base_map_sha256"]) if m["base_map_sha256"] else None) == inputs.get("map")
                 and sha(m["rules_sha256"]) == facts["rules"]
@@ -208,6 +208,7 @@ class Target:
                 and sha(ledger["graph_sha256"]) == hashes["graph"]
                 and sha(ledger["origin_sha256"]) == hashes["origin"]
                 and all(ledger[k] == m[k] for k in ("rules_sha256", "structure_profile_sha256", "source_sha256"))
+                and patch["schema"] == 3 and patch["language"] == m["language"]
                 and patch["target_state_sha256"] == m["source_sha256"]
                 and hashes["patch"] == file_hash(check.parent / "change.patch.json"), "ledger or patch")
         replay = check.parent / "replay.nms"

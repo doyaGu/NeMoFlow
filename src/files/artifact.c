@@ -371,7 +371,8 @@ nmf_status_t nmf_file_group_open(const nmf_fs_t *fs, const char *path, bool chec
     char rules[65], profile[65];
     nmf_file_protocol_hashes(rules, profile);
     bool has_patch = yyjson_obj_get(yyjson_obj_get(m, "artifacts"), "patch") != NULL;
-    if (yyjson_obj_size(m) != 12 || yyjson_get_uint(yyjson_obj_get(m, "schema")) != NMF_MANIFEST_SCHEMA ||
+    if (yyjson_obj_size(m) != 13 || !eq(str(m, "language"), NMF_LANGUAGE_REVISION) ||
+        yyjson_get_uint(yyjson_obj_get(m, "schema")) != NMF_MANIFEST_SCHEMA ||
         !eq(str(m, "state"), "committed") || !nmf_file_digest_valid(generation) ||
         !eq(str(m, "logical_name"), g->name) || !eq(str(m, "rules_sha256"), rules) ||
         !eq(str(m, "structure_profile_sha256"), profile) ||

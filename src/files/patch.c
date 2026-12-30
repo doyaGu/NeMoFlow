@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { PATCH_LIMIT = 1024 * 1024, PATCH_SCHEMA = 2 };
+enum { PATCH_LIMIT = 1024 * 1024, PATCH_SCHEMA = 3 };
 
 static const char *str(yyjson_val *v, const char *key)
 {
@@ -60,7 +60,8 @@ nmf_status_t nmf_file_patch_open(const nmf_fs_t *fs, const char *path, nmf_file_
         return status;
     yyjson_val *v = yyjson_doc_get_root(p->doc);
     uint64_t version = yyjson_get_uint(yyjson_obj_get(v, "region_protocol"));
-    if (yyjson_obj_size(v) != 12 || yyjson_get_uint(yyjson_obj_get(v, "schema")) != PATCH_SCHEMA ||
+    if (yyjson_obj_size(v) != 13 || !eq(str(v, "language"), NMF_LANGUAGE_REVISION) ||
+        yyjson_get_uint(yyjson_obj_get(v, "schema")) != PATCH_SCHEMA ||
         !eq(str(v, "kind"), "nemoflow.regions") || version != NMF_REGION_PROTOCOL ||
         !yyjson_is_bool(yyjson_obj_get(v, "require_schedule_preserved")))
         return invalid(d, "invalid schema or region protocol");
@@ -150,6 +151,7 @@ nmf_status_t nmf_file_patch_stage(nmf_group_stage_t *s, const nmf_file_group_t *
     yyjson_mut_doc_set_root(d, root);
     bool ok =
         root && ops && yyjson_mut_obj_add_uint(d, root, "schema", PATCH_SCHEMA) &&
+        yyjson_mut_obj_add_str(d, root, "language", NMF_LANGUAGE_REVISION) &&
         yyjson_mut_obj_add_str(d, root, "kind", "nemoflow.regions") &&
         yyjson_mut_obj_add_uint(d, root, "region_protocol", NMF_REGION_PROTOCOL) &&
         yyjson_mut_obj_add_strcpy(d, root, "rules_sha256", rules) &&

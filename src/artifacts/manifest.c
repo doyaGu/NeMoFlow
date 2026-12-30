@@ -1,4 +1,5 @@
 #include "manifest.h"
+#include "nmf/common.h"
 
 const char *const nmf_artifact_roles[NMF_ARTIFACT_COUNT] = {"graph", "map", "origin", "patch"};
 
@@ -17,6 +18,7 @@ yyjson_mut_doc *nmf_manifest_encode(const nmf_manifest_record_t *record)
     yyjson_mut_val *exports = yyjson_mut_obj(doc);
     yyjson_mut_doc_set_root(doc, root);
     bool ok = yyjson_mut_obj_add_uint(doc, root, "schema", NMF_MANIFEST_SCHEMA) &&
+              yyjson_mut_obj_add_str(doc, root, "language", NMF_LANGUAGE_REVISION) &&
               yyjson_mut_obj_add_str(doc, root, "state", "committed") &&
               yyjson_mut_obj_add_strcpy(doc, root, "generation", record->generation) &&
               yyjson_mut_obj_add_strcpy(doc, root, "logical_name", record->name) &&

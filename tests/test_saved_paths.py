@@ -266,6 +266,7 @@ def package(folder, cli, unit, data):
         snapshot = json.loads(canonical)
         assert snapshot['target'] == hashlib.sha256(expected).hexdigest()
         assert snapshot['instances'] == [{'script': 'choices'}]
+        assert snapshot['language'] == '0.4'
         assert snapshot['host'] == 'native'
         invoke(unit, 'check', '--library', library, '--profile', 'libnmo-message-v1', moved, success=False)
         owner = snapshot['owners'][0]
@@ -291,7 +292,7 @@ def package(folder, cli, unit, data):
         component.write_text(source)
         manifest.unlink()
         reject('missing manifest')
-        for before, after in [('version":1', 'version":2'), ('exact-v1', 'exact-v2'),
+        for before, after in [('version":2', 'version":3'), ('exact-v2', 'exact-v3'),
                               (snapshot['rules'], '0' * 64), (snapshot['effects'], '0' * 64),
                               (next(iter(snapshot['catalog'].values())), '0' * 64),
                               ('"current_delay":1', '"current_delay":0'),
