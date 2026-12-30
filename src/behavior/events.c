@@ -6,7 +6,7 @@
 #include <math.h>
 #include <stdlib.h>
 
-typedef enum { ARRIVAL, INBOX, REQUEST, WAIT, OUTPUT, SELECTED } stage_t;
+typedef enum { ARRIVAL, INBOX, REQUEST, WAIT, RETURNED, OUTPUT, SELECTED } stage_t;
 typedef struct route {
     unsigned source, dest, visits;
     nmf_events_t *to, *owner;
@@ -32,7 +32,7 @@ typedef struct domain {
 
 struct nmf_events {
     domain_t *domain;
-    nmf_events_t *next;
+    nmf_events_t *next, *parent;
     nmf_interpreter_t *in;
     nmf_event_limits_t limit, ceiling;
     nmf_event_stats_t stats;
@@ -192,6 +192,8 @@ void nmf_events_dispose(nmf_events_t *q)
     nmf_events_t **member = &d->first;
     while (*member) {
         nmf_events_t *p = *member;
+        if (p->parent == q)
+            p->parent = NULL;
         route_t **at = &p->routes;
         while (*at) {
             route_t *r = *at;
@@ -485,7 +487,7 @@ static bool spread(nmf_events_t *q, record_t *r)
     }
     if (src & OUT) {
         if (!head) {
-            r->stage = OUTPUT;
+            r->stage = RETURNED;
             r->data.slot &= ~OUT;
         }
     } else if (q->in->b->subscribed >> src & 1)
@@ -522,13 +524,6 @@ static bool flush(nmf_events_t *q, stage_t stage, unsigned slot)
             if (!spread(q, r))
                 ok = false;
             next = r->next;
-            if (r->stage == OUTPUT) {
-                /* A terminal return joins the host's output FIFO here, not
-                 * where the handler originally created its request. */
-                detach(q, r, prev);
-                append(r);
-                continue;
-            }
             if (r->stage == stage) {
                 erase(q, r, prev);
                 continue;
@@ -670,6 +665,35 @@ uint32_t nmf_events_admit(nmf_interpreter_t *in, bool restart)
     return UINT32_C(1) << q->selected->data.slot;
 }
 
+static bool return_slots(nmf_events_t *q)
+{
+    bool ok = true;
+    for (unsigned i = 0; i < q->in->b->output_count; i++)
+        ok &= flush(q, REQUEST, OUT | i);
+    return ok;
+}
+
+static bool settle(nmf_events_t *q)
+{
+    bool ok = tick(q);
+    ok &= return_slots(q);
+    /* Ordinary and newly due returns form one host-visible prefix. Keep
+     * unread outputs from preceding visits ahead of this entire prefix. */
+    for (unsigned i = 0; i < q->in->b->output_count; ++i) {
+        record_t *prev = NULL, *next;
+        for (record_t *r = q->head; r; r = next) {
+            next = r->next;
+            if (r->stage == RETURNED && r->data.slot == i) {
+                detach(q, r, prev);
+                r->stage = OUTPUT;
+                append(r);
+            } else
+                prev = r;
+        }
+    }
+    return ok;
+}
+
 bool nmf_events_finish(nmf_events_t *q)
 {
     if (!q)
@@ -696,16 +720,9 @@ bool nmf_events_finish(nmf_events_t *q)
             next = r->next;
         prev = r;
     }
-    bool tail = false;
-    for (record_t *r = q->head; r; r = r->next)
-        tail |= r->stage == ARRIVAL || r->stage == INBOX;
-    if (!q->domain->running || !tail)
-        for (unsigned i = 0; i < q->in->b->output_count; i++)
-            ok &= flush(q, REQUEST, OUT | i);
     if (!q->domain->running) {
-        ok &= tick(q);
-        for (unsigned i = 0; i < q->in->b->output_count; i++)
-            ok &= flush(q, REQUEST, OUT | i);
+        ok &= return_slots(q);
+        ok &= settle(q);
     }
     if (!ok)
         q->stats.exhausted++;
@@ -714,6 +731,40 @@ bool nmf_events_finish(nmf_events_t *q)
         q->wake = ++q->domain->wake;
     return ok;
 }
+
+static bool dispatch_pending(const nmf_events_t *q)
+{
+    for (const record_t *r = q->head; r; r = r->next)
+        if (r->stage == ARRIVAL || r->stage == INBOX)
+            return true;
+    return false;
+}
+
+/* A child returning an output to its parent does not activate the parent's
+ * handlers. Drain the subtree before returning the merged slots, including
+ * when the last activated child supplies the first physical output. */
+static bool subtree_pending(const nmf_events_t *q)
+{
+    for (const nmf_events_t *p = q->domain->first; p; p = p->next) {
+        if (!nmf_events_ready(p))
+            continue;
+        for (const nmf_events_t *owner = p->parent; owner; owner = owner->parent)
+            if (owner == q)
+                return true;
+    }
+    return false;
+}
+
+static nmf_events_t *next_ready(domain_t *group)
+{
+    nmf_events_t *next = NULL;
+    for (nmf_events_t *p = group->first; p; p = p->next)
+        if (nmf_events_ready(p) && (!next || p->wake > next->wake) &&
+            (dispatch_pending(p) || !subtree_pending(p)))
+            next = p;
+    return next;
+}
+
 /* Ready nodes have one stack position. A returning dispatch is re-armed
  * after its sends. Delay settlement never recurses into the current visit. */
 nmf_status_t nmf_events_run(nmf_events_t *entry, nmf_event_driver_t drive, void *user, nmf_diagnostic_t *d)
@@ -730,7 +781,17 @@ nmf_status_t nmf_events_run(nmf_events_t *entry, nmf_event_driver_t drive, void 
         q->stats.held.activations = 0;
     }
     nmf_status_t status = NMF_OK;
-    for (nmf_events_t *q = entry; q;) {
+    for (nmf_events_t *q = entry; q; q = next_ready(group)) {
+        if (q->visited && !dispatch_pending(q)) {
+            q->wake = 0;
+            if (!return_slots(q)) {
+                q->stats.exhausted++;
+                status =
+                    nmf_core_error(d, NMF_HOST_FAILED, "E_FLOW_BUDGET: insufficient event fan-out capacity");
+                break;
+            }
+            continue;
+        }
         if (q->stats.held.activations >= q->limit.activations ||
             group->used.activations >= group->limit.activations) {
             q->stats.exhausted++;
@@ -750,18 +811,11 @@ nmf_status_t nmf_events_run(nmf_events_t *entry, nmf_event_driver_t drive, void 
             status = NMF_INVALID_ARGUMENT;
             break;
         }
-        q = NULL;
-        for (nmf_events_t *p = group->first; p; p = p->next)
-            if (nmf_events_ready(p) && (!q || p->wake > q->wake))
-                q = p;
     }
     for (nmf_events_t *q = group->first; q; q = q->next) {
         if (!q->visited || q->paused)
             continue;
-        bool ok = tick(q);
-        for (unsigned i = 0; i < q->in->b->output_count; i++)
-            ok &= flush(q, REQUEST, OUT | i);
-        if (!ok) {
+        if (!settle(q)) {
             q->stats.exhausted++;
             status =
                 nmf_core_error(d, NMF_HOST_FAILED, "E_FLOW_BUDGET: insufficient delayed delivery capacity");
@@ -818,6 +872,14 @@ nmf_status_t nmf_events_assemble(nmf_events_t *parent, nmf_events_t *const *chil
     if (!parent || (!children && count) || parent->assembled || parent->domain->running ||
         parent->domain->used.records)
         return NMF_INVALID_ARGUMENT;
+    for (size_t i = 0; i < count; i++) {
+        if (!children[i] || children[i]->parent || children[i]->domain->running ||
+            children[i]->domain->used.records)
+            return NMF_INVALID_ARGUMENT;
+        for (nmf_events_t *p = parent; p; p = p->parent)
+            if (p == children[i])
+                return NMF_INVALID_ARGUMENT;
+    }
     const nmf_behavior_t *b = parent->in->b;
     size_t max = b->topology.count + b->input_count + b->output_count;
     link_plan_t *links = calloc(max + 1, sizeof(*links));
@@ -878,6 +940,12 @@ nmf_status_t nmf_events_assemble(nmf_events_t *parent, nmf_events_t *const *chil
         **at = (route_t){a.id, z.id, links[i].visits, z.q, parent, ++parent->domain->paths, NULL};
     }
     free(links);
-    parent->assembled = result == NMF_OK;
+    if (result == NMF_OK) {
+        for (size_t i = 0; i < count; i++) {
+            join(parent, children[i]);
+            children[i]->parent = parent;
+        }
+        parent->assembled = true;
+    }
     return result;
 }

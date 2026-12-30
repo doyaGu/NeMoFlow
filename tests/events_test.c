@@ -272,7 +272,7 @@ static void composition(bool rt)
                 "in inspect:Reading<T>;out observed:Reading<T>; on inspect(let item){emit observed(item);} }"
                 "script G {in go:Reading<int>;out a:Reading<int>;out b:Reading<int>;local z:int=1;"
                 "node left:Observer<int>(current:z);node right:Observer<int>(current:z);"
-                "go -> [left.inspect,right.inspect];left.observed -> a;right.observed -> b;}",
+                "go -> [right.inspect,left.inspect];left.observed -> a;right.observed -> b;}",
                 NULL);
     CHECK(nmf_program_behavior_count(p) == 3);
     fixture_t all[] = {create(p, 0, rt), create(p, 1, rt), create(p, 2, rt)};
@@ -286,8 +286,9 @@ static void composition(bool rt)
     CHECK(nmf_events_run(f.q, drive, &set, NULL) == NMF_OK);
     for (unsigned i = 0; i < 2; i++) {
         nmf_delivery_t d = take(f, 3);
-        CHECK(take(f, 5).slot == d.slot);
+        CHECK(d.slot == i && take(f, 5).slot == d.slot);
     }
+    CHECK(nmf_events_stats(f.q).held.activations == 1);
     CHECK(nmf_events_stats(all[1].q).consumed == 2 && nmf_events_stats(all[2].q).consumed == 2);
     for (size_t i = 0; i < 3; i++)
         destroy(all[i]);
@@ -395,6 +396,19 @@ static void returns(bool rt)
     CHECK(nmf_events_run(f.q, drive, &set, NULL) == NMF_OK);
     CHECK(take(f, 13).slot == 0 && take(f, 15).slot == 0);
     CHECK(take(f, 3).slot == 1 && take(f, 5).slot == 1);
+    destroy(f);
+    nmf_program_destroy(p);
+
+    p = analyze("script G {in x:int;in z:int;out a:int;out b:int;"
+                "x->a delay visits(2);z->b;}",
+                NULL);
+    f = create(p, 0, rt);
+    offer(f, 1, 9);
+    offer(f, 0, 3);
+    CHECK(!visit(f, 0));
+    offer(f, 1, 5);
+    CHECK(!visit(f, 0));
+    CHECK(take(f, 9).slot == 1 && take(f, 3).slot == 0 && take(f, 5).slot == 1);
     destroy(f);
     nmf_program_destroy(p);
 
