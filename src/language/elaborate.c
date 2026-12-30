@@ -733,7 +733,7 @@ static nmf_ast_expr_t *edge_selector(elaboration_t *e, nmf_static_scope_t *env, 
 {
     if (v->kind != NMF_EXPR_PATH || v->as.path.count != 1 ||
         !nmf_text_is(v->as.path.name.text, "edge") || v->as.path.postfix[0].kind != NMF_POSTFIX_CALL) {
-        fail(e, v->span, "A link reference must select an edge");
+        fail(e, v->span, "An edge reference must select an edge");
         return NULL;
     }
     nmf_ast_arguments_t args = v->as.path.postfix[0].as.call;
@@ -752,7 +752,8 @@ static nmf_ast_expr_t *edge_selector(elaboration_t *e, nmf_static_scope_t *env, 
             }
             items[i].value = endpoint(e, env, syms, value);
         } else
-            items[i].value = (nmf_ast_expr_t *)nmf_static_eval(&e->st, env, value, 0);
+            /* Assertions are validated literals. File IDs span the full uint32 domain. */
+            items[i].value = args.items[i].value;
         if (!items[i].value)
             return NULL;
     }
@@ -4507,7 +4508,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
             if (region_name(e, overlay, v->as.ref.name) && (o = clone(e, v))) {
                 o->as.ref.name = scoped(e, prefix, v->as.ref.name);
                 nmf_text_t kind = v->as.ref.object.text;
-                if (nmf_text_is(kind, "link"))
+                if (nmf_text_is(kind, "edge"))
                     o->as.ref.selector = edge_selector(e, env, &syms, v->as.ref.selector);
                 else if (saved_ref(v)) {
                     o->as.ref.selector = identity_selector(e, env, v->as.ref.selector, kind.data);

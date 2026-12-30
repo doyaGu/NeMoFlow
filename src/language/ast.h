@@ -1120,6 +1120,7 @@ typedef struct nmf_ast_warning {
 } nmf_ast_warning_t;
 
 struct nmf_ast {
+    bool physical_routes; /* Closed, already ordered region IR. */
     bool linked_document; /* Assembled from independently resolved units. */
     nmf_language_revision_t revision;
     bool extensions;
@@ -1137,7 +1138,8 @@ struct nmf_ast {
 /* Parse one source, or text printed from a tree: the two are written the same
  * way. On failure the result is NULL and `diagnostics` holds the reason; the
  * source text is borrowed only for the duration of the call. */
-nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics);
+nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics, bool physical_routes);
+nmf_status_t nmf_region_syntax(const char *, size_t, nmf_ast_t **, nmf_diagnostic_t *);
 /* One expression written by itself, such as a default a catalog gives as a
  * literal. Its nodes go into `arena`; NULL when the text is anything else. */
 const nmf_ast_expr_t *nmf_syntax_parse_expression(nmf_arena_t *arena, const char *text, size_t size,

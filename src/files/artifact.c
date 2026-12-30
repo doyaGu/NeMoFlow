@@ -76,7 +76,7 @@ static nmf_status_t conflict(nmf_diagnostic_t *d, const char *detail)
 void nmf_file_protocol_hashes(char rules[65], char profile[65])
 {
     static const char delta_rules[] = NMF_REGION_KIND "/native-sync.activity-time.v2"
-        ";frame-delta-2^-29ms;duration-2^-28ms;" NMF_REGION_LAYOUT_DAG ";role-banks-after-origin"
+        ";physical-routes-v1;saved-edge-assertions-v1;frame-delta-2^-29ms;duration-2^-28ms;" NMF_REGION_LAYOUT_DAG ";role-banks-after-origin"
         ";monotonic-wall-batch;wall-delay-ceil-ns;wall-start-elapsed-words"
         ";saved-entity-weak-handle;world-transform;vec3-native-copy"
         CALL_RULES ARRAY_RULES TIMER_RULES;

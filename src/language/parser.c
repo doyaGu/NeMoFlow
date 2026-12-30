@@ -2111,6 +2111,35 @@ static void flow_item(parser_t *p, nmf_ast_item_t *item)
     item->as.flow.count = choices.count;
 }
 
+/* The ledger stores single, resolved edges in physical order. Do not run
+ * the author-level fan-out expansion a second time when reopening it. */
+static void physical_route(parser_t *p, nmf_ast_item_t *item)
+{
+    if (word(p, "data")) {
+        saved_connection(p, item);
+        return;
+    }
+    if (!need_word(p, "pulse"))
+        return;
+    nmf_ast_item_t route = {0};
+    flow_item(p, &route);
+    if (p->failed)
+        return;
+    if (route.as.flow.count || route.as.flow.path.count != 1 ||
+        route.as.flow.source->kind != NMF_EXPR_PATH || route.as.flow.path.steps[0]->kind != NMF_EXPR_PATH) {
+        fail(p, "A saved route must resolve to one physical edge");
+        return;
+    }
+    item->kind = NMF_ITEM_CONNECT;
+    item->as.connect.pulse = true;
+    item->as.connect.from = route.as.flow.source;
+    item->as.connect.to = route.as.flow.path.steps[0];
+    item->as.connect.name = route.as.flow.name;
+    item->as.connect.loops = route.as.flow.loops;
+    if (route.as.flow.visits)
+        item->as.connect.visits = (int16_t)route.as.flow.visits->as.unsigned_integer;
+}
+
 static void activation(parser_t *p, nmf_ast_item_t *item)
 {
     item->kind = NMF_ITEM_ACTIVATION;
@@ -2865,6 +2894,8 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             bool operand = next.kind == NMF_TOKEN_IDENTIFIER || next.kind == NMF_TOKEN_STRING;
             if (body != BODY_GRAPH || p->node_slots || p->external)
                 fail(p, "Pulse connections belong in a graph body");
+            else if (p->tree->physical_routes && operand && word(p, "physical"))
+                physical_route(p, &item);
             else if (at_word(p, "link") || (operand &&
                      (at_word(p, "flow") || at_word(p, "enqueue") || at_word(p, "dispatch"))))
                 fail(p, "Use a bare arrow for pulses, named arguments for data or 'on' for handlers");
@@ -4405,7 +4436,7 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
     return false;
 }
 
-nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
+nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics, bool physical_routes)
 {
     nmf_arena_t arena = {0};
     nmf_ast_t *ast = nmf_arena_alloc(&arena, sizeof(*ast));
@@ -4418,6 +4449,7 @@ nmf_ast_t *nmf_syntax_parse(nmf_source_t source, nmf_diagnostics_t *diagnostics)
         return NULL;
     }
     /* The tree keeps its own copy of the text so that spans stay meaningful. */
+    ast->physical_routes = physical_routes;
     ast->revision = revision;
     ast->source = (nmf_source_t){path, text.data, text.size};
     parser_t p = {.tree = ast, .source = &ast->source, .arena = &arena, .diagnostics = diagnostics};

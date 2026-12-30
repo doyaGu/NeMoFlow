@@ -218,7 +218,7 @@ static void keeps_long_diagnostics(void)
     REQUIRE(!text.failed);
     nmf_diagnostics_t diagnostics = {0};
     nmf_source_t source = {.text = text.data, .size = text.size};
-    REQUIRE(!nmf_syntax_parse(source, &diagnostics));
+    REQUIRE(!nmf_syntax_parse(source, &diagnostics, false));
     nmf_diagnostic_t public = {0};
     nmf_ast_t *tree = NULL;
     REQUIRE(nmf_ast_parse(text.data, text.size, &tree, &public) == NMF_INVALID_SOURCE && !tree);

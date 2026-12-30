@@ -61,19 +61,23 @@ nmf_bound_anchor_t nmf_anchor_find_port(nmf_anchor_objects_t lane, const char *l
 }
 
 nmf_anchor_match_t nmf_anchor_find_edge(nmf_anchor_edges_t lane, uint32_t source, uint32_t target,
-                                       int16_t initial_delay, int16_t current_delay, nmf_bound_anchor_t *out)
+                                       nmf_anchor_assertions_t query, nmf_anchor_edge_t *out)
 {
-    *out = (nmf_bound_anchor_t){0};
-    nmf_bound_anchor_t found = {0};
+    *out = (nmf_anchor_edge_t){0};
+    const nmf_anchor_edge_t *found = NULL;
     for (size_t i = 0; i < lane.count; ++i) {
         const nmf_anchor_edge_t *edge = &lane.items[i];
-        if (edge->identity && edge->source == source && edge->target == target &&
-            edge->initial_delay == initial_delay && edge->current_delay == current_delay) {
-            if (found.identity)
-                return NMF_ANCHOR_AMBIGUOUS;
-            found = (nmf_bound_anchor_t){edge->identity, edge->file_id};
-        }
+        if (!edge->identity || edge->source != source || edge->target != target ||
+            (query.file_id && query.file_id != edge->file_id) ||
+            (query.has_initial && query.initial != edge->initial_delay) ||
+            (query.has_current && query.current != edge->current_delay))
+            continue;
+        if (found)
+            return NMF_ANCHOR_AMBIGUOUS;
+        found = edge;
     }
-    *out = found;
-    return found.identity ? NMF_ANCHOR_UNIQUE : NMF_ANCHOR_MISSING;
+    if (!found)
+        return NMF_ANCHOR_MISSING;
+    *out = *found;
+    return NMF_ANCHOR_UNIQUE;
 }

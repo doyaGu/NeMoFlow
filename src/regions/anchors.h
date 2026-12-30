@@ -46,7 +46,14 @@ nmf_bound_anchor_t nmf_anchor_find_occurrence(nmf_anchor_objects_t, const char *
 bool nmf_anchor_has_name(nmf_anchor_objects_t, const char *name);
 nmf_bound_anchor_t nmf_anchor_find_port(nmf_anchor_objects_t, const char *label, bool numbered,
                                        uint64_t index);
+/* An omitted delay is a wildcard, never a request for zero. */
+typedef struct nmf_anchor_assertions {
+    uint32_t file_id;
+    bool has_initial, has_current;
+    int16_t initial, current;
+} nmf_anchor_assertions_t;
+
 nmf_anchor_match_t nmf_anchor_find_edge(nmf_anchor_edges_t, uint32_t source, uint32_t target,
-                                       int16_t initial_delay, int16_t current_delay, nmf_bound_anchor_t *);
+                                       nmf_anchor_assertions_t, nmf_anchor_edge_t *);
 
 #endif

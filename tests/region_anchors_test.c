@@ -49,16 +49,25 @@ int main(void)
         {401, 301, 311, 5, 0, 41}, {402, 301, 311, 0, 5, 42}, {403, 311, 301, 0, 0, 43},
         {0}, {404, 301, 311, 0, 0, 44}, {404, 301, 311, 0, 0, 44},
     };
-    CHECK(nmf_anchor_find_edge((nmf_anchor_edges_t){edges, 4}, 301, 311, 0, 0, &anchor) == NMF_ANCHOR_MISSING);
-    CHECK(!anchor.identity && !anchor.file_id);
-    CHECK(nmf_anchor_find_edge((nmf_anchor_edges_t){edges, 5}, 301, 311, 0, 0, &anchor) == NMF_ANCHOR_UNIQUE);
-    CHECK(anchor.identity == 404 && anchor.file_id == 44);
-    CHECK(nmf_anchor_find_edge((nmf_anchor_edges_t){edges, 6}, 301, 311, 0, 0, &anchor) == NMF_ANCHOR_AMBIGUOUS);
-    CHECK(!anchor.identity && !anchor.file_id);
-    CHECK(nmf_anchor_find_edge((nmf_anchor_edges_t){edges, 6}, 301, 311, 5, 0, &anchor) == NMF_ANCHOR_UNIQUE);
-    CHECK(anchor.identity == 401 && anchor.file_id == 41);
-    CHECK(nmf_anchor_find_edge((nmf_anchor_edges_t){edges, 6}, 301, 311, 0, 5, &anchor) == NMF_ANCHOR_UNIQUE);
-    CHECK(anchor.identity == 402 && anchor.file_id == 42);
-
+    nmf_anchor_edge_t selected;
+    nmf_anchor_assertions_t query = {.has_initial = true, .has_current = true};
+    nmf_anchor_edges_t lane = {edges, 4};
+    CHECK(nmf_anchor_find_edge(lane, 301, 311, query, &selected) == NMF_ANCHOR_MISSING);
+    CHECK(!selected.identity);
+    lane.count++;
+    CHECK(nmf_anchor_find_edge(lane, 301, 311, query, &selected) == NMF_ANCHOR_UNIQUE);
+    CHECK(selected.identity == 404 && selected.file_id == 44);
+    lane.count++;
+    CHECK(nmf_anchor_find_edge(lane, 301, 311, query, &selected) == NMF_ANCHOR_AMBIGUOUS);
+    CHECK(!selected.identity);
+    query = (nmf_anchor_assertions_t){.has_current = true, .current = 5};
+    CHECK(nmf_anchor_find_edge(lane, 301, 311, query, &selected) == NMF_ANCHOR_UNIQUE);
+    CHECK(selected.identity == 402 && selected.file_id == 42);
+    query = (nmf_anchor_assertions_t){.file_id = 41};
+    CHECK(nmf_anchor_find_edge(lane, 301, 311, query, &selected) == NMF_ANCHOR_UNIQUE);
+    CHECK(selected.identity == 401 && selected.initial_delay == 5 && !selected.current_delay);
+    query.has_initial = true;
+    CHECK(nmf_anchor_find_edge(lane, 301, 311, query, &selected) == NMF_ANCHOR_MISSING);
+    CHECK(nmf_anchor_find_edge(lane, 311, 301, query, &selected) == NMF_ANCHOR_MISSING);
     return EXIT_SUCCESS;
 }

@@ -7,7 +7,7 @@
 #include <string.h>
 
 /* Parse into a syntax tree and report the first diagnostic on failure. */
-nmf_status_t nmf_syntax_read(nmf_source_t source, nmf_ast_t **out, nmf_diagnostic_t *report)
+static nmf_status_t read_tree(nmf_source_t source, nmf_ast_t **out, nmf_diagnostic_t *report, bool physical)
 {
     *out = NULL;
     if (!source.text)
@@ -19,11 +19,21 @@ nmf_status_t nmf_syntax_read(nmf_source_t source, nmf_ast_t **out, nmf_diagnosti
         nmf_diagnostics_add(&diagnostics, NMF_DIAGNOSTIC_SYNTAX, NULL, (nmf_span_t){at, at + 1},
                              "The source contains a NUL byte");
     } else
-        *out = nmf_syntax_parse(source, &diagnostics);
+        *out = nmf_syntax_parse(source, &diagnostics, physical);
     nmf_status_t status = *out ? NMF_OK : nmf_diagnostics_report(&diagnostics, &source, report);
     nmf_diagnostics_release(&diagnostics);
     return status;
 }
+nmf_status_t nmf_syntax_read(nmf_source_t source, nmf_ast_t **out, nmf_diagnostic_t *report)
+{
+    return read_tree(source, out, report, false);
+}
+
+nmf_status_t nmf_region_syntax(const char *text, size_t size, nmf_ast_t **out, nmf_diagnostic_t *report)
+{
+    return read_tree((nmf_source_t){NULL, text, size}, out, report, true);
+}
+
 nmf_status_t nmf_ast_parse(const char *text, size_t size, nmf_ast_t **out,
                            nmf_diagnostic_t *diagnostic)
 {
@@ -129,12 +139,6 @@ static bool placement(nmf_ast_items_t items, const char *body, bool overlay, nmf
         }
         if (overlay && !body && v->kind == NMF_ITEM_REF && !reference_type(v, d))
             return false;
-        if (overlay && !body && ((v->kind == NMF_ITEM_REF && nmf_text_is(v->as.ref.object.text, "edge")) ||
-                                v->kind == NMF_ITEM_FLOW)) {
-            nmf_diagnostics_add(d, NMF_DIAGNOSTIC_CAPABILITY, v->origin, v->span,
-                                "This syntax requires H7 (editing saved pulse edges)");
-            return false;
-        }
         if (v->kind == NMF_ITEM_PORT && !v->as.port.name.text.size) {
             nmf_diagnostics_add(d, NMF_DIAGNOSTIC_STATIC, v->origin, v->span,
                                 "A graph slot name cannot be empty");

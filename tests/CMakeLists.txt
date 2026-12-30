@@ -823,6 +823,8 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME nmf_contracts_syntax COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/test_contracts.py" "$<TARGET_FILE:test_nmf_corpus>")
     if(TARGET test_nmf_engine AND TARGET nmf_cli AND TARGET nmf_unit)
+        add_test(NAME nmf_saved_paths COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_saved_paths.py" "$<TARGET_FILE:nmf_cli>")
         add_test(NAME nmf_pulses COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/test_pulses.py" "$<TARGET_FILE:nmf_cli>"
             "$<TARGET_FILE:test_nmf_engine>" "${libnmo_DATA_DIR}" "$<TARGET_FILE:test_nmf_libnmo_runtime>"

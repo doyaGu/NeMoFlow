@@ -284,7 +284,7 @@ static nmo_status_t read_requests(nmo_document_t *w, const nmf_sources_t *source
                     if (eq(ref->as.ref.name.text.data, endpoint_name(to)))
                         dst = j;
                 }
-                if (!ref_of(ref, "link"))
+                if (!ref_of(ref, "edge"))
                     continue;
                 const nmf_ast_arguments_t *arguments;
                 const char *constructor = nmf_literal_call(ref->as.ref.selector, &arguments);
@@ -527,7 +527,7 @@ static nmo_status_t region_views(const nmf_ledger_t *catalog, const char *sha,
             (size_t)s->root >= s->count || !s->roles[s->root].file_id)
             continue;
         nmf_ast_t *source = NULL;
-        nmf_status_t parsed = nmf_ast_parse(v->source, strlen(v->source), &source, NULL);
+        nmf_status_t parsed = nmf_region_syntax(v->source, strlen(v->source), &source, NULL);
         if (parsed == NMF_OUT_OF_MEMORY)
             return NMO_ERR_NOMEM;
         if (parsed != NMF_OK)

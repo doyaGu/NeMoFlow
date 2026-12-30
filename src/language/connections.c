@@ -760,21 +760,7 @@ static binding_t *named(graph_t *g, nmf_text_t name)
 static void edge_assertion(graph_t *g, const nmf_ast_expr_t *edge)
 {
     const nmf_ast_arguments_t args = edge->as.path.postfix[0].as.call;
-    bool initial = false, current = false;
-    for (size_t i = 2; i < args.count; ++i) {
-        const nmf_ast_expr_t *key = args.items[i].key;
-        int64_t delay;
-        if (!key || key->kind != NMF_EXPR_PATH || key->as.path.count ||
-            !nmf_static_int(args.items[i].value, &delay) ||
-            delay < INT16_MIN || delay > INT16_MAX)
-            break;
-        initial |= nmf_text_is(key->as.path.name.text, "initial_delay");
-        current |= nmf_text_is(key->as.path.name.text, "current_delay");
-    }
-    if (args.count != 4 || !initial || !current) {
-        error(g, edge->span, "edge requires initial_delay and current_delay as signed 16-bit integers");
-        return;
-    }
+    /* edge_keys already checked literal widths and assertion uniqueness. */
     nmf_path_selector_t ends[2];
     for (size_t i = 0; i < 2; ++i) {
         const nmf_ast_expr_t *e = args.items[i].value;
@@ -831,7 +817,7 @@ static void connections(graph_t *g, bool closed)
             connections(b->child, closed);
         else if (v->kind == NMF_ITEM_CONNECT)
             connection(g, b);
-        else if (v->kind == NMF_ITEM_REF && nmf_text_is(v->as.ref.object.text, "link"))
+        else if (v->kind == NMF_ITEM_REF && nmf_text_is(v->as.ref.object.text, "edge"))
             edge_assertion(g, v->as.ref.selector);
         else if (v->kind == NMF_ITEM_DELETE) {
             binding_t *ref = named(g, v->as.remove.text);

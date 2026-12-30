@@ -141,6 +141,11 @@ static nmf_ast_expr_t *flow_end(elaboration_t *e, nmf_ast_items_t items, nmf_ast
     if (bare && child && child->kind == NMF_ITEM_PORT && child->as.port.pulse &&
         child->as.port.lane == (from ? NMF_PORT_IN : NMF_PORT_OUT))
         return x;
+    /* Saved children have no schema until the target owner is bound. */
+    if (!bare && child && child->kind == NMF_ITEM_REF &&
+        (nmf_text_is(child->as.ref.object.text, "node") || nmf_text_is(child->as.ref.object.text, "graph")) &&
+        port_path(x, from ? "out" : "in"))
+        return x;
     if (bare && child && child->kind == NMF_ITEM_PULSE)
         return x;
     if (!child || (child->kind != NMF_ITEM_NODE && child->kind != NMF_ITEM_GRAPH)) {

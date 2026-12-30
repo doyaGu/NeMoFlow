@@ -49,7 +49,7 @@ static bool endpoint(const nmf_ast_expr_t *e, const char *name, const char *port
 static bool connection(const nmf_ast_item_t *v, const char *from, const char *fp, const char *fl,
                        const char *to, const char *tp, const char *tl)
 {
-    return v->kind == NMF_ITEM_CONNECT && !v->as.connect.delays &&
+    return v->kind == NMF_ITEM_CONNECT && !v->as.connect.delays && !v->as.connect.visits &&
            endpoint(v->as.connect.from, from, fp, fl) &&
            endpoint(v->as.connect.to, to, tp, tl);
 }
@@ -276,23 +276,21 @@ static nmo_status_t bind_port(const nmo_object_repository_t *repo, const nmo_obj
 }
 
 static nmo_status_t bind_edge(const nmo_object_repository_t *repo, const nmo_behavior_state_t *root,
-                               uint32_t source, uint32_t target, int16_t initial, int16_t current,
-                               nmf_bound_anchor_t *out, nmf_report_t *r)
+                               uint32_t source, uint32_t target, nmf_anchor_assertions_t query,
+                               nmf_anchor_edge_t *out, nmf_report_t *r)
 {
-    *out = (nmf_bound_anchor_t){0};
     nmf_arena_t arena = {0};
     nmf_anchor_edges_t edges;
     nmo_status_t status = nmf_snapshot_anchor_edges(repo, root, &arena, &edges);
     nmf_anchor_match_t match = status == NMO_OK
-        ? nmf_anchor_find_edge(edges, source, target, initial, current, out) : NMF_ANCHOR_MISSING;
+        ? nmf_anchor_find_edge(edges, source, target, query, out) : NMF_ANCHOR_MISSING;
     nmf_arena_release(&arena);
     NMO_RETURN_IF_ERROR(status);
     if (match == NMF_ANCHOR_AMBIGUOUS)
         return nmf_error(r, NMO_ERR_INVALID_STATE, "E_FLOW_BINDING: ambiguous edge");
     if (match == NMF_ANCHOR_MISSING)
         return nmf_error(r, NMO_ERR_INVALID_STATE,
-                         "E_FLOW_PRECONDITION: no edge matches the endpoints and delays "
-                         "(initial_delay: %d, current_delay: %d)", initial, current);
+                         "E_FLOW_PRECONDITION: no edge matches the endpoints, file ID and delay assertions");
     return NMO_OK;
 }
 static nmo_status_t check_type_names(nmf_ast_items_t items, nmf_report_t *r)
@@ -357,29 +355,33 @@ static bool bridge_body(const nmf_ast_item_t *graph, nmf_bridge_labels_t *labels
     return true;
 }
 
-/* Both saved fields identify the edge, including parallel links. */
-bool nmf_region_edge_delays(const nmf_ast_arguments_t *edge, int16_t *initial, int16_t *current)
+static bool edge_assertions(const nmf_ast_arguments_t *edge, nmf_anchor_assertions_t *q)
 {
-    if (!edge || edge->count != 4 || edge->items[0].key || edge->items[1].key)
+    if (!edge || edge->count < 2 || edge->count > 5 || edge->items[0].key || edge->items[1].key)
         return false;
-    bool has_initial = false, has_current = false;
-    for (size_t i = 2; i < 4; i++) {
+    for (size_t i = 2; i < edge->count; i++) {
         const nmf_ast_argument_t *arg = &edge->items[i];
-        const char *name = arg->key && arg->key->kind == NMF_EXPR_PATH
-                               ? arg->key->as.path.name.text.data : NULL;
-        int64_t delay;
-        if (!nmf_static_int(arg->value, &delay) || delay < INT16_MIN || delay > INT16_MAX)
+        if (!arg->key || arg->key->kind != NMF_EXPR_PATH || arg->key->as.path.count)
             return false;
-        if (!has_initial && eq(name, "initial_delay")) {
-            *initial = (int16_t)delay;
-            has_initial = true;
-        } else if (!has_current && eq(name, "current_delay")) {
-            *current = (int16_t)delay;
-            has_current = true;
+        const char *name = arg->key->as.path.name.text.data;
+        int64_t n;
+        if (eq(name, "file_id") && !q->file_id) {
+            uint64_t id;
+            if (!nmf_literal_unsigned(arg->value, &id) || !id || id > UINT32_MAX)
+                return false;
+            q->file_id = (uint32_t)id;
+        } else if (!nmf_static_int(arg->value, &n) || n < INT16_MIN || n > INT16_MAX) {
+            return false;
+        } else if (eq(name, "initial_delay") && !q->has_initial) {
+            q->initial = (int16_t)n;
+            q->has_initial = true;
+        } else if (eq(name, "current_delay") && !q->has_current) {
+            q->current = (int16_t)n;
+            q->has_current = true;
         } else
             return false;
     }
-    return has_initial && has_current;
+    return true;
 }
 /* Whether a source is anchored: exact objects, documents or scripts, after the libraries it
  * imports by name for the instances it writes as nodes. */
@@ -452,7 +454,7 @@ static nmo_status_t plan_build(nmo_document_t *workspace, const char *sha, const
                           *del = items.data[3], *graph = items.data[4];
     if (!behavior_ref(sr) || !behavior_ref(tr) ||
         (!structural && (!ref_of(sr, "node") || !ref_of(tr, "graph"))) ||
-        !ref_of(lr, "link") || lr->as.ref.type.count ||
+        !ref_of(lr, "edge") || lr->as.ref.type.count ||
         del->kind != NMF_ITEM_DELETE)
         goto shape;
     nmf_bridge_labels_t labels;
@@ -463,16 +465,11 @@ static nmo_status_t plan_build(nmo_document_t *workspace, const char *sha, const
     if (!nmf_name_is(del->as.remove, ln) || !sn || !tn || !ln || !gn || eq(sn, tn) || eq(sn, ln) ||
         eq(sn, gn) || eq(tn, ln) || eq(tn, gn) || eq(ln, gn))
         goto shape;
-    const nmf_ast_arguments_t *edge = nmf_literal_called(lr->as.ref.selector, "edge", 4);
-    int16_t initial, current;
-    if (!nmf_region_edge_delays(edge, &initial, &current)) {
-        if (structural)
-            return nmf_error(r, NMO_ERR_INVALID_ARGUMENT,
-                             "E_FLOW_BINDING: edge requires initial_delay and current_delay as signed 16-bit integers");
-        goto shape;
-    }
-    if (!structural && (initial || current))
-        goto shape;
+    const nmf_ast_arguments_t *edge = NULL;
+    nmf_anchor_assertions_t query = {0};
+    const char *selector = nmf_literal_call(lr->as.ref.selector, &edge);
+    if (!selector || !eq(selector, "edge") || !edge_assertions(edge, &query))
+        return nmf_error(r, NMO_ERR_INVALID_ARGUMENT, "E_FLOW_BINDING: invalid saved edge assertions");
     const nmf_ast_expr_t *se = edge->items[0].value, *te = edge->items[1].value;
     const nmf_ast_item_t *enter = items.data[5], *leave = items.data[6];
     if (se->kind != NMF_EXPR_PATH || !nmf_name_is(se->as.path.name, sn) ||
@@ -519,8 +516,12 @@ static nmo_status_t plan_build(nmo_document_t *workspace, const char *sha, const
     if (graph_exists)
         return nmf_error(r, NMO_ERR_INVALID_STATE,
                          "E_FLOW_PRECONDITION: graph name already exists; Phase 1C replay is unavailable");
-    NMO_RETURN_IF_ERROR(bind_edge(repo, rs, anchors.source.identity, anchors.target.identity, initial, current,
-                                  &anchors.consumed, r));
+    nmf_anchor_edge_t selected;
+    NMO_RETURN_IF_ERROR(bind_edge(repo, rs, anchors.source.identity, anchors.target.identity, query, &selected, r));
+    anchors.consumed = (nmf_bound_anchor_t){selected.identity, selected.file_id};
+    int16_t initial = selected.initial_delay, current = selected.current_delay;
+    if (!structural && (initial || current))
+        goto shape;
     if (root->fidelity_canonical || root->fidelity_unserializable || rs->use_legacy_identifiers ||
         (rs->interface_chunk && !rs->interface_data))
         return nmf_error(r, NMO_ERR_NOT_SUPPORTED,

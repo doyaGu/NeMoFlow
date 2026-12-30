@@ -37,7 +37,7 @@ typedef struct out {
     const nmf_source_t *source; /* Set only when keeping original token anchors. */
     nmf_ast_call_name_fn call_name;
     void *user;
-    bool object_data, format_source;
+    bool object_data, format_source, physical_routes;
     const nmf_set_t *identifiers;
     const nmf_ast_root_t *script; /* The anchored script being written. */
 } out_t;
@@ -1306,8 +1306,10 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
             out_t anchor = before_source(b);
             nmf_printf(anchor.text, "@[file_id: %u] ", v->as.connect.file_id);
         }
-        if (!record && v->as.connect.written) {
-            const nmf_ast_item_t *edge = v->as.connect.written;
+        if (!record && (b->physical_routes || v->as.connect.written)) {
+            const nmf_ast_item_t *edge = b->physical_routes ? v : v->as.connect.written;
+            if (b->physical_routes)
+                text(b, edge->as.connect.pulse ? "physical pulse " : "physical data ");
             endpoint(b, edge->as.connect.from, NULL);
             text(b, " -> ");
             endpoint(b, edge->as.connect.to, NULL);
@@ -1320,7 +1322,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
                 name(b, edge->as.connect.name);
             }
             const nmf_ast_item_t *contract = v->as.connect.contract;
-            if (contract) {
+            if (contract && !b->physical_routes) {
                 text(b, "; activation ");
                 expression(b, contract->as.flow.source);
                 for (size_t i = 0; i < contract->as.flow.path.count; ++i) {
@@ -2063,7 +2065,7 @@ static nmf_status_t print(const nmf_ast_t *ast, char **out, size_t *size, bool t
     nmf_buffer_t b = {0};
     nmf_trivia_layout_t layout = {0};
     bool keep = trivia && ast->trivia;
-    out_t printer = {.text = &b, .format_source = trivia, .detached = detached, .layout = keep ? &layout : NULL,
+    out_t printer = {.text = &b, .physical_routes = ast->physical_routes, .format_source = trivia, .detached = detached, .layout = keep ? &layout : NULL,
                      .source = keep ? &ast->source : NULL, .call_name = call_name, .user = user};
     text(&printer, ""); /* Also return a string for an empty expanded tree. */
     for (size_t i = 0; i < ast->root_count; i++)

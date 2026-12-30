@@ -52,7 +52,7 @@ nmo_status_t nmf_source_parse(nmf_source_t source, nmf_ast_t **out, nmf_report_t
 nmo_status_t nmf_region_parse(const char *text, nmf_ast_t **out, nmf_report_t *report)
 {
     nmf_diagnostic_t diagnostic = {0};
-    nmf_status_t status = nmf_ast_parse(text, strlen(text), out, report ? &diagnostic : NULL);
+    nmf_status_t status = nmf_region_syntax(text, strlen(text), out, report ? &diagnostic : NULL);
     if (report && (status == NMF_INVALID_SOURCE || status == NMF_UNSUPPORTED)) {
         nmf_buffer_t wrapped = {0};
         nmf_printf(&wrapped,
