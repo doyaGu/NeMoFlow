@@ -687,6 +687,7 @@ struct nmf_ast_item {
             nmf_ast_items_t items;
             nmf_dependencies_t bindings;
             nmf_ast_arguments_t arguments;
+            nmf_ast_items_t overrides; /* Values bound by the enclosing graph. */
             struct nmf_ast_record *records; /* A graph in an anchored script. */
             size_t record_count;
         } graph; /* GRAPH and STATE. */
@@ -1178,6 +1179,10 @@ bool nmf_ast_item_children(const nmf_ast_item_t *, nmf_ast_items_t *out);
 /* First match exposed through operators, ignoring the root's own grouping. */
 const nmf_ast_expr_t *nmf_ast_header_match(const nmf_ast_expr_t *);
 const char *nmf_position_role(const nmf_ast_item_t *);
+/* Resolve a label against public data ports before looking at its value.
+ * Returns the number of matches and, for a unique match, its declaration. */
+size_t nmf_component_port(nmf_ast_items_t, const nmf_ast_expr_t *, size_t *);
+bool nmf_component_lane(const nmf_ast_item_t *, nmf_port_kind_t *);
 const nmf_ast_name_t *nmf_ast_item_name(const nmf_ast_item_t *);
 /* Descend through indexed lexical groups without evaluating their indices.
  * The remaining suffix starts at the selected declaration's interface. */

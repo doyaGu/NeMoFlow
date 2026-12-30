@@ -301,6 +301,8 @@ static bool scan_item(const nmf_ast_item_t *v, void *user)
     } else if (v->kind == NMF_ITEM_EXPOSE) {
         if (scan_endpoint(g, v->as.expose.parameter, true, false))
             return true;
+    } else if (v->kind == NMF_ITEM_GRAPH) {
+        skip_keys(g, v->as.graph.arguments);
     } else if (v->kind == NMF_ITEM_NODE) {
         size_t target = nmf_scopes_resolve(g->scopes, g->scope, v->as.node.type);
         if (target != NMF_NO_BLOCK && !block_at(g, target)->info.external)

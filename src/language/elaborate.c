@@ -1678,11 +1678,17 @@ static size_t override_slot(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
     size_t found = items.count;
     for (size_t i = 0, k = 0; i < items.count; i++) {
         const nmf_ast_item_t *have = items.data[i];
-        if (have->kind != NMF_ITEM_PORT || have->as.port.pulse ||
-            have->as.port.lane != want->as.port.lane)
+        nmf_port_kind_t lane;
+        if (have->kind == NMF_ITEM_EXPOSE)
+            lane = have->as.expose.output ? NMF_PORT_OUT : NMF_PORT_IN;
+        else if (have->kind == NMF_ITEM_PORT && !have->as.port.pulse)
+            lane = have->as.port.lane;
+        else
             continue;
-        nmf_text_t name = have->as.port.lane == NMF_PORT_TARGET && target_name
-                              ? literal(target_name) : have->as.port.name.text;
+        if (lane != want->as.port.lane)
+            continue;
+        nmf_text_t name = lane == NMF_PORT_TARGET && target_name
+                              ? literal(target_name) : nmf_ast_item_name(have)->text;
         if (index ? k == (size_t)ordinal : nmf_text_equal(name, want->as.port.name.text)) {
             if (found != items.count) {
                 fail(e, want->span, "Slot name '%s' is ambiguous in this lane; use an index",
@@ -2112,10 +2118,43 @@ static void override_values(elaboration_t *e, nmf_static_scope_t *env, nmf_ast_i
         }
         const nmf_ast_item_t *have = items.data[at];
         if (seen[at]) {
-            fail(e, want->span, "Slot '%s' is overridden twice", have->as.port.name.text.data);
+            fail(e, want->span, "Slot '%s' is overridden twice", nmf_ast_item_name(have)->text.data);
             return;
         }
         seen[at] = true;
+        if (have->kind == NMF_ITEM_EXPOSE) {
+            const nmf_ast_expr_t *path = have->as.expose.parameter;
+            if (have->as.expose.output || !want->as.port.value || path->kind != NMF_EXPR_PATH ||
+                path->as.path.count != 1 || path->as.path.postfix->kind != NMF_POSTFIX_PORT) {
+                fail(e, want->span, "An exposed input can only receive an input value");
+                return;
+            }
+            nmf_ast_items_t *child = NULL;
+            for (size_t j = 0; j < items.count; ++j) {
+                nmf_ast_item_t *v = items.data[j];
+                if ((v->kind == NMF_ITEM_GRAPH || v->kind == NMF_ITEM_NODE) &&
+                    nmf_text_equal(nmf_ast_item_name(v)->text, path->as.path.name.text)) {
+                    child = v->kind == NMF_ITEM_GRAPH ? &v->as.graph.items : &v->as.node.body;
+                    break;
+                }
+            }
+            if (!child) {
+                fail(e, want->span, "Missing child of exposed input");
+                return;
+            }
+            nmf_ast_item_t *inner = clone(e, want);
+            if (!inner)
+                return;
+            nmf_ast_expr_t *key = path->as.path.postfix->as.port.index;
+            nmf_text_t name;
+            if (nmf_static_string(key, &name)) {
+                inner->as.port.name.text = name;
+                inner->as.port.override_index = NULL;
+            } else
+                inner->as.port.override_index = key;
+            override_values(e, env, (nmf_ast_items_t){&inner, 1}, child, NULL, 0);
+            continue;
+        }
         nmf_guid_t host = have->as.port.host_type;
         bool native = host.d1 || host.d2;
         nmf_ast_type_ref_t retype = {0};
@@ -3146,15 +3185,19 @@ static const nmf_ast_item_t *own_bindings(elaboration_t *e, nmf_static_scope_t *
     return v;
 }
 
+#include "component_binding.inc"
+
 static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env, const symbols_t *syms,
                                        nmf_ast_items_t input)
 {
     item_list_t out = {0}, links = {0};
     bool changed = false;
     for (size_t i = 0; i < input.count && !e->st.failed; i++) {
-        const nmf_ast_item_t *v = input.data[i];
-        bool node = v->kind == NMF_ITEM_NODE;
-        if (!node) {
+        const nmf_ast_item_t *v = assemble_component(e, env, syms, input.data[i], &links);
+        changed |= v != input.data[i];
+        if (e->st.failed)
+            break;
+        if (v->kind != NMF_ITEM_NODE) {
             const nmf_ast_item_t *item = own_bindings(e, env, syms, v, &links);
             changed |= v != item;
             append(e, &out, item);
@@ -3319,7 +3362,6 @@ static const nmf_extern_type_t *declared_guid(const elaboration_t *e, nmf_guid_t
     return NULL;
 }
 
-static const void *resolve_native_node(elaboration_t *e, const nmf_ast_item_t *node);
 
 static nmf_ast_type_ref_t child_slot_type(elaboration_t *e, nmf_static_scope_t *env,
                                           const nmf_ast_item_t *child, const nmf_ast_expr_t *param,
@@ -4403,6 +4445,10 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
                 e->frame = child.parent;
                 o->as.graph.name = scoped(e, prefix, v->as.graph.name);
                 o->as.graph.items = (nmf_ast_items_t){body.items, body.count};
+                if (!e->st.failed && v->as.graph.overrides.count) {
+                    override_values(e, env, v->as.graph.overrides, &o->as.graph.items, NULL, 0);
+                    o->as.graph.overrides = (nmf_ast_items_t){0};
+                }
                 append(e, output, o);
             }
             break;
@@ -4660,9 +4706,29 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
         out->as.script.type = (nmf_ast_type_name_t){0};
         out->as.script.arguments = (nmf_ast_arguments_t){0};
         const nmf_static_scope_t *instance = NULL;
-        if (!instantiate(e, globals, NULL, root->as.script.arguments, root->span, (nmf_ast_name_t){0}, definition, 0,
+        nmf_ast_arguments_t args = root->as.script.arguments;
+        item_list_t defaults = {0}, links = {0};
+        const nmf_ast_root_t *block = definition->declaration->root;
+        if (args.count)
+            component_arguments(e, globals, NULL, block, block->as.block.items, &args,
+                                (nmf_ast_name_t){0}, &links, &defaults);
+        if (e->st.failed || !instantiate(e, globals, NULL, args, root->span, (nmf_ast_name_t){0}, definition, 0,
                          &out->as.script.items, &instance))
             return NULL;
+        override_values(e, globals, (nmf_ast_items_t){defaults.items, defaults.count}, &out->as.script.items, NULL, 0);
+        if (links.count) {
+            for (size_t i = 0; i < out->as.script.items.count; ++i)
+                append(e, &body, out->as.script.items.data[i]);
+            for (size_t i = 0; i < links.count; ++i) {
+                nmf_ast_item_t *link = links.items[i];
+                if (!link->as.connect.remote_from && !link->as.connect.remote_to) {
+                    fail(e, link->span, "Script arguments must not capture private slots of their instance");
+                    return NULL;
+                }
+                append(e, &body, link);
+            }
+            out->as.script.items = (nmf_ast_items_t){body.items, body.count};
+        }
         if (instance)
             nmf_fact_arguments(&e->st, e->st.facts->owner, instance);
         keep_identity(e, definition, root->span, &out->as.script.items);

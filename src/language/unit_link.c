@@ -733,6 +733,12 @@ static bool expression(const expr_t *expr, void *user)
     if (e->kind != NMF_EXPR_PATH || e->as.path.base || !e->as.path.name.text.size)
         return l->status != NMF_OK;
     name_t first = e->as.path.name;
+    if (!l->saved_line && e->as.path.count) {
+        const nmf_ast_postfix_t *end = &e->as.path.postfix[e->as.path.count - 1];
+        if (end->kind == NMF_POSTFIX_PORT &&
+            (nmf_text_is(end->as.port.lane.text, "local") || nmf_text_is(end->as.port.lane.text, "setting")))
+            return bad(l, first, "use an explicitly exported position instead of a private slot of");
+    }
     /* A local's native "is myself" bit is part of its saved value. */
     if (l->saved_line && l->saved_line->kind == NMF_ITEM_PORT &&
         l->saved_line->as.port.lane == NMF_PORT_LOCAL && l->saved_line->as.port.value == e &&

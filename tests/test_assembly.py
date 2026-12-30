@@ -87,6 +87,58 @@ def contracts(directory, cli, unit, engine, data):
             pin[0] = a; pin["Pin 0"] = a;
         }}""", "Duplicate operation slot")
 
+    shared = edges(build("shared", """script S {
+        pin Source: int = 7;
+        pin Tap: int from Source;
+        pin Published: int from First.pin[1];
+        graph First with (Input: Tap) { pin Input:int; pin Alias:int from Input; }
+    }"""))
+    chain = list(ids(shared, "Published", "Alias", "Input", "Tap", "Source"))
+    assert all(shared[x][2] == [y] for x, y in zip(chain, chain[1:])), shared
+
+    feedback = """import operations as O;
+        script S { local total:int; local amount:int = 1; pout snapshot:int = 0;
+            graph Relay with (value: snapshot) { pin value:int; pin next:int from value; }
+            expose Relay.pin["next"] as pin feed;
+            operation accumulate: O.Addition(int,int) -> int with {
+                pin[0] = total; pin[1] = amount; pout[0] writes total;
+            }
+            operation publish: O.Addition(int,int) -> int with {
+                pin[0] = feed; pin[1] = amount; pout[0] writes snapshot;
+            }
+        }"""
+    rows = edges(build("stored", feedback))
+    total, amount, snapshot, value, forward = ids(rows, "total", "amount", "snapshot", "value", "next")
+    assert rows[forward][2] == [value] and rows[value][2] == [snapshot]
+    a, b = (row[2] for row in rows.values() if row[1] == "operation")
+    assert [rows[i][2] for i in a + b] == [[total], [amount], [total], [forward], [amount], [snapshot]]
+    build("opCycle", feedback.replace("= total;", "= accumulate.pout[0];"), "cyclic parameter")
+
+    cross = """script S { local x:float=1; local y:float;
+        node n:Threshold(pin["X"]:x, pout["X"]:writes y); }"""
+    rows = edges(build("cross", cross))
+    x, y = ids(rows, "x", "y")
+    assert [r[1:] for r in rows.values() if r[0] == "X"] == [("input", [x]), ("output", [y])]
+    build("ambiguous", cross.replace('pout["X"]', 'X'), "Ambiguous component")
+    build("duplicateSlot", cross.replace('pout["X"]', 'pin[0]'), "Duplicate binding")
+    build("mode", cross.replace('writes y', 'y'), "requires writes")
+    build("private", "script S {graph G {local a:int;} pin tap:int from G.local[0];}", "private slot")
+    build("twoSources", """script S {pin x:int; graph Y with (a:x){pin b:int;pin a:int from b;} }""",
+          "explicit source")
+    build("exposeValue", """block B { graph G {pin p:int;} expose G.pin[0] as pin visible; }
+        script S {node n:B(visible:3);}""")
+    build("literal", "block B<T>{pin x:T;} script S {node n:B(x:5);}")
+    build("root", "block B {pin x:int;} script S = B(x:3);")
+    module = directory / "block.nmf"
+    module.write_text("export block B<T> {pin x:T; pout y:T;}")
+    generic = """import "./block.nmf" as M;
+        script S {local v:int=3; node n:M.B(x:v,y:writes v);}"""
+    by_name = build("byName", generic)
+    indexed = build("indexed", generic.replace("x:v,y:writes v", 'pout[0]:writes v,pin["x"]:v'))
+    assert by_name.read_bytes() == indexed.read_bytes()
+    build("conflicting", generic.replace("node n", "local b:bool; node n").replace("writes v", "writes b"),
+          "Conflicting evidence")
+
 
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:

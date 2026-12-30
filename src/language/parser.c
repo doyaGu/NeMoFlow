@@ -785,8 +785,6 @@ static nmf_ast_arguments_t arguments(parser_t *p, unsigned depth, arg_site_t sit
             const nmf_ast_expr_t *key = argument.value;
             if (key && !simple_key && !(site == COMPONENT_ARGS && lane_label(key)))
                 fail_at(p, key->span, "An argument's key is a name or a quoted name");
-            if (key && !simple_key)
-                pending_at(p, key->span, 2, "Indexed component arguments");
             argument.key = argument.value;
             argument.value = actual(p, depth, site);
             if (nmf_selector_file_id_key(key) && argument.value &&
@@ -2802,7 +2800,6 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             if (p->lex.kind == '(')
                 item.as.graph.bindings = dependencies(p, true);
             if (at_word(p, "with")) {
-                pending(p, 2, "Nested graph arguments");
                 advance(p);
                 item.as.graph.arguments = type_arguments(p, NULL);
             }

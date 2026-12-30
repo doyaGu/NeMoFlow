@@ -769,7 +769,7 @@ static nmf_ast_items_t dependency_uses(elaboration_t *e, nmf_ast_items_t items)
                 break;
             const nmf_block_t *b = a->as.node.type.count ?
                 nmf_blocks_resolve(&e->blocks, e->frame->scope, a->as.node.type) : NULL;
-            if (!b || b->info.external)
+            if ((!b || b->info.external) && a->as.node.positional)
                 v->as.node.arguments = dependency_arguments(e, a->as.node.arguments);
             v->as.node.destination = dependency_use(e, a->as.node.destination, true);
             item_list_t body = {0};

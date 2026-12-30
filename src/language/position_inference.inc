@@ -70,6 +70,10 @@ static type_t *position_evidence(env_t *e, const expr_t *x, position_cell_t *tar
         if (b && !b->stable)
             return b->value.type;
         const item_t *a = graph_item(e, name);
+        if (a && a->kind == NMF_ITEM_WIRE)
+            return slot_type(e, a->as.wire.type);
+        if (a && a->kind == NMF_ITEM_OPERATION)
+            return slot_type(e, a->as.operation.function.result);
         if (a && a->kind == NMF_ITEM_PORT && !a->as.port.pulse && a->as.port.type.name.text.size)
             return slot_type(e, a->as.port.type);
         if (a && a->kind == NMF_ITEM_NODE && same(a->as.node.alias, name)) {

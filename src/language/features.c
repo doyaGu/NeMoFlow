@@ -51,6 +51,59 @@ const char *nmf_position_role(const nmf_ast_item_t *x)
     }
 }
 
+bool nmf_component_lane(const nmf_ast_item_t *v, nmf_port_kind_t *lane)
+{
+    if (v->kind == NMF_ITEM_EXPOSE) {
+        *lane = v->as.expose.output ? NMF_PORT_OUT : NMF_PORT_IN;
+        return true;
+    }
+    if (v->kind != NMF_ITEM_PORT || v->as.port.pulse || v->as.port.disabled || v->as.port.absent)
+        return false;
+    *lane = v->as.port.lane;
+    return *lane == NMF_PORT_IN || *lane == NMF_PORT_OUT || *lane == NMF_PORT_TARGET;
+}
+
+size_t nmf_component_port(nmf_ast_items_t slots, const nmf_ast_expr_t *key, size_t *index)
+{
+    nmf_text_t name = {0}, direction = {0};
+    uint64_t number = UINT64_MAX;
+    if (!key)
+        return 0;
+    if (key->kind == NMF_EXPR_PATH && !key->as.path.count)
+        name = key->as.path.name.text;
+    else {
+        if (key->kind == NMF_EXPR_PATH && key->as.path.count == 1 &&
+            key->as.path.postfix->kind == NMF_POSTFIX_INDEX) {
+            direction = key->as.path.name.text;
+            key = key->as.path.postfix->as.index;
+        }
+        if (!key || key->kind != NMF_EXPR_VALUE)
+            return 0;
+        if (key->as.value->kind == NMF_VALUE_STRING)
+            name = key->as.value->as.text;
+        else if (direction.size && key->as.value->kind == NMF_VALUE_UNSIGNED)
+            number = key->as.value->as.unsigned_integer;
+        else
+            return 0;
+    }
+    size_t count = 0, ordinal = 0;
+    for (size_t i = 0; i < slots.count; ++i) {
+        const nmf_ast_item_t *slot = slots.data[i];
+        nmf_port_kind_t lane;
+        if (!nmf_component_lane(slot, &lane))
+            continue;
+        if (direction.size && !nmf_text_is(direction, lane == NMF_PORT_IN ? "pin" :
+                                          lane == NMF_PORT_OUT ? "pout" : "target"))
+            continue;
+        if (name.data ? nmf_text_equal(name, nmf_ast_item_name(slot)->text) : number == ordinal) {
+            *index = i;
+            ++count;
+        }
+        ++ordinal;
+    }
+    return count;
+}
+
 const nmf_ast_name_t *nmf_ast_item_name(const nmf_ast_item_t *item)
 {
     switch (item->kind) {
@@ -441,6 +494,9 @@ bool nmf_ast_search_items(const nmf_ast_search_t *s, nmf_ast_items_t items)
         case NMF_ITEM_REG:
         case NMF_ITEM_CONST:
             found = nmf_ast_search_expr(s, v->as.variable.value);
+            break;
+        case NMF_ITEM_GRAPH:
+            found = search_arguments(s, v->as.graph.arguments);
             break;
         case NMF_ITEM_NODE:
             found = search_arguments(s, v->as.node.arguments) ||

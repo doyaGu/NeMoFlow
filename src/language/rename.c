@@ -401,6 +401,14 @@ static void walk_item(renaming_t *r, const scope_t *scope, nmf_ast_item_t *item)
         return;
     case NMF_ITEM_EXPOSE:
         walk_expr(r, scope, item->as.expose.parameter, false);
+        walk_expr(r, scope, item->as.expose.binding, false);
+        return;
+    case NMF_ITEM_GRAPH:
+        walk_arguments(r, scope, &item->as.graph.arguments);
+        return;
+    case NMF_ITEM_OPERATION:
+        for (size_t i = 0; i < item->as.operation.bindings.count; ++i)
+            walk_item(r, scope, item->as.operation.bindings.data[i]);
         return;
     case NMF_ITEM_NODE:
         walk_arguments(r, scope, &item->as.node.arguments);
