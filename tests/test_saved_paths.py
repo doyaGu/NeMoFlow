@@ -46,9 +46,12 @@ document {
             raise AssertionError('lost a physical edge dependency')
 
 
-def managed(folder, cli):
+def managed(folder, cli, unit, data):
+    os.environ['NMO_DATA_DIR'] = data
+    library = Path(__file__).resolve().parents[1] / 'library'
+
     def run(*args, **kw):
-        return invoke(cli, '--library', Path(__file__).resolve().parents[1] / 'library', *args, **kw)
+        return invoke(cli, '--library', library, *args, **kw)
 
     def raw(doc):
         out = folder / 'inspect.nmf'
@@ -92,6 +95,13 @@ def managed(folder, cli):
     source.write_text(original.replace('current_delay: 2', 'current_delay: 65534', 1))
     signed = folder / 'signed.nms'
     run('compile', '--new', source, '-o', signed)
+    # Recreate the preimage from a relocated package in a different
+    # compiler entry point. No edit source or original map travels with it.
+    sealed = folder / 'preimage.nmfp'
+    run('decompile', '--objects', '--lift', signed, '-o', sealed)
+    isolated = folder / 'replay-base'
+    isolated.mkdir()
+    moved = sealed.rename(isolated / 'moved.nmfp')
     for i, assertion in enumerate([f', initial_delay:2, file_id:{ids[0]}, current_delay:-2',
                                    ', current_delay:-2', f', file_id:{ids[1]}']):
         edit.write_text(bridge.replace('ASSERT', assertion))
@@ -104,8 +114,9 @@ def managed(folder, cli):
         assert again.read_bytes() == out.read_bytes()
         edit.unlink()
         replay = folder / f'replay{i}.nms'
-        clean = folder / f'clean{i}.nms'
-        clean.write_bytes(signed.read_bytes())
+        clean = isolated / f'clean{i}.nms'
+        invoke(unit, 'compile', '--library', library, '-o', clean, moved)
+        assert clean.read_bytes() == signed.read_bytes()
         run('apply-patch', patch, clean, '-o', replay)
         assert replay.read_bytes() == out.read_bytes()
         for wrong in (base, replay):
@@ -275,6 +286,6 @@ def package(folder, cli, unit, data):
 if __name__ == '__main__':
     activation_order()
     with TemporaryDirectory() as tmp:
-        managed(Path(tmp), sys.argv[1])
+        managed(Path(tmp), *sys.argv[1:])
         countdown(Path(tmp), sys.argv[1])
         package(Path(tmp), *sys.argv[1:])
