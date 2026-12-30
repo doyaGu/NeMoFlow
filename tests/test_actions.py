@@ -326,6 +326,11 @@ start->[a.start,b.start]; left->a.tick;right->b.tick; a.first->newItem; b.first-
     assert events.index("may-fault") < events.index("assign") < events.index("reject"), events
     assert events.count("read") == 3 and all(r[5].endswith("#Example.n") for r in rows if r[2]=="read"), rows
     assert rows[-2][2] == "cost" and int(rows[-2][3]) > 0
+    before.write_text(script("call validate(pass:true) else {return;};",
+          "action validate(pass:bool) rejects {if !pass {reject;}}"))
+    replace(before.read_text().replace("pass:true", "pass:false"), "argument")
+    before.write_text(script("n=1;", "action f(){}", "go -> missed;"))
+    replace(before.read_text().replace("go -> missed;", "go -> missed delay visits(1);"), "schedule")
     before.write_text(script("call sum(dst:inout n);",
           "action sum(inout dst:int){for i in 1..=4 {dst=dst+i;}}"))
     summary = invoke(unit, "effects", "--library", library, before)

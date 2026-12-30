@@ -10,7 +10,7 @@ typedef struct {
     effect_use_t use;
     sync_local_t *locals;
     size_t depth, cost;
-    bool unknown;
+    bool unknown, sampling;
 } sync_t;
 
 static void sync_binding(sync_t *p, name_t n, const nmf_unpack_t *unpack)
@@ -214,8 +214,15 @@ static void sync_invoke(sync_t *p, const expr_t *x)
         const nmf_dependency_t *d = NULL;
         if (key && key->kind == NMF_EXPR_PATH)
             effect_actual(&frame, key->as.path.name.text, &d);
-        if (!d)
+        if (!d) {
+            /* Changing a value actual can enable a previously impossible
+             * rejection even when both bodies have the same event list. */
             sync_expr(p, args.items[i].value);
+            nmf_span_t at = args.items[i].value->span;
+            if (key)
+                at.begin = key->span.begin;
+            event(p, "argument", sync_source(p, at), at);
+        }
     }
     event(p, "call", r->name.text.data, x->span);
     sync_t nested = *p;
@@ -257,7 +264,7 @@ static void sync_body(sync_t *p, nmf_ast_block_t b)
             sync_expr(p, v->as.assign.value);
             if (v->as.assign.compound)
                 event(p, "may-fault", "compound", v->span);
-            effect_access(&p->use, place, "assign", false);
+            effect_access(&p->use, place, p->sampling ? "stage" : "assign", false);
             break;
         }
         case NMF_STMT_RETURN:
@@ -288,6 +295,7 @@ static void sync_body(sync_t *p, nmf_ast_block_t b)
         }
         case NMF_STMT_MATCH:
             sync_expr(p, v->as.match.subject);
+            event(p, "guard", sync_source(p, v->as.match.subject->span), v->span);
             for (size_t j = 0; j < v->as.match.count; ++j) {
                 nmf_match_arm_t *a = &v->as.match.arms[j];
                 event(p, "arm", a->name.text.data, a->name.span);
@@ -306,6 +314,7 @@ static void sync_body(sync_t *p, nmf_ast_block_t b)
             break;
         case NMF_STMT_CASE:
             sync_expr(p, v->as.select.value);
+            event(p, "guard", sync_source(p, v->as.select.value->span), v->span);
             for (size_t j = 0; j < v->as.select.arm_count; ++j) {
                 nmf_ast_case_arm_t *arm = &v->as.select.arms[j];
                 for (size_t z = 0; z < arm->label_count; ++z)
@@ -344,7 +353,9 @@ static void sync_body(sync_t *p, nmf_ast_block_t b)
         }
         case NMF_STMT_UPDATE:
             event(p, "sample", "update", v->span);
+            p->sampling = true;
             sync_body(p, v->as.update);
+            p->sampling = false;
             event(p, "commit", "update", v->span);
             break;
         default:

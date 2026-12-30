@@ -466,6 +466,12 @@ static void effect_walk(const effect_scope_t *f, size_t depth)
             sync_t port = {.use = {f, f->path, "sync-1", NULL}};
             event(&port, "port", sync_source(&port, v->span), v->span);
         }
+        if (s->synchronous && (v->kind == NMF_ITEM_FLOW || v->kind == NMF_ITEM_ACTIVATION ||
+                               v->kind == NMF_ITEM_ORDER || v->kind == NMF_ITEM_LIFECYCLE)) {
+            /* A synchronous prefix cannot stand in for its delivery topology. */
+            sync_t route = {.use = {f, f->path, "sync-1", NULL}};
+            event(&route, "schedule", sync_source(&route, v->span), v->span);
+        }
         if (s->synchronous && v->kind == NMF_ITEM_HANDLER) {
             sync_entry(use, NULL, v->as.handler.event->span, v->as.handler.body);
             continue;
