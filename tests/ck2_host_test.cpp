@@ -582,11 +582,11 @@ void check_build_script_and_mid_failure_rollback(CKContext &ctx, const char *lib
         "    pulse Unused;\n"
         "    expose targeted.pin[0] as pin AmountAlias;\n"
         "    expose targeted.pout[0] as pout TotalAlias;\n"
-        "    link Start -> a.in[0];\n"
-        "    link a.out[0] -> Hop;\n"
-        "    link Hop -> b.in[0];\n"
-        "    link b.out[0] -> Done;\n"
-        "    link Recipient -> targeted.target[0];\n"
+        "    Start -> a.in[0];\n"
+        "    a.out[0] -> Hop;\n"
+        "    Hop -> b.in[0];\n"
+        "    b.out[0] -> Done;\n"
+        "    Recipient -> targeted.target[0];\n"
         "    link queued = Sample -> Late { current_delay: 2, initial_delay: 7 };\n"
         "}\n";
     nmf_source_t src{"pipe.nmf", valid_src.data(), valid_src.size()};
@@ -640,8 +640,8 @@ void check_build_script_and_mid_failure_rollback(CKContext &ctx, const char *lib
         "    out Done;\n"
         "    node a: L.Nop;\n"
         "    local missing: T.Group = object(file_id: 999999);\n"
-        "    link Start -> a.in[0];\n"
-        "    link a.out[0] -> Done;\n"
+        "    Start -> a.in[0];\n"
+        "    a.out[0] -> Done;\n"
         "}\n";
     nmf_source_t bad{"broken.nmf", bad_src.data(), bad_src.size()};
     {

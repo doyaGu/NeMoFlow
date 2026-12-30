@@ -29,9 +29,9 @@ static bool make_origin(nmo_context_t *ctx, nmf_report_t *report)
     for (size_t i = 0; i < sizeof(messages) / sizeof(*messages); ++i)
         nmf_printf(&source, " node Seed%zu: \"Wait Message\" { in In; in Stop; out Out;"
                             " pin Message: Message = message(\"%s\"); }\n", i, messages[i]);
-    nmf_printf(&source, " node Source: Nop; graph Target { in In; out Out; link In -> Out; }\n"
-                        " link Start -> Source.in[0]; link Source.out[0] -> Target.in[0];\n"
-                        " link Target.out[0] -> Done;\n}\n");
+    nmf_printf(&source, " node Source: Nop; graph Target { in In; out Out; In -> Out; }\n"
+                        " Start -> Source.in[0]; Source.out[0] -> Target.in[0];\n"
+                        " Target.out[0] -> Done;\n}\n");
     bool ok = !source.failed && write_source("base.nmf", source.data);
     free(source.data);
     nmo_document_t *doc = NULL;
@@ -82,17 +82,17 @@ static bool wrap(const char *path, const char *destination)
     nmf_append(&out, text, root->span.begin);
     nmf_printf(&out, "overlay Edit for script(\"Main\") {\n"
                      " ref src: node<Nop> = path(\"Source\"); ref dst: graph = path(\"Target\");\n"
-                     " ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);\n"
+                     " ref old: edge = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0);\n"
                      " delete old;\n graph Relay { in Run; out Done;\n");
     if (root->kind == NMF_ROOT_SCRIPT)
         nmf_printf(&out, " graph Worker %s\n", text + root->as.script.owner->span.end);
     else
         nmf_printf(&out, " node Worker: %s\n", text + root->as.script.type.segments[0].span.begin);
-    nmf_printf(&out, " link Run -> Worker.in[0];\n");
+    nmf_printf(&out, " Run -> Worker.in[0];\n");
     const nmf_behavior_t *behavior = set.items[0].model;
     if (behavior->output_count && !behavior->outputs[0].node.size)
-        nmf_printf(&out, " link Worker.out[0] -> Done;\n");
-    nmf_printf(&out, " }\n link src.out[0] -> Relay.in[0]; link Relay.out[0] -> dst.in[0];\n}\n");
+        nmf_printf(&out, " Worker.out[0] -> Done;\n");
+    nmf_printf(&out, " }\n src.out[0] -> Relay.in[0]; Relay.out[0] -> dst.in[0];\n}\n");
     ok = !out.failed && write_source(destination, out.data);
 done:
     if (!ok)

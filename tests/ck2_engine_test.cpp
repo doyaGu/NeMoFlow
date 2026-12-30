@@ -670,10 +670,11 @@ Outcome run_scenario(const Entry &entry, const std::string &seed, std::string &s
                 continue;
             }
             nmf_test_input_t input{};
-            if (nmf_test_pin_input(b, w, n, &input)) {
-                CKParameterLocal *slot = unique_local(input.local);
-                if (nmf_world_parameter(world, w[1], input.value) != NMF_OK || !slot ||
-                    slot->SetValue(&input.word, sizeof(input.word)) != CK_OK) {
+            if (nmf_test_pin_input(&scenario, w, n, &input)) {
+                CKParameterLocal *slot = input.local[0] ? unique_local(input.local) : 0;
+                if (nmf_world_parameter(world, w[1], input.value) != NMF_OK ||
+                    (input.local[0] && (!slot ||
+                    slot->SetValue(&input.word, sizeof(input.word)) != CK_OK))) {
                     summary += entry.stem + ":" + std::to_string(line_number) +
                                ": cannot set pin input in both engines\n";
                     agreed = false;

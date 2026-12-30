@@ -20,7 +20,7 @@ endif()
 run_cmake(--install "${BUILD_DIR}" --prefix "${SCRATCH}/prefix" ${config_args})
 file(MAKE_DIRECTORY "${SCRATCH}/consumer")
 if(EXISTS "${SCRATCH}/prefix/${BINDIR}/nemoflow-unit${EXE_SUFFIX}")
-    file(WRITE "${SCRATCH}/consumer/scene.nmf" "script Relay { in go; out done; flow go -> done; }\n")
+    file(WRITE "${SCRATCH}/consumer/scene.nmf" "script Relay { in go; out done; go -> done; }\n")
     execute_process(COMMAND "${SCRATCH}/prefix/${BINDIR}/nemoflow-unit${EXE_SUFFIX}" check
         --root "${SCRATCH}/consumer" --library "${SCRATCH}/prefix/${LIBRARY}"
         "${SCRATCH}/consumer/scene.nmf" RESULT_VARIABLE result)

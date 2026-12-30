@@ -8,23 +8,23 @@ configure_file("${samples}/cli-templates-000.nmf" "${dir}/shared/chain parts.nmf
 file(WRITE "${dir}/Script.nmf" [=[
 script Script {
     in Go; out End; out End2;
-    node Source: Nop; graph Target { in A; out B; link A -> B; }
-    node Source2: Nop; graph Target2 { in A; out B; link A -> B; }
+    node Source: Nop; graph Target { in A; out B; A -> B; }
+    node Source2: Nop; graph Target2 { in A; out B; A -> B; }
     node Sink: Nop; node Sink2: Nop;
-    link Go -> Source.in[0]; link Source.out[0] -> Target.in[0];
-    link Target.out[0] -> Sink.in[0]; link Sink.out[0] -> End;
-    link Go -> Source2.in[0]; link Source2.out[0] -> Target2.in[0];
-    link Target2.out[0] -> Sink2.in[0]; link Sink2.out[0] -> End2;
+    Go -> Source.in[0]; Source.out[0] -> Target.in[0];
+    Target.out[0] -> Sink.in[0]; Sink.out[0] -> End;
+    Go -> Source2.in[0]; Source2.out[0] -> Target2.in[0];
+    Target2.out[0] -> Sink2.in[0]; Sink2.out[0] -> End2;
 }
 ]=])
 file(WRITE "${dir}/Gameplay_Energy.nmf" [=[
 script Gameplay_Energy {
     in Go; out End;
     node Delayer: Delayer with { pin "Time to Wait" = 0ms; }
-    graph "sub Life" { in A; out B; link A -> B; }
+    graph "sub Life" { in A; out B; A -> B; }
     node Sink: Nop;
-    link Go -> Delayer.in[0]; link Delayer.out["Out"] -> "sub Life".in[0];
-    link "sub Life".out[0] -> Sink.in[0]; link Sink.out[0] -> End;
+    Go -> Delayer.in[0]; Delayer.out["Out"] -> "sub Life".in[0];
+    "sub Life".out[0] -> Sink.in[0]; Sink.out[0] -> End;
 }
 ]=])
 
@@ -73,8 +73,8 @@ foreach(key IN LISTS structural ITEMS qualified-nop qualified-relay)
         # The original Data template substitutes the Counter body here.
         string(REPLACE "COUNTER" [=[node counter: Counter {
             in In; in "Loop In"; out Out; out "Loop Out";
-            pin Count: int; pin "Start Index": int = 1; pin Step: int = 1;
-            pout Value: int = 0;
+            pin Count: int from limit; pin "Start Index": int = 1; pin Step: int = 1;
+            pout Value: int = 0 writes [latest, result];
         }]=] source "${source}")
     endif()
     set(script Probe)
@@ -105,13 +105,11 @@ foreach(key IN LISTS structural ITEMS qualified-nop qualified-relay)
     local literal: "2D Curve" = subchunk(bytes"000007000400000034120000000000000000A03F000020C0");
     local copied_message: Message = saved_value(file_id: 102);
     node listener: "Wait Message" {
-        target Target: "Behavioral Object";
-        in In; in Stop; out Out; pin Message: Message;
+        target Target: "Behavioral Object" from actor;
+        in In; in Stop; out Out; pin Message: Message from ping;
     }
-    link actor -> listener.target[0];
-    link ping -> listener.pin[0];
-    link Activate -> listener.in[0];
-    link listener.out[0] -> Done;
+    Activate -> listener.in[0];
+    listener.out[0] -> Done;
 }
 ]=])
         # The storage integration test instantiated the generated(2)
@@ -135,11 +133,11 @@ foreach(key IN LISTS structural ITEMS qualified-nop qualified-relay)
             string(APPEND source "\noverlay Listen for script(\"Script\") {
                 ref src: node<Nop> = path(\"Source\");
                 ref dst: graph = path(\"Target\");
-                ref old: link = edge(src.out[0],dst.in[0],initial_delay:0,current_delay:0);
+                ref old: edge = edge(src.out[0],dst.in[0],initial_delay:0,current_delay:0);
                 delete old;
                 node bridge: ${listener};
-                link src.out[0] -> bridge.in[0];
-                link bridge.out[0] -> dst.in[0];
+                src.out[0] -> bridge.in[0];
+                bridge.out[0] -> dst.in[0];
             }\n")
         endif()
     elseif(source MATCHES "overlay [^ ]+ for script")
@@ -167,10 +165,12 @@ foreach(key IN LISTS structural ITEMS qualified-nop qualified-relay)
         set(script SequenceWitness)
         set(sink done)
         set(entry groups)
-        set(bindings "local Team: Group = none; link Team -> groups.pin[0];")
+        set(bindings "local Team: Group = none;")
+        string(REPLACE "Iterator\";" "Iterator\"(pin[0]: Team);" source "${source}")
         if(key STREQUAL "scratch-063")
             set(entry rows)
-            string(APPEND bindings "local Table: Array = none; link Table -> rows.target[0];")
+            string(APPEND bindings "local Table: Array = none;")
+            string(REPLACE "rows: L.Iterator(" "rows: L.Iterator(target[0]: Table, " source "${source}")
         endif()
         string(REGEX REPLACE "\\}[ \n]*$" "${bindings} }" source "${source}")
     elseif(key MATCHES "^cli-imports-00[01]$")
@@ -188,12 +188,12 @@ foreach(key IN LISTS structural ITEMS qualified-nop qualified-relay)
             set(reference wire)
             string(REGEX REPLACE "\\}[ \n]*$" "
                 in Go; out Done; local Captured: int = -1;
-                node tally: Counter with { pin Count = 1; }
-                link w -> tally.pin[1]; link Go -> tally.in[0];
-                link tally.pout[0] -> Captured; link tally.out[1] -> Done; }" source "${source}")
+                node tally: Counter(pin[1]: w, pout[0]: writes Captured) with { pin Count = 1; }
+                Go -> tally.in[0];
+                tally.out[1] -> Done; }" source "${source}")
         endif()
         if(key STREQUAL "accept-block-identity-instance")
-            string(REGEX REPLACE "\\}[ \n]*$" "out Unused; link a.out[0] -> Unused; }" source "${source}")
+            string(REGEX REPLACE "\\}[ \n]*$" "out Unused; a.out[0] -> Unused; }" source "${source}")
         endif()
         if(key MATCHES "^accept-(block-|pin-)")
             set(reference quiet)
@@ -218,10 +218,10 @@ foreach(key IN LISTS structural ITEMS qualified-nop qualified-relay)
     if(block)
         string(APPEND source "\nscript Probe {
             in Go; node Entry: virtools.Nop; node Unit: ${block}; node Sink: virtools.Nop;
-            link Go -> Entry.in[0]; link Entry.out[0] -> Unit.in[0];
-            link Unit.out[0] -> Sink.in[0];")
+            Go -> Entry.in[0]; Entry.out[0] -> Unit.in[0];
+            Unit.out[0] -> Sink.in[0];")
         if(key STREQUAL "accept-pin-link-library-default")
-            string(APPEND source "node Sink2: virtools.Nop; link Unit.out[1] -> Sink2.in[0];")
+            string(APPEND source "node Sink2: virtools.Nop; Unit.out[1] -> Sink2.in[0];")
         endif()
         string(APPEND source "\n}\n")
     endif()
@@ -330,18 +330,14 @@ read_sample(accept-operation-items operations)
 # before sampling the parent graph's output.
 string(REPLACE "block Twice {" [=[block Twice {
     in Run; out Ready;
-    node read: Counter with { pin Count = 1; }
-    link Run -> read.in[0]; link double.pout[0] -> read.pin[1];
-    link read.out[1] -> Ready;]=] operations "${operations}")
+    node read: Counter(pin[1]: double.pout[0]) with { pin Count = 1; }
+    Run -> read.in[0];
+    read.out[1] -> Ready;]=] operations "${operations}")
 string(REGEX REPLACE "\\}[ \n]*$" [=[
     in Go;
-    node observe: prototype<guid"4E4D46AA-00000001">;
-    link Go -> twice.in[0]; link twice.out[0] -> observe.in[0];
-    link sum.pout[0] -> observe.pin[0];
-    link negative.pout[0] -> observe.pin[1];
-    link pick.pout[0] -> observe.pin[2];
-    link scaled.pout[0] -> observe.pin[3];
-    link twice.pout[0] -> observe.pin[4];
+    node observe: prototype<guid"4E4D46AA-00000001">(pin[0]: sum.pout[0], pin[1]: negative.pout[0],
+        pin[2]: pick.pout[0], pin[3]: scaled.pout[0], pin[4]: twice.pout[0]);
+    Go -> twice.in[0]; twice.out[0] -> observe.in[0];
 }
 ]=] operations "${operations}")
 file(WRITE "${dir}/operations.nmf" "${operations}")

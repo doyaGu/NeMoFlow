@@ -296,10 +296,11 @@ bool run_mode_ck2(CKContext &ctx, const char *stem, const nmf_test_scenario_t &s
                 continue;
             }
             nmf_test_input_t input{};
-            if (nmf_test_pin_input(b, w, n, &input)) {
-                CKParameterLocal *slot = find_local_recursive(harness, input.local);
-                if (nmf_world_parameter(world, w[1], input.value) != NMF_OK || !slot ||
-                    slot->SetValue(&input.word, sizeof(input.word)) != CK_OK) {
+            if (nmf_test_pin_input(&scenario, w, n, &input)) {
+                CKParameterLocal *slot = input.local[0] ? find_local_recursive(harness, input.local) : 0;
+                if (nmf_world_parameter(world, w[1], input.value) != NMF_OK ||
+                    (input.local[0] && (!slot ||
+                    slot->SetValue(&input.word, sizeof(input.word)) != CK_OK))) {
                     err = std::string(stem) + " (" + tag + "): pin input failed";
                     ok = false;
                 }
@@ -634,9 +635,9 @@ bool test_ck2_multi_with_reset_and_reregister(CKContext &ctx)
         "block Drivers {\n"
         "    in Go; out S; out TA; out TB;\n"
         "    node d_s: Sequencer; node d_a: Sequencer; node d_b: Sequencer;\n"
-        "    link Go -> d_s.in[1]; link d_s.out[1] -> S;\n"
-        "    link Go -> d_a.in[1]; link d_a.out[1] -> TA;\n"
-        "    link Go -> d_b.in[1]; link d_b.out[1] -> TB;\n"
+        "    Go -> d_s.in[1]; d_s.out[1] -> S;\n"
+        "    Go -> d_a.in[1]; d_a.out[1] -> TA;\n"
+        "    Go -> d_b.in[1]; d_b.out[1] -> TB;\n"
         "}\n"
         "script Harness {\n"
         "    in Go;\n"
@@ -644,13 +645,13 @@ bool test_ck2_multi_with_reset_and_reregister(CKContext &ctx)
         "    node a: Thresh with { pin step = 2; setting goal = 4; }\n"
         "    node b: Thresh with { pin step = 1; setting goal = 3; }\n"
         "    node sink_a: Nop; node sink_b: Nop;\n"
-        "    link Go -> drv.in[\"Go\"];\n"
-        "    link drv.out[\"S\"] -> a.in[\"Start\"];\n"
-        "    link drv.out[\"S\"] -> b.in[\"Start\"];\n"
-        "    link drv.out[\"TA\"] -> a.in[\"Tick\"];\n"
-        "    link drv.out[\"TB\"] -> b.in[\"Tick\"];\n"
-        "    link a.out[\"Hit\"] -> sink_a.in[0];\n"
-        "    link b.out[\"Hit\"] -> sink_b.in[0];\n"
+        "    Go -> drv.in[\"Go\"];\n"
+        "    drv.out[\"S\"] -> a.in[\"Start\"];\n"
+        "    drv.out[\"S\"] -> b.in[\"Start\"];\n"
+        "    drv.out[\"TA\"] -> a.in[\"Tick\"];\n"
+        "    drv.out[\"TB\"] -> b.in[\"Tick\"];\n"
+        "    a.out[\"Hit\"] -> sink_a.in[0];\n"
+        "    b.out[\"Hit\"] -> sink_b.in[0];\n"
         "}\n";
 
     const nmf_source_t mem = {"multi.nmf", src, std::strlen(src)};
