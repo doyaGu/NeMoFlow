@@ -74,6 +74,10 @@ void nmf_unit_plan_destroy(nmf_unit_plan_t *);
 /* Optional libnmo target. A NULL output validates the plan without publishing. */
 nmf_status_t nmf_unit_build(const nmf_unit_plan_t *, const char *data_dir, const char *output,
                             nmf_diagnostic_t *);
+/* Validate both targets and compare their assembled effect bounds before
+ * publishing. Neither input closure may be overwritten. */
+nmf_status_t nmf_unit_build_against(const nmf_unit_plan_t *prior, const nmf_unit_plan_t *candidate,
+                                    const char *data_dir, const char *output, nmf_diagnostic_t *);
 /* Format one file without opening any dependency. Release text with nmf_free. */
 nmf_status_t nmf_unit_format(const char *file, char **text, size_t *size, nmf_diagnostic_t *);
 

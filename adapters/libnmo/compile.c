@@ -574,3 +574,21 @@ nmf_status_t nmf_unit_build(const nmf_unit_plan_t *plan, const char *data_dir, c
     nmo_context_release(ctx);
     return status;
 }
+
+nmf_status_t nmf_unit_build_against(const nmf_unit_plan_t *prior, const nmf_unit_plan_t *candidate,
+                                    const char *data_dir, const char *output, nmf_diagnostic_t *d)
+{
+    nmf_diagnostic_release(d);
+    if (!prior || !candidate)
+        return nmf_core_error(d, NMF_INVALID_ARGUMENT, "two assembly plans are required");
+    if (output && nmf_plan_input(prior, output))
+        return nmf_core_error(d, NMF_INVALID_ARGUMENT, "output aliases a reference module or resource");
+    nmf_status_t status = nmf_unit_build(prior, data_dir, NULL, d);
+    if (status == NMF_OK)
+        status = nmf_unit_build(candidate, data_dir, NULL, d);
+    if (status == NMF_OK)
+        status = nmf_unit_check_effects(prior, candidate, d);
+    if (status == NMF_OK && output)
+        status = nmf_unit_build(candidate, data_dir, output, d);
+    return status;
+}

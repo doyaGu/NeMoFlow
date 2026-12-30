@@ -291,7 +291,15 @@ start->[a.start,b.start]; left->a.tick;right->b.tick; a.first->newItem; b.first-
             assert dest.is_file()
             dest.unlink()
 
+    before.write_text(baseline.replace("emit done;", "let unused=2;emit done;"))
     replace(baseline.replace("Twice", "Alternative"))
+    alias = directory / "alias.nms"
+    alias.symlink_to(before)
+    pinned = before.read_bytes()
+    log = invoke(unit, "compile", "--library", library, "--against", before,
+                 "-o", alias, after, success=False)
+    assert "aliases a reference" in log and before.read_bytes() == pinned, log
+    before.write_text(baseline)
     replace(baseline.replace("emit done;", "result=1;emit done;"), "synchronous prefix")
     replace(baseline.replace("amount*2", "amount/0"), "may-fault")
     replace(baseline.replace("emit done;", "let x=3;emit done;"), "cost")

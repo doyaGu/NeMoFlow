@@ -93,14 +93,9 @@ int main(int argc, char **argv)
                 nmf_unit_plan_t *prior = NULL;
                 status = nmf_units_link(against, root, libraries, count, &prior, &d);
                 if (status == NMF_OK)
-                    status = nmf_unit_build(prior, getenv("NMO_DATA_DIR"), NULL, &d);
-                if (status == NMF_OK)
-                    status = nmf_unit_build(plan, getenv("NMO_DATA_DIR"), NULL, &d);
-                if (status == NMF_OK)
-                    status = nmf_unit_check_effects(prior, plan, &d);
+                    status = nmf_unit_build_against(prior, plan, getenv("NMO_DATA_DIR"), output, &d);
                 nmf_unit_plan_destroy(prior);
-            }
-            if (build && status == NMF_OK && (!against || output))
+            } else if (build && status == NMF_OK)
                 status = nmf_unit_build(plan, getenv("NMO_DATA_DIR"), output, &d);
 #endif
             if (effects && status == NMF_OK) {
