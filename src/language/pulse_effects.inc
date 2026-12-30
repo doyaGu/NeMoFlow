@@ -191,6 +191,11 @@ static void competing_at(access_t *left, access_t *right, binding_t *source, nmf
             if (overlap(a->slot, b->slot) && a->action != b->action && (a->write || b->write) &&
                 (a->action->scope != b->action->scope || a->action->item->kind == NMF_ITEM_NODE ||
                  b->action->item->kind == NMF_ITEM_NODE)) {
+                /* Only settlement of previously pending work can be
+                 * certified by the imported physical schedule. A new
+                 * immediate fork still needs its own author contract. */
+                if (source->scope->st->pending_settlement)
+                    continue;
                 if (a->slot->shared) {
                     nmf_host_conflict_t *p = &source->scope->st->host_conflict;
                     unsigned precision = a->slot->shared->kind == UNKNOWN_HOST ||
@@ -804,7 +809,9 @@ static void check_pulse_effects(graph_t *g)
     dispatches(&p, g, g->bindings, g->count);
     p.checking = true;
     dispatches(&p, g, g->bindings, g->count);
+    g->st->pending_settlement = g->st->verify_native_order;
     check_pending(&p, g);
+    g->st->pending_settlement = false;
     for (dependency_t *s = p.sources; s && !g->st->failed; s = s->next) {
         dependency_t *d = s->slot->fires;
         if (!d || !d->next)

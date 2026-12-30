@@ -53,6 +53,10 @@ static void describe(const nmf_units_t *g)
 
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--revision")) {
+        puts(NMF_LANGUAGE_REVISION);
+        return 0;
+    }
     if (argc == 4 && !strcmp(argv[1], "generate"))
         return generate(argv[2], argv[3]);
     bool effects = argc >= 3 && !strcmp(argv[1], "effects");
@@ -64,6 +68,14 @@ int main(int argc, char **argv)
     const char *file = argv[argc - 1];
     nmf_diagnostic_t d = {0};
     nmf_status_t status;
+#ifdef NMF_UNIT_NATIVE
+    if (argc == 3 && !strcmp(argv[1], "native-order")) {
+        char key[65];
+        status = nmf_native_order_key(file, getenv("NMO_DATA_DIR"), key, &d);
+        if (status == NMF_OK)
+            puts(key);
+    } else
+#endif
     if (argc == 3 && !strcmp(argv[1], "format")) {
         char *text = NULL;
         size_t size = 0;
@@ -74,7 +86,7 @@ int main(int argc, char **argv)
     } else if (argc >= 3 && (effects || build || !strcmp(argv[1], "load") || !strcmp(argv[1], "link")) && argc % 2) {
         const char *root = NULL, *libraries[64];
 #ifdef NMF_UNIT_NATIVE
-        const char *profile = NULL;
+        const char *profile = NULL, *order = NULL;
 #endif
         size_t count = 0;
         for (int i = 2; i < argc - 1; i += 2) {
@@ -83,6 +95,8 @@ int main(int argc, char **argv)
             else if ((build || effects) && !against && !strcmp(argv[i], "--against"))
                 against = argv[i + 1];
 #ifdef NMF_UNIT_NATIVE
+            else if (build && !order && !strcmp(argv[i], "--native-order"))
+                order = argv[i + 1];
             else if (build && nmf_package_path(file) && !profile && !strcmp(argv[i], "--profile"))
                 profile = argv[i + 1];
 #endif
@@ -96,6 +110,8 @@ int main(int argc, char **argv)
         if (build && ((output != NULL) != (strcmp(argv[1], "compile") == 0)))
             goto usage;
 #ifdef NMF_UNIT_NATIVE
+        if (order && (against || nmf_package_path(file)))
+            goto usage;
         if (nmf_package_path(file)) {
             if (!build || root || against)
                 goto usage;
@@ -112,7 +128,9 @@ int main(int argc, char **argv)
                 if (status == NMF_OK)
                     status = nmf_unit_build_against(prior, plan, getenv("NMO_DATA_DIR"), output, &d);
                 nmf_unit_plan_destroy(prior);
-            } else if (build && status == NMF_OK)
+            } else if (build && order && status == NMF_OK)
+                status = nmf_unit_preserve_order(plan, getenv("NMO_DATA_DIR"), order, output, &d);
+            else if (build && status == NMF_OK)
                 status = nmf_unit_build(plan, getenv("NMO_DATA_DIR"), output, &d);
 #endif
             if (effects && against && status == NMF_OK) {
@@ -144,7 +162,7 @@ int main(int argc, char **argv)
     usage:
         fprintf(stderr, "usage: nemoflow-unit format FILE | generate DATA_DIR LIBRARY_DIR | "
 #ifdef NMF_UNIT_NATIVE
-                        "check|compile [-o OUT] [--profile NAME] --library DIR PACKAGE.nmfp | (check [--against FILE]|compile [--against FILE] -o OUT|load|link|effects) "
+                        "native-order GRAPH | check|compile [--native-order KEY] [-o OUT] [--profile NAME] --library DIR PACKAGE.nmfp | (check [--against FILE]|compile [--against FILE] -o OUT|load|link|effects) "
 #else
                         "(load|link|effects) "
 #endif

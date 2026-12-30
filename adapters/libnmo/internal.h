@@ -16,6 +16,7 @@
 #include "src/language/readable.h"
 #include "nmf/workflow.h"
 #include "src/regions/plan.h"
+nmf_status_t nmf_native_order_digest(const nmf_buffer_t *, const char *, char[65], nmf_diagnostic_t *);
 nmf_status_t nmf_render_unit(const nmf_unit_plan_t *, const char *, const char *, const char *,
                              nmf_buffer_t *, nmf_diagnostic_t *);
 /* Translate the return status and consume the optional diagnostic. */

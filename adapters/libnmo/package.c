@@ -6,6 +6,8 @@
 #include "src/language/unit_link.h"
 #include "document/nmo_document_load.h"
 #include "object/nmo_class_ids.h"
+#include "object/builtin/nmo_parameterlocal_schemas.h"
+#include "src/model/parameter_types.h"
 #include "object/nmo_context.h"
 #include <stdlib.h>
 #include <string.h>
@@ -75,21 +77,8 @@ static nmf_status_t package_error(nmf_diagnostic_t *d, const char *message)
     return nmf_core_error(d, NMF_INVALID_SOURCE, "E_FLOW_PACKAGE: %s", message);
 }
 
-static nmf_status_t describe(nmf_buffer_t *m, const nmf_unit_plan_t *plan, const char *data_dir,
-                             const char *host, const nmf_buffer_t *graph, const char *digest,
-                             nmf_diagnostic_t *d)
+static nmf_status_t catalog_keys(nmf_buffer_t *m, const char *data_dir, nmf_diagnostic_t *d)
 {
-    const nmf_sources_t *s = nmf_plan_sources(plan);
-    char rules[65], profile[65];
-    nmf_file_protocol_hashes(rules, profile);
-    nmf_printf(m,
-               "{\n\"version\":1,\"tool\":\"nemoflow/exact-v1\",\"rules\":\"%s\",\"profile\":\"%s\","
-               "\n\"host\":\"%s\",\"component\":\"component.nmf\",\"scope\":\"document\",\"unlifted\":"
-               "\"physical identity, "
-               "order and layout\","
-               "\n\"source\":\"%s\",\"effects\":\"%s\",\"standard\":\"%s\",\"target\":\"%s\",\n\"catalog\":{",
-               rules, profile, host ? host : "native", s->units[0].sha, nmf_unit_effect_key(plan),
-               s->units[NMF_SOURCE_STANDARD].sha, digest);
     static const char *const tables[] = {"virtools_building_block_layouts",
                                          "virtools_building_blocks",
                                          "virtools_building_blocks_ext",
@@ -107,6 +96,105 @@ static nmf_status_t describe(nmf_buffer_t *m, const nmf_unit_plan_t *plan, const
             return package_error(d, "missing target catalog table");
         nmf_printf(m, "%s\"%s\":\"%s\"", i ? "," : "", tables[i], sha);
     }
+    return m->failed ? NMF_OUT_OF_MEMORY : NMF_OK;
+}
+
+/* Derive the contract independently from a loaded graph. Local scalar
+ * parameters are editable, but node flags, owner order, direct sources,
+ * publications, operations, object references and the two native delay
+ * fields all belong to the schedule. Never hash runtime pointers. */
+nmf_status_t nmf_native_order_digest(const nmf_buffer_t *graph, const char *data_dir,
+                                     char key[65], nmf_diagnostic_t *d)
+{
+    if (!data_dir || !*data_dir)
+        return package_error(d, "missing native catalog");
+    nmf_buffer_t facts = {0};
+    char rules[65], profile[65];
+    nmf_file_protocol_hashes(rules, profile);
+    nmf_printf(&facts, "native-order-v1:%s:%s:", rules, profile);
+    nmf_status_t status = catalog_keys(&facts, data_dir, d);
+    nmo_context_t *ctx = nmf_libnmo_create_profile_context(data_dir, NULL);
+    nmo_document_t *doc = NULL;
+    if (status == NMF_OK &&
+        (!ctx || nmo_document_load_memory(ctx, graph->data, graph->size, NULL, &doc) != NMO_OK))
+        status = package_error(d, "cannot load native schedule");
+    if (status == NMF_OK) {
+        const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+        if (!inventory(&facts, repo))
+            status = package_error(d, "cannot inspect native owners");
+        for (size_t i = 0; status == NMF_OK && i < nmo_object_repository_get_count(repo); ++i) {
+            const nmo_object_t *o = nmo_object_repository_get_by_index(repo, i);
+            if (!o)
+                continue;
+            nmf_printf(&facts, "%u/%u/%u/%u/%u/", o->file_id, o->class_id, o->flags,
+                       o->type_guid.d1, o->type_guid.d2);
+            const nmo_chunk_t *chunk = o->chunk;
+            if (!chunk) {
+                nmf_printf(&facts, "absent;");
+                continue;
+            }
+            if (o->class_id == NMO_CID_PARAMETERLOCAL && o->state) {
+                const nmo_parameterlocal_state_t *local = o->state;
+                nmo_guid_t raw = local->base.type_guid;
+                nmf_guid_t type = {raw.d1, raw.d2};
+                if (!local->is_setting && !local->is_myself && local->base.mode == CKPARAM_MODE_BUFFER &&
+                    local->base.buffer_data.count == 4 && !chunk->ids.count && !chunk->managers.count &&
+                    !chunk->chunk_refs.count && (nmf_guid_equal(type, NMF_GUID_INT) ||
+                    nmf_guid_equal(type, NMF_GUID_BOOL) || nmf_guid_equal(type, NMF_GUID_FLOAT))) {
+                    nmf_printf(&facts, "scalar:%u/%u/%u;", type.d1, type.d2,
+                               saved_id(repo, nmo_parameterlocal_owner_id(local)));
+                    continue;
+                }
+            }
+            const nmo_chunk_array_t *lists[] = {&chunk->ids, &chunk->managers, &chunk->chunk_refs, &chunk->data};
+            for (size_t j = 0; j < 4; ++j) {
+                const nmo_chunk_array_t *list = lists[j];
+                nmf_printf(&facts, "%zu:", list->count);
+                if (list->count)
+                    nmf_append(&facts, list->data, list->count * sizeof(uint32_t));
+            }
+        }
+        if (facts.failed)
+            status = NMF_OUT_OF_MEMORY;
+        if (status == NMF_OK)
+            nmf_sha256(facts.data, facts.size, key);
+    }
+    free(facts.data);
+    if (doc)
+        nmo_document_release(doc);
+    if (ctx)
+        nmo_context_release(ctx);
+    return status;
+}
+
+nmf_status_t nmf_native_order_key(const char *path, const char *data_dir, char key[65], nmf_diagnostic_t *d)
+{
+    nmf_buffer_t graph = {0};
+    if (!path || !key || nmf_read(path, &graph) != NMO_OK)
+        return package_error(d, "cannot read native schedule");
+    nmf_status_t status = nmf_native_order_digest(&graph, data_dir, key, d);
+    free(graph.data);
+    return status;
+}
+
+static nmf_status_t describe(nmf_buffer_t *m, const nmf_unit_plan_t *plan, const char *data_dir,
+                             const char *host, const nmf_buffer_t *graph, const char *digest,
+                             nmf_diagnostic_t *d)
+{
+    const nmf_sources_t *s = nmf_plan_sources(plan);
+    char rules[65], profile[65];
+    nmf_file_protocol_hashes(rules, profile);
+    nmf_printf(m,
+               "{\n\"version\":1,\"tool\":\"nemoflow/exact-v1\",\"rules\":\"%s\",\"profile\":\"%s\","
+               "\n\"host\":\"%s\",\"component\":\"component.nmf\",\"scope\":\"document\",\"unlifted\":"
+               "\"physical identity, "
+               "order and layout\","
+               "\n\"source\":\"%s\",\"effects\":\"%s\",\"standard\":\"%s\",\"target\":\"%s\",\n\"catalog\":{",
+               rules, profile, host ? host : "native", s->units[0].sha, nmf_unit_effect_key(plan),
+               s->units[NMF_SOURCE_STANDARD].sha, digest);
+    nmf_status_t tables = catalog_keys(m, data_dir, d);
+    if (tables != NMF_OK)
+        return tables;
     nmf_printf(m, "},\n\"imports\":[");
     for (size_t i = 1; i < s->count; ++i) {
         const nmf_source_unit_t *unit = &s->units[i];

@@ -547,7 +547,7 @@ done:
     return status;
 }
 
-nmf_status_t nmf_render_unit(const nmf_unit_plan_t *plan, const char *data_dir, const char *profile,
+static nmf_status_t render(const char *order, const nmf_unit_plan_t *plan, const char *data_dir, const char *profile,
                              const char *output, nmf_buffer_t *capture, nmf_diagnostic_t *d)
 {
     const nmf_sources_t *s = nmf_plan_sources(plan);
@@ -560,6 +560,12 @@ nmf_status_t nmf_render_unit(const nmf_unit_plan_t *plan, const char *data_dir, 
     if (!ctx)
         return nmf_core_error(d, NMF_HOST_FAILED, "cannot load native catalog, check NMO_DATA_DIR");
     nmf_compile_options_t options = {.dry_run = !output && !capture, .libraries = nmf_plan_libraries(plan)};
+    nmf_sources_t sealed;
+    if (order) {
+        sealed = *s;
+        sealed.native_order = order;
+        s = &sealed;
+    }
     nmf_report_t r = {0};
     nmo_status_t result = compile_new(ctx, nmf_sources_text(s, 0)->path, output, &options,
                                       &r, NULL, capture, s);
@@ -577,6 +583,32 @@ nmf_status_t nmf_render_unit(const nmf_unit_plan_t *plan, const char *data_dir, 
     }
     nmf_report_release(&r);
     nmo_context_release(ctx);
+    return status;
+}
+
+nmf_status_t nmf_render_unit(const nmf_unit_plan_t *plan, const char *data_dir, const char *profile,
+                             const char *output, nmf_buffer_t *capture, nmf_diagnostic_t *d)
+{
+    return render(NULL, plan, data_dir, profile, output, capture, d);
+}
+
+nmf_status_t nmf_unit_preserve_order(const nmf_unit_plan_t *plan, const char *data_dir, const char *key,
+                                     const char *output, nmf_diagnostic_t *d)
+{
+    if (!plan || !key || strlen(key) != 64 || strspn(key, "0123456789abcdef") != 64)
+        return nmf_core_error(d, NMF_INVALID_ARGUMENT, "Expected native schedule digest");
+    if (output && (nmf_plan_input(plan, output) || nmf_commit_present(output) || nmf_sidecar_present(output)))
+        return nmf_core_error(d, NMF_INVALID_ARGUMENT, "Output aliases an input or managed group");
+    nmf_buffer_t graph = {0};
+    nmf_status_t status = render(key, plan, data_dir, NULL, NULL, &graph, d);
+    char actual[65];
+    if (status == NMF_OK)
+        status = nmf_native_order_digest(&graph, data_dir, actual, d);
+    if (status == NMF_OK && strcmp(key, actual))
+        status = nmf_core_error(d, NMF_INVALID_SOURCE, "E_FLOW_SCHEDULE: native schedule mismatch");
+    if (status == NMF_OK && output)
+        status = nmf_fs_write(nmf_libnmo_fs(), output, graph.data, graph.size);
+    free(graph.data);
     return status;
 }
 

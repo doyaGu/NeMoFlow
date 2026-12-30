@@ -209,6 +209,42 @@ def countdown(folder, cli):
             assert 'current_delay: 4, initial_delay: 4' in raw
 
 
+def schedule(folder, cli, unit, data):
+    os.environ['NMO_DATA_DIR'] = data
+    library = Path(__file__).resolve().parents[1] / 'library'
+    assert invoke(cli, '--revision') == invoke(unit, '--revision') == '0.4\n'
+    entry = folder / 'order.nmf'
+    out = folder / 'order.nms'
+    seed = """script Dispatch { in start; out done;
+        local amount: int = 4;
+        node a: Nop; node b: Nop;
+        start -> a; start -> b; a -> done delay visits(2);
+    }"""
+    entry.write_text(seed)
+    cmd = [unit, 'compile', '--library', library, '-o', out]
+    invoke(*cmd, entry)
+    original = out.read_bytes()
+    key = invoke(unit, 'native-order', out).strip()
+    assert re.fullmatch('[0-9a-f]{64}', key)
+    build = [*cmd, '--native-order', key]
+    invoke(*build, entry)
+    assert out.read_bytes() == original
+    entry.write_text(seed.replace('= 4', '= 5'))
+    invoke(*build, entry)
+    edited = out.read_bytes()
+    assert edited != original and invoke(unit, 'native-order', out).strip() == key
+    for old, new in [('visits(2)', 'visits(3)'), ('int = 4', 'bool = true'),
+                     ('start -> a; start -> b;', 'start -> b; start -> a;')]:
+        entry.write_text(seed.replace(old, new))
+        assert 'E_FLOW_SCHEDULE' in invoke(*build, entry, success=False)
+        assert out.read_bytes() == edited
+    entry.write_text('script S {in go; local x:int; node a:Identity(1) writes x; '
+                     'node b:Identity(2) writes x; go -> [a,b];}')
+    for args in (cmd, build):
+        assert 'Pulse conflict' in invoke(*args, entry, success=False)
+        assert out.read_bytes() == edited
+
+
 def package(folder, cli, unit, data):
     os.environ['NMO_DATA_DIR'] = data
     library = Path(__file__).resolve().parents[1] / 'library'
@@ -288,4 +324,5 @@ if __name__ == '__main__':
     with TemporaryDirectory() as tmp:
         managed(Path(tmp), *sys.argv[1:])
         countdown(Path(tmp), sys.argv[1])
+        schedule(Path(tmp), *sys.argv[1:])
         package(Path(tmp), *sys.argv[1:])

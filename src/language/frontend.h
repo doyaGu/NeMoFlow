@@ -46,6 +46,9 @@ typedef struct nmf_sources {
     size_t count, import_count, library_bytes;
     bool linked;
     size_t instance_count;
+    /* Linked, in-memory rebuild only. The native adapter must discharge
+     * all pending-order obligations before publishing the result. */
+    const char *native_order;
 } nmf_sources_t;
 
 /* The text of source `unit`: what its diagnostics and origins point into. */

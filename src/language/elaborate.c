@@ -5222,6 +5222,7 @@ nmf_ast_t *nmf_elaborate(const nmf_frontend_catalog_t *catalog, nmf_behavior_che
     size_t count = 0;
     const bool indexed = documents && documents->indexed(entry);
     bool prepared = prepare_elaboration(&e, &arena, catalog, sources, diagnostics, &ast);
+    e.st.verify_native_order = sources->linked && sources->native_order && documents && indexed;
     e.document = entry;
     e.documents = documents;
     e.check_behavior = check_behavior;

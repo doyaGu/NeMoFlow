@@ -926,8 +926,12 @@ static void check_graph(nmf_static_t *st, nmf_ast_items_t items, bool overlay, b
         check_wires(g);
     if (!st->failed && !saved)
         check_cycles(g);
-    if (!st->failed && !partial && !saved)
-        check_pulse_effects(g);
+    if (!st->failed && !partial && !saved) {
+        if (st->verify_native_order && !structural_script(g))
+            nmf_static_fail(st, (nmf_span_t){0}, "An exact native schedule requires closed structural scripts");
+        else
+            check_pulse_effects(g);
+    }
     st->source = original;
 }
 
