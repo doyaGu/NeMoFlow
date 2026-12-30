@@ -32,7 +32,7 @@ script S for &host {
         out output;
         export local total: int = 3;
         node setCount: Identity(2) writes count;
-        flow input -> setCount -> output;
+        input -> setCount -> output;
     }
     graph g(read count: int = count, read total: int = other.total) {
         in input;
@@ -56,22 +56,22 @@ script S for &host {
             in input;
             out output;
             node sw: "Switch On Parameter"(count, [0, 1]);
-            flow input -> sw;
-            flow sw {
+            input -> sw;
+            sw -> {
                 case 0 -> output;
                 case 1 -> output;
                 default -> output;
             }
         }
-        flow [input, again] -> pick.in[1];
-        link pick.out[0] -> speed.in[0];
-        link speed.out[0] -> font.in[0];
-        link font.out[0] -> inner.in[0];
-        link inner.out[0] -> output;
+        [input, again] -> pick.in[1];
+        pick.out[0] -> speed.in[0];
+        speed.out[0] -> font.in[0];
+        font.out[0] -> inner.in[0];
+        inner.out[0] -> output;
     }
-    link Start -> other.in[0];
-    link other.out[0] -> g.in[0];
-    link g.out[0] -> Done;
+    Start -> other.in[0];
+    other.out[0] -> g.in[0];
+    g.out[0] -> Done;
 }
 ]=])
 set(stem "${SCRATCH}/slots")
@@ -90,8 +90,8 @@ foreach(fragment IN ITEMS
         "Identity(fontNameOutput) writes blank;"
         "Identity(2) writes &count"
         "\"Switch On Parameter\"(&count, [0, 1]);"
-        "flow sw {" "case 0 -> output;" "case 1 -> output;" "default -> output;"
-        "flow input -> pick.in[1];" "flow again -> pick.in[1];")
+        "sw -> {" "case 0 -> output;" "case 1 -> output;" "default -> output;"
+        "input -> pick.in[1];" "again -> pick.in[1];")
     string(FIND "${lifted}" "${fragment}" at)
     if(at LESS 0)
         message(FATAL_ERROR "Missing '${fragment}' in ${stem}.lift.nmf")
@@ -116,7 +116,7 @@ endforeach()
 # a native node, which must still reference the declaration in other.
 string(REPLACE "wire label: str = O.Convert(total);" [=[local label: string = "";
         node buildLabel: Op<Convert> with {
-            pin p1: int = total;
+            pin p1: int from total;
             pin p2: none;
             pout res: string writes label;
         }]=] calls "${source}")
@@ -190,12 +190,12 @@ script S for &host {
         node other: "Key Event" with {
             pin "Key Waited": "Keyboard Key" = waited;
         }
-        link input -> onKeyEnter.in[0];
-        link onKeyEnter.out[0] -> other.in[0];
-        link other.out[0] -> output;
+        input -> onKeyEnter.in[0];
+        onKeyEnter.out[0] -> other.in[0];
+        other.out[0] -> output;
     }
-    link Start -> secure.in[0];
-    link secure.out[0] -> Done;
+    Start -> secure.in[0];
+    secure.out[0] -> Done;
 }
 ]=])
 set(stem "${SCRATCH}/exposed")
@@ -248,9 +248,9 @@ script S for &host {
             pin "Column Index": int = 0;
             pout "Cell Value": int as cellValue;
         }
-        link input -> props.in[0];
-        link props.out[0] -> get.in[0];
-        link get.out[0] -> output;
+        input -> props.in[0];
+        props.out[0] -> get.in[0];
+        get.out[0] -> output;
     }
     graph pick {
         in input;
@@ -259,20 +259,20 @@ script S for &host {
         pout chosen: float = 0;
         node first: Calculator with { pin expression: string = "a"; pin a: float = 1; pout x: float writes chosen; }
         node second: Calculator with { pin expression: string = "a"; pin a: float = 2; pout x: float writes chosen; }
-        link input -> first.in[0];
-        link first.out[0] -> second.in[0];
-        link second.out[0] -> output;
+        input -> first.in[0];
+        first.out[0] -> second.in[0];
+        second.out[0] -> output;
     }
     graph show(read sample: float = pick.chosen) {
         in input;
         out output;
         pin seen: float = sample;
-        link input -> output;
+        input -> output;
     }
-    link Start -> g.in[0];
-    link g.out[0] -> pick.in[0];
-    link pick.out[0] -> show.in[0];
-    link show.out[0] -> Done;
+    Start -> g.in[0];
+    g.out[0] -> pick.in[0];
+    pick.out[0] -> show.in[0];
+    show.out[0] -> Done;
 }
 ]=])
 set(stem "${SCRATCH}/lacking")

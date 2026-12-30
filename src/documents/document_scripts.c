@@ -266,6 +266,7 @@ typedef struct symbol {
      * implied. */
     val *record;          /* A behavior's binding. */
     bool packed, member, implied, constant_line;
+    const val *graph_owner;
     bool chained; /* A member whose file ID follows from the next one's. */
     bool output_of; /* A behavior lists it as one of its outputs. */
     size_t pin_readers; /* Pins fed directly by it. */
@@ -2658,9 +2659,10 @@ static bool fold_pin(projection *p, const val *b, symbol *pin, size_t i, int dep
         const val *pf = pin->object->as.object.fields, *name = get(pf, "name");
         const val *source = get(get(pf, "direct"), "source");
         symbol *local = is(source, REF) ? lookup(p, source) : NULL;
-        /* A previously rendered graph can own this pin's only source.
-         * Its declaration already carries the value and must stay live. */
-        if (!local || !type(local->object, "ParameterLocal") || local->declared || local->written || local->folded ||
+        /* A graph-owned local has a declaration even when its owner
+         * follows the only reader in native child order. */
+        if (!local || !type(local->object, "ParameterLocal") || local->declared || local->written ||
+            local->folded || (local->graph_owner && local->graph_owner != pin->graph_owner) ||
             local->readers != 1 || !is(name, STRING) ||
             (i != SIZE_MAX && !pin_named(p, pins, pin, name->as.text, i)))
             return link_pin(p, b, pin, i, depth);
@@ -3900,6 +3902,29 @@ bool nmf_indexed_lift_scripts(nmf_ast_t *ast, bool readable, const nmf_catalog_t
             symbol *s = lookup(&p, at(dest, j));
             if (s)
                 s->written = true;
+        }
+    }
+    for (size_t i = 0; i < p.count; i++) {
+        const val *b = type(p.symbols[i].object, "Behavior") ? behavior(p.symbols + i) : NULL;
+        if (b && !get(b, "prototype")) {
+            each(j, get(b, "locals")) {
+                symbol *local = lookup(&p, at(get(b, "locals"), j));
+                if (local)
+                    local->graph_owner = b;
+            }
+            each(j, get(b, "nodes")) {
+                const val *child = behavior(lookup(&p, at(get(b, "nodes"), j)));
+                if (!get(child, "prototype"))
+                    continue;
+                each(k, get(child, "pins")) {
+                    symbol *pin = lookup(&p, at(get(child, "pins"), k));
+                    if (pin)
+                        pin->graph_owner = b;
+                }
+                symbol *target = lookup(&p, get(child, "target"));
+                if (target)
+                    target->graph_owner = b;
+            }
         }
     }
     /* Resolve generic Op names only after all parameter references and
