@@ -1,0 +1,135 @@
+{
+  "commits": {
+    "NeMoFlow": "ff9a8cfddfd2c26addb82fced8eb7370c33e947f",
+    "libnmo": "7edf368107e8e2bb9a49c62783466ac08bd70d07",
+    "BallanceSource": "507b29c5f377b18b777aafb9a96232ee50e05ead"
+  },
+  "groups": {
+    "assets": [
+      211,
+      "af32bf78a6c0f93b71c549268c9ee16bede180e29af689dec278585b4d8b4d3e"
+    ],
+    "bindings": [
+      104,
+      "78c8afe3b2a413420af2e2e452f806329714c3bdb8ed5136fc87e88246701d0f"
+    ],
+    "catalog": [
+      7,
+      "d3a5329dbcfbdab76b04577cdb7913d41bffd0deb4a78abe2c69a26edfb1de6c"
+    ],
+    "controls_first": [
+      17,
+      "65abbb512b093a89eb56302dfa3c31bce62c9dea4f9ff6c193aa269ba5d9d054"
+    ],
+    "controls_second": [
+      17,
+      "30f668fe3376920763145aa25a6f6a9850b63c5aa28ab553d7cab3154b608eb4"
+    ],
+    "core": [
+      79,
+      "71e545f7be5ae8cc8e6a296a7cdc8cea83e03abe6499606f861ea238c74a8e90"
+    ],
+    "ctest": [
+      132,
+      "8a3f219a5ecd698db61f6d4c1a34eab7c6e8edec7f8b9dfb8a339a0fed507c6d"
+    ],
+    "documents": [
+      52,
+      "1535a62dc674f95ee571c8b14c567ea45de717d00d78ac5696957d5a39d1bede"
+    ],
+    "drivers": [
+      1240,
+      "768275c0bece1e650e4a883f0eed505dbe8e6b280805664228c87e2bb346dc38"
+    ],
+    "embedded_candidates": [
+      153,
+      "ff19c9a9f35733e16c13871c20489d40925e8fbc01947dae4b5a329071f02cc2"
+    ],
+    "engine_first": [
+      625,
+      "74587139bb363639383dfc3d000064884208494517cd431682d00d44714ff497"
+    ],
+    "engine_second": [
+      625,
+      "326daf5395d62fb7798a519e0491ae2b1633a96ca54726b7635574af6d0843aa"
+    ],
+    "generated": [
+      4239,
+      "10df617a5aee27b56854e32c3c69066504ea94789d06d6586a411a551619f60a"
+    ],
+    "graphs": [
+      662,
+      "a56b6ea331819ee8f0445cc165583fc20f2d284fdf3d88b41e4246f59c0a0ee6"
+    ],
+    "handlers": [
+      4,
+      "ed1c3e2875b1fc3b196556ce4fc3a4623aeae75549b0004432f3c2a25a0fe550"
+    ],
+    "host": {
+      "arch": "arm64",
+      "cc": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+      "cmake": "cmake version 4.5.1",
+      "mpg123": "435f7bc76659569772b1a90b049a28fe17bc0d605525f1061f830c119807718a",
+      "ninja": "1.13.2",
+      "os": "26.6.2",
+      "platform": "Darwin"
+    },
+    "inventory_results": [
+      1,
+      "7197330274168eced2179f442423d01061a858873b6ef4b02bf1c1ac53438237"
+    ],
+    "library": [
+      27,
+      "ee0c1592b7bd7e9a0819f0c639545e6943823100642ac156cab77cf207cc7458"
+    ],
+    "listeners": [
+      8,
+      "9f017cb73556a38dd452aca7ea9054a817a8418f695ad4cae44f6e2c090bca00"
+    ],
+    "local": [
+      16,
+      "30d85e6a6ff14fd7ac36718e65e2f2136bce5e24f0ef9494b710b35244967eac"
+    ],
+    "lua": [
+      61,
+      "b97cdb3b67d08dd888bac451bb89d01cc0fb7f56d63136aa9b6568147dcb99e9"
+    ],
+    "plain_results": [
+      2,
+      "a6a0a96beacd3570e1e868b60c054440decc9220fd1322c84a196235555ee9f1"
+    ],
+    "project": [
+      132,
+      "65f8451343ecf3ae08f5fc8a6684ad8b4e0228eb6d95a9a990ac2c35ada478d0"
+    ],
+    "project_files": [
+      2620,
+      "d81d01dacf61a3c6ba7bbf8efb14d853b0700f1caf529db5031eec15045e6500"
+    ],
+    "rt_results": [
+      2,
+      "838014c0e9a0cb9fd0968a605bc3e644e49a03b383dd3ce4bc048f72df613f40"
+    ],
+    "runtime": [
+      9,
+      "9f41afaa416fbabde9e4729fa7c3fdbd9e9d79f82922ad62c18255d8cead0267"
+    ],
+    "sources": [
+      665,
+      "fb6634d5d7bc924185e11c4087ee579bf9e627b06ec5ac773b6b0451f65d67b5"
+    ],
+    "submodules": {
+      "deps/miniz": "77d0dce8627735138c51770d1799a1ef48f2117d",
+      "deps/stb": "21866938dc8288aec83f31bb02e655a0d3847cd7",
+      "deps/yyjson": "6447536015f3d600f3d65323b10976103b337ca7"
+    },
+    "v9": [
+      4,
+      "98a74fdc359e30e30205209c5bacd602300e65907f51e1582475e0aa5ea0b786"
+    ],
+    "v9_results": [
+      4,
+      "a3e5573f8a1e69eebc9f5d486d6f70c43af0ab935d3efb50f24debabdc9f5b0b"
+    ]
+  }
+}
