@@ -219,6 +219,23 @@ def contracts(directory, cli, unit, engine, data):
     build("mixedClass", same.replace("b:CK3dEntity", "b:CKMaterial")
           .replace("saved=refs.a", "saved=true ? refs.a : refs.b"), "two values of one type")
 
+    names = build("names", """import operations as O;
+    script Names {
+        in request;
+        local activeBall:CK3dEntity=none; local table:CKDataArray=none;
+        wire shape:str=O."Get Name"(activeBall);
+        wire key:str=O."Get Name"(activeBall);
+        node select: "Switch On Parameter" with {
+            pin Test:str=shape; pin "Pin 1":str="Stone";
+        }
+        node lookup: "Get Key Row" with {
+            target Target:CKDataArray=table;
+            add pin "Key Value":str=key; add pout Ballname:str="";
+        }
+        request -> lookup;
+        lookup.Found -> select;
+    }""")
+    invoke(engine, data, "--data-names", names)
     os.environ["NMF_LIBRARY_DIR"] = str(Path(__file__).resolve().parents[1] / "library")
     invoke(engine, data, "--data-runtime", directory)
 

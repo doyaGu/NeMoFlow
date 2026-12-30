@@ -5210,6 +5210,123 @@ static bool check_forward(nmo_context_t *ctx, const char *file, bool identity)
     return ok;
 }
 
+/* A table and a choice each pull the shared position through a different
+ * operation. Observe requests by operation ID, including a failed pull. */
+typedef struct name_reads {
+    nmo_engine_t *engine;
+    nmo_object_id_t lookup, active, replacement, op[2];
+    unsigned pulls, sequence;
+    bool changed;
+} name_reads_t;
+
+static void observe_names(const nmo_engine_event_t *event, void *user)
+{
+    name_reads_t *t = user;
+    if (event->kind == NMO_ENGINE_EVENT_OPERATION)
+        for (unsigned i = 0; i < 2; ++i)
+            if (event->object_id == t->op[i]) {
+                ++t->pulls;
+                t->sequence = t->sequence * 10 + i + 1;
+            }
+    if (event->kind == NMO_ENGINE_EVENT_EXECUTE && event->behavior_id == t->lookup &&
+        t->replacement)
+        t->changed = nmo_engine_set_param_value(t->engine, t->active, &t->replacement,
+                                                sizeof(t->replacement)) == NMO_OK;
+}
+
+static bool has_text(nmo_engine_t *engine, nmo_object_id_t id, const char *text)
+{
+    const void *bytes = NULL;
+    size_t size = 0;
+    nmo_guid_t type;
+    return nmo_engine_param_value(engine, id, &bytes, &size, &type) == NMO_OK &&
+           bytes && size >= strlen(text) && !memcmp(bytes, text, strlen(text)) &&
+           (size == strlen(text) || !((const char *)bytes)[strlen(text)]);
+}
+
+static bool check_name_reads(nmo_context_t *ctx, const char *file, unsigned scenario)
+{
+    enum { MISSING, NO_KEY, MISS, HIT, REBIND, FAULT };
+    nmo_document_t *doc = NULL;
+    if (nmo_document_load_file(ctx, file, NULL, &doc) != NMO_OK)
+        return false;
+    bool ok = false;
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_object_id_t script = behavior_named(repo, "Names"), table = local_named(repo, "table");
+    name_reads_t reads = {.active = local_named(repo, "activeBall"), .lookup = behavior_named(repo, "lookup")};
+    nmo_object_id_t output[2] = {0};
+    nmo_engine_options_t opts = nmo_engine_options_default();
+    opts.fail_on = NMO_ENGINE_FAIL_OPERATION_ERROR;
+    for (unsigned i = 0; i < 2; ++i) {
+        const nmo_object_t *pin = nmo_object_repository_find_by_name(repo, i ? "Test" : "Key Value");
+        if (!pin || pin->class_id != NMO_CID_PARAMETERIN)
+            goto done;
+        output[i] = nmo_parameterin_source_id(pin->state);
+        for (size_t j = 0; j < nmo_object_repository_get_count(repo); ++j) {
+            const nmo_object_t *o = nmo_object_repository_get_by_index(repo, j);
+            if (o->class_id != NMO_CID_PARAMETEROPERATION || nmo_parameteroperation_out_id(o->state) != output[i])
+                continue;
+            const nmo_object_t *left = nmo_object_repository_find_by_id(repo, nmo_parameteroperation_in1_id(o->state));
+            if (!left || left->class_id != NMO_CID_PARAMETERIN || nmo_parameterin_source_id(left->state) != reads.active)
+                goto done;
+            reads.op[i] = o->id;
+        }
+    }
+    if (!script || !reads.lookup || !reads.active || !reads.op[0] || !reads.op[1] || output[0] == output[1])
+        goto done;
+    if (scenario == FAULT) {
+        const nmo_object_t *op = nmo_object_repository_find_by_id(repo, reads.op[0]);
+        nmo_object_id_t input = nmo_parameteroperation_in1_id(op->state);
+        nmo_script_edit_tx_t *edit = NULL;
+        if (nmo_script_edit_begin(doc, "disconnect lookup operand", &edit) != NMO_OK)
+            goto done;
+        if (nmo_script_edit_disconnect_parameter(edit, input) != NMO_OK) {
+            nmo_script_edit_rollback(edit);
+            goto done;
+        }
+        if (nmo_script_edit_commit(edit) != NMO_OK)
+            goto done;
+    }
+    if (!bind_control_script(doc, script) || nmo_engine_create(doc, &opts, &reads.engine) != NMO_OK)
+        goto done;
+    nmo_engine_t *e = reads.engine;
+    if (nmo_bb_virtools_register(e) != NMO_OK || nmo_engine_start(e, NMO_ENGINE_START_NONE) != NMO_OK)
+        goto done;
+    nmo_object_id_t ball = nmo_engine_object_create(e, NMO_CID_3DOBJECT, "Wood", true);
+    nmo_object_id_t rows = nmo_engine_object_create(e, NMO_CID_DATAARRAY, "Materials", true);
+    if (!ball || !rows || nmo_engine_set_param_value(e, reads.active, &ball, sizeof(ball)) != NMO_OK ||
+        (scenario != MISSING && nmo_engine_set_param_value(e, table, &rows, sizeof(rows)) != NMO_OK) ||
+        nmo_engine_array_insert_column(e, rows, -1, CKARRAYTYPE_STRING, NMO_GUID_NULL) != NMO_OK ||
+        nmo_engine_array_insert_row(e, rows, -1, NULL) != NMO_OK ||
+        !nmo_engine_array_set_cell_text(e, rows, 0, 0, scenario == MISS ? "Paper" : "Wood") ||
+        nmo_engine_array_set_key_column(e, rows, scenario == NO_KEY ? -1 : 0) != NMO_OK)
+        goto done;
+    if (scenario == REBIND)
+        reads.replacement = nmo_engine_object_create(e, NMO_CID_3DOBJECT, "Stone", true);
+    nmo_engine_set_trace(e, observe_names, &reads);
+    if (nmo_engine_activate_script(e, script, true, true) != NMO_OK)
+        goto done;
+    nmo_status_t status = nmo_engine_step(e, 0);
+    bool hit = scenario == HIT || scenario == REBIND;
+    unsigned count = hit ? 2 : scenario < MISS ? 0 : 1;
+    nmo_engine_event_t fault;
+    ok = reads.pulls == count && reads.sequence == (hit ? 12 : count) &&
+         (scenario == FAULT ? status == NMO_ERR_VALIDATION_FAILED && nmo_engine_failure(e, &fault) &&
+                              fault.kind == NMO_ENGINE_EVENT_OPERATION && fault.object_id == reads.op[0]
+                            : status == NMO_OK) &&
+         (!hit || (has_text(e, object_named(repo, "Ballname"), "Wood") &&
+                   has_text(e, output[1], scenario == REBIND ? "Stone" : "Wood"))) &&
+         reads.changed == (scenario == REBIND);
+done:
+    if (!ok)
+        fprintf(stderr, "name lookup case %u: %u requests, order %u, rebound %d\n",
+                scenario, reads.pulls, reads.sequence, reads.changed);
+    if (reads.engine)
+        nmo_engine_destroy(reads.engine);
+    nmo_document_release(doc);
+    return ok;
+}
+
 /* Read the physical graph after serialization. Do not use compiler
  * symbols or effect summaries to infer sources or destination order. */
 static bool data_edges(nmo_context_t *ctx, const char *file)
@@ -5241,6 +5358,15 @@ static bool data_edges(nmo_context_t *ctx, const char *file)
 
 int main(int argc, char **argv)
 {
+    if (argc == 4 && !strcmp(argv[2], "--data-names")) {
+        nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
+        bool ok = ctx != NULL;
+        for (unsigned i = 0; ctx && i < 6; ++i)
+            ok = check_name_reads(ctx, argv[3], i) && ok;
+        if (ctx)
+            nmo_context_release(ctx);
+        return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     if (argc == 4 && !strcmp(argv[2], "--data-runtime")) {
         nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
         bool ok = ctx && check_draws(ctx, argv[3]) && check_wire_short_circuit(ctx, argv[3]) &&
