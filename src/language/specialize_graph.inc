@@ -897,10 +897,15 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
         case NMF_STMT_IF_LET: {
             expr_t *rhs = s->as.if_let.value;
             nmf_text_t fn = nmf_ast_callee(rhs);
-            if ((nmf_text_is(fn, "read") || nmf_text_is(fn, "write")) &&
-                !definition(e, (ref_t){.name=rhs->as.path.name}, NMF_ROOT_OPERATION_DEFINITION)) {
-                array_result(e, s, rhs, &rest);
-                goto complete;
+            if ((nmf_text_is(fn, "read") || nmf_text_is(fn, "write")) && rhs->as.path.count == 1 &&
+                rhs->as.path.postfix->as.call.count &&
+                !definition(e, (ref_t){.name = rhs->as.path.name}, NMF_ROOT_OPERATION_DEFINITION)) {
+                expr_t *cell = rhs->as.path.postfix->as.call.items[0].value;
+                binding_t *view = cell->kind == NMF_EXPR_PATH ? find(e, cell->as.path.name, false) : NULL;
+                if (view && view->schema && view->schema->kind == NMF_ROOT_SCHEMA) {
+                    array_result(e, s, rhs, &rest);
+                    goto complete;
+                }
             }
             answer_t *answer = answer_of(e, s->as.if_let.value);
             if (answer) {
