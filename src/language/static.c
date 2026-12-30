@@ -342,7 +342,7 @@ const nmf_ast_expr_t *nmf_static_typed(nmf_static_t *c, nmf_ast_name_t type,
     }
     if ((nmf_text_is(type.text, "int") && nmf_static_int(value, &n)) ||
         (nmf_text_is(type.text, "bool") && nmf_static_bool(value, &truth)) ||
-        (nmf_text_is(type.text, "str") && nmf_static_string(value, &text)) ||
+        ((nmf_text_is(type.text, "str") || nmf_text_is(type.text, "string")) && nmf_static_string(value, &text)) ||
         (nmf_text_is(type.text, "time") && nmf_static_time(value, &ms)) ||
         (value && value->kind == NMF_EXPR_PATH && value->as.path.constructs &&
          nmf_text_is(type.text, value->as.path.constructs->name)) ||

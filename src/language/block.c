@@ -312,10 +312,10 @@ static bool parameters(declaring_t *d, nmf_block_t *block)
         } else if (parameter->dependency) {
             continue; /* Checked against the caller, never a static default. */
         } else if (!nmf_text_is(type, "int") && !nmf_text_is(type, "bool") &&
-                   !nmf_text_is(type, "str") && !nmf_text_is(type, "time") &&
+                   !nmf_text_is(type, "str") && !nmf_text_is(type, "string") && !nmf_text_is(type, "time") &&
                    !(root->as.block.specialized && nmf_text_is(type, "float")) &&
                    !(block->behavior && nmf_text_is(type, "Entity3D"))) {
-            fail(d, parameter->type.span, "A block parameter is int, bool, str or time, or "
+            fail(d, parameter->type.span, "A block parameter is int, bool, string or time, or "
                                           "Entity3D for a block with registers or handlers");
             ok = false;
         }
@@ -491,7 +491,7 @@ static bool typed_default(declaring_t *d, nmf_text_t type, const nmf_ast_expr_t 
         fail(d, span, "A default of type bool is true or false");
         return false;
     }
-    if (nmf_text_is(type, "str") && !nmf_static_string(value, &s)) {
+    if ((nmf_text_is(type, "str") || nmf_text_is(type, "string")) && !nmf_static_string(value, &s)) {
         fail(d, span, "A default of type str is a string");
         return false;
     }

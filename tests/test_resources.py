@@ -229,6 +229,44 @@ script Demo for &lvl {
           "E_FLOW_RTL_CONFLICT", *ext)
     execute("floatColumn", floats, ["pass 0 42 1 2 0 0", "pass 1 42 0 1 0 1"])
 
+    sender = """inline block SendOne(host sender: BeObject, read recipient: CKGroup, notice: string) {
+ export node send: "Send Message" with {
+   pin Message: Message = message(notice);
+   pin Dest: CKBeObject = recipient;
+   without target;
+ }
+}
+object child:Group {name:"Child";members:[];}
+object grp:Group {name:"Team";members:[&child];}
+object lvl:Level {name:"Level";}
+script Demo for &lvl {
+ in go; out sent;
+ local endpoint:CKGroup=&grp;
+ inline m:SendOne(sender:self,recipient:endpoint,notice:"Turn");
+ go -> m.send;
+ m.send -> sent;
+}
+script Receive for &grp {
+ in listen; in stopNow; out received;
+ node wait:"Wait Message" with {pin Message:Message=message("Turn");without target;}
+ listen -> wait.In;
+ stopNow -> wait.Stop;
+ wait -> received;
+}"""
+    build("wrongSender", sender.replace("sender:self", "sender:&lvl"), "Expected host identity")
+    listeners = sender[sender.index("script Receive"):]
+    sender += listeners.replace("Receive for &grp", "Listen for &child").replace("wait", "receiveChild")
+    sender += listeners.replace("Receive for &grp", "Other for &lvl").replace("wait", "receiveOther")
+    group = sender.replace('"Send Message"', '"Send Message To Group"').replace(
+        "Dest: CKBeObject", "Group: CKGroup")
+    broadcast = sender.replace('"Send Message"', '"Broadcast Message"').replace(
+        "pin Dest: CKBeObject = recipient;", "")
+    for name, program, mask in [("one", sender, 1), ("members", group, 3), ("all", broadcast, 7)]:
+        out = build(name, program)
+        for mode in ("normal", "vm"):
+            routes = invoke(engine, data, "--routes", out, mode)
+            assert routes.splitlines() == [f"route 1 1 {n}" for n in (mask, 0, 0, mask)], (name, mode, routes)
+
 
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:

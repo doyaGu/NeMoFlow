@@ -136,3 +136,78 @@ static bool run_resources(nmo_context_t *ctx, const char *path, bool vm, bool in
     nmo_document_release(doc);
     return ok;
 }
+
+typedef struct message_route {
+    nmo_engine_t *engine;
+    nmo_object_id_t script, owner, team, member;
+    int32_t type;
+    unsigned attempts, queued, received;
+    bool invalid;
+} message_route_t;
+
+static void message_event(const nmo_engine_event_t *event, void *user)
+{
+    message_route_t *t = user;
+    if (event->kind == NMO_ENGINE_EVENT_EXECUTE &&
+        nmo_engine_behavior_parent(t->engine, event->behavior_id) == t->script)
+        ++t->attempts;
+    if (event->kind == NMO_ENGINE_EVENT_MESSAGE_SENT) {
+        t->invalid |= !event->behavior_id || nmo_engine_behavior_parent(t->engine, event->behavior_id) != t->script ||
+                      (event->object_id && event->object_id != t->team) ||
+                      nmo_engine_behavior_owner(t->engine, event->behavior_id) != t->owner ||
+                      event->result != t->type;
+        ++t->queued;
+    }
+    if (event->kind == NMO_ENGINE_EVENT_MESSAGE_RECEIVED) {
+        unsigned bit = event->object_id == t->team ? 1 : event->object_id == t->member ? 2 :
+                       event->object_id == t->owner ? 4 : 0;
+        t->invalid |= !bit || (t->received & bit) || event->result != t->type ||
+                      nmo_engine_behavior_owner(t->engine, event->behavior_id) != event->object_id;
+        t->received |= bit;
+    }
+}
+
+static bool run_routes(nmo_context_t *ctx, const char *path, bool vm)
+{
+    nmo_document_t *doc = NULL;
+    if (nmo_document_load_file(ctx, path, NULL, &doc) != NMO_OK)
+        return false;
+    nmo_engine_options_t opts = nmo_engine_options_default();
+    opts.exec_flags = vm ? NMO_ENGINE_EXEC_TRACE_VM : NMO_ENGINE_EXEC_DISABLE_VM;
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_object_id_t listeners[] = {behavior_named(repo, "Receive"), behavior_named(repo, "Listen"),
+                                   behavior_named(repo, "Other")};
+    message_route_t trace = {.script = behavior_named(repo, "Demo"), .owner = object_named(repo, "Level"),
+                             .team = object_named(repo, "Team"), .member = object_named(repo, "Child")};
+    bool ok = nmo_engine_create(doc, &opts, &trace.engine) == NMO_OK &&
+              nmo_bb_virtools_register(trace.engine) == NMO_OK &&
+              nmo_engine_start(trace.engine, NMO_ENGINE_START_NONE) == NMO_OK;
+    nmo_engine_t *engine = trace.engine;
+    if (ok) {
+        trace.type = nmo_engine_message_type(engine, "Turn");
+        nmo_engine_set_trace(engine, message_event, &trace);
+    }
+    /* Register, send again without rearming, cancel after registration,
+     * finally subscribe afresh. Check enqueue and consumption separately. */
+    for (int round = 0; ok && round < 4; ++round) {
+        if (round != 1) {
+            for (int i = 0; ok && i < 3; ++i)
+                ok = nmo_engine_activate_script(engine, listeners[i], true, true) == NMO_OK;
+            ok = ok && nmo_engine_step(engine, 0) == NMO_OK;
+        }
+        if (round == 2) {
+            for (int i = 0; ok && i < 3; ++i)
+                ok = nmo_engine_behavior_activate_input(engine, listeners[i], 1);
+            ok = ok && nmo_engine_step(engine, 0) == NMO_OK;
+        }
+        trace.attempts = trace.queued = trace.received = 0;
+        ok = ok && nmo_engine_activate_script(engine, trace.script, true, true) == NMO_OK &&
+             nmo_engine_step(engine, 0) == NMO_OK && nmo_engine_step(engine, 0) == NMO_OK;
+        ok = ok && !trace.invalid && trace.attempts == 1 && trace.queued == 1;
+        printf("route %u %u %u\n", trace.attempts, trace.queued, trace.received);
+    }
+    if (engine)
+        nmo_engine_destroy(engine);
+    nmo_document_release(doc);
+    return ok;
+}
