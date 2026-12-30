@@ -166,7 +166,10 @@ static int drive(nmo_engine_block_t *block)
     for (size_t i = 0; i < r->scenario->input_count; i++)
         if (r->drivers[i] == id && (r->pulses >> i & 1u)) {
             nmo_engine_block_activate_output(block, 1, true);
-            record(r, PULSED, i, 0);
+            /* The structural edge still fires. Only a subscribed graph
+             * input is also an arrival at the handler boundary. */
+            if (nmf_behavior_listens(r->scenario->behavior, i))
+                record(r, PULSED, i, 0);
         }
     return NMO_ENGINE_BR_ACTIVATENEXTFRAME;
 }

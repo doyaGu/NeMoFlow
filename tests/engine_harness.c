@@ -2,6 +2,7 @@
 
 #include "../src/language/operation.h"
 #include "../src/language/literal.h"
+#include "../src/build/lower.h"
 #include "../src/behavior/interpret.h"
 #include "../src/behavior/runtime.h"
 #include "../src/synthesis/native.h"
@@ -409,6 +410,125 @@ static bool operation_scope(const nmf_ast_item_t *item, void *user)
     return true;
 }
 
+/* The checker separates pin sources into data arcs. Restore each source
+ * on the pin when wrapping a checked graph as an authored block. */
+static bool restore_sources(nmf_ast_items_t *items, nmf_arena_t *arena)
+{
+    nmf_ast_item_t **out = nmf_arena_alloc(arena, (items->count + 1) * sizeof(*out));
+    if (!out)
+        return false;
+    size_t count = 0;
+    for (size_t i = 0; i < items->count; ++i) {
+        nmf_ast_item_t *v = items->data[i];
+        if (v->kind == NMF_ITEM_CONNECT && !v->as.connect.pulse &&
+            v->as.connect.to->kind == NMF_EXPR_PATH && !v->as.connect.to->as.path.count) {
+            const nmf_ast_expr_t *to = v->as.connect.to;
+            size_t j = 0;
+            for (; j < count; ++j) {
+                nmf_ast_item_t *pin = out[j];
+                if (pin->kind != NMF_ITEM_PORT || pin->as.port.pulse || pin->as.port.lane != NMF_PORT_IN ||
+                    !nmf_text_equal(pin->as.port.name.text, to->as.path.name.text))
+                    continue;
+                nmf_ast_item_t *copy = nmf_arena_alloc(arena, sizeof(*copy));
+                nmf_ast_expr_t *value = nmf_arena_alloc(arena, sizeof(*value));
+                if (!copy || !value || pin->as.port.value)
+                    return false;
+                *copy = *pin;
+                *value = *v->as.connect.from;
+                value->mode = NMF_ARG_FROM;
+                copy->as.port.value = value;
+                out[j] = copy;
+                break;
+            }
+            if (j < count)
+                continue;
+        }
+        out[count++] = v;
+    }
+    *items = (nmf_ast_items_t){out, count};
+    return true;
+}
+
+/* The registered dispatcher is a real node at the same priority and
+ * tie position as the entry to synthesized handler work. Preserve every
+ * structural edge before adding subscriptions. */
+static bool registered_shell(nmf_ast_items_t *items, const nmf_behavior_t *b,
+                             const nmf_guid_t *bound, nmf_arena_t *arena, nmf_ast_t **owner)
+{
+    nmf_buffer_t out = {0};
+    nmf_printf(&out, "script Dispatch {\n");
+    /* One typed interface for the host's pulse dispatcher. */
+    nmf_printf(&out, " node registered_unit: prototype<guid\"%08X-%08X\">",
+               (unsigned)bound->d1, (unsigned)bound->d2);
+    nmf_block_slot_t port;
+    size_t count = 0, output = 0;
+    for (size_t i = 0; nmf_behavior_slot(b, NMF_SLOT_IN, i, &port); ++i) {
+        nmf_printf(&out, "%spin[%zu]: from ", count++ ? ", " : "(", i);
+        nmf_literal_write_name(&out, (nmf_text_t){port.name, strlen(port.name)});
+    }
+    for (; nmf_behavior_slot(b, NMF_SLOT_OUT, output, &port); ++output) {
+        nmf_printf(&out, "%spout[%zu]: writes ", count++ ? ", " : "(", output);
+        nmf_literal_write_name(&out, (nmf_text_t){port.name, strlen(port.name)});
+    }
+    for (size_t i = 0; i < b->register_count; ++i)
+        if (b->registers[i].feeds_peer) {
+            nmf_printf(&out, "%spout[%zu]: writes ", count++ ? ", " : "(", output++);
+            nmf_literal_write_name(&out, b->registers[i].name);
+        }
+    nmf_printf(&out, "%s;\n", count ? ")" : "");
+    for (size_t i = 0; i < b->input_count; ++i) {
+        if (!nmf_behavior_listens(b, i))
+            continue;
+        const nmf_pulse_t *p = b->inputs + i;
+        if (p->node.size && !p->internal)
+            nmf_printf(&out, " \"%s\".out[%u] -> registered_unit.in[%zu];\n", p->node.data, p->slot, i);
+        else
+            nmf_printf(&out, " \"%s\" -> registered_unit.in[%zu];\n", p->name.data, i);
+    }
+    for (size_t i = 0; i < b->output_count; ++i) {
+        const nmf_pulse_t *p = b->outputs + i;
+        if (p->node.size && !p->internal)
+            nmf_printf(&out, " registered_unit.out[%zu] -> \"%s\".in[%u];\n", i, p->node.data, p->slot);
+        else
+            nmf_printf(&out, " registered_unit.out[%zu] -> \"%s\";\n", i, p->name.data);
+    }
+    /* Isolated calls require distinct, parent-owned argument storage. */
+    for (size_t i = 0; i < b->instance_count; ++i) {
+        const nmf_instance_t *callee = b->instances + i;
+        if (callee->kind == NMF_INSTANCE_NOP)
+            continue;
+        const char *const scalar[] = {"int = 0", "int = 0"};
+        const char *const transform[] = {"vec3 = vec3(0.0, 0.0, 0.0)", "\"3D Entity\" = none",
+                                          "bool = true", "\"3D Entity\" = none"};
+        bool check = callee->kind == NMF_INSTANCE_CHECK_INT;
+        for (unsigned j = 0; j < (check ? 2u : 4u); ++j) {
+            nmf_printf(&out, " local arg_%zu_%u: %s;\n", i, j, check ? scalar[j] : transform[j]);
+        }
+        nmf_printf(&out, " node ");
+        nmf_literal_write_name(&out, callee->name);
+        nmf_printf(&out, ": %s(pin[0]: arg_%zu_0, pin[1]: arg_%zu_1",
+                   check ? "\"NeMoFlow Check Int v1\"" :
+                   callee->kind == NMF_INSTANCE_TRANSLATE ? "Translate" : "\"Set Position\"", i, i);
+        if (!check)
+            nmf_printf(&out, ", pin[2]: arg_%zu_2, target[0]: arg_%zu_3", i, i);
+        nmf_printf(&out, ");\n");
+    }
+    nmf_printf(&out, "}\n");
+    bool ok = !out.failed && nmf_ast_parse(out.data, out.size, owner, NULL) == NMF_OK;
+    free(out.data);
+    if (!ok)
+        return false;
+    nmf_ast_items_t extra = (*owner)->roots[0]->as.script.items;
+    nmf_ast_item_t **all = nmf_arena_alloc(arena, (extra.count + items->count) * sizeof(*all));
+    if (!all || !extra.count)
+        return false;
+    all[0] = extra.data[0];
+    memcpy(all + 1, items->data, items->count * sizeof(*all));
+    memcpy(all + 1 + items->count, extra.data + 1, (extra.count - 1) * sizeof(*all));
+    *items = (nmf_ast_items_t){all, extra.count + items->count};
+    return nmf_build_mixed_stack(*items, 1, b, arena, NULL) == NMF_OK;
+}
+
 /* A source of two parts: the behavior's declarations as a block, printed
  * from the elaborated tree, and a harness script that holds one instance of
  * it, with the pins the scenario gives linked. NULL when memory runs out. */
@@ -444,65 +564,19 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b, cons
     nmf_ast_t tree = {.roots = roots, .root_count = count};
     char *unit = NULL;
     size_t unit_size = 0;
-    nmf_status_t printed = nmf_ast_print(&tree, &unit, &unit_size);
+    nmf_arena_t restored = {0};
+    nmf_ast_t *shell = NULL;
+    nmf_ast_items_t *items = &unit_block.as.block.items;
+    bool ready = restore_sources(items, &restored) &&
+                 (!bound || registered_shell(items, b, bound, &restored, &shell));
+    nmf_status_t printed = ready ? nmf_ast_print(&tree, &unit, &unit_size) : NMF_INVALID_SOURCE;
+    nmf_ast_destroy(shell);
+    nmf_arena_release(&restored);
     free(roots);
     if (printed != NMF_OK)
         return NULL;
     nmf_buffer_t out = {0};
-    if (bound) {
-        /* The host block runs the handlers. Leave the actual pulse relays,
-         * private callees, wires and peer nodes in the surrounding graph. */
-        const char *end = strrchr(unit, '}');
-        if (!end) {
-            free(unit);
-            return NULL;
-        }
-        nmf_append(&out, unit, (size_t)(end - unit));
-        /* Match native latching: process external arrivals before a
-         * default-priority sibling can relay them back in the same frame. */
-        nmf_printf(&out, " @[priority: 1] node registered_unit: prototype<guid\"%08X-%08X\">;\n",
-                   (unsigned)bound->d1, (unsigned)bound->d2);
-        for (size_t i = 0; i < b->input_count; ++i) {
-            const nmf_pulse_t *p = b->inputs + i;
-            if (p->node.size && !p->internal)
-                nmf_printf(&out, " link \"%s\".out[%u] -> registered_unit.in[%zu];\n", p->node.data, p->slot, i);
-            else
-                nmf_printf(&out, " \"%s\" -> registered_unit.in[%zu];\n", p->name.data, i);
-        }
-        for (size_t i = 0; i < b->output_count; ++i) {
-            const nmf_pulse_t *p = b->outputs + i;
-            if (p->node.size && !p->internal)
-                nmf_printf(&out, " registered_unit.out[%zu] -> \"%s\".in[%u];\n", i, p->node.data, p->slot);
-            else
-                nmf_printf(&out, " registered_unit.out[%zu] -> \"%s\";\n", i, p->name.data);
-        }
-        /* Isolated calls require distinct, parent-owned argument storage. */
-        for (size_t i = 0; i < b->instance_count; ++i) {
-            const nmf_instance_t *callee = b->instances + i;
-            if (callee->kind == NMF_INSTANCE_NOP)
-                continue;
-            const char *const scalar[] = {"int = 0", "int = 0"};
-            const char *const transform[] = {"vec3 = vec3(0.0, 0.0, 0.0)", "\"3D Entity\" = none",
-                                              "bool = true", "\"3D Entity\" = none"};
-            bool check = callee->kind == NMF_INSTANCE_CHECK_INT;
-            for (unsigned j = 0; j < (check ? 2u : 4u); ++j) {
-                nmf_printf(&out, " local arg_%zu_%u: %s;\n", i, j, check ? scalar[j] : transform[j]);
-                nmf_printf(&out, " link arg_%zu_%u -> \"%s\".%s[%u];\n", i, j, callee->name.data,
-                           j == 3 ? "target" : "pin", j == 3 ? 0 : j);
-            }
-        }
-        nmf_block_slot_t port;
-        for (size_t i = 0; nmf_behavior_slot(b, NMF_SLOT_IN, i, &port); ++i)
-            nmf_printf(&out, " link \"%s\" -> registered_unit.pin[%zu];\n", port.name, i);
-        size_t output = 0;
-        for (; nmf_behavior_slot(b, NMF_SLOT_OUT, output, &port); ++output)
-            nmf_printf(&out, " link registered_unit.pout[%zu] -> \"%s\";\n", output, port.name);
-        for (size_t i = 0; i < b->register_count; ++i)
-            if (b->registers[i].feeds_peer)
-                nmf_printf(&out, " link registered_unit.pout[%zu] -> \"%s\";\n",
-                           output++, b->registers[i].name.data);
-        nmf_printf(&out, "}\n");
-    } else if (identity_guid) {
+    if (identity_guid) {
         const char *block_kw = strstr(unit, "block FlowUnit");
         if (!block_kw) {
             free(unit);
@@ -880,6 +954,15 @@ char *nmf_test_scenario_wrap_bound(const nmf_test_scenario_t *scenario, nmf_guid
                                     .type.name = item->as.variable.type, .value = item->as.variable.value}};
                     shell.data[shell.count++] = &locals[j];
                 }
+        }
+        if (item->kind == NMF_ITEM_NODE) {
+            bool call = false;
+            for (size_t j = 0; j < b->instance_count; ++j)
+                if (b->instances[j].kind != NMF_INSTANCE_NOP &&
+                    nmf_text_equal(item->as.node.name.text, b->instances[j].name))
+                    call = true;
+            if (call)
+                continue; /* Reintroduced with its argument bindings by harness(). */
         }
         if (item->kind == NMF_ITEM_PORT || item->kind == NMF_ITEM_NODE ||
             item->kind == NMF_ITEM_CONST || nmf_ast_behavior_beside(src, item))

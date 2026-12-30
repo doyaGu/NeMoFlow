@@ -2583,6 +2583,17 @@ nmf_behavior_t *nmf_behavior_check_bindings(nmf_ast_items_t items, const nmf_sou
     b->states = c.states.items, b->state_count = c.states.count;
     b->timers = c.timers.items, b->timer_count = c.timers.count;
     b->reactions = c.reactions.items, b->reaction_count = c.reactions.count;
+    for (size_t i = 0; i < items.count; ++i) {
+        const nmf_ast_item_t *v = items.data[i];
+        if (v->kind == NMF_ITEM_GRAPH || v->kind == NMF_ITEM_PULSE ||
+            (v->kind == NMF_ITEM_NODE && nmf_ast_behavior_beside(items, v)) ||
+            (v->kind == NMF_ITEM_CONNECT && v->as.connect.pulse)) {
+            b->mixed = true;
+            break;
+        }
+    }
+    for (size_t i = 0; i < b->reaction_count; ++i)
+        b->subscribed |= b->reactions[i].inputs;
     b->uses.effects = uses.effects;
     b->uses.timers = uses.timed || c.operation_time;
     b->uses.time = uses.time || c.operation_time;

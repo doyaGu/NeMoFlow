@@ -563,8 +563,8 @@ static int child_priority(const nmf_ast_item_t *v)
  * after its priority-zero children. CK sorts ties unstably on load. Compute
  * both permutations and change only the occupants of equal-priority slots.
  * The link list, including interleaved fanouts, stays in its own order. */
-static nmf_status_t mixed_stack(nmf_ast_items_t graph, size_t generated, nmf_arena_t *arena,
-                                nmf_diagnostic_t *report)
+nmf_status_t nmf_build_mixed_stack(nmf_ast_items_t graph, size_t generated, const nmf_behavior_t *b,
+                                    nmf_arena_t *arena, nmf_diagnostic_t *report)
 {
     nmf_control_child_order_t *all = nmf_arena_alloc(arena, graph.count * sizeof(*all));
     nmf_control_child_order_t *actual = nmf_arena_alloc(arena, graph.count * sizeof(*actual));
@@ -576,8 +576,16 @@ static nmf_status_t mixed_stack(nmf_ast_items_t graph, size_t generated, nmf_are
     nmf_ast_item_t *gate = NULL;
     for (size_t i = 0; i < graph.count; ++i) {
         nmf_ast_item_t *v = graph.data[i];
-        if (v->kind != NMF_ITEM_NODE && v->kind != NMF_ITEM_GRAPH &&
-            !(v->kind == NMF_ITEM_PULSE && nmf_build_linked_pulse(graph, v->as.pulse.text.data)))
+        if (v->kind == NMF_ITEM_PULSE) {
+            nmf_text_t name = v->as.pulse.text;
+            bool used = nmf_build_linked_pulse(graph, name.data);
+            for (size_t j = 0; !used && j < b->input_count; ++j)
+                used = b->inputs[j].internal && nmf_text_equal(b->inputs[j].node, name);
+            for (size_t j = 0; !used && j < b->output_count; ++j)
+                used = b->outputs[j].internal && nmf_text_equal(b->outputs[j].node, name);
+            if (!used)
+                continue;
+        } else if (v->kind != NMF_ITEM_NODE && v->kind != NMF_ITEM_GRAPH)
             continue;
         int priority = child_priority(v);
         children[n] = v;
@@ -615,8 +623,9 @@ static nmf_status_t mixed_stack(nmf_ast_items_t graph, size_t generated, nmf_are
 
 /* The lowered behavior with what it keeps: one graph. */
 static nmf_status_t beside(nmf_ast_items_t items, nmf_arena_t *arena, nmf_ast_items_t *out,
-                            bool mixed, nmf_diagnostic_t *report)
+                            const nmf_behavior_t *b, nmf_diagnostic_t *report)
 {
+    bool mixed = b->mixed;
     size_t count = out->count;
     for (size_t i = 0; i < items.count; i++)
         count += kept(items, items.data[i]);
@@ -639,7 +648,7 @@ static nmf_status_t beside(nmf_ast_items_t items, nmf_arena_t *arena, nmf_ast_it
             if (out->data[i]->kind == NMF_ITEM_CONNECT)
                 all[at++] = out->data[i];
     *out = (nmf_ast_items_t){all, count};
-    return mixed ? mixed_stack(*out, generated, arena, report) : NMF_OK;
+    return mixed ? nmf_build_mixed_stack(*out, generated, b, arena, report) : NMF_OK;
 }
 
 nmf_status_t nmf_native_rtl_lower(nmf_prototypes_t *prototypes, const nmf_objects_t *objects,
@@ -659,21 +668,12 @@ nmf_status_t nmf_native_rtl_lower(nmf_prototypes_t *prototypes, const nmf_object
         nmf_behavior_destroy(b);
         return status;
     }
-    for (size_t i = 0; i < items.count; ++i) {
-        const nmf_ast_item_t *v = items.data[i];
-        if (v->kind == NMF_ITEM_GRAPH || v->kind == NMF_ITEM_PULSE ||
-            (v->kind == NMF_ITEM_NODE && kept(items, v)) ||
-            (v->kind == NMF_ITEM_CONNECT && v->as.connect.pulse)) {
-            b->mixed = true;
-            break;
-        }
-    }
     uint32_t *targets = calloc(b->dispatch.subscription_count + 1, sizeof(*targets));
     nmf_status_t lowered = targets ? lower(prototypes, objects, b, targets, arena, out,
                                            transition_limit, report)
                                    : NMF_OUT_OF_MEMORY;
     if (lowered == NMF_OK)
-        lowered = beside(items, arena, out, b->mixed, report);
+        lowered = beside(items, arena, out, b, report);
     free(targets);
     if (lowered == NMF_OK)
         *model = b;

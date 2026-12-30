@@ -938,12 +938,8 @@ static void dispatch(nmf_native_t *n, const nmf_native_needs_t *needs)
                         nmf_block_branch(g, nmf_graph_name(g, "visit_entry", 0), pump.arming,
                                           acknowledge, observed, true));
     }
-    uint32_t subscribed = 0;
-    for (size_t i = 0; i < b->reaction_count; ++i)
-        subscribed |= b->reactions[i].inputs;
     for (size_t i = 0; i < b->input_count; ++i) {
-        if (b->mixed && (int)i != b->start && (int)i != b->stop &&
-            !(subscribed & (UINT32_C(1) << i)))
+        if (!nmf_behavior_listens(b, i))
             continue;
         nmf_pin_t source = nmf_native_pulse(&b->inputs[i], true);
         /* Insert the dispatcher during the actual source scan. Going

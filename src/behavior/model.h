@@ -293,6 +293,7 @@ struct nmf_behavior {
      * its handlers wait on or emit to, in expanded child and slot order. */
     nmf_pulse_t *inputs, *outputs;
     size_t input_count, output_count;
+    uint32_t subscribed; /* Union of resolved pulse, any and all triggers. */
     bool mixed; /* The native dispatcher shares its stack with structural paths. */
     int start, stop; /* The lifecycle inputs, or -1. */
     nmf_parameter_t *parameters;
@@ -327,6 +328,13 @@ struct nmf_behavior {
         bool written_data; /* Data outputs, or locals a handler writes. */
     } uses;
 };
+
+/* A structural-only admission must not wake a mixed dispatcher. */
+static inline bool nmf_behavior_listens(const nmf_behavior_t *b, size_t i)
+{
+    return !b->mixed || (int)i == b->start || (int)i == b->stop ||
+           (b->subscribed & (UINT32_C(1) << i));
+}
 
 static inline bool nmf_parameter_written(const nmf_parameter_t *p)
 {
