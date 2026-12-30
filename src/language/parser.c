@@ -4087,7 +4087,7 @@ static bool block_declaration(parser_t *p, nmf_ast_root_t *root, bool external, 
     if (p->lex.kind == '(')
         parameters(p, root);
     if (!external && !root->flat && at_word(p, "implements")) {
-        pending(p, 4, "Component interfaces");
+        p->extensions = true;
         advance(p);
         value_type(p, &root->as.block.implements);
     }

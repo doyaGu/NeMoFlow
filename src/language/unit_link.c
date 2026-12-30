@@ -82,7 +82,7 @@ static name_t declared(const root_t *r)
     return r->name;
 }
 
-typedef enum { ANY, IDENTITY, TYPE, OPERATION, BLOCK, CLASS, BUNDLE, SCRIPT } space_t;
+typedef enum { ANY, IDENTITY, TYPE, OPERATION, BLOCK, CLASS, BUNDLE, SCRIPT, INTERFACE } space_t;
 
 static bool belongs(const root_t *r, space_t space)
 {
@@ -95,6 +95,8 @@ static bool belongs(const root_t *r, space_t space)
         return r->kind == NMF_ROOT_TYPE || r->kind == NMF_ROOT_RECORD;
     case OPERATION:
         return r->kind == NMF_ROOT_OPERATION || r->kind == NMF_ROOT_OPERATION_DEFINITION;
+    case INTERFACE:
+        return r->kind == NMF_ROOT_INTERFACE;
     case BLOCK:
         return r->kind == NMF_ROOT_BLOCK;
     case CLASS:
@@ -376,6 +378,8 @@ static void type(linker_t *l, type_t t, space_t kind, bool public)
         d = lookup(l, l->unit, t.name.text, kind);
         if (kind == BUNDLE && !d)
             bad(l, t.name, "unknown bundle");
+        if (kind == INTERFACE && !d)
+            bad(l, t.name, "unknown interface");
     }
     if (public && d && !d->exported)
         fail(l, t.name.span, "INTERFACE", "private type in public signature", t.name.text);
@@ -429,6 +433,8 @@ static const root_t *block_use(linker_t *l, nmf_ast_type_name_t path, bool flat)
 {
     const root_t *def = path.count == 1 ? lookup(l, l->unit, path.segments[0].text, BLOCK)
                        : path.count == 2 ? qualified(l, path.segments[0], path.segments[1], BLOCK) : NULL;
+    if (path.count == 1 && lookup(l, l->unit, path.segments[0].text, INTERFACE))
+        bad(l, path.segments[0], "an interface is not an instantiable block");
     if (path.count && flat != (def && def->flat))
         bad(l, path.segments[path.count - 1], flat ? "expected an inline block" : "use inline for block");
     if (l->owner->flat && def && !def->flat && !def->as.block.external)
@@ -877,7 +883,8 @@ static bool item(const nmf_ast_item_t *v, void *user)
             v->as.binding.declaration.kind == NMF_DEP_INOUT)
             publication(l, v->as.binding.declaration.argument);
         dependency(l, (nmf_dependency_t *)&v->as.binding.declaration, public && !l->graph_depth);
-        check_fields(l, v);
+        if (l->owner->kind != NMF_ROOT_INTERFACE)
+            check_fields(l, v);
         for (size_t i = 0; i < v->as.binding.fields.count; ++i)
             nmf_ast_search_expr(&l->walk, v->as.binding.fields.items[i].argument);
         break;
@@ -1010,7 +1017,9 @@ static void check_root(linker_t *l, root_t *r)
             }
             nmf_ast_search_block(&l->walk, r->as.block.body);
             break;
+        case NMF_ROOT_INTERFACE:
         case NMF_ROOT_BLOCK: {
+            type(l, r->as.block.implements, INTERFACE, public);
             bool host = false;
             for (size_t i = 0; i < r->as.block.parameter_count; ++i) {
                 nmf_ast_parameter_t p = r->as.block.parameters[i];

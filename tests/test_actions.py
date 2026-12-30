@@ -145,6 +145,55 @@ expect fault yes
 """)
     runs.append(scn)
 
+    ports = "in go; out done; pin amount:int=2; pout result:int=0;"
+    signature = "interface Scale {" + ports + "}"
+    impl = "block Twice implements Scale {" + ports + "on go {result=amount*2;emit done;} }"
+    root = "script Forward=Twice;"
+    original = build("twice", signature + impl + root)
+    other = build("different", signature + impl.replace("amount*2", "amount+amount") + root)
+    for name, changed in [("order", ports.replace("in go; out done;", "out done; in go;")),
+                          ("default", ports.replace("=2", "=3")),
+                          ("wrongType", ports.replace("pin amount:int=2", "pin amount:bool=true")),
+                          ("wrongDirection", ports.replace("pin", "pout"))]:
+        build(name, signature + impl.replace(ports, changed).replace("amount*2", "1") + root, "Interface port")
+    build("instantiate", signature + "script G=Scale;", "not an instantiable block")
+    build("portBinding", "interface I {pin feed:int;} block B implements I {"
+          "graph X {pin p:int;} expose X.pin[0] as pin feed;} script G{node b:B;}")
+    build("public", "interface I {export read src:int;} block B implements I {"
+          "local n:int=0; export write src:int=n;} script G{}", "position or bundle mismatch")
+    build("private", "record Hidden {x:int;} export action A(v:Hidden){} script G{}", "private type")
+    build("direct", "interface X(write slot:int){in go;} action clear(write x:int){x=0;}"
+          "block B(write slot:int) implements X{in go;on go{call clear(x:write slot);}}"
+          "script G {local v:int=0; node b:B(slot:write v);}", "not a register")
+    model = """interface Observe<T>(read current:T) where CaptureValue<T> {in go;out done;}
+block Observer<U>(read current:U) implements Observe<U> where CaptureValue<U> {in go;out done; go->done;}
+script G {local n:int=0;node one:Observer(current:n);node two:Observer(current:n);}"""
+    build("model", model)
+    build("restrict", model.replace("CaptureValue<U>", "Ordered<U>"), "strengthens")
+    build("mode", model.replace("read current:U", "inout current:U"), "argument name, mode")
+    module = directory / "library.nmf"
+    module.write_text("export " + signature + " export " + record +
+                      " export action double(x:int)->Pair<int>{return make Pair<int>(first:x,second:x);}")
+    build("client", 'import "./library.nmf" as Lib; ' +
+          impl.replace("Scale", "Lib.Scale").replace("result=amount*2;",
+          "let p=call Lib.double(x:amount); result=p.first+p.second;") + root)
+    module.write_text(signature)
+    build("privateInterface", 'import "./library.nmf" as Lib; ' +
+          impl.replace("Scale","Lib.Scale") + root, "private module")
+    instance = build("isolated", """interface Counter<T>(seed:T) {in start; in stop; in tick; out first; out again;}
+block B<U>(seed:U) implements Counter<U> {in start;in stop;in tick;out first;out again;
+reg data:U=seed;reg seen:bool=false; lifecycle(start:start,stop:stop); on tick {if seen {emit again;}else {emit first;} seen=true;}}
+script Forward {in start;in left;in right; out newItem;out next; node a:B<int>(seed:0);node b:B<int>(seed:0);
+start->[a.start,b.start]; left->a.tick;right->b.tick; a.first->newItem; b.first->newItem; a.again->next;b.again->next;}""")
+    def observe(graph, *inputs):
+        normal, vm = [invoke(engine, data, "--visits", graph, mode, *inputs).splitlines()
+                      for mode in ("normal", "vm")]
+        assert normal[:-1] == vm[:-1]
+        return [l.split("\t")[-1] for l in normal if l.startswith("send\t")]
+    assert [v for v in observe(instance, "", "1", "1", "2", "2") if v in ("newItem", "next")] == [
+        "newItem", "next", "newItem", "next"]
+    for graph in (original, other):
+        assert "done" in observe(graph, "")
     scratch = directory / "engine"
     scratch.mkdir()
     listing = directory / "run.list"

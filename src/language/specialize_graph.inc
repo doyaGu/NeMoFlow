@@ -65,7 +65,8 @@ static void declare(env_t *e, const root_t *r)
         return;
     }
     if (r->kind != NMF_ROOT_OPERATION_DEFINITION && r->kind != NMF_ROOT_BLOCK &&
-        r->kind != NMF_ROOT_TYPE && r->kind != NMF_ROOT_RECORD && r->kind != NMF_ROOT_ACTION)
+        r->kind != NMF_ROOT_TYPE && r->kind != NMF_ROOT_RECORD &&
+        r->kind != NMF_ROOT_ACTION && r->kind != NMF_ROOT_INTERFACE)
         return;
     for (def_t *d = e->defs; d; d = d->next)
         if (r->kind == d->root->kind && same(d->root->name, r->name))
@@ -116,6 +117,9 @@ static type_t **rigid(def_t *d)
 #include "template_checks.inc"
 
 static void check_action(def_t *);
+static type_t *slot_type(env_t *, ref_t);
+
+#include "interfaces.inc"
 
 static void check_definition(def_t *d)
 {
@@ -163,8 +167,11 @@ static void check_definition(def_t *d)
     if (r->kind == NMF_ROOT_ACTION)
         check_action(d);
     if (r->kind == NMF_ROOT_BLOCK &&
-        (p.count || (e->symbolic && !r->as.block.external && !nmf_ast_attribute(r, "guid"))))
+        (p.count || r->as.block.implements.name.text.size ||
+         (e->symbolic && !r->as.block.external && !nmf_ast_attribute(r, "guid"))))
         check_block(d);
+    if (r->kind == NMF_ROOT_INTERFACE || (r->kind == NMF_ROOT_BLOCK && r->as.block.implements.name.text.size))
+        check_interface(d);
     if (r->value_decl) {
         env_t scope = applied(d, rigid(d));
         const nmf_value_decl_t *v = r->value_decl;
@@ -1222,6 +1229,7 @@ static nmf_ast_record_t *records(env_t *e, nmf_ast_record_t *old, size_t n)
 static root_t *transform(env_t *e, const root_t *root)
 {
     if (root->parameters.count || root->value_decl || root->kind == NMF_ROOT_RECORD || root->kind == NMF_ROOT_ACTION ||
+        root->kind == NMF_ROOT_INTERFACE ||
         root->kind == NMF_ROOT_OPERATION_DEFINITION)
         return NULL;
     root_t *r = COPY(e->c, root);
