@@ -1008,8 +1008,6 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
             break;
         }
         case NMF_ITEM_HANDLER: {
-            if (a->as.handler.native_flow)
-                break; /* Flow expressions use native slot inference, not handler values. */
             ref_t name;
             args_t args;
             expr_t *event = a->as.handler.event;

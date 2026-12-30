@@ -4114,7 +4114,6 @@ static const nmf_ast_item_t *flow_target(nmf_ast_items_t items, const nmf_ast_ex
 }
 
 #include "forwarding.inc"
-#include "flow_actions.inc"
 
 static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *outer,
                          nmf_ast_items_t input, item_list_t *output, nmf_text_t prefix,
@@ -4126,7 +4125,6 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
         return;
     }
     native_math_t *math = NULL;
-    input = flow_actions(e, input);
     if (e->frame && !e->st.failed)
         input = dependency_uses(e, input);
     if (e->st.failed)
