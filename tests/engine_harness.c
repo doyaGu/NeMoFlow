@@ -472,14 +472,14 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b, cons
             if (p->node.size && !p->internal)
                 nmf_printf(&out, " link \"%s\".out[%u] -> registered_unit.in[%zu];\n", p->node.data, p->slot, i);
             else
-                nmf_printf(&out, " link \"%s\" -> registered_unit.in[%zu];\n", p->name.data, i);
+                nmf_printf(&out, " \"%s\" -> registered_unit.in[%zu];\n", p->name.data, i);
         }
         for (size_t i = 0; i < b->output_count; ++i) {
             const nmf_pulse_t *p = b->outputs + i;
             if (p->node.size && !p->internal)
-                nmf_printf(&out, " link registered_unit.out[%zu] -> \"%s\".in[%u];\n", i, p->node.data, p->slot);
+                nmf_printf(&out, " registered_unit.out[%zu] -> \"%s\".in[%u];\n", i, p->node.data, p->slot);
             else
-                nmf_printf(&out, " link registered_unit.out[%zu] -> \"%s\";\n", i, p->name.data);
+                nmf_printf(&out, " registered_unit.out[%zu] -> \"%s\";\n", i, p->name.data);
         }
         /* Isolated calls require distinct, parent-owned argument storage. */
         for (size_t i = 0; i < b->instance_count; ++i) {
@@ -538,8 +538,8 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b, cons
         for (size_t i = 0; i < inputs; i++) {
             nmf_printf(&out, " out Pulse%zu;\n node drive_%zu: Sequencer;\n", i, i);
             if (!peers || !i)
-                nmf_printf(&out, " link Go -> drive_%zu.in[1];\n", i);
-            nmf_printf(&out, " link drive_%zu.out[1] -> Pulse%zu;\n", i, i);
+                nmf_printf(&out, " Go -> drive_%zu.in[1];\n", i);
+            nmf_printf(&out, " drive_%zu.out[1] -> Pulse%zu;\n", i, i);
         }
         nmf_printf(&out, "}\n");
     }
@@ -547,12 +547,12 @@ static char *harness(nmf_ast_items_t declarations, const nmf_behavior_t *b, cons
                      " node unit: FlowUnit;\n");
     given_pins(&out, b, script_text);
     if (inputs)
-        nmf_printf(&out, " node drivers: FlowDrivers;\n link Go -> drivers.in[\"Go\"];\n");
+        nmf_printf(&out, " node drivers: FlowDrivers;\n Go -> drivers.in[\"Go\"];\n");
     for (size_t i = 0; i < inputs; i++)
-        nmf_printf(&out, " link drivers.out[\"Pulse%zu\"] -> unit.in[\"%s\"];\n", i,
+        nmf_printf(&out, " drivers.out[\"Pulse%zu\"] -> unit.in[\"%s\"];\n", i,
                    b->inputs[i].name.data);
     for (size_t i = 0; i < outputs; i++)
-        nmf_printf(&out, " node sink_%zu: Nop;\n link unit.out[\"%s\"] -> sink_%zu.in[0];\n", i,
+        nmf_printf(&out, " node sink_%zu: Nop;\n unit.out[\"%s\"] -> sink_%zu.in[0];\n", i,
                    b->outputs[i].name.data, i);
     nmf_block_slot_t output;
     for (size_t i = 0; nmf_behavior_slot(b, NMF_SLOT_OUT, i, &output); i++) {

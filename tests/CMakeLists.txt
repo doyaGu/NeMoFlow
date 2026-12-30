@@ -798,3 +798,13 @@ if(TARGET nmf_cli)
             "-DSCRATCH=${CMAKE_CURRENT_BINARY_DIR}/file-regions"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/file_regions.cmake")
 endif()
+
+if(Python3_Interpreter_FOUND)
+    add_test(NAME nmf_contracts_syntax COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/test_contracts.py" "$<TARGET_FILE:test_nmf_corpus>")
+    if(TARGET test_nmf_engine AND TARGET nmf_cli)
+        add_test(NAME nmf_contracts_runtime COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_contracts.py" "$<TARGET_FILE:nmf_cli>"
+            "$<TARGET_FILE:test_nmf_engine>" "${libnmo_DATA_DIR}")
+    endif()
+endif()

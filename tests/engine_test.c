@@ -5141,8 +5141,50 @@ static bool expected_result(const char *row, const char *stem, outcome_t outcome
     return true;
 }
 
+static void observe_forward(const nmo_engine_event_t *event, void *user)
+{
+    identity_exit_t *trace = user;
+    if (event->kind != NMO_ENGINE_EVENT_LINK)
+        return;
+    const nmo_object_t *edge = nmo_object_repository_find_by_id(trace->repo, event->object_id);
+    if (edge && edge->class_id == NMO_CID_BEHAVIORLINK && nmo_behaviorlink_out_io_id(edge->state) == trace->done)
+        ++trace->pulses;
+}
+
+/* A pure route has no behavior model. Count actual edges to the script output. */
+static bool check_forward(nmo_context_t *ctx, const char *file)
+{
+    nmo_document_t *doc = NULL;
+    if (nmo_document_load_file(ctx, file, NULL, &doc) != NMO_OK)
+        return false;
+    const nmo_object_repository_t *repo = nmo_document_get_repository(doc);
+    nmo_object_id_t script = behavior_named(repo, "Forward");
+    identity_exit_t trace = {.repo = repo, .done = object_named(repo, "done")};
+    nmo_engine_t *engine = NULL;
+    bool ok = script && trace.done && bind_control_script(doc, script) &&
+              nmo_engine_create(doc, NULL, &engine) == NMO_OK &&
+              nmo_bb_virtools_register(engine) == NMO_OK &&
+              nmo_engine_start(engine, NMO_ENGINE_START_NONE) == NMO_OK;
+    if (ok) {
+        nmo_engine_set_trace(engine, observe_forward, &trace);
+        ok = nmo_engine_activate_script(engine, script, true, true) == NMO_OK &&
+             nmo_engine_step(engine, 0) == NMO_OK && trace.pulses == 1;
+    }
+    if (engine)
+        nmo_engine_destroy(engine);
+    nmo_document_release(doc);
+    return ok;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 4 && !strcmp(argv[2], "--forward")) {
+        nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
+        bool ok = ctx && check_forward(ctx, argv[3]);
+        if (ctx)
+            nmo_context_release(ctx);
+        return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     if (argc < 5 || argc > 7) {
         fprintf(stderr, "usage: engine_test DATA_DIR SCRATCH LIST REQUIRED [SEED [MANIFEST]]\n");
         return EXIT_FAILURE;

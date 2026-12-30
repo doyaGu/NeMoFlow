@@ -1,0 +1,103 @@
+"""Exercise the contracts grammar through public syntax, CLI and engine paths."""
+from pathlib import Path
+from subprocess import run, PIPE, STDOUT
+import sys
+import tempfile
+
+
+def invoke(*args, success=True):
+    result = run(args, stdout=PIPE, stderr=STDOUT, text=True, timeout=40)
+    assert (result.returncode == 0 if success else result.returncode > 0), (args, result.stdout[:1500])
+    return result.stdout
+
+
+def syntax(directory, corpus):
+    file = directory / "example.nmf"
+
+    def check(source, stage=None):
+        file.write_text(source)
+        out = invoke(corpus, "dump", file).split("[analyze]", 1)
+        assert "stable=1\nfaithful=1" in out[0], (source, out[0][:1400])
+        if stage:
+            assert f"requires H{stage} " in out[1].splitlines()[1], out[1][:500]
+
+    def reject(source, message):
+        file.write_text(source)
+        out = invoke(corpus, "dump", file).split("[format]", 1)[0]
+        assert "line=" in out and "column=" in out and message in out, (source, out[:600])
+
+    check("script G { [a, b] -> x -> [y, z]; s -> { case -1 -> _; default -> z; } }")
+    check("script G { activation x: y < z; x -> z delay visits(2) loops as again; }", 3)
+    check("script G { activation -> delay; flow -> dispatch; on tick { emit done; } }")
+    for word in ("link", "flow", "enqueue", "dispatch"):
+        reject(f"script G {{ {word} x -> y; }}", "bare arrow")
+    for bad, message in (
+        ("x -> y delay visits(0);", "32767"),
+        ("a -> [x,y] -> z;", "intermediate"),
+        ("x -> y as ; in z;", "name"),
+        ("activation x: a;", "at least two"),
+        ("x -> { case 1 -> a; }", "default"),
+        ("x -> a -> b loops;", "single arrow"),
+        ("on tick as { }", "name"),
+    ):
+        reject("script G { " + bad + " }", message)
+
+
+def runtime(directory, cli, engine, data):
+    rebuilt = directory / "detached"
+    rebuilt.mkdir()
+    runs = []
+    counter = """script Count {
+        in start; in stop; in tick; out done;
+        lifecycle(start: start, stop: stop);
+        reg count: int = 0;
+        on tick { count = count + 1; if count == 2 { emit done; } }
+    }"""
+    for stem, text in (("route", "script Forward { in start; out done; start -> done; }"),
+                       ("count", counter), ("named", counter.replace("tick {", "tick as bump {"))):
+        source = directory / (stem + ".nmf")
+        graph = source.with_suffix(".nms")
+        lifted = directory / ("lift-" + source.name)
+        source.write_text(text)
+        invoke(cli, "compile", "--new", source, "-o", graph)
+        invoke(cli, "decompile", "--objects", "--lift", graph, "-o", lifted)
+        code = lifted.read_text()
+        assert ("start -> done;" if stem == "route" else "on tick") in code, code
+        isolated = rebuilt / source.name
+        isolated.write_text(code)
+        again = isolated.with_suffix(".nms")
+        invoke(cli, "compile", "--new", isolated, "-o", again)
+        assert again.read_bytes() == graph.read_bytes()
+        if stem == "route":
+            for path in (graph, again):
+                invoke(engine, data, "--forward", path)
+        else:
+            for path in (source, isolated):
+                scenario = path.with_suffix(".scn")
+                scenario.write_text("""visit 1 0 start
+expect emits
+visit 2 0 tick
+expect emits
+expect reg count 1
+visit 3 0 tick
+expect emits done
+expect reg count 2
+visit 4 0 stop tick
+expect emits
+expect reg count 2
+""")
+                runs.append(scenario)
+    assert (directory / "count.nms").read_bytes() == (directory / "named.nms").read_bytes()
+    scratch = directory / "engine"
+    scratch.mkdir()
+    listing = directory / "run.list"
+    listing.write_text("".join(str(p) + "\n" for p in runs))
+    required = directory / "required"
+    required.write_text("count\nnamed\n")
+    out = invoke(engine, data, scratch, listing, required, "")
+    assert "4 agreed, 0 not lowered, 0 not driven, 0 failed" in out, out
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        (syntax if len(sys.argv) == 2 else runtime)(Path(tmp), *sys.argv[1:])
