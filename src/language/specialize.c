@@ -499,7 +499,7 @@ static binding_t *position_member(env_t *e, expr_t *x)
         return NULL;
     const nmf_dependency_t *field = x->as.path.field;
     binding_t *group = find(e, x->as.path.name, false);
-    if (!group || !group->schema || !nmf_is_position_role(field->kind))
+    if (!group || !group->schema || group->schema->kind != NMF_ROOT_BUNDLE || (!field->schema && !nmf_is_position_role(field->kind)))
         return NULL;
     expr_t *source = COPY(e->c, x);
     if (group->value.expr)
@@ -515,7 +515,8 @@ static binding_t *position_member(env_t *e, expr_t *x)
     binding_t *b = NEW(e->c, binding_t, 1);
     b->name = field->name;
     b->access = field->kind;
-    b->value = term(resolve(e, field->type), source);
+    b->schema = field->schema;
+    b->value = term(field->schema ? NULL : resolve(e, field->type), source);
     return b;
 }
 

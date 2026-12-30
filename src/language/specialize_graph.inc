@@ -1072,12 +1072,15 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
             if (!a->as.definition)
                 out.count--;
             break;
+        case NMF_ITEM_VIEW:
+            a->kind = NMF_ITEM_BINDING;
+            /* fall through */
         case NMF_ITEM_BINDING:
             if (typed_position(&a->as.binding.declaration)) {
                 nmf_dependency_t *d = &a->as.binding.declaration;
                 bind(e, d->name, term(storage(e, &d->type), NULL), false, false);
                 authorize(e, d);
-            } else if (a->as.binding.declaration.kind == NMF_DEP_BUNDLE) {
+            } else if (a->as.binding.declaration.schema) {
                 nmf_dependency_t *d = &a->as.binding.declaration;
                 bind(e, d->name, term(NULL, NULL), false, false);
                 authorize(e, d);
@@ -1265,7 +1268,7 @@ static nmf_ast_record_t *records(env_t *e, nmf_ast_record_t *old, size_t n)
 static root_t *transform(env_t *e, const root_t *root)
 {
     if (root->parameters.count || root->value_decl || root->kind == NMF_ROOT_RECORD || root->kind == NMF_ROOT_ACTION ||
-        root->kind == NMF_ROOT_INTERFACE ||
+        root->kind == NMF_ROOT_INTERFACE || root->kind == NMF_ROOT_SCHEMA ||
         root->kind == NMF_ROOT_OPERATION_DEFINITION)
         return NULL;
     root_t *r = COPY(e->c, root);
@@ -1278,7 +1281,7 @@ static root_t *transform(env_t *e, const root_t *root)
         scope.inline_block = r->flat ? r : NULL;
         for (size_t i = 0; i < r->as.block.parameter_count; ++i) {
             const nmf_dependency_t *d = r->as.block.parameters[i].dependency;
-            if (typed_position(d) || (d && d->kind == NMF_DEP_BUNDLE)) {
+            if (typed_position(d) || (d && d->schema)) {
                 type_t *t = typed_position(d) ? slot_type(&scope, d->type) : NULL;
                 bind(&scope, d->name, term(t, NULL), false, false);
                 authorize(&scope, d);

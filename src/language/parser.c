@@ -871,7 +871,7 @@ static nmf_ast_expr_t *path(parser_t *p, unsigned depth, nmf_ast_name_t name, nm
             }
             step.as.index = selector(p, depth + 1);
             if (p->lex.kind == ',' && p->cell_depth && p->cell_depth == depth) {
-                pending(p, 5, "Named resource columns");
+                p->extensions = true;
                 advance(p);
                 identifier(p, &step.column);
             }
@@ -2647,7 +2647,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
                 fail(p, "A view belongs in a graph");
                 break;
             }
-            pending(p, 5, "Resource views");
+            p->extensions = true;
             advance(p);
             item.kind = NMF_ITEM_VIEW;
             nmf_dependency_t *d = &item.as.binding.declaration;

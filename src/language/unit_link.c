@@ -4,6 +4,7 @@
 #include "unit_link.h"
 #include "static.h"
 #include "../model/set.h"
+#include "../model/parameter_types.h"
 #include <stdio.h>
 
 typedef nmf_ast_root_t root_t;
@@ -83,7 +84,7 @@ static name_t declared(const root_t *r)
     return r->name;
 }
 
-typedef enum { ANY, IDENTITY, TYPE, OPERATION, BLOCK, CLASS, BUNDLE, SCRIPT, INTERFACE } space_t;
+typedef enum { ANY, IDENTITY, TYPE, OPERATION, BLOCK, CLASS, BUNDLE, SCRIPT, SCHEMA, INTERFACE } space_t;
 
 static bool belongs(const root_t *r, space_t space)
 {
@@ -96,6 +97,8 @@ static bool belongs(const root_t *r, space_t space)
         return r->kind == NMF_ROOT_TYPE || r->kind == NMF_ROOT_RECORD;
     case OPERATION:
         return r->kind == NMF_ROOT_OPERATION || r->kind == NMF_ROOT_OPERATION_DEFINITION;
+    case SCHEMA:
+        return r->kind == NMF_ROOT_SCHEMA;
     case INTERFACE:
         return r->kind == NMF_ROOT_INTERFACE;
     case BLOCK:
@@ -415,8 +418,13 @@ static const root_t *bundle_schema(linker_t *l, size_t u, nmf_dependency_t *d)
     return d->schema;
 }
 
+static bool resolve_view(linker_t *, nmf_dependency_t *, bool);
 static void dependency(linker_t *l, nmf_dependency_t *decl, bool public)
 {
+    if (resolve_view(l, decl, public)) {
+        nmf_ast_search_expr(&l->walk, decl->argument);
+        return;
+    }
     nmf_dependency_t d = *decl;
     if (d.kind == NMF_DEP_BUNDLE)
         bundle_schema(l, l->unit, decl);
@@ -452,7 +460,7 @@ static bool available(linker_t *l, size_t u, const root_t *d, nmf_span_t use, bo
 {
     if ((l->graph_depth && !saved) ||
         l->owner->kind == NMF_ROOT_BLOCK || l->owner->kind == NMF_ROOT_OPERATION_DEFINITION ||
-        l->owner->kind == NMF_ROOT_CONST)
+        l->owner->kind == NMF_ROOT_CONST || l->owner->kind == NMF_ROOT_ACTION)
         return !fail(l, use, "NAME", "definition captures a concrete instance", d->name.text);
     if (d->site || !l->mounted[l->unit])
         return true;
@@ -562,7 +570,7 @@ static const nmf_ast_item_t *named_item(nmf_ast_items_t items, nmf_text_t name)
 {
     for (size_t i = 0; i < items.count; ++i) {
         const nmf_ast_item_t *v = items.data[i];
-        const name_t *n = v->kind == NMF_ITEM_BINDING ? &v->as.binding.declaration.name : nmf_ast_item_name(v);
+        const name_t *n = (v->kind == NMF_ITEM_BINDING || v->kind == NMF_ITEM_VIEW) ? &v->as.binding.declaration.name : nmf_ast_item_name(v);
         if (n && nmf_text_equal(n->text, name))
             return v;
     }
@@ -578,6 +586,8 @@ static const nmf_ast_item_t *lexical_item(const linker_t *l, nmf_text_t name)
     }
     return NULL;
 }
+
+#include "resource_link.inc"
 
 static nmf_dependency_t *field_named(nmf_dependencies_t fields, nmf_text_t name)
 {
@@ -879,6 +889,9 @@ static bool item(const nmf_ast_item_t *v, void *user)
             dependency(l, v->as.graph.bindings.items + i, false);
         }
         break;
+    case NMF_ITEM_VIEW:
+        check_view(l, v, public && !l->graph_depth);
+        break;
     case NMF_ITEM_BINDING:
         shadow(l, v->as.binding.declaration.name, true);
         if (v->as.binding.declaration.kind == NMF_DEP_WRITE ||
@@ -981,6 +994,9 @@ static void check_root(linker_t *l, root_t *r)
                 bad(l, r->name, "public constant requires an explicit type");
             type(l, (type_t){.name = r->as.constant.type}, TYPE, public);
             nmf_ast_search_expr(&l->walk, r->as.constant.value);
+            break;
+        case NMF_ROOT_SCHEMA:
+            check_schema(l, r);
             break;
         case NMF_ROOT_RECORD:
             for (size_t i = 0; i < r->as.aggregate.count; ++i)
@@ -1107,7 +1123,7 @@ static nmf_status_t link_units(nmf_sources_t *files, nmf_arena_t *arena, nmf_ins
         for (l.unit = 0; l.unit < files->count && !l.status; ++l.unit) {
             nmf_ast_t *t = files->units[l.unit].tree;
             for (size_t j = 0; j < t->root_count && !l.status; ++j)
-                if ((t->roots[j]->kind == NMF_ROOT_BUNDLE) == (pass == 0))
+                if ((t->roots[j]->kind == NMF_ROOT_BUNDLE || t->roots[j]->kind == NMF_ROOT_SCHEMA) == (pass == 0))
                     check_root(&l, t->roots[j]);
         }
     if (!l.status && effects)

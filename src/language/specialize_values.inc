@@ -624,6 +624,8 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
         if (!b && e->action)
             b = position_member(e, x);
         if (b) {
+            if (b->schema && b->schema->kind == NMF_ROOT_SCHEMA)
+                mismatch(e, x->span, "A resource view cannot be used as a value");
             if (b->schema)
                 mismatch(e, x->span, "A bundle cannot be used as a value");
             if (b->answer)

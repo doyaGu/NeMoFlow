@@ -7,6 +7,7 @@ typedef struct dependency_value {
     unsigned class_id;
     size_t scope;
     const nmf_ast_item_t *slot;
+    const nmf_ast_root_t *schema;
 } dependency_value_t;
 
 typedef struct dependency_entry {
@@ -120,6 +121,15 @@ static dependency_value_t dependency_identity(elaboration_t *e, dependency_frame
         dependency_entry_t *p = dependency_entry(f, n);
         if (p)
             return p->value;
+        const nmf_ast_item_t *item = dependency_item(f->items, n);
+        if (item && item->kind == NMF_ITEM_BINDING) {
+            const nmf_dependency_t *d = &item->as.binding.declaration;
+            if (d->establishes_view && d->kind == NMF_DEP_OBJECT) {
+                dependency_value_t result = dependency_identity(e, f, d->argument);
+                result.schema = d->schema;
+                return result;
+            }
+        }
         if (nmf_text_is(n, "self")) {
             if (f->parent || !f->script->as.script.owner_symbol.text.size) {
                 fail(e, x->span, "self requires a hosted root script, pass a host explicitly to a child");
@@ -179,6 +189,10 @@ static bool dependency_type(elaboration_t *e, dependency_value_t v, size_t scope
                             nmf_span_t site)
 {
     const nmf_extern_type_t *a = NULL, *b = NULL;
+    if (v.schema != (d->establishes_view ? NULL : d->schema)) {
+        fail(e, site, "Expected the same resource schema for '%s'", d->name.text.data);
+        return false;
+    }
     nmf_ast_type_ref_t actual = v.slot->as.port.type;
     if (!nmf_extern_types_require(&e->st, &e->blocks.types, &e->blocks.scopes, v.scope, actual, &a) ||
         !nmf_extern_types_require(&e->st, &e->blocks.types, &e->blocks.scopes, scope, d->type, &b))
@@ -320,8 +334,10 @@ static dependency_value_t dependency_member(elaboration_t *e, dependency_frame_t
         return (dependency_value_t){0};
     }
     dependency_value_t place = dependency_place(e, owner, d->argument, true, hops + 1);
-    if (place.slot && dependency_type(e, place, owner->scope, d, site))
+    if (place.slot && dependency_type(e, place, owner->scope, d, site)) {
         dependency_view(e, &place, d);
+        place.schema = d->schema;
+    }
     return place;
 }
 
@@ -515,6 +531,10 @@ static bool bind_dependency(elaboration_t *e, dependency_frame_t *child, const n
     if (e->st.failed)
         return false;
     if (d->kind == NMF_DEP_HOST || d->kind == NMF_DEP_OBJECT || d->kind == NMF_DEP_SCRIPT) {
+        if (v.schema != d->schema) {
+            fail(e, x->span, "Expected the same resource schema for '%s'", name);
+            return false;
+        }
         if (v.role != d->kind) {
             fail(e, x->span, "Expected %s identity for '%s', found %s", nmf_dep_word(d->kind), name,
                  v.role ? nmf_dep_word(v.role) : "a value or location");
@@ -812,7 +832,7 @@ static nmf_ast_items_t dependency_uses(elaboration_t *e, nmf_ast_items_t items)
                 fail(e, n.span, "Duplicate position '%s'", n.text.data);
             else if (a->as.binding.declaration.kind == NMF_DEP_BUNDLE)
                 check_bundle(e, e->frame, &a->as.binding.declaration, new_path(e, n, n.span));
-            else
+            else if (a->as.binding.declaration.kind != NMF_DEP_OBJECT)
                 dependency_member(e, e->frame, n, false, n.span, 0);
             continue;
         }

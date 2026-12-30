@@ -173,7 +173,7 @@ static type_t *formal_type(env_t *e, nmf_ast_parameter_t p)
         validate_type(e, p.value_type);
         return resolve(e, p.value_type);
     }
-    if (p.dependency->kind == NMF_DEP_BUNDLE && p.dependency->schema)
+    if (p.dependency->schema)
         return NULL;
     if (!nmf_is_position_role(p.dependency->kind))
         error(e, p.name.span, "Expected a synchronous value or position parameter", p.name.text.data);
@@ -263,8 +263,12 @@ static bool invoke_action(env_t *e, stmt_t *s, expr_t *x, continuation_t *k)
         if (arg->mode != nmf_position_mode(role))
             error(e, arg->span, "Action argument requires exact parameter mode", p.name.text.data);
         type_t *t = formal_type(&body, p);
-        if (role == NMF_DEP_BUNDLE) {
+        if (p.dependency && p.dependency->schema) {
             binding_t *group = bare(e, arg);
+            if (!group)
+                group = position_member(e, arg);
+            if (role != NMF_DEP_BUNDLE && (!group || group->schema != p.dependency->schema || group->access != role))
+                error(e, arg->span, "Expected the same resource schema and provider role", p.name.text.data);
             if (!group || !group->schema || group->schema != p.dependency->schema)
                 error(e, arg->span, "Expected the declared nominal bundle", p.name.text.data);
             term_t origin = group->value;

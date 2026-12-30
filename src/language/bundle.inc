@@ -67,7 +67,9 @@ static dependency_value_t field_source(elaboration_t *e, dependency_frame_t *f,
             fail(e, x->span, "Expected a position for '%s'", d->name.text.data);
         else if (dependency_type(e, v, scope, d, x->span))
             dependency_view(e, &v, d);
-    } else if (v.role != d->kind)
+    } else if (v.schema != d->schema)
+        fail(e, x->span, "Expected the same resource schema for '%s'", d->name.text.data);
+    else if (v.role != d->kind)
         fail(e, x->span, "Expected %s identity for '%s'", nmf_dep_word(d->kind), d->name.text.data);
     else if (d->kind == NMF_DEP_OBJECT) {
         unsigned want = dependency_class(e, d->schema_unit, d->type);

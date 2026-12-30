@@ -333,6 +333,7 @@ typedef struct nmf_dependency {
     nmf_dep_kind_t kind;
     const struct nmf_ast_root *schema; /* Definition identity, independent of import alias. */
     size_t schema_unit;
+    bool establishes_view;
     nmf_ast_name_t name;
     nmf_ast_type_ref_t type;
     nmf_ast_expr_t *argument;

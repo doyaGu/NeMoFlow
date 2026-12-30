@@ -13,7 +13,7 @@ static bool same_role(env_t *a, const nmf_dependency_t *x, env_t *b, const nmf_d
 {
     if (!x || !y || x->kind != y->kind)
         return false;
-    if (x->kind == NMF_DEP_BUNDLE)
+    if (x->schema || y->schema || x->kind == NMF_DEP_BUNDLE)
         return x->schema && x->schema == y->schema;
     return same_slot(a, x->type, b, y->type);
 }
@@ -59,7 +59,7 @@ static const item_t *exposed_port(env_t *e, const item_t *v)
 
 static const name_t *signature_name(const item_t *v)
 {
-    return v->kind == NMF_ITEM_BINDING ? &v->as.binding.declaration.name : nmf_ast_item_name(v);
+    return (v->kind == NMF_ITEM_BINDING || v->kind == NMF_ITEM_VIEW) ? &v->as.binding.declaration.name : nmf_ast_item_name(v);
 }
 
 static void check_members(env_t *e, env_t *signature)
@@ -68,7 +68,7 @@ static void check_members(env_t *e, env_t *signature)
     size_t cursor = 0, positions = 0;
     for (size_t i = 0; i < body.count; ++i) {
         const item_t *v = body.data[i];
-        if (v->kind == NMF_ITEM_BINDING && v->exported) {
+        if ((v->kind == NMF_ITEM_BINDING || v->kind == NMF_ITEM_VIEW) && v->exported) {
             const nmf_dependency_t *x = &v->as.binding.declaration;
             const nmf_dependency_t *y = NULL;
             for (size_t j = 0; j < required.count; ++j) {

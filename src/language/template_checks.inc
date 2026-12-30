@@ -178,7 +178,7 @@ static void check_block(def_t *d)
         if (p->fallback && nmf_ast_search_expr(&test, p->fallback))
             error(e, p->fallback->span, "Invalid static default or unknown parameter", p->name.text.data);
         type_t *t = !p->dependency ? simple(&scope, p->type)
-                   : nmf_is_position_role(p->dependency->kind)
+                   : !p->dependency->schema && nmf_is_position_role(p->dependency->kind)
                          ? resolve(&scope, p->dependency->type) : NULL;
         bind(&scope, p->name, term(t, NULL), !p->dependency, false);
         authorize(&scope, p->dependency);
