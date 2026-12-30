@@ -237,6 +237,14 @@ const char *nmf_graph_wave(nmf_graph_t *g, const char *resource, const char *nam
     return name;
 }
 
+void nmf_graph_borrow(nmf_graph_t *g, const nmf_ast_expr_t *source, nmf_pin_t to)
+{
+    nmf_ast_item_t *item = add(g, &g->items, NMF_ITEM_CONNECT);
+    item->as.connect.from = (nmf_ast_expr_t *)source;
+    item->as.connect.remote_from = true;
+    item->as.connect.to = reference(g, to);
+}
+
 void nmf_graph_link(nmf_graph_t *g, nmf_pin_t from, nmf_pin_t to)
 {
     if (!to.name)

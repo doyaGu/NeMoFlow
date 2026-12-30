@@ -185,6 +185,8 @@ typedef struct nmf_publication {
 
 typedef struct nmf_column {
     nmf_text_t array, column, object;
+    const nmf_ast_expr_t *provider;
+    const nmf_field_decl_t *field;
     size_t storage; /* First declaration of this saved array and column. */
 } nmf_column_t;
 

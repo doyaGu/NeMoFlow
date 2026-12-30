@@ -7,6 +7,7 @@
 #include "engine/sdk/nmo_engine_block.h"
 #include "object/nmo_object_enum_defs.h"
 #include "object/nmo_class_ids.h"
+#include "type/nmo_type_guids.h"
 
 #include <limits.h>
 #include <math.h>
@@ -105,6 +106,8 @@ static nmo_status_t register_fixed_blocks(nmo_engine_t *engine,
     }
     return NMO_OK;
 }
+
+#include "resource_views.inc"
 
 typedef struct {
     int32_t type;

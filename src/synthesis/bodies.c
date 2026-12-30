@@ -557,20 +557,35 @@ static nmf_pin_t array_cell(routine_t *r, const nmf_step_t *s)
     bool write = s->as.invoke.kind == NMF_INVOKE_WRITE;
     nmf_bound_column_t binding = n->columns[column];
     const char *node = nmf_graph_name(g, write ? "array_write" : "array_read", column);
-    nmf_ast_items_t *ports = nmf_graph_node(g, node, write ? NMF_ARRAY_CELL_WRITE : NMF_ARRAY_CELL_READ,
-                                           "In", false);
+    const nmf_column_t *source = &n->b->columns[column];
+    const nmf_field_decl_t *field = source->field;
+    const char *prototype = field ? (write ? NMF_VIEW_WRITE : NMF_VIEW_READ)
+                                  : (write ? NMF_ARRAY_CELL_WRITE : NMF_ARRAY_CELL_READ);
+    nmf_ast_items_t *ports = nmf_graph_node(g, node, prototype, "In", false);
     nmf_node_pulse(g, ports, NMF_PORT_OUT, "Found");
     nmf_node_pulse(g, ports, NMF_PORT_OUT, "Not Found");
     nmf_node_pulse(g, ports, NMF_PORT_OUT, "Fault");
-    nmf_node_field(g, ports, NMF_PORT_TARGET, "Target", "Array")->as.port.value =
-        nmf_graph_object(g, binding.file_id);
+    nmf_ast_item_t *target = nmf_node_field(g, ports, NMF_PORT_TARGET, "Target", "Array");
+    if (!field)
+        target->as.port.value = nmf_graph_object(g, binding.file_id);
+    else if (source->provider->kind == NMF_EXPR_VALUE)
+        target->as.port.value = (nmf_ast_expr_t *)source->provider;
+    else
+        nmf_graph_borrow(g, source->provider, nmf_pin(node, "target", 0));
     nmf_node_field(g, ports, NMF_PORT_IN, "Row Index", "int");
     nmf_node_integer(g, ports, NMF_PORT_IN, "Column Index", "int", binding.ordinal);
-    nmf_text_t name = n->b->columns[column].column;
-    nmf_text_t saved_name = nmf_arena_text(g->arena, name.data, name.size);
-    g->failed |= !saved_name.data;
-    nmf_node_field(g, ports, NMF_PORT_IN, "Column Name", "str")->as.port.value =
-        nmf_graph_value(g, (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .as.text = saved_name});
+    if (field) {
+        int contract = !field->parameter ? NMF_VIEW_INT :
+                       nmf_text_is(field->type.name.text, "bool") ? NMF_VIEW_PARAMETER_BOOL :
+                                                                    NMF_VIEW_PARAMETER_INT;
+        nmf_node_integer(g, ports, NMF_PORT_IN, "Contract", "int", contract);
+    } else {
+        nmf_text_t name = n->b->columns[column].column;
+        nmf_text_t saved_name = nmf_arena_text(g->arena, name.data, name.size);
+        g->failed |= !saved_name.data;
+        nmf_node_field(g, ports, NMF_PORT_IN, "Column Name", "str")->as.port.value =
+            nmf_graph_value(g, (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .as.text = saved_name});
+    }
     if (write)
         nmf_node_field(g, ports, NMF_PORT_IN, "Value", "int");
     else

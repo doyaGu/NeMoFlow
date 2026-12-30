@@ -14,15 +14,14 @@ object scores:DataArray {{
 }}
 object lvl:Level {{ name:"Level"; }}
 script Demo for &lvl {{
-    in start; in stop; in go; out ok; out missed; reg total:int=0;
-    lifecycle(start:start, stop:stop);
+    in go; out ok; out missed;
     view object data:Table=&scores;
     {items}
     on go {{ {body} emit ok; }}
 }}"""
 
 
-def contracts(directory, cli):
+def contracts(directory, cli, engine, data):
     def build(key, source, error=None, *options):
         path = directory / (key + ".nmf")
         path.write_text(source)
@@ -57,6 +56,48 @@ action A(object t:Other) {}"""), "same resource schema")
     build("bundle", fixed("", "bundle Pack {object t: Table;}", "bundle a:Pack={t:data};"))
     build("bundleRaw", fixed("", "bundle Pack {object t: Table;}", "bundle a:Pack={t:&scores};"),
           "same resource schema")
+
+
+    ext = ("--target", "nmo-ext", "--profile", "libnmo-sync-v3")
+
+    def execute(name, source, expected):
+        file = build(name, source, None, *ext)
+        for mode in ("normal", "vm"):
+            log = invoke(engine, data, "--resources", file, mode)
+            assert log.splitlines() == expected, (name, mode, log)
+
+    build("noCatalog", fixed("let n=read(data[0].points) else {return;};"), "libnmo-sync-v3")
+    build("badColumn", fixed("let n=read(data[0].missing) else {return;};"), "Unknown resource column")
+    build("badWrite", fixed("write(data[0].points,true) else {return;};"), "Incompatible nominal")
+    execute("actions", """
+schema Table for DataArray {points:int at 0; active:Parameter<bool> at 1;}
+object flag:Parameter {name:"Active";guid:guid"1ad52a8e-5e741920";value:"0";}
+object scores:DataArray {name:"Score";columns:[{name:"Raw",type:int},{name:"on",type:Parameter,guid:guid"1ad52a8e-5e741920"}];rows:[[9,&flag]];}
+object lvl:Level{name:"Level";}
+action A(object t:Table)->int rejects {
+let n=read(t[0].points) else {reject;};
+write(t[0].active,true) else {reject;};
+let v=read(t[0].active) else {reject;};
+if v {return n+1;} reject;
+}
+script Demo for &lvl {in go;out ok;out missed;view object data:Table=&scores; on go {let x=call A(t:data) else {emit missed;return;};write(data[0].points,x) else {return;}; emit ok;}}
+""", ["pass 0 10 2 2 2 0", "pass 1 10 1 1 0 1"])
+    control = fixed("""if let Ok(n)=read(data[0].points) {
+        write(data[0].points,n+2) else {return;};
+    }""")
+    success = ["pass 0 11 1 1 0 0", "pass 1 11 1 1 0 1"]
+    execute("branch", control, success)
+    current = control.replace("view object data:Table=&scores;",
+                              "local v:CKDataArray=&scores; view read data:Table=v;")
+    execute("current", current, success)
+    fault = ["pass 0 9 0 0 0 1", "pass 1 9 0 0 0 1"]
+    execute("null", current.replace("=&scores;", "=none;"), fault)
+    execute("missing", fixed("""write(data[2].points,4) else {
+        write(data[0].points,77) else {return;};
+        return;
+    };"""),
+            ["pass 0 77 0 2 0 0", "pass 1 77 0 1 0 1"])
+    execute("fault", fixed("write(data[2].points,4 / 0) else {emit missed;return;};"), fault)
 
 
 if __name__ == "__main__":

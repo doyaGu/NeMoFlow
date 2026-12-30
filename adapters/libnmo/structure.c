@@ -154,7 +154,9 @@ static nmo_status_t record_resource_effects(nmf_structure_t *s, nmf_report_t *r)
         if (!v->present || !v->prototype)
             continue;
         nmf_guid_t guid = v->prototype->guid;
-        bool array = nmf_guid_equal(guid, write) || nmf_guid_equal(guid, read);
+        bool view = guid.d1 == NMF_ARRAY_CELL_GUID_HI &&
+                    (guid.d2 == NMF_VIEW_READ_LO || guid.d2 == NMF_VIEW_WRITE_LO);
+        bool array = view || nmf_guid_equal(guid, write) || nmf_guid_equal(guid, read);
         bool moves = guid.d1 == NMF_ENTITY_GUID_HI &&
                      (guid.d2 == NMF_ENTITY_TRANSLATE_LO || guid.d2 == NMF_ENTITY_SET_POSITION_LO);
         bool position = guid.d1 == NMF_ENTITY_GUID_HI && guid.d2 == NMF_ENTITY_POSITION_LO;
@@ -172,7 +174,7 @@ static nmo_status_t record_resource_effects(nmf_structure_t *s, nmf_report_t *r)
                 ordinal = &s->roles[port->source];
         }
         int32_t column = -1;
-        if (!target || !target->object_value || !target->reference_file_id)
+        if (!target || (!view && (!target->object_value || !target->reference_file_id)))
             return fail(r, "checked resource effects require a fixed saved target");
         if (array) {
             if (!ordinal || !ordinal->bytes || ordinal->byte_count != sizeof(column))
@@ -190,12 +192,12 @@ static nmo_status_t record_resource_effects(nmf_structure_t *s, nmf_report_t *r)
         }
         nmf_resource_effect_t effect = {
             .file_id = target->reference_file_id, .column = column,
-            .write = moves || nmf_guid_equal(guid, write),
+            .write = moves || nmf_guid_equal(guid, write) || (view && guid.d2 == NMF_VIEW_WRITE_LO),
             .controller = v->parent,
         };
         for (size_t j = 0; j < count; j++) {
             const nmf_resource_effect_t *other = &bound->resource_effects[j];
-            if (effect.controller != other->controller && effect.file_id == other->file_id &&
+            if (effect.controller != other->controller && (!effect.file_id || !other->file_id || effect.file_id == other->file_id) &&
                 effect.column == other->column && (effect.write || other->write))
                 return nmf_error(r, NMO_ERR_VALIDATION_FAILED,
                                  array ? "E_FLOW_RTL_ARRAY: conflicting accesses in separate controllers (file_id=%u)"
@@ -322,7 +324,7 @@ static const nmf_resource_effect_t *native_peer_conflict(const nmo_script_model_
                                           NMO_GUID(NMF_ARRAY_CELL_GUID_HI, NMF_ARRAY_CELL_READ_LO));
         for (size_t i = 0; i < s->resource_effect_count; ++i)
             if ((s->resource_effects[i].column >= 0) == array &&
-                (!target || target == s->resource_effects[i].file_id) &&
+                (!target || !s->resource_effects[i].file_id || target == s->resource_effects[i].file_id) &&
                 (!reads_only || s->resource_effects[i].write))
                 return &s->resource_effects[i];
     }
@@ -375,7 +377,7 @@ static const nmf_resource_effect_t *conflicting_regions(const nmf_libnmo_structu
     for (size_t i = 0; i < a->resource_effect_count; ++i)
         for (size_t j = 0; j < b->resource_effect_count; ++j) {
             const nmf_resource_effect_t *x = &a->resource_effects[i], *y = &b->resource_effects[j];
-            if (x->file_id == y->file_id && x->column == y->column && (x->write || y->write))
+            if ((!x->file_id || !y->file_id || x->file_id == y->file_id) && x->column == y->column && (x->write || y->write))
                 return x;
         }
     return NULL;

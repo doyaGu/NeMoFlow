@@ -310,14 +310,25 @@ static void array_result(env_t *e, stmt_t *site, expr_t *x, continuation_t *k)
     s->kind = NMF_STMT_IF_LET;
     s->span = site->span;
     s->as.if_let.has_else = true;
-    s->as.if_let.value = solve(e, x, NULL).expr;
+    term_t operation = solve(e, x, NULL);
+    s->as.if_let.value = operation.expr;
+    bool boolean = operation.boolean_cell;
     bool read = is(x->as.path.name, "read");
     name_t n = read ? unique(c, "row", site->span) : word("_");
     s->as.if_let.name = n;
     term_t v = read ? term(c->integer, path(c, n)) : term(NULL, NULL);
+    if (read && boolean) {
+        expr_t *test = NEW(c, expr_t, 1);
+        test->kind = NMF_EXPR_BINARY;
+        test->span = site->span;
+        test->as.binary.op = "!=";
+        test->as.binary.left = v.expr;
+        test->as.binary.right = literal(c, 0, false, site->span);
+        v = term(c->boolean, test);
+    }
     s->as.if_let.then = deliver(k, site, v, true, false, true);
     if (read)
-        v.expr = literal(c, 0, false, site->span);
+        v.expr = literal(c, 0, boolean, site->span);
     s->as.if_let.otherwise = deliver(k, site, v, true, true, true);
     push_stmt(e, e->prefix, e->prefix_capacity, s);
 }

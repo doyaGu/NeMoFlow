@@ -56,6 +56,7 @@ const char *nmf_graph_time(nmf_graph_t *, const char *name, float initial);
 const char *nmf_graph_literal(nmf_graph_t *, nmf_type_t, int32_t value);
 /* A wave sound of the graph's own and a local that holds it; returns `name`. */
 const char *nmf_graph_wave(nmf_graph_t *, const char *resource, const char *name);
+void nmf_graph_borrow(nmf_graph_t *, const nmf_ast_expr_t *, nmf_pin_t);
 void nmf_graph_link(nmf_graph_t *, nmf_pin_t from, nmf_pin_t to);
 /* A lazy operation. For a unary signature, pass None for input2 and an
  * empty right pin. Its result is pulled through the returned pin. */

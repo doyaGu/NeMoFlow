@@ -25,6 +25,17 @@ nmo_status_t nmf_libnmo_runtime_bind(nmf_libnmo_runtime_t *runtime, nmo_engine_t
 /* Install checked int-cell executors before starting a graph that uses
  * extern arrays compiled with nmf_libnmo_register_array_cells. */
 nmo_status_t nmf_libnmo_engine_register_array_cells(nmo_engine_t *engine);
+/* The host authorizes each access against the current provider generation.
+ * A permission query is synchronous, cannot re-enter the engine and must
+ * reject stale or unrecognized bindings. The policy outlives its engine. */
+typedef struct nmf_resource_policy {
+    void *user;
+    bool (*allow)(void *user, nmo_engine_t *engine, nmo_object_id_t block, nmo_object_id_t table,
+                  int32_t column, bool write, nmo_object_id_t parameter);
+} nmf_resource_policy_t;
+
+nmo_status_t nmf_libnmo_engine_register_views(nmo_engine_t *, const nmf_resource_policy_t *);
+
 /* Install the private synchronous call handlers before starting a graph. */
 nmo_status_t nmf_libnmo_engine_register_sync_calls(nmo_engine_t *engine);
 /* Install the Entity3D executors before starting the libnmo engine. */

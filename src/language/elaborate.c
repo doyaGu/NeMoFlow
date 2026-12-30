@@ -1093,6 +1093,25 @@ static nmf_ast_expr_t *behavior_value(elaboration_t *e, symbols_t *syms, nmf_ast
 {
     if (!v || !syms || e->st.failed)
         return v;
+    if (v->resource_table && e->frame) {
+        nmf_ast_expr_t *table = v->resource_table;
+        dependency_value_t source = v->resource_live ? dependency_place(e, e->frame, table, false, 0)
+                                                     : dependency_identity(e, e->frame, table);
+        if (!source.source || source.schema != v->resource_schema ||
+            source.role != (v->resource_live ? NMF_DEP_READ : NMF_DEP_OBJECT)) {
+            fail(e, v->span, "Invalid table provider or resource role");
+            return v;
+        }
+        nmf_ast_expr_t *cell = nmf_static_alloc(&e->st, sizeof(*cell));
+        nmf_ast_postfix_t *steps = nmf_static_alloc(&e->st, 2 * sizeof(*steps));
+        if (!cell || !steps)
+            return v;
+        *cell = *v;
+        cell->resource_table = source.source;
+        cell->as.path.postfix = memcpy(steps, v->as.path.postfix, 2 * sizeof(*steps));
+        steps[0].as.index = behavior_value(e, syms, steps[0].as.index);
+        return cell;
+    }
     if (e->frame && v->kind == NMF_EXPR_PATH && !v->as.path.base && !v->value_expr &&
         v->as.path.name.text.size && !callback_parameter(syms, v->as.path.name.text)) {
         nmf_text_t name = v->as.path.name.text;

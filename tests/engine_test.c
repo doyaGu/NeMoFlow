@@ -5486,9 +5486,18 @@ static bool data_edges(nmo_context_t *ctx, const char *file)
 }
 
 #include "pulse_visits.inc"
+#include "resource_views.inc"
 
 int main(int argc, char **argv)
 {
+    if (argc == 5 && !strcmp(argv[2], "--resources")) {
+        nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
+        bool ok = ctx && nmf_libnmo_register_array_cells(ctx) == NMO_OK &&
+                  run_resources(ctx, argv[3], !strcmp(argv[4], "vm"));
+        if (ctx)
+            nmo_context_release(ctx);
+        return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     if (argc == 7 && !strcmp(argv[2], "--saved-delays")) {
         nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
         bool ok = ctx && saved_delays(ctx, argv[3], argv[4], atoi(argv[5]), atoi(argv[6]));

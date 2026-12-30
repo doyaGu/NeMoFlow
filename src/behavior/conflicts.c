@@ -114,9 +114,22 @@ static void cell(analysis_t *a, const nmf_action_t *access)
 {
     value(a, access->as.array.row);
     value(a, access->as.array.value);
-    /* The whole column, whatever the row. */
-    touch(a, a->columns + a->b->columns[access->as.array.column].storage,
-          access->as.array.value != NULL, access->span);
+    /* Dynamic providers may select any table. Parameter columns can also
+     * share a single underlying parameter across tables and ordinals. */
+    const nmf_column_t *source = &a->b->columns[access->as.array.column];
+    bool write = access->as.array.value != NULL;
+    touch(a, a->columns + source->storage, write, access->span);
+    if (!source->field)
+        return;
+    for (size_t i = 0; i < a->b->column_count; ++i) {
+        const nmf_column_t *peer = a->b->columns + i;
+        if (!peer->field || peer->storage == source->storage)
+            continue;
+        if ((peer->field->parameter && source->field->parameter) ||
+            (peer->field->column == source->field->column &&
+             (source->provider->kind == NMF_EXPR_PATH || peer->provider->kind == NMF_EXPR_PATH)))
+            touch(a, a->columns + peer->storage, write, access->span);
+    }
 }
 
 static void block(analysis_t *a, nmf_actions_t actions, unsigned owner);

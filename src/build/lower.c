@@ -45,7 +45,7 @@ static const char *said(const nmf_buffer_t *why)
     return why && why->data && !why->failed ? why->data : "";
 }
 
-static const nmf_prototype_t *checked_cell(nmf_prototypes_t *p, bool write, nmf_buffer_t *why)
+static const nmf_prototype_t *checked_cell(nmf_prototypes_t *p, bool view, bool write, nmf_buffer_t *why)
 {
     static const char *const entry[] = {"In"};
     static const char *const exits[] = {"Found", "Not Found", "Fault"};
@@ -58,17 +58,26 @@ static const nmf_prototype_t *checked_cell(nmf_prototypes_t *p, bool write, nmf_
         {.name = "Column Name", .type = NMF_GUID_STRING},
         {.name = "Value", .type = NMF_GUID_INT},
     };
+    static const nmf_slot_t resource[] = {
+        {.name = "Row Index", .type = NMF_GUID_INT},
+        {.name = "Column Index", .type = NMF_GUID_INT},
+        {.name = "Contract", .type = NMF_GUID_INT},
+        {.name = "Value", .type = NMF_GUID_INT},
+    };
 #pragma pop_macro("NMF_GUID_C")
+    const nmf_slot_t *slots = view ? resource : arguments;
     const nmf_prototype_t expected = {
-        .guid = {NMF_ARRAY_CELL_GUID_HI, write ? NMF_ARRAY_CELL_WRITE_LO : NMF_ARRAY_CELL_READ_LO},
-        .name = write ? NMF_ARRAY_CELL_WRITE : NMF_ARRAY_CELL_READ,
+        .guid = {NMF_ARRAY_CELL_GUID_HI, view ? (write ? NMF_VIEW_WRITE_LO : NMF_VIEW_READ_LO)
+                                             : (write ? NMF_ARRAY_CELL_WRITE_LO : NMF_ARRAY_CELL_READ_LO)},
+        .name = view ? (write ? NMF_VIEW_WRITE : NMF_VIEW_READ)
+                     : (write ? NMF_ARRAY_CELL_WRITE : NMF_ARRAY_CELL_READ),
         .version = NMF_ARRAY_CELL_VERSION,
         .flags = NMF_BEHAVIOR_TARGETABLE,
         .compatible_class = NMF_CLASS_DATA_ARRAY,
         .inputs = entry, .input_count = 1,
         .outputs = exits, .output_count = 3,
-        .input_parameters = arguments, .input_parameter_count = write ? 4 : 3,
-        .output_parameters = &arguments[3], .output_parameter_count = write ? 0 : 1,
+        .input_parameters = slots, .input_parameter_count = write ? 4 : 3,
+        .output_parameters = &slots[3], .output_parameter_count = write ? 0 : 1,
     };
     const nmf_prototype_t *actual = nmf_contract_find(p, expected.guid, expected.name);
     if (!actual)
@@ -221,6 +230,13 @@ static nmf_status_t bind_columns(const nmf_objects_t *objects, const nmf_behavio
 {
     for (size_t i = 0; i < b->column_count; i++) {
         const nmf_column_t *column = &b->columns[i];
+        if (column->field) {
+            out[i].ordinal = (int32_t)column->field->column;
+            continue;
+        }
+        if (!objects || !objects->named || !objects->saved || !objects->array_int_column)
+            return nmf_core_error(r, NMF_UNSUPPORTED,
+                                  "E_FLOW_CAPABILITY: checked arrays require an origin column catalog");
         if (objects->named(objects->user, column->object.data, NMF_CLASS_DATA_ARRAY,
                            &out[i].file_id) != 1 || !out[i].file_id ||
             !objects->saved(objects->user, out[i].file_id))
@@ -312,7 +328,9 @@ static nmf_status_t bind(nmf_prototypes_t *p, nmf_ast_items_t items, nmf_diagnos
             if (!strcmp(name, NMF_INBOX_NAME))
                 v->as.node.prototype = checked_inbox(p, difference);
             else if (!strcmp(name, NMF_ARRAY_CELL_READ) || !strcmp(name, NMF_ARRAY_CELL_WRITE))
-                v->as.node.prototype = checked_cell(p, !strcmp(name, NMF_ARRAY_CELL_WRITE), difference);
+                v->as.node.prototype = checked_cell(p, false, !strcmp(name, NMF_ARRAY_CELL_WRITE), difference);
+            else if (!strcmp(name, NMF_VIEW_READ) || !strcmp(name, NMF_VIEW_WRITE))
+                v->as.node.prototype = checked_cell(p, true, !strcmp(name, NMF_VIEW_WRITE), difference);
             else if (!strcmp(name, NMF_CHECK_INT_NAME))
                 v->as.node.prototype = checked_call(p, NMF_CHECK_INT_GUID_LO, name, difference);
             else if (!strcmp(name, NMF_CALL_NOP_NAME))
@@ -435,11 +453,11 @@ static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *o
                                NMF_ARRAY_CELL_READ))
             return nmf_core_error(report, NMF_UNSUPPORTED,
                                   "E_FLOW_CAPABILITY: checked arrays require libnmo-sync-v3");
-        if (!objects || !objects->named || !objects->saved ||
-            !objects->array_int_column)
-            return nmf_core_error(report, NMF_UNSUPPORTED,
-                                  "E_FLOW_CAPABILITY: checked arrays require an origin column catalog");
-        if (!checked_cell(prototypes, false, why) || !checked_cell(prototypes, true, why))
+        bool views = false;
+        for (size_t i = 0; i < b->column_count; ++i)
+            views |= b->columns[i].field != NULL;
+        if (!checked_cell(prototypes, false, false, why) || !checked_cell(prototypes, false, true, why) ||
+            (views && (!checked_cell(prototypes, true, false, why) || !checked_cell(prototypes, true, true, why))))
             return nmf_core_error(report, NMF_UNSUPPORTED,
                                   "E_FLOW_CAPABILITY: checked array prototype differs: %s", said(why));
         nmf_bound_column_t *columns = nmf_arena_alloc(arena, b->column_count * sizeof(*columns));

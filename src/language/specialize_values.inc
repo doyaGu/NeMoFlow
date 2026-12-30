@@ -529,7 +529,22 @@ static term_t array_call(env_t *e, expr_t *x, args_t args)
         cell->as.path.postfix[0].kind != NMF_POSTFIX_INDEX ||
         cell->as.path.postfix[1].kind != NMF_POSTFIX_MEMBER)
         mismatch(e, x->span, "Expected a cell of a declared extern array");
-    if (e->action) {
+    binding_t *view = find(e, cell->as.path.name, false);
+    const nmf_field_decl_t *field = NULL;
+    type_t *element = c->integer;
+    if (view && view->schema && view->schema->kind == NMF_ROOT_SCHEMA) {
+        const root_t *schema = view->schema;
+        name_t column = cell->as.path.postfix[1].as.member;
+        for (size_t i = 0; i < schema->as.aggregate.count; ++i)
+            if (same(schema->as.aggregate.fields[i].name, column))
+                field = schema->as.aggregate.fields + i;
+        if (!field)
+            error(e, column.span, "Unknown resource column", column.text.data);
+        if (is(field->type.name, "bool"))
+            element = c->boolean;
+        else if (!is(field->type.name, "int"))
+            error(e, column.span, "No checked cell representation for", field->type.name.text.data);
+    } else if (e->action) {
         const nmf_ast_t *tree = c->src->units[e->unit].tree;
         name_t column = cell->as.path.postfix[1].as.member;
         bool found = false;
@@ -546,6 +561,7 @@ static term_t array_call(env_t *e, expr_t *x, args_t args)
     }
     expr_t *dst = committing(e) ? COPY(c, x) : NULL;
     term_t result = term(NULL, dst);
+    result.boolean_cell = element == c->boolean;
     env_t next = child(e);
     expr_t *index = cell->as.path.postfix[0].as.index;
     term_t row = infer(&next, index, c->integer);
@@ -554,12 +570,21 @@ static term_t array_call(env_t *e, expr_t *x, args_t args)
         args = copy_call(c, dst);
         cell = args.items[0].value = COPY(c, cell);
         cell->as.path.postfix = copy(c, cell->as.path.postfix, 2 * sizeof(nmf_ast_postfix_t));
+        if (field) {
+            cell->resource_field = field;
+            cell->resource_schema = view->schema;
+            cell->resource_live = view->access == NMF_DEP_READ;
+            cell->resource_table = view->value.expr ? view->value.expr : path(c, view->name);
+        }
         if (args.count == 2 && needs_capture(e, args.items[1].value))
             row = capture_value(e, row, index->span);
         cell->as.path.postfix[0].as.index = row.expr;
     }
     if (args.count == 2) {
-        term_t value = infer(&next, args.items[1].value, c->integer);
+        term_t value = infer(&next, args.items[1].value, element);
+        if (dst && element == c->boolean)
+            value = branch(e, value.expr, term(c->integer, literal(c, 1, false, x->span)),
+                           term(c->integer, literal(c, 0, false, x->span)), x->span);
         next.unreachable |= bottom(value.range);
         if (dst)
             args.items[1].value = value.expr;

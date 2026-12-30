@@ -12,6 +12,7 @@
 
 #include <limits.h>
 #include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -1128,6 +1129,23 @@ static nmf_type_t array_operation(checker_t *c, nmf_action_t *a, const nmf_ast_e
             if (nmf_text_equal(c->columns.items[i].array, address->as.path.name.text) &&
                 nmf_text_equal(c->columns.items[i].column, address->as.path.postfix[1].as.member.text))
                 column = (int)i;
+    if (address && address->resource_field) {
+        const nmf_ast_expr_t *provider = address->resource_table;
+        const nmf_field_decl_t *field = address->resource_field;
+        char key[32];
+        int size = snprintf(key, sizeof(key), "#%u", field->column);
+        nmf_column_t entry = {.array = address->as.path.name.text,
+                              .column = nmf_arena_text(c->arena, key, (size_t)size),
+                              .object = address->resource_live ? provider->as.path.name.text
+                                                              : provider->as.value->as.text,
+                              .provider = provider, .field = field};
+        if (!entry.column.data) {
+            fail(c, call->span, "Out of memory binding a resource column");
+            return NMF_TYPE_INVALID;
+        }
+        column = (int)c->columns.count;
+        PUSH(c, c->columns, entry);
+    }
     if (column < 0) {
         fail(c, call->span, "%s takes a cell of a declared extern array, written Array[row].Column",
              write ? "write" : "read");

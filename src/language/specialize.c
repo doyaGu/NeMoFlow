@@ -54,7 +54,7 @@ typedef struct term {
     interval_t range;
     struct term *parts; /* Variant tag, then scalar payload lanes in declaration order. */
     size_t count;
-    bool captured;
+    bool captured, boolean_cell;
 } term_t;
 typedef struct {
     term_t payload;

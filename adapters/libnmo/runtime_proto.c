@@ -64,7 +64,13 @@ nmo_status_t nmf_libnmo_register_array_cells(nmo_context_t *ctx)
         {.name = "Column Name", .type_guid = CKPGUID_STRING_INIT},
         {.name = "Value", .type_guid = CKPGUID_INT_INIT},
     };
-    nmo_behavior_proto_t prototypes[2] = {{
+    static const nmo_behavior_param_desc_t view[] = {
+        {.name = "Row Index", .type_guid = CKPGUID_INT_INIT},
+        {.name = "Column Index", .type_guid = CKPGUID_INT_INIT},
+        {.name = "Contract", .type_guid = CKPGUID_INT_INIT},
+        {.name = "Value", .type_guid = CKPGUID_INT_INIT},
+    };
+    nmo_behavior_proto_t prototypes[4] = {{
         .guid = NMO_GUID(NMF_ARRAY_CELL_GUID_HI, NMF_ARRAY_CELL_READ_LO),
         .name = NMF_ARRAY_CELL_READ, .category = "NeMoFlow",
         .version = NMF_ARRAY_CELL_VERSION,
@@ -79,7 +85,15 @@ nmo_status_t nmf_libnmo_register_array_cells(nmo_context_t *ctx)
     prototypes[1].input_param_count = 4;
     prototypes[1].output_params = NULL;
     prototypes[1].output_param_count = 0;
-    return add_prototypes(ctx, prototypes, 2);
+    prototypes[2] = prototypes[0];
+    prototypes[2].name = NMF_VIEW_READ;
+    prototypes[2].guid = NMO_GUID(NMF_ARRAY_CELL_GUID_HI, NMF_VIEW_READ_LO);
+    prototypes[2].input_params = view;
+    prototypes[3] = prototypes[1];
+    prototypes[3].name = NMF_VIEW_WRITE;
+    prototypes[3].guid = NMO_GUID(NMF_ARRAY_CELL_GUID_HI, NMF_VIEW_WRITE_LO);
+    prototypes[3].input_params = view;
+    return add_prototypes(ctx, prototypes, 4);
 }
 
 nmo_status_t nmf_libnmo_register_sync_calls(nmo_context_t *ctx)

@@ -99,6 +99,13 @@ enum { NMF_WALL_WORDS = 2, NMF_WALL_TICKET_WORDS = 2 * NMF_WALL_WORDS };
 #define NMF_ARRAY_CELL_GUID_HI 0x4e4d4603u
 #define NMF_ARRAY_CELL_READ_LO 0x41525201u
 #define NMF_ARRAY_CELL_WRITE_LO 0x41525202u
+#define NMF_VIEW_READ "NeMoFlow Read View v1"
+#define NMF_VIEW_WRITE "NeMoFlow Write View v1"
+#define NMF_VIEW_READ_LO 0x41525203u
+#define NMF_VIEW_WRITE_LO 0x41525204u
+enum nmf_view_operation {
+    NMF_VIEW_INT = 1, NMF_VIEW_PARAMETER_INT, NMF_VIEW_PARAMETER_BOOL
+};
 #define NMF_ARRAY_CELL_VERSION 0x00010000u
 
 /* The message inbox of a behavior: one ticket per scope + delivery key.
