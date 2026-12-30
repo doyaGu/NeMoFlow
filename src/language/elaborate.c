@@ -4074,6 +4074,14 @@ static nmf_ast_stmt_t *unthen_stmt(thens_t *t, const nmf_ast_stmt_t *s, unsigned
     if (!s->then_count || e->st.failed)
         return c;
     const nmf_ast_name_t *child = started(s);
+    if (child && s->kind == NMF_STMT_EMIT)
+        for (size_t i = 0; i < t->graph.count; ++i) {
+            const nmf_ast_item_t *v = t->graph.data[i];
+            if (v->kind == NMF_ITEM_PORT && nmf_text_equal(v->as.port.name.text, child->text)) {
+                child = NULL;
+                break;
+            }
+        }
     if (!child) {
         fail(e, s->thens[0].span, "then follows a statement that starts a child node");
         return NULL;

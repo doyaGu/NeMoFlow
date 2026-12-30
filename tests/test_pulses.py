@@ -188,6 +188,7 @@ def pulses(folder, cli, engine, data):
     assert edges(visits(inter, "", "01")[1]) == [
         ("send", 0), ("send", 1), ("wait", 2), ("send", 3), ("send", 4), ("due", 2)]
 
+    build("thenOutput", root + "on go { emit done then out[0] {} }", "starts a child node")
 
 if __name__ == "__main__":
     with TemporaryDirectory() as temp:
