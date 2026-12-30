@@ -135,8 +135,10 @@ static void check_interface(def_t *d)
                 if (prior && same(*prior, *n))
                     error(e, n->span, "Duplicate interface member", n->text.data);
             }
-            if (v->kind == NMF_ITEM_PORT && v->as.port.pulse)
-                resolve(&body, v->as.port.type);
+            if (v->kind == NMF_ITEM_PORT && v->as.port.pulse && v->as.port.type.name.text.size) {
+                validate_type(&body, v->as.port.type);
+                event_bank(&body, NULL, v, resolve(&body, v->as.port.type), v->span);
+            }
             if (v->kind == NMF_ITEM_PORT && !v->as.port.pulse && !v->as.port.type.qualifier.text.size) {
                 type_t *t = slot_type(&body, v->as.port.type);
                 if (variant(t) || refined(t))

@@ -117,6 +117,7 @@ static type_t **rigid(def_t *d)
 #include "template_checks.inc"
 
 static void check_action(def_t *);
+static struct event_bank *event_bank(env_t *, const item_t *, const item_t *, type_t *, nmf_span_t);
 static type_t *slot_type(env_t *, ref_t);
 
 #include "interfaces.inc"

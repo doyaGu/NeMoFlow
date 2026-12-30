@@ -2,6 +2,7 @@
  * thus original spans and sidecar coordinates) remain owned by the parser.
  * Only closed definitions enter ordinary graph and behavior checking. */
 #include "frontend.h"
+#include "lexer.h"
 #include "static.h"
 #include "operation.h"
 #include "nmf/block_ids.h"

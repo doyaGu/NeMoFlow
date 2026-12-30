@@ -363,6 +363,7 @@ script G {
     summary = check_effect(observe, observe.replace("Observer", "Other"))
     assert all("\t" + key + "\t" in summary for key in
                ("protocol", "bind", "specialize", "consume", "snapshot", "pending", "cancel"))
+    check_effect(observe, observe.replace("chapter:T", "chapter /* label */ : T"))
     check_effect(observe, observe.replace("chapter:T", "lesson:T"), "layout")
     check_effect(observe, observe.replace("current:z", "current:other"), "prefix")
     check_effect(observe, observe.replace("sink.inspect;", "sink.inspect delay visits(1);"), "schedule")
@@ -388,6 +389,7 @@ script G=Life;"""
         ("typedAny", "script G {in s;in e;in x:int;in y;lifecycle(start:s,stop:e);on any(x,y) {}}", "any/all"),
         ("typedRepeat", "script G {in x:int;on x(let _){}on x(let y) as b {}}", "already takes"),
         ("opaque", "script G {in x:str;on x(let _) {}}", "lifetime"),
+        ("abstractOpaque", "interface I {out x:str;}script G {in go;}", "lifetime"),
         ("budget", "record R {" + "".join(f"f{i}:int;" for i in range(65)) +
          "} script G {in x:R;on x(let _) {}}", "word budget"),
         ("rawEvent", "script G {in a:int; out b; a -> b;}", "nominal payload"),

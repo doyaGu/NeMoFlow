@@ -51,14 +51,26 @@ static void event_signature(env_t *e, nmf_buffer_t *out, type_t *t, size_t depth
     const root_t *r = t->decl->root;
     const nmf_source_t *source = nmf_sources_text(e->c->src, t->decl->env->unit);
     const char *module = e->c->src->units[t->decl->env->unit].path;
-    if (!module) module = "";
-    nmf_printf(out, "@%zu:%s/%zu:", strlen(module), module, r->span.end - r->span.begin);
-    if (r->span.end <= source->size && r->span.begin <= r->span.end)
-        nmf_append(out, source->text + r->span.begin, r->span.end - r->span.begin);
-    else
+    if (!module)
+        module = "";
+    nmf_printf(out, "@%zu:%s/", strlen(module), module);
+    if (r->span.end > source->size || r->span.begin > r->span.end) {
         out->failed = true;
+        return;
+    }
+    /* Neither comments nor formatting participate in the nominal contract.
+     * Length-prefix tokens so adjacent spellings cannot alias a single token. */
+    nmf_lexer_t lex;
+    nmf_source_t decl = {NULL, source->text + r->span.begin, r->span.end - r->span.begin};
+    for (nmf_lexer_start(&lex, decl); lex.kind != NMF_TOKEN_END; nmf_lexer_next(&lex)) {
+        size_t n = lex.span.end - lex.span.begin;
+        nmf_printf(out, "%zu:", n);
+        nmf_append(out, decl.text + lex.span.begin, n);
+    }
+    out->failed |= lex.error != NULL;
+    nmf_printf(out, ";");
     for (size_t i = 0; i < r->parameters.count; ++i)
-        event_signature(e, out, t->args[i], depth+1);
+        event_signature(e, out, t->args[i], depth + 1);
 }
 static void event_layout_signature(env_t *e, nmf_buffer_t *out, term_t value)
 {
