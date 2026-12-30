@@ -87,7 +87,7 @@ nmf_remainder_status_t nmf_remainder_bounds(nmf_interval_t a, nmf_interval_t b,
 nmf_interval_t nmf_value_bounds(const nmf_value_t *x)
 {
     const nmf_interval_t any_int = {INT32_MIN, INT32_MAX, false}, any_bool = {0, 1, false};
-    if (x->type == NMF_TYPE_TIME || x->type == NMF_TYPE_VEC3)
+    if (x->float_operation || x->type == NMF_TYPE_TIME || x->type == NMF_TYPE_VEC3)
         return any_int;
     if (x->form == NMF_FORM_BINARY && x->op >= NMF_OP_EQ && x->op <= NMF_OP_GE &&
         x->a->type == NMF_TYPE_TIME)

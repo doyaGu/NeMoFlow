@@ -2,6 +2,7 @@
  * actions as nested blocks. This is the reading of the language that every
  * other form of a body is measured against. */
 #include "runtime.h"
+#include "float32.h"
 
 #include <limits.h>
 #include <math.h>
@@ -68,6 +69,9 @@ static bool evaluate(nmf_interpreter_t *in, const nmf_value_t *v, int32_t out[3]
     }
     if (!evaluate(in, v->b, b))
         return false;
+    if (v->float_operation)
+        return nmf_float32_operation(v->float_operation, a[0], b[0], out) ||
+               nmf_runtime_arithmetic_failure(in, '/', a[0], b[0]);
     if (v->a->type == NMF_TYPE_TIME) {
         float x = nmf_word_float(a[0]), y = nmf_word_float(b[0]), r;
         switch (v->op) {

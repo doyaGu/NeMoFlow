@@ -183,7 +183,9 @@ static term_t layout(env_t *e, type_t *t, nmf_span_t at, size_t depth)
     return v;
 }
 
+static expr_t *float_payload(env_t *, expr_t *);
 #include "value_capture.inc"
+#include "float32.inc"
 #include "record_values.inc"
 #include "result_values.inc"
 
@@ -609,6 +611,8 @@ static term_t array_call(env_t *e, expr_t *x, args_t args)
     }
     if (args.count == 2) {
         term_t value = infer(&next, args.items[1].value, element);
+        if (dst && is(element->name, "float"))
+            value.expr = float_payload(e, value.expr);
         if (dst && is(element->name, "str") && value.expr && value.expr->kind == NMF_EXPR_VALUE) {
             args.items[0].value->resource_name = value.expr->as.value->as.text;
             value.expr = literal(c, 0, false, x->span);
@@ -698,6 +702,11 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
         ref_t name = {0};
         args_t args;
         if (nmf_operation_call_name(x, &name, &args)) {
+            if (x->host_module) {
+                if (!strcmp(x->host_module, "Float32"))
+                    return float_call(e, x, name.name, args);
+                mismatch(e, x->span, "A host action requires call");
+            }
             def_t *d = definition(e, name, NMF_ROOT_OPERATION_DEFINITION);
             if (d)
                 return call(e, x, d, args, want);
@@ -776,6 +785,14 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
         if (a.type && b.type && !equate(e, a.type, b.type, x->span))
             mismatch(e, x->span, "Operator requires identical operand types");
         type_t *t = a.type ? a.type : b.type;
+        if (t && !t->decl && is(t->name, "float") && !e->pure && (eq || compare)) {
+            int operation = eq ? (*op == '=' ? NMF_FLOAT_EQ : NMF_FLOAT_NE) :
+                            *op == '>' ? (op[1] ? NMF_FLOAT_GE : NMF_FLOAT_GT) :
+                                         (op[1] ? NMF_FLOAT_LE : NMF_FLOAT_LT);
+            return float_instruction(e, operation, a, b, x->span);
+        }
+        if (t && !t->decl && (is(t->name, "str") || is(t->name, "float")) && e->prefix)
+            mismatch(e, x->span, "Unsupported operation on a host value");
         if (t && !logic && (e->symbolic || e->pure || t->rigid || variant(t)))
             require_domain(e, t,
                            eq                                    ? INTEGER | BOOLEAN | TIME

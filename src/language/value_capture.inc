@@ -68,7 +68,10 @@ static term_t capture_value(env_t *e, term_t v, nmf_span_t at)
         s->as.let.type = is(from->type->name, "str") || is(from->type->name, "float") ?
                          word("int") : erased(from->type, at);
         s->as.let.annotation.name = s->as.let.type;
-        s->as.let.value = e->guard ? branch(e, e->guard, *from, *to, at).expr : from->expr;
+        term_t sampled = *from;
+        if (is(from->type->name, "float"))
+            sampled.expr = float_payload(e, sampled.expr);
+        s->as.let.value = e->guard ? branch(e, e->guard, sampled, *to, at).expr : sampled.expr;
         push_stmt(e, e->prefix, e->prefix_capacity, s);
         to->expr = path(c, s->as.let.name);
     }

@@ -253,6 +253,19 @@ static int into(builder_t *d, const nmf_value_t *v, unsigned dst, int next)
     case NMF_FORM_BINARY:
         break;
     }
+    if (v->float_operation) {
+        unsigned code = new_cells(d, NMF_TYPE_INT);
+        unsigned payload = new_cells(d, NMF_TYPE_INT);
+        int done = capture(d, v->span, NMF_COMPUTE_COPY, dst, cell(payload, NMF_TYPE_INT), none, next);
+        nmf_step_t step = {.op = NMF_STEP_INVOKE, .span = v->span, .next = done};
+        step.as.invoke.kind = NMF_INVOKE_READ;
+        step.as.invoke.target = v->index;
+        step.as.invoke.dst = code;
+        a = step.as.invoke.a = cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT);
+        b = step.as.invoke.token = cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT);
+        int right = into(d, v->b, b.index, add(d, step));
+        return into(d, v->a, a.index, right);
+    }
     if (v->op == NMF_OP_AND || v->op == NMF_OP_OR) {
         /* The left side is the result unless the right side has to decide. */
         int right = into(d, v->b, dst, next);

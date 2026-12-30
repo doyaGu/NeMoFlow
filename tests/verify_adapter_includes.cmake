@@ -8,7 +8,7 @@ get_filename_component(CORE_ROOT "${CORE_ROOT}" REALPATH)
 # libnmo drives the file workflow: it builds structures, plans and checks
 # managed regions, lifts saved graphs and stages files.
 set(libnmo_areas model language documents build regions files verification decompile artifacts)
-set(libnmo_headers behavior/steps.h behavior/clock.h)
+set(libnmo_headers behavior/steps.h behavior/clock.h behavior/float32.h)
 # CK2 is a host only: the public interface is all it uses.
 set(ck2_areas "")
 set(ck2_headers "")

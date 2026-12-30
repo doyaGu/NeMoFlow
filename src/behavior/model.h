@@ -44,6 +44,7 @@ struct nmf_value {
     int32_t words[3];
     unsigned index;
     nmf_operator_t op;
+    int float_operation;
     union {
         struct { nmf_value_t *a, *b, *c; }; /* Operands; SELECT has its condition in a. */
         nmf_inline_t *inlined;

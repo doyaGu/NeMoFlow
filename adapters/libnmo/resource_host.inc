@@ -1,3 +1,5 @@
+#include "src/behavior/float32.h"
+
 /* Text is captured at the successful read, before any later engine call.
  * Offset zero is reserved for the checked node's own literal. */
 static const char *host_string(nmo_engine_block_t *block, const nmf_resource_policy_t *p, int32_t value)
@@ -72,8 +74,14 @@ static unsigned host_access(nmo_engine_block_t *block, int expected)
     nmo_object_id_t id = nmo_engine_block_id(block);
     nmf_resource_policy_t *p = nmo_engine_block_user_data(block);
     int32_t operand, op;
-    if (!input_word(block, 2, &op) || !input_word(block, 0, &operand) ||
-        op != expected || !p->host || !p->host(p->user, engine, id, op))
+    if (!input_word(block, 2, &op) || !input_word(block, 0, &operand))
+        return 2;
+    if (expected == NMF_HOST_LOG && op >= NMF_FLOAT_FROM_INT) {
+        int32_t other, result;
+        return input_word(block, 1, &other) && nmf_float32_operation(op, operand, other, &result)
+                   ? row_output(block, result) : 2;
+    }
+    if (op != expected || !p->host || !p->host(p->user, engine, id, op))
         return 2;
     int32_t binding;
     if (op != NMF_HOST_LOG && !input_word(block, 4, &binding))

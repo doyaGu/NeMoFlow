@@ -735,7 +735,7 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
             term_t v = solve(e, s->as.let.value, t);
             if (bottom(v.range))
                 e->unreachable = true;
-            if (e->action && v.type) {
+            if (v.type && (e->action || is(v.type->name, "float") || is(v.type->name, "str"))) {
                 if (!e->symbolic && !v.captured)
                     v = capture_value(e, v, s->span);
                 bind_pattern(e, n, s->unpack, v, s->span);

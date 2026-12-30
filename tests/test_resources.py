@@ -57,7 +57,6 @@ action A(object t:Other) {}"""), "same resource schema")
     build("bundleRaw", fixed("", "bundle Pack {object t: Table;}", "bundle a:Pack={t:&scores};"),
           "same resource schema")
 
-
     ext = ("--target", "nmo-ext", "--profile", "libnmo-sync-v3")
 
     def execute(name, source, expected):
@@ -99,7 +98,6 @@ script Demo for &lvl {in go;out ok;out missed;view object data:Table=&scores; on
             ["pass 0 77 0 2 0 0", "pass 1 77 0 1 0 1"])
     execute("fault", fixed("write(data[2].points,4 / 0) else {emit missed;return;};"), fault)
 
-
     def rows(body, items=""):
         return "import Rows as R; " + fixed(body, items=items)
 
@@ -140,7 +138,6 @@ script Demo for &lvl {in go;out ok;out missed;view object data:Table=&scores; on
     execute("rejection", video.replace("driver:0", "driver:2"),
             ["shape 0 4 published 8", "pass 0 -1 0 1 0 0", "shape 0 4 published 8", "pass 1 -1 0 1 0 1"])
 
-
     key = 'import Input as I; ' + fixed("""
         let down=call I.isHeld(binding:selectedKey);
         if down { write(data[0].points,14) else {return;}; }
@@ -174,6 +171,27 @@ script Demo for &lvl {in go;out ok;out missed;view object data:Table=&scores; on
     execute("columnMiss", caption.replace("index:1", "index:9"), ["pass 0 9 1 0 0 0", "pass 1 9 1 0 0 0"])
     execute("representationFirst", caption.replace("row:0,index:1", "row:8,index:0"),
             ["pass 0 9 2 0 0 1", "pass 1 9 2 0 0 1"])
+
+    def number(body):
+        return "import Float32 as F; " + fixed(body)
+
+    divide = number("""
+        let u=read(data[0].points) else {return;};
+        let ratio=F.divide(F.fromInt(u),F.fromInt(3));
+        if ratio > 2.99 && ratio < 3.01 {write(data[0].points,18) else {return;};}
+    """)
+    execute("ratio", divide, ["pass 0 18 1 1 0 0", "pass 1 18 1 0 0 0"])
+    execute("nonfinite", divide.replace("fromInt(3)", "fromInt(0)"),
+            ["pass 0 9 1 0 0 1", "pass 1 9 1 0 0 1"])
+    execute("short", number("if true || F.divide(F.fromInt(2),F.fromInt(0))>1.0 {emit ok;}"),
+            ["pass 0 9 0 0 0 0", "pass 1 9 0 0 0 0"])
+    floats = fixed("""
+        write(data[0].ratio,1.75) else {return;};
+        let v=read(data[0].ratio) else {return;};
+        if v>1.7 {write(data[0].points,42) else {return;};}
+    """).replace("at 0;", "at 0; ratio:float at 1;").replace(
+        "type:int}", 'type:int},{name:"r",type:float}').replace("[[9]]", "[[9,0.0]]")
+    execute("floatColumn", floats, ["pass 0 42 1 2 0 0", "pass 1 42 0 1 0 1"])
 
 
 if __name__ == "__main__":

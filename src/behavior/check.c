@@ -745,6 +745,25 @@ static nmf_value_t *expression_expected(checker_t *c, const nmf_ast_expr_t *e, u
     int32_t words[3] = {0};
     switch (e->kind) {
     case NMF_EXPR_BINARY: {
+        if (e->resource_operation >= NMF_FLOAT_FROM_INT) {
+            nmf_value_t *a = expression_expected(c, e->as.binary.left, depth + 1, NMF_GUID_INT);
+            nmf_value_t *b = expression_expected(c, e->as.binary.right, depth + 1, NMF_GUID_INT);
+            if (!a || !b || a->type != NMF_TYPE_INT || b->type != NMF_TYPE_INT) {
+                fail(c, e->span, "Invalid binary32 carrier");
+                return NULL;
+            }
+            v = new_value(c, NMF_FORM_BINARY, NMF_TYPE_INT, e->span);
+            if (!v)
+                return NULL;
+            v->float_operation = e->resource_operation;
+            v->a = a;
+            v->b = b;
+            v->index = (unsigned)c->columns.count;
+            nmf_column_t entry = {.operation = e->resource_operation, .array = {"Float32", 7},
+                                  .object = {"Float32", 7}, .column = {"compute", 7}};
+            PUSH(c, c->columns, entry);
+            return finish(v);
+        }
         nmf_operator_t op = nmf_binary_operator(e->as.binary.op);
         nmf_guid_t context = op >= NMF_OP_AND ? NMF_GUID_BOOL
                              : op <= NMF_OP_MOD ? expected : ANY_VALUE_TYPE;

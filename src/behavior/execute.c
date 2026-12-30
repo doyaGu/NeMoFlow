@@ -1,5 +1,6 @@
 /* The engine that runs bodies from the step form, one step at a time. */
 #include "runtime.h"
+#include "float32.h"
 
 #include <math.h>
 
@@ -55,6 +56,14 @@ static bool invoke(nmf_interpreter_t *in, const nmf_step_t *s)
         return false;
     switch (s->as.invoke.kind) {
     case NMF_INVOKE_READ:
+        if (in->b->columns[s->as.invoke.target].operation >= NMF_FLOAT_FROM_INT) {
+            if (!read(in, &s->as.invoke.token, b))
+                return false;
+            in->cells[s->as.invoke.dst] = 0;
+            return nmf_float32_operation(in->b->columns[s->as.invoke.target].operation, a[0], b[0],
+                                         in->cells + s->as.invoke.dst + 1) ||
+                   nmf_runtime_arithmetic_failure(in, '/', a[0], b[0]);
+        }
         return nmf_runtime_cell(in, s->as.invoke.target, a[0], NULL, s->as.invoke.dst);
     case NMF_INVOKE_WRITE:
         return nmf_runtime_cell(in, s->as.invoke.target, a[0], b, s->as.invoke.dst);
