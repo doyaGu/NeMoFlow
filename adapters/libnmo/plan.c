@@ -479,6 +479,17 @@ static nmo_status_t plan_build(nmo_document_t *workspace, const char *sha, const
         !endpoint(leave->as.connect.from, gn, "out", NULL) ||
         !nmf_ast_expr_equal(leave->as.connect.to, te))
         goto shape;
+    /* The entry inherits the consumed edge's saved countdown. Neither
+     * boundary is an independent path declared inside the replacement. */
+    const nmf_ast_item_t *boundary[] = {enter, leave};
+    for (size_t i = 0; i < 2; ++i) {
+        const nmf_ast_item_t *v = boundary[i];
+        if (v->as.connect.visits || v->as.connect.delays || v->as.connect.name.text.size ||
+            v->as.connect.loops || v->as.connect.delivery)
+            return nmf_error(r, NMO_ERR_INVALID_ARGUMENT,
+                             "E_FLOW_BINDING: region boundaries inherit the saved edge; "
+                             "declare additional paths inside the region");
+    }
     nmf_arena_t anchor_arena = {0};
     nmf_anchor_objects_t children;
     nmo_object_t *source = NULL, *target = NULL, *from_graph = NULL, *to_graph = NULL;

@@ -80,6 +80,37 @@ def managed(folder, cli):
     assert (folder / 'new0.nms').read_bytes() != (folder / 'new2.nms').read_bytes()
 
 
+    # Binding the original input and output is distinct from adding a
+    # second delay. Never silently overwrite the boundary with its preimage.
+    anchored = bridge.replace('ASSERT', ', current_delay:-2')
+    edit.write_text(anchored.replace('bridge.in[0];', 'bridge.in[0] delay visits(3);'))
+    assert 'boundar' in run('compile', edit, signed, '--managed', '-o', bad, success=False)
+    assert not bad.exists()
+
+    # Private ledger reopens resolved pulse *and data* connections. Change
+    # one of two parallel paths and replay that exact delta without sources.
+    body = anchored.replace('node relay: Nop;', 'local x:int=1; local y:int=0; node relay:Identity(x) writes y;')
+    body = body.replace('Activate -> relay.in[0];',
+                        'Activate -> relay.in[0] delay visits(3) as fast; '
+                        'Activate -> relay.in[0] delay visits(5) as slow;')
+    edit.write_text(body)
+    prior = folder / 'prior.nms'
+    run('compile', edit, signed, '--managed', '-o', prior)
+    edit.write_text(body.replace('visits(3)', 'visits(6)'))
+    patch = folder / 'change.patch.json'
+    updated = folder / 'updated.nms'
+    log = run('compile', edit, prior, '--managed', '--emit-patch', patch, '-o', updated)
+    assert '1 changed, 0 created, 0 deleted' in log, log
+    edit.unlink()
+    replay = folder / 'changed.nms'
+    run('apply-patch', patch, prior, '-o', replay)
+    assert replay.read_bytes() == updated.read_bytes()
+    exact = raw(replay)
+    for n in (5, 6):
+        assert f'current_delay: {n}, initial_delay: {n}' in exact
+    assert 'current_delay: 65534, initial_delay: 2' in exact
+
+
 def countdown(folder, cli):
     def run(*args, **kw):
         return invoke(cli, '--library', Path(__file__).resolve().parents[1] / 'library', *args, **kw)

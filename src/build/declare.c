@@ -2069,7 +2069,8 @@ nmf_status_t nmf_structure_declare_region(nmf_structure_t *s, const nmf_objects_
         const nmf_ast_item_t *edge = edges[side];
         endpoint_ref_t ref;
         c.at = written(edge, enclosing);
-        if (edge->kind != NMF_ITEM_CONNECT || edge->as.connect.delays ||
+        if (edge->kind != NMF_ITEM_CONNECT || edge->as.connect.delays || edge->as.connect.visits ||
+            edge->as.connect.name.text.size || edge->as.connect.loops || edge->as.connect.delivery ||
             !endpoint_ref(side ? edge->as.connect.from : edge->as.connect.to, &ref) ||
             !eq(ref.name, graph_name) || !eq(ref.lane, side ? "out" : "in"))
             return fail(&c, "region boundary must name one input and one output");
