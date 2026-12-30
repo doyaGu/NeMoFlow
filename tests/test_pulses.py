@@ -28,10 +28,57 @@ def pulses(folder, cli, engine, data):
         assert graph.read_bytes() == rebuilt.read_bytes()
         return source.read_text()
 
+    def visits(graph, *steps, saved=None, require_vm=False):
+        # The first visit activates input zero (engine reset). Later digits
+        # activate public inputs by ordinal. +/- are real Enter transitions.
+        def trace(mode):
+            return invoke(engine, data, "--visits", graph, mode, *steps).splitlines()
+
+        normal, vm = trace("normal"), trace("vm")
+        assert normal[-1] == "vm\t0" and vm[-1].startswith("vm\t")
+        assert not require_vm or int(vm[-1].split()[1]) > 0
+        assert normal[:-1] == vm[:-1], graph
+        ids, frames = {}, []
+        for row in normal[:-1]:
+            if row == "visit":
+                frames.append([])
+                continue
+            kind, *fields = row.split("\t")
+            if kind == "edge":
+                if saved and not ids:
+                    assert tuple(map(int, fields[1:])) == saved
+                assert fields[0] not in ids
+                ids[fields[0]] = len(ids)
+            elif kind in ("send", "wait", "due"):
+                frames[-1].append((kind, ids.get(fields[0]), fields[1]))
+            else:
+                frames[-1].append((kind, *fields))
+        assert len(frames) == len(steps)
+        return frames
+
+    def runs(frame):
+        return [e[1] for e in frame if e[0] == "run" and not e[1].startswith("$flow.") and e[1] != "Forward"]
+
+    def edges(frame):
+        return [(e[0], e[1]) for e in frame if e[0] in ("send", "wait", "due")]
+
+    def sent(frame, *ports):
+        return [e[2] for e in frame if e[0] == "send" and e[2] in ports]
+
     root = "in go; out done; "
     pair = root + "pulse q; go -> q delay visits(2) as fast; go -> q delay visits(4) as slow; q -> done;"
     graph = build("parallel", pair)
     text = reload(graph)
+    delayed = visits(graph, "", "0", "", "", "0", "", "", "", "")
+    assert list(map(runs, delayed)) == [[], [], ["q"], [], ["q"], [], ["q"], [], ["q"]]
+    assert edges(delayed[0]) == [("wait", 0), ("wait", 1)]
+    assert edges(delayed[1]) == [("due", 0)] and edges(delayed[3]) == [("due", 1)]
+    assert edges(delayed[4]) == [("wait", 0), ("wait", 1), ("send", 2)]
+    assert edges(delayed[5]) == edges(delayed[1]) and edges(delayed[7]) == edges(delayed[3])
+    parallel = build("coalesced", pair.replace("visits(2)", "visits(1)").replace("visits(4)", "visits(1)"))
+    first, second = visits(parallel, "", "")
+    assert edges(first) == [("wait", 0), ("wait", 1), ("due", 0), ("due", 1)]
+    assert runs(second) == ["q"] and sent(second, "done") == ["done"]
     assert text.count("node q: Nop") == 1
     ids = re.findall(r"file_id: (\d+)\] link \w+ = go -> q.in\[0\]", text)
     assert len(ids) == len(set(ids)) == 2
@@ -116,6 +163,30 @@ def pulses(folder, cli, engine, data):
           "go -> copy; on go {let a=stored;}", "access 'pOut 0'")
     build("disjoint", io + "node branch:Test; go -> branch; branch.out[0] -> copy; branch.out[1] -> peek;")
     build("dead", io + "go -> copy; on go {let a=false && x > 0;}")
+
+    saved = build("countdown", root + "go -> done delay visits(2);")
+    for i, delays in enumerate([(0, 1), (1, 0), (-3, 2), (2, -1), (0, -32768), (32767, 0)]):
+        file = folder / f"saved{i}.nms"
+        invoke(engine, data, "--saved-delays", saved, file, *map(str, delays))
+        initial = delays[1]
+        # Script reset restores the initial delay, including a negative value.
+        first, second, reset, again = visits(file, "", "", "R", "", saved=delays)
+        assert edges(first) == edges(reset) and edges(second) == edges(again)
+        assert edges(first) == ([("send", 0)] if not initial else [("wait", 0)] +
+                                ([("due", 0)] if initial <= 1 else []))
+        assert edges(second) == ([("due", 0)] if initial == 2 else [])
+        reload(file)
+
+    loop = build("loop", root + "node a:Nop; go -> a; a -> done; a -> a delay visits(1) loops;")
+    for frame in visits(loop, "", "", ""):
+        assert runs(frame) == ["a"] and edges(frame)[-2:] == [("wait", 2), ("due", 2)]
+    # A child output is observed on this return even if set by a delayed edge.
+    owner = build("owner", root + "graph c{in go;out done;go -> done delay visits(1);} "
+                  "node a:Nop; go -> c -> a -> done;")
+    visit, = visits(owner, "")
+    assert runs(visit) == ["c", "a"] and ("due", None, "done") in visit
+    assert edges(visits(inter, "", "01")[1]) == [
+        ("send", 0), ("send", 1), ("wait", 2), ("send", 3), ("send", 4), ("due", 2)]
 
 
 if __name__ == "__main__":

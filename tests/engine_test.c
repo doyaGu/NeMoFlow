@@ -5485,8 +5485,24 @@ static bool data_edges(nmo_context_t *ctx, const char *file)
     return true;
 }
 
+#include "pulse_visits.inc"
+
 int main(int argc, char **argv)
 {
+    if (argc == 7 && !strcmp(argv[2], "--saved-delays")) {
+        nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
+        bool ok = ctx && saved_delays(ctx, argv[3], argv[4], atoi(argv[5]), atoi(argv[6]));
+        if (ctx)
+            nmo_context_release(ctx);
+        return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+    if (argc >= 6 && !strcmp(argv[2], "--visits")) {
+        nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
+        bool ok = ctx && pulse_visits(ctx, argv[3], !strcmp(argv[4], "vm"), argc - 5, argv + 5);
+        if (ctx)
+            nmo_context_release(ctx);
+        return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     if (argc == 4 && (!strcmp(argv[2], "--data-publication") || !strcmp(argv[2], "--data-model"))) {
         nmo_context_t *ctx = nmo_context_create(&(nmo_context_desc_t){.data_dir = argv[1]});
         bool ok = ctx && (!strcmp(argv[2], "--data-model") ? check_borrowed_model(ctx, argv[3])
