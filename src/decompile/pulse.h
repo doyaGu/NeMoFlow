@@ -5,6 +5,9 @@
 #include "../model/set.h"
 #include "../regions/anchors.h"
 
+/* Try a single author path. The enclosing graph still needs a full byte proof. */
+bool nmf_detach_pulse(nmf_ast_item_t *out, const nmf_ast_item_t *in);
+
 nmf_ast_value_t *nmf_pulse_delays(nmf_arena_t *arena, int16_t current, int16_t initial);
 
 typedef struct nmf_pulse_graph_snapshot nmf_pulse_graph_snapshot_t;

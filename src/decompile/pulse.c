@@ -522,6 +522,27 @@ static nmf_status_t named_link(nmf_arena_t *arena, nmf_set_t *names,
     return NMF_OK;
 }
 
+bool nmf_detach_pulse(nmf_ast_item_t *out, const nmf_ast_item_t *in)
+{
+    if (in->kind != NMF_ITEM_CONNECT || !in->as.connect.pulse)
+        return false;
+    *out = *in;
+    const nmf_ast_value_t *delays = in->as.connect.delays;
+    if (delays) {
+        const nmf_ast_value_t *period = nmf_ast_record_field(delays, "initial_delay");
+        const nmf_ast_value_t *remaining = nmf_ast_record_field(delays, "current_delay");
+        if (!period || period->kind != NMF_VALUE_UNSIGNED || period->as.unsigned_integer > INT16_MAX ||
+            !remaining || !nmf_ast_value_equal(period, remaining))
+            return false;
+        out->as.connect.visits = (int16_t)period->as.unsigned_integer;
+        out->as.connect.loops |= nmf_ast_record_field(delays, "loops") != NULL;
+        out->as.connect.delays = NULL;
+    }
+    out->as.connect.file_id = 0;
+    out->as.connect.written = out;
+    return true;
+}
+
 nmf_status_t nmf_decompile_control_link(nmf_arena_t *arena, nmf_set_t *names,
                                        const nmf_anchor_edge_t *edge, bool named,
                                        nmf_control_endpoint_t source, nmf_control_endpoint_t target,
@@ -531,6 +552,7 @@ nmf_status_t nmf_decompile_control_link(nmf_arena_t *arena, nmf_set_t *names,
     if (!item)
         return NMF_OUT_OF_MEMORY;
     item->kind = NMF_ITEM_CONNECT;
+    item->as.connect.pulse = true;
     item->as.connect.from = nmf_decompile_selector(arena, source.name, source.child ? "out" : NULL, source.ordinal);
     item->as.connect.to = nmf_decompile_selector(arena, target.name, target.child ? "in" : NULL, target.ordinal);
     if (!item->as.connect.from || !item->as.connect.to)

@@ -4,6 +4,7 @@
 #include "fs.h"
 #include "lift.h"
 #include "behavior/nmo_script_model.h"
+#include "src/decompile/pulse.h"
 #include "document/nmo_document_save.h"
 #include "document/nmo_document_load.h"
 #include "src/documents/objects.h"
@@ -459,7 +460,7 @@ static bool declaration(projection_t *p, const nmf_ast_root_t *source)
         for (size_t j = 0; j < count; ++j) {
             const nmf_ast_record_t *record = r.as.script.records + j;
             if (record->item)
-                items[j] = record->item;
+                items[j] = nmf_detach_pulse(nodes + j, record->item) ? nodes + j : record->item;
             else if (!record->data) {
                 nodes[j].kind = NMF_ITEM_NODE;
                 nodes[j].as.node.name = record->symbol;

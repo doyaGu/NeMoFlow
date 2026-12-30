@@ -1,3 +1,5 @@
+#include "src/decompile/pulse.h"
+
 /* Project only public declarations. Leave the exact tree untouched for
  * the document exporter if a standalone rebuild changes even one byte. */
 static bool public_items(nmf_arena_t *arena, const nmf_ast_record_t *records, size_t count,
@@ -13,6 +15,13 @@ static bool public_items(nmf_arena_t *arena, const nmf_ast_record_t *records, si
             continue;
         if (item->kind == NMF_ITEM_PORT && nmf_text_is(item->as.port.name.text, NMF_BLOCK_IDENTITY_LOCAL))
             *identity = true;
+        if (item->kind == NMF_ITEM_CONNECT && item->as.connect.pulse) {
+            nmf_ast_item_t *path = nmf_arena_alloc(arena, sizeof(*path));
+            if (!path)
+                return false;
+            if (nmf_detach_pulse(path, item))
+                item = path;
+        }
         if (item->kind == NMF_ITEM_GRAPH && !records[i].region_lift) {
             nmf_ast_item_t *graph = nmf_arena_alloc(arena, sizeof(*graph));
             if (!graph)

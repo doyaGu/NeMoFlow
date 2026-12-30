@@ -101,11 +101,31 @@ def pulses(folder, cli, engine, data, runtime, events):
         invoke(cli, "--library", library, "decompile", "--objects", "--lift", saved, "-o", source)
         view = source.read_text()
         assert "timer.out[0] -> done;" in view and "flow " not in view
+        assert "script_bindings" not in view and "@[file_id:" not in view
         assert re.findall(r"delay visits\((\d+)\) as \w+;", view) == ["2", "4"]
         assert list(Path(private).iterdir()) == [source]
         out = source.with_suffix(".nms")
         invoke(cli, "--library", library, "compile", "--new", source, "-o", out)
         assert out.read_bytes() == saved.read_bytes()
+    # Host-owned script projections also go through the public pulse printer.
+    hosted = folder / "host.nmf"
+    hosted.write_text("""object platform: Entity3D { name: "Platform"; }
+script Motion for &platform {
+    in Start; out Done;
+    node relay: Nop;
+    Start -> relay.in[0];
+    relay.out[0] -> Done;
+}""")
+    doc = folder / "host.nmo"
+    invoke(cli, "--library", library, "compile", "--new", hosted, "-o", doc)
+    with TemporaryDirectory() as private:
+        projection = Path(private) / "hosted.nmf"
+        invoke(cli, "--library", library, "decompile", "--objects", "--lift", doc, "-o", projection)
+        view = projection.read_text()
+        assert "script Motion for &" in view and "Start -> relay.in[0];" in view, view[:420]
+        copy = folder / "hosted-copy.nmo"
+        invoke(cli, "--library", library, "compile", "--new", projection, "-o", copy)
+        assert copy.read_bytes() == doc.read_bytes()
     text = reload(graph)
     delayed = visits(graph, "", "0", "", "", "0", "", "", "", "")
     assert list(map(runs, delayed)) == [[], [], ["q"], [], ["q"], [], ["q"], [], ["q"]]
