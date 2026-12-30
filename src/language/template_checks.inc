@@ -181,6 +181,8 @@ static void check_block(def_t *d)
                    : nmf_is_position_role(p->dependency->kind)
                          ? resolve(&scope, p->dependency->type) : NULL;
         bind(&scope, p->name, term(t, NULL), !p->dependency, false);
+        if (p->dependency && scope.names)
+            scope.names->access = p->dependency->kind;
     }
     for (size_t j = 0; j < r->parameters.count; j++) {
         name_t n = r->parameters.items[j];

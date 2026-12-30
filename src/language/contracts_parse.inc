@@ -95,10 +95,12 @@ static bool contract_declaration(parser_t *p, nmf_ast_root_t *r)
     }
     r->kind = at_word(p, "schema") ? NMF_ROOT_SCHEMA : at_word(p, "record") ? NMF_ROOT_RECORD :
               at_word(p, "action") ? NMF_ROOT_ACTION : NMF_ROOT_INTERFACE;
-    if (r->kind == NMF_ROOT_RECORD)
-        p->extensions = true;
+    if (r->kind == NMF_ROOT_SCHEMA)
+        pending(p, 5, "Resource schemas");
+    else if (r->kind == NMF_ROOT_INTERFACE)
+        pending(p, 4, "Component interfaces");
     else
-        pending(p, r->kind == NMF_ROOT_SCHEMA ? 5 : 4, "Contract declarations");
+        p->extensions = true;
     advance(p);
     if (!identifier(p, &r->name))
         return false;

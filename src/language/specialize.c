@@ -56,11 +56,18 @@ typedef struct term {
     size_t count;
     bool captured;
 } term_t;
+typedef struct {
+    term_t payload;
+    bool failed, array, used;
+} answer_t;
+
 struct binding {
     name_t name;
     term_t value;
     bool stable, parameter;
     binding_t *next;
+    nmf_dep_kind_t access;
+    answer_t *answer;
 };
 struct definition {
     const root_t *root;
@@ -102,7 +109,7 @@ typedef struct context {
     env_t *units;
     type_t *types, *integer, *boolean, *time;
     instance_t *instances;
-    size_t work, specializations, depth, serial, salt;
+    size_t work, specializations, depth, serial, salt, expansion_depth;
     trial_t *trial;
 } context_t;
 
@@ -127,6 +134,8 @@ struct env {
     nmf_static_scope_t constants;
     binding_t *names;
     bool unreachable, pure, symbolic;
+    struct invocation *action;
+    unsigned action_loop;
     nmf_ast_block_t *prefix;
     size_t *prefix_capacity;
     expr_t *guard;
@@ -254,7 +263,7 @@ static void bind(env_t *e, name_t name, term_t v, bool stable, bool parameter)
     if (is(name, "_"))
         return;
     binding_t *b = NEW(e->c, binding_t, 1);
-    *b = (binding_t){name, v, stable, parameter, e->names};
+    *b = (binding_t){.name=name, .value=v, .stable=stable, .parameter=parameter, .next=e->names};
     e->names = b;
 }
 
@@ -329,6 +338,8 @@ static env_t child(env_t *parent)
                    .parent = parent,
                    .constants.parent = &parent->constants,
                    .pure = parent->pure,
+                   .action = parent->action,
+                   .action_loop = parent->action_loop,
                    .symbolic = parent->symbolic,
                    .prefix = parent->prefix,
                    .prefix_capacity = parent->prefix_capacity,

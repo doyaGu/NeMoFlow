@@ -64,6 +64,87 @@ script Example {{
     build("cycle", script("", "record R { next:R; }"), "Recursive")
     build("persist", script("", record, "reg p:Pair;"), "type arguments")
 
+    change = record + """
+action bump(inout v:int, read live:int, old:int) -> Pair<int> rejects {
+    v = old+4;
+    if live>10 { reject; }
+    return make Pair<int>(second:live,first:old);
+}
+action forward(inout counter:int) -> Pair<int> rejects {
+    let pair=call bump(old:counter,live:counter,v:inout counter) else {reject;};
+    return pair;
+}
+"""
+    call = "call forward(counter:inout n)"
+    build("commit", script(f"let {{first,second}}={call} else {{return;}}; n=first; other=second;", change),
+          scenario="expect emits done\nexpect reg n 3\nexpect reg other 7")
+    build("rejected", script(f"n=7; let result={call}; match(result){{ "
+          "Err(_) => {emit missed; return;} Ok({second,first:_}) => {other=second;} }", change),
+          scenario="expect emits missed\nexpect fault no\nexpect reg n 11\nexpect reg other 9")
+    build("chosen", script(f"let result={call}; other=match(result)=>{{"
+          "Err(_)=>1/0; Ok({second,first:_})=>second;};", change),
+          scenario="expect emits done\nexpect reg n 7\nexpect reg other 7")
+    build("scalar", script("let n2=call sum(y:other,x:n); n=n2;",
+          "action sum(x:int,y:int)->int{return x+y;}"), scenario="expect reg n 12")
+    build("ignored", script("call zero(dst:write n);", "action zero(write dst:int){dst=0;}"),
+          scenario="expect reg n 0")
+    build("unhandled", script("call fails(dst:write n,x:n) else {emit missed;return;};",
+          "action fails(write dst:int,x:int) rejects {dst=x+1; dst=x/(x-x);}"),
+          scenario="expect fault yes\nexpect emits\nexpect reg n 4")
+    build("conditional", script(f"if let Ok(p)={call} {{other=p.second;}}", change),
+          scenario="expect reg other 7")
+    build("variant", script("let q=make M::A(n); match(q){B()=>{other=1/0;} A(x)=>{other=x;}}",
+          "variant M { A(int); B(); }"), scenario="expect reg other 3")
+    for key, decl, body, error in [
+        ("noReturn", "action A(x:int)->int{if x>0 {return x;}}", "", "Missing action return"),
+        ("cell", "action A(){let x=read(Missing[0].Id) else {return;};}", "", "Unknown extern array"),
+        ("update", "action A(write x:int){x=0;}", "update {call A(x:write n);}", "assignments and if"),
+        ("cycleCall", "action A(){call B();} action B(){call A();}", "", "Recursive"),
+        ("lost", change, f"let r={call};", "must be matched"),
+        ("unsafe", change, f"let r={call} else {{n=3;}};", "must terminate"),
+        ("missingMode", change, "let r=call forward(counter:n);", "exact parameter mode"),
+        ("missingArm", change, f"let r={call}; match(r){{Err(_)=>{{}}}}", "exhaustive"),
+        ("duplicateArm", change, f"let r={call}; match(r){{Err(_)=>{{}} Err(_)=>{{}}}}", "one Ok"),
+        ("hidden", change, f"let r={call}; let x=make Pair<int>(first:r,second:0);", "complete Result"),
+        ("readonly", "action A(read x:int){x=1;}", "", "writable action position"),
+        ("writeonly", "action A(write x:int){x=x+1;}", "", "write-only"),
+        ("forwardRead", "action A(read x:int){call B(y:write x);} action B(write y:int){}",
+         "", "exceeds the available"),
+        ("copy", "action A(write x:int){}", "let a=n; call A(x:write a);", "requires a position"),
+        ("capture", "action A()->int{return n;}", "", "Unknown value"),
+        ("unit", "action A() rejects {}", "let r=call A(); match(r){Ok(x)=>{}Err(_)=>{}}", "Ok(_)"),
+        ("badReject", "action A(){reject;}", "", "rejects signature"),
+    ]:
+        build(key, script(body, decl), error)
+
+    array = directory / "cells.nmf"
+    array.write_text(script("let value=call fetch(index:0) else {emit missed; return;}; n=value;", """
+extern array Energy = object("Energy") { column Points:int; }
+action fetch(index:int)->int rejects {
+    let points=read(Energy[index].Points) else {reject;};
+    write(Energy[index].Points,points+1) else {reject;};
+    return points;
+}"""))
+    scn = array.with_suffix(".scn")
+    scn.write_text("""rows Energy 1
+cell Energy Points 0 8
+visit 1 0 start
+visit 2 0 go
+expect saw read Energy.Points[0] -> Ok(8)
+expect saw store Energy.Points[0] = 9 -> Ok
+expect emits done
+expect reg n 8
+rows Energy 0
+visit 3 0 go
+expect emits missed
+expect fault no
+array Energy gone
+visit 4 0 go
+expect emits
+expect fault yes
+""")
+    runs.append(scn)
+
     scratch = directory / "engine"
     scratch.mkdir()
     listing = directory / "run.list"

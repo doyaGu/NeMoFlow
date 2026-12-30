@@ -65,7 +65,7 @@ static void declare(env_t *e, const root_t *r)
         return;
     }
     if (r->kind != NMF_ROOT_OPERATION_DEFINITION && r->kind != NMF_ROOT_BLOCK &&
-        r->kind != NMF_ROOT_TYPE && r->kind != NMF_ROOT_RECORD)
+        r->kind != NMF_ROOT_TYPE && r->kind != NMF_ROOT_RECORD && r->kind != NMF_ROOT_ACTION)
         return;
     for (def_t *d = e->defs; d; d = d->next)
         if (r->kind == d->root->kind && same(d->root->name, r->name))
@@ -115,6 +115,8 @@ static type_t **rigid(def_t *d)
 
 #include "template_checks.inc"
 
+static void check_action(def_t *);
+
 static void check_definition(def_t *d)
 {
     if (d->checked)
@@ -158,6 +160,8 @@ static void check_definition(def_t *d)
             }
         }
     }
+    if (r->kind == NMF_ROOT_ACTION)
+        check_action(d);
     if (r->kind == NMF_ROOT_BLOCK &&
         (p.count || (e->symbolic && !r->as.block.external && !nmf_ast_attribute(r, "guid"))))
         check_block(d);
@@ -512,6 +516,8 @@ static void instantiate(env_t *e, nmf_ast_type_name_t *name, nmf_type_args_t *ar
             type_t *t = !dep ? slot(&scope, &params[i].type)
                              : typed_position(dep) ? slot_type(&scope, dep->type) : NULL;
             bind(&scope, params[i].name, term(t, NULL), !dep, false);
+            if (dep && scope.names)
+                scope.names->access = dep->kind;
         }
         out->as.block.items = graph(&scope, r->as.block.items);
         append(d->env, out);
@@ -661,7 +667,14 @@ static void check_pulse(env_t *e, const expr_t *x, nmf_port_kind_t lane)
         error(e, x->span, lane == NMF_PORT_IN ? "Unknown handler event" : "Unknown emit target", name.data);
 }
 
+#include "synchronous.inc"
+
 static body_t statements_result(env_t *outer, body_t input, bool project)
+{
+    return sequence(outer, input, project, NULL);
+}
+
+static body_t sequence(env_t *outer, body_t input, bool project, continuation_t *tail)
 {
     env_t local = child(outer), *e = &local;
     context_t *c = e->c;
@@ -669,16 +682,58 @@ static body_t statements_result(env_t *outer, body_t input, bool project)
     size_t cap = 0;
     local.prefix = &out;
     local.prefix_capacity = &cap;
+    if (++c->expansion_depth > 96)
+        error(e, input.count ? input.items[0]->span : (nmf_span_t){0}, "Action expansion depth exhausted", NULL);
     for (size_t i = 0; i < input.count; i++) {
         stmt_t *s = COPY(c, input.items[i]);
+        charge(e, s->span);
+        continuation_t rest = {e, {input.items + i + 1, input.count - i - 1, false}, tail};
+        bool split = e->action && !e->action_loop;
+        if (s->kind == NMF_STMT_CALL || s->action_call) {
+            expr_t *x = s->kind == NMF_STMT_CALL ? s->as.call :
+                        s->kind == NMF_STMT_LET ? s->as.let.value : s->as.if_let.value;
+            if (invoke_action(e, s, x, &rest))
+                goto complete;
+        }
+        if (s->kind == NMF_STMT_WRITE || s->guard) {
+            if (!s->guard)
+                error(e, s->span, "A standalone write requires an else guard", NULL);
+            array_result(e, s, s->kind == NMF_STMT_WRITE ? s->as.call : s->as.let.value, &rest);
+            goto complete;
+        }
+        if (s->kind == NMF_STMT_MATCH) {
+            match_statement(e, s, split ? &rest : NULL);
+            if (split)
+                goto complete;
+            continue;
+        }
+        if (e->action && (s->kind == NMF_STMT_RETURN || s->kind == NMF_STMT_REJECT)) {
+            if (rest.rest.count)
+                error(e, rest.rest.items[0]->span, "Unreachable after action exit", NULL);
+            finish_action(e, s->payload, s->kind == NMF_STMT_REJECT, s->span);
+            goto complete;
+        }
         switch (s->kind) {
         case NMF_STMT_LET: {
             name_t n = s->as.let.name;
-            local_name(e, n);
+            if (!s->unpack)
+                local_name(e, n);
+            nmf_text_t callee = nmf_ast_callee(s->as.let.value);
+            if (!is(n, "_") && (nmf_text_is(callee, "read") || nmf_text_is(callee, "write")) &&
+                !definition(e, (ref_t){.name=s->as.let.value->as.path.name}, NMF_ROOT_OPERATION_DEFINITION)) {
+                array_result(e, s, s->as.let.value, &rest);
+                goto complete;
+            }
             type_t *t = resolve(e, s->as.let.annotation);
             term_t v = solve(e, s->as.let.value, t);
             if (bottom(v.range))
                 e->unreachable = true;
+            if (e->action && v.type) {
+                if (!e->symbolic && !v.captured)
+                    v = capture_value(e, v, s->span);
+                bind_pattern(e, n, s->unpack, v, s->span);
+                continue;
+            }
             if (s->unpack) {
                 if (!e->symbolic && !v.captured)
                     v = capture_value(e, v, s->span);
@@ -721,7 +776,14 @@ static body_t statements_result(env_t *outer, body_t input, bool project)
         }
         case NMF_STMT_ASSIGN: {
             binding_t *b = find(e, s->as.assign.name, false);
-            if (e->symbolic) {
+            if (e->action) {
+                if (!b || (b->access != NMF_DEP_WRITE && b->access != NMF_DEP_INOUT) || s->as.assign.place)
+                    error(e, s->span, "Assignment requires a writable action position", s->as.assign.name.text.data);
+                if (b->access == NMF_DEP_WRITE && s->as.assign.compound)
+                    error(e, s->span, "Compound assignment reads a write-only position", NULL);
+                if (!e->symbolic)
+                    s->as.assign.name = b->value.expr->as.path.name;
+            } else if (e->symbolic) {
                 const item_t *item = graph_item(e, s->as.assign.name);
                 bool port = item && item->kind == NMF_ITEM_PORT && !item->as.port.pulse &&
                             (item->as.port.lane == NMF_PORT_OUT || item->as.port.lane == NMF_PORT_LOCAL);
@@ -746,12 +808,21 @@ static body_t statements_result(env_t *outer, body_t input, bool project)
             no.unreachable |= bottom(value.range);
             narrow(&yes, cond, true);
             narrow(&no, cond, false);
+            if (split) {
+                s->as.branch.then = sequence(&yes, s->as.branch.then, false, &rest);
+                s->as.branch.otherwise = sequence(&no, s->as.branch.otherwise, false, &rest);
+                s->as.branch.has_else = true;
+                push_stmt(e, &out, &cap, s);
+                goto complete;
+            }
             s->as.branch.then = statements_result(&yes, s->as.branch.then, true);
             s->as.branch.otherwise = statements_result(&no, s->as.branch.otherwise, true);
             join_paths(e, &yes, &no);
             break;
         }
         case NMF_STMT_UPDATE: {
+            const nmf_ast_search_t purity = {.statement = check_update_member, .user = e};
+            nmf_ast_search_block(&purity, s->as.update);
             const nmf_ast_search_t captures = {.expression = requires_capture, .user = e};
             if (!e->symbolic && nmf_ast_search_block(&captures, s->as.update)) {
                 s->as.update = update_samples(e, s->as.update);
@@ -800,6 +871,13 @@ static body_t statements_result(env_t *outer, body_t input, bool project)
             break;
         }
         case NMF_STMT_IF_LET: {
+            answer_t *answer = answer_of(e, s->as.if_let.value);
+            if (answer) {
+                splice(e, if_answer(e, s, answer, split ? &rest : NULL));
+                if (split)
+                    goto complete;
+                continue;
+            }
             term_t value = solve(e, s->as.if_let.value, NULL);
             s->as.if_let.value = value.expr;
             e->unreachable |= bottom(value.range);
@@ -807,6 +885,13 @@ static body_t statements_result(env_t *outer, body_t input, bool project)
             local_name(e, s->as.if_let.name);
             bind(&yes, s->as.if_let.name, term(s->as.if_let.err ? NULL : c->integer, NULL), true, false);
             env_t no = child(e);
+            if (split) {
+                s->as.if_let.then = sequence(&yes, s->as.if_let.then, false, &rest);
+                s->as.if_let.otherwise = sequence(&no, s->as.if_let.otherwise, false, &rest);
+                s->as.if_let.has_else = true;
+                push_stmt(e, &out, &cap, s);
+                goto complete;
+            }
             s->as.if_let.then = statements_result(&yes, s->as.if_let.then, true);
             s->as.if_let.otherwise = statements_result(&no, s->as.if_let.otherwise, true);
             join_paths(e, &yes, &no);
@@ -836,6 +921,8 @@ static body_t statements_result(env_t *outer, body_t input, bool project)
             loop.unreachable |= bottom(index.range);
             local_name(e, s->as.loop.name);
             bind(&loop, s->as.loop.name, index, true, false);
+            if (e->action)
+                loop.action_loop++;
             s->as.loop.body = statements(&loop, s->as.loop.body);
             break;
         }
@@ -849,15 +936,20 @@ static body_t statements_result(env_t *outer, body_t input, bool project)
             e->unreachable |= bottom(selector.range);
             env_t exits = child(e);
             /* An absent default contributes an unchanged fallthrough. */
-            s->as.select.fallback = statements_result(&exits, s->as.select.fallback, true);
+            s->as.select.fallback = sequence(&exits, s->as.select.fallback, true, split ? &rest : NULL);
+            s->as.select.has_default |= split;
             s->as.select.arms =
                 copy(c, s->as.select.arms, s->as.select.arm_count * sizeof(*s->as.select.arms));
             for (size_t k = 0; k < s->as.select.arm_count; k++) {
                 nmf_ast_case_arm_t *a = s->as.select.arms + k;
                 env_t arm = child(e);
-                a->body = statements_result(&arm, a->body, true);
+                a->body = sequence(&arm, a->body, true, split ? &rest : NULL);
                 env_t prior = exits;
                 join_paths(&exits, &prior, &arm);
+            }
+            if (split) {
+                push_stmt(e, &out, &cap, s);
+                goto complete;
             }
             join_paths(e, &exits, &exits);
             break;
@@ -905,6 +997,12 @@ static body_t statements_result(env_t *outer, body_t input, bool project)
         }
         push_stmt(e, &out, &cap, s);
     }
+    if (tail)
+        splice(e, resume(tail));
+    else if (e->action && !e->action_loop)
+        finish_action(e, NULL, false, e->action->def->root->name.span);
+complete:
+    --c->expansion_depth;
     if (project)
         join_paths(outer, e, e);
     return out;
@@ -940,6 +1038,7 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
             if (typed_position(&a->as.binding.declaration)) {
                 nmf_dependency_t *d = &a->as.binding.declaration;
                 bind(e, d->name, term(storage(e, &d->type), NULL), false, false);
+                e->names->access = d->kind;
             }
             break;
         case NMF_ITEM_REG:
@@ -1020,6 +1119,7 @@ static nmf_ast_items_t graph_body(env_t *outer, nmf_ast_items_t items, bool over
                 nmf_dependency_t *d = deps->items + j;
                 type_t *t = typed_position(d) ? storage(e, &d->type) : NULL;
                 bind(&nested, d->name, term(t, NULL), false, false);
+                nested.names->access = d->kind;
             }
             a->as.graph.items = graph(&nested, a->as.graph.items);
             break;
@@ -1121,7 +1221,7 @@ static nmf_ast_record_t *records(env_t *e, nmf_ast_record_t *old, size_t n)
 
 static root_t *transform(env_t *e, const root_t *root)
 {
-    if (root->parameters.count || root->value_decl || root->kind == NMF_ROOT_RECORD ||
+    if (root->parameters.count || root->value_decl || root->kind == NMF_ROOT_RECORD || root->kind == NMF_ROOT_ACTION ||
         root->kind == NMF_ROOT_OPERATION_DEFINITION)
         return NULL;
     root_t *r = COPY(e->c, root);
@@ -1134,8 +1234,10 @@ static root_t *transform(env_t *e, const root_t *root)
         scope.inline_block = r->flat ? r : NULL;
         for (size_t i = 0; i < r->as.block.parameter_count; ++i) {
             const nmf_dependency_t *d = r->as.block.parameters[i].dependency;
-            if (typed_position(d))
+            if (typed_position(d)) {
                 bind(&scope, d->name, term(slot_type(&scope, d->type), NULL), false, false);
+                scope.names->access = d->kind;
+            }
         }
         r->as.block.items = graph(&scope, r->as.block.items);
         break;

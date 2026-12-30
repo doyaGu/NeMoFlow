@@ -1533,7 +1533,7 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
         s.as.call = action_invocation(p, false);
         result_guard(p, &s, depth);
     } else if (at_word(p, "write") && followed_by(p, '(')) {
-        pending(p, 5, "Resource write statements");
+        p->extensions = true;
         s.kind = NMF_STMT_WRITE;
         s.as.call = selector(p, 0);
         if (!p->failed && !cell_operation(s.as.call))

@@ -185,12 +185,16 @@ static term_t layout(env_t *e, type_t *t, nmf_span_t at, size_t depth)
 
 #include "value_capture.inc"
 #include "record_values.inc"
+#include "result_values.inc"
 
 static term_t algebraic(env_t *e, expr_t *x, type_t *want)
 {
     context_t *c = e->c;
     nmf_value_expr_t *v = x->value_expr;
     bool match = v->subject != NULL;
+    answer_t *a = match ? answer_of(e, v->subject) : NULL;
+    if (a)
+        return match_answer(e, v, a, want);
     term_t src = match ? infer(e, v->subject, NULL) : term(resolve(e, v->make), NULL);
     if (v->record)
         return make_record(e, x, src);
@@ -518,12 +522,28 @@ static args_t copy_call(context_t *c, expr_t *dst)
 static term_t array_call(env_t *e, expr_t *x, args_t args)
 {
     context_t *c = e->c;
-    if (!args.count || args.count > 2)
-        return term(NULL, x);
+    if (args.count != (is(x->as.path.name, "read") ? 1 : 2))
+        mismatch(e, x->span, "Expected a cell and, for write, its new value");
     expr_t *cell = args.items[0].value;
     if (cell->kind != NMF_EXPR_PATH || cell->as.path.count != 2 ||
-        cell->as.path.postfix[0].kind != NMF_POSTFIX_INDEX)
-        return term(NULL, x);
+        cell->as.path.postfix[0].kind != NMF_POSTFIX_INDEX ||
+        cell->as.path.postfix[1].kind != NMF_POSTFIX_MEMBER)
+        mismatch(e, x->span, "Expected a cell of a declared extern array");
+    if (e->action) {
+        const nmf_ast_t *tree = c->src->units[e->unit].tree;
+        name_t column = cell->as.path.postfix[1].as.member;
+        bool found = false;
+        for (size_t i = 0; i < tree->root_count; ++i) {
+            const root_t *r = tree->roots[i];
+            if (r->kind != NMF_ROOT_EXTERN || r->as.item->kind != NMF_ITEM_EXTERN_ARRAY ||
+                !same(r->as.item->as.extern_array.name, cell->as.path.name))
+                continue;
+            for (size_t j = 0; j < r->as.item->as.extern_array.column_count; ++j)
+                found |= same(r->as.item->as.extern_array.columns[j].name, column);
+        }
+        if (!found)
+            error(e, column.span, "Unknown extern array or column in action", column.text.data);
+    }
     expr_t *dst = committing(e) ? COPY(c, x) : NULL;
     term_t result = term(NULL, dst);
     env_t next = child(e);
@@ -602,6 +622,10 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
                 return projection(e, x, i);
         binding_t *b = bare(e, x);
         if (b) {
+            if (b->answer)
+                mismatch(e, x->span, "A complete Result must be matched");
+            if (b->access == NMF_DEP_WRITE)
+                mismatch(e, x->span, "Cannot read a write-only position");
             term_t v = b->value;
             if (!v.expr)
                 v.expr = x;
@@ -622,7 +646,7 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
                 mismatch(e, name.name.span, "Unknown operation in generic block");
         }
         if (e->symbolic && !e->pure && !x->as.path.base && !nmf_ast_callee(x).data &&
-            !is(x->as.path.name, "NotFound")) {
+            !is(x->as.path.name, "NotFound") && !is(x->as.path.name, "Rejected")) {
             name_t head = x->as.path.name;
             const item_t *a = graph_item(e, head);
             if (!x->as.path.count) {
@@ -677,6 +701,12 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
             a.type = c->integer;
         if (refined(b.type))
             b.type = c->integer;
+        if (eq && a.type && (is(a.type->name, "Rejected") || is(a.type->name, "NotFound"))) {
+            if (b.type != a.type && (x->as.binary.right->kind != NMF_EXPR_PATH ||
+                x->as.binary.right->as.path.count || !same(a.type->name, x->as.binary.right->as.path.name)))
+                mismatch(e, x->span, "Wrong Result error type");
+            return term(c->boolean, literal(c, *op == '=', true, x->span));
+        }
         if (a.type && b.type && !equate(e, a.type, b.type, x->span))
             mismatch(e, x->span, "Operator requires identical operand types");
         type_t *t = a.type ? a.type : b.type;

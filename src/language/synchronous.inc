@@ -1,0 +1,342 @@
+/* Synchronous expansion is continuation based. Only normal completion
+ * reaches the caller's suffix. Return, rejection and fault are distinct
+ * exits. The existing primitive statements keep their own fault edges. */
+typedef struct continuation {
+    env_t *scope;
+    body_t rest;
+    struct continuation *next;
+} continuation_t;
+
+typedef struct invocation {
+    def_t *def;
+    type_t *result;
+    stmt_t *site;
+    continuation_t *caller;
+    bool success, rejection;
+} invocation_t;
+
+static body_t sequence(env_t *, body_t, bool, continuation_t *);
+
+static void splice(env_t *e, body_t body)
+{
+    for (size_t i = 0; i < body.count; ++i)
+        push_stmt(e, e->prefix, e->prefix_capacity, body.items[i]);
+}
+
+static bool check_update_member(const stmt_t *s, void *user)
+{
+    if (s->kind != NMF_STMT_ASSIGN && s->kind != NMF_STMT_IF)
+        error(user, s->span, "An update block holds assignments and if statements only", NULL);
+    return false;
+}
+
+static bool leaves(body_t b)
+{
+    if (!b.count)
+        return false;
+    stmt_t *last = b.items[b.count - 1];
+    switch (last->kind) {
+    case NMF_STMT_REJECT:
+    case NMF_STMT_RETURN:
+    case NMF_STMT_GOTO:
+        return true;
+    case NMF_STMT_IF:
+        return leaves(last->as.branch.then) && leaves(last->as.branch.otherwise);
+    case NMF_STMT_IF_LET:
+        return leaves(last->as.if_let.then) && leaves(last->as.if_let.otherwise);
+    case NMF_STMT_MATCH:
+        for (size_t i = 0; i < last->as.match.count; ++i)
+            if (!leaves(*last->as.match.arms[i].body))
+                return false;
+        return true;
+    case NMF_STMT_CASE:
+        for (size_t i = 0; i < last->as.select.arm_count; ++i)
+            if (!leaves(last->as.select.arms[i].body))
+                return false;
+        return leaves(last->as.select.fallback);
+    default:
+        return false;
+    }
+}
+
+static body_t resume(continuation_t *k)
+{
+    return sequence(k->scope, k->rest, false, k->next);
+}
+
+static body_t if_answer(env_t *e, stmt_t *s, answer_t *a, continuation_t *k)
+{
+    env_t yes = child(e);
+    bind_answer(&yes, a, s->as.if_let.err, s->as.if_let.name, NULL, s->span);
+    body_t t = sequence(&yes, s->as.if_let.then, false, k);
+    body_t f = sequence(e, s->as.if_let.otherwise, false, k);
+    return a->failed == s->as.if_let.err ? t : f;
+}
+
+static body_t deliver(continuation_t *k, stmt_t *s, term_t value, bool rejects, bool failed, bool array)
+{
+    env_t scope = child(k->scope), *e = &scope;
+    context_t *c = e->c;
+    answer_t *a = NEW(c, answer_t, 1);
+    *a = (answer_t){.payload = value, .failed = failed, .array = array};
+    if (s->kind == NMF_STMT_IF_LET) {
+        if (!rejects)
+            error(e, s->span, "if let requires a rejecting action", NULL);
+        return if_answer(e, s, a, k);
+    }
+    bool binding = s->kind == NMF_STMT_LET;
+    if (s->guard) {
+        if (!rejects || !leaves(*s->guard))
+            error(e, s->span, "A rejection guard requires a Result and must terminate", NULL);
+        if (failed)
+            return sequence(e, *s->guard, false, NULL);
+    } else if (rejects) {
+        if (!binding || s->unpack || s->as.let.type.text.size || is(s->as.let.name, "_"))
+            error(e, s->span, "A rejecting call requires a Result binding or else guard", NULL);
+        name_t n = s->as.let.name;
+        bind_pattern(e, n, NULL, term(NULL, NULL), s->span);
+        e->names->answer = a;
+        body_t rest = sequence(e, k->rest, false, k->next);
+        if (!a->used)
+            error(e, n.span, "Result must be matched", n.text.data);
+        return rest;
+    }
+    if (binding != (value.type != NULL))
+        error(e, s->span,
+              binding ? "A void action cannot initialize a value" : "Bind the action return value with let",
+              NULL);
+    if (binding) {
+        value = adapt(e, value, resolve(e, s->as.let.annotation), s->span);
+        bind_pattern(e, s->as.let.name, s->unpack, value, s->span);
+    }
+    return sequence(e, k->rest, false, k->next);
+}
+
+static void finish_action(env_t *e, expr_t *payload, bool failed, nmf_span_t at)
+{
+    invocation_t *f = e->action;
+    bool rejects = f->def->root->as.block.rejects;
+    if (e->action_loop)
+        error(e, at, "Cannot escape an action through a loop back edge", NULL);
+    if (failed && !rejects)
+        error(e, at, "reject requires a rejects signature", NULL);
+    if (!failed && (f->result != NULL) != (payload != NULL))
+        error(e, at, f->result ? "Missing action return value" : "Unexpected action return value", NULL);
+    term_t v = term(f->result, NULL);
+    if (payload) {
+        v = solve(e, payload, f->result);
+        if (!e->symbolic && !v.captured)
+            v = capture_value(e, v, at);
+    } else if (failed && f->result && !e->symbolic)
+        v = layout(e, f->result, at, 0);
+    f->success |= !failed;
+    f->rejection |= failed;
+    if (f->caller)
+        splice(e, deliver(f->caller, f->site, v, rejects, failed, false));
+}
+
+static type_t *formal_type(env_t *e, nmf_ast_parameter_t p)
+{
+    if (!p.dependency) {
+        validate_type(e, p.value_type);
+        return resolve(e, p.value_type);
+    }
+    if (!nmf_is_position_role(p.dependency->kind))
+        error(e, p.name.span, "Expected a synchronous value or position parameter", p.name.text.data);
+    type_t *t = resolve(e, p.dependency->type);
+    if (variant(t) || refined(t))
+        error(e, p.name.span, "A position requires a storage type", p.name.text.data);
+    return t;
+}
+
+static void check_action(def_t *d)
+{
+    const root_t *r = d->root;
+    env_t scope = child(d->env);
+    scope.symbolic = true;
+    ref_t result = r->as.block.result;
+    if (result.name.text.size)
+        validate_type(&scope, result);
+    invocation_t frame = {.def = d, .result = resolve(&scope, result)};
+    scope.action = &frame;
+    for (size_t i = 0; i < r->as.block.parameter_count; ++i) {
+        nmf_ast_parameter_t p = r->as.block.parameters[i];
+        if (find(&scope, p.name, false) || is(p.name, "_"))
+            error(&scope, p.name.span, "Duplicate or shadowed action parameter", p.name.text.data);
+        bind(&scope, p.name, term(formal_type(&scope, p), NULL), !p.dependency, false);
+        if (p.dependency)
+            scope.names->access = p.dependency->kind;
+    }
+    sequence(&scope, r->as.block.body, false, NULL);
+}
+
+static term_t borrow(env_t *e, expr_t *x, type_t *t, nmf_dep_kind_t need)
+{
+    binding_t *b = bare(e, x);
+    if (!b || b->stable || b->value.type != t)
+        error(e, x->span, "Borrow requires a position of exactly the declared type", NULL);
+    nmf_dep_kind_t access = b->access;
+    if (!access) {
+        const item_t *a = graph_item(e, b->name);
+        if (a && a->kind == NMF_ITEM_WIRE)
+            error(e, x->span, "Cannot borrow a derived wire", NULL);
+        access =
+            a && a->kind == NMF_ITEM_PORT && a->as.port.lane == NMF_PORT_IN ? NMF_DEP_READ : NMF_DEP_INOUT;
+    }
+    if (access != NMF_DEP_INOUT && access != need)
+        error(e, x->span, "Borrow exceeds the available read/write permission", b->name.text.data);
+    term_t place = b->value;
+    if (!place.expr)
+        place.expr = path(e->c, b->name);
+    return place;
+}
+
+static bool invoke_action(env_t *e, stmt_t *s, expr_t *x, continuation_t *k)
+{
+    ref_t name;
+    args_t args;
+    if (!nmf_operation_call_name(x, &name, &args))
+        error(e, s->span, "Expected a named action", NULL);
+    def_t *d = definition(e, name, NMF_ROOT_ACTION);
+    if (!d) {
+        if (s->action_call || s->guard || name.qualifier.text.size || e->action)
+            error(e, x->span, "Unknown synchronous action", name.name.text.data);
+        return false;
+    }
+    if (!name.qualifier.text.size && graph_item(e, name.name))
+        error(e, name.name.span, "Ambiguous action and instance, qualify the action", name.name.text.data);
+    check_definition(d);
+    context_t *c = e->c;
+    const root_t *r = d->root;
+    if (args.count != r->as.block.parameter_count)
+        error(e, x->span, "Expected all named action arguments", NULL);
+    env_t body = child(d->env);
+    body.symbolic = e->symbolic;
+    invocation_t frame = {.def = d, .result = resolve(&body, r->as.block.result), .site = s, .caller = k};
+    body.action = &frame;
+    bool *seen = NEW(c, bool, args.count);
+    for (size_t i = 0; i < args.count; ++i) {
+        expr_t *key = args.items[i].key, *arg = args.items[i].value;
+        size_t j = 0;
+        while (j < args.count && !same(key->as.path.name, r->as.block.parameters[j].name))
+            j++;
+        if (j == args.count || seen[j])
+            error(e, key->span, "Unknown or duplicate action argument", key->as.path.name.text.data);
+        seen[j] = true;
+        nmf_ast_parameter_t p = r->as.block.parameters[j];
+        nmf_dep_kind_t role = p.dependency ? p.dependency->kind : NMF_DEP_NONE;
+        if (arg->mode != nmf_position_mode(role))
+            error(e, arg->span, "Action argument requires exact parameter mode", p.name.text.data);
+        type_t *t = formal_type(&body, p);
+        term_t v = role ? borrow(e, arg, t, role) : solve(e, arg, t);
+        if (!role && !body.symbolic && !v.captured)
+            v = capture_value(e, v, arg->span);
+        bind(&body, p.name, v, !role, false);
+        body.names->access = role;
+    }
+    if (e->symbolic) {
+        splice(e, deliver(k, s, term(frame.result, NULL), r->as.block.rejects, false, false));
+        if (r->as.block.rejects && s->guard)
+            deliver(k, s, term(frame.result, NULL), true, true, false);
+    } else {
+        splice(e, sequence(&body, r->as.block.body, false, NULL));
+        /* A missing exit still has a client-side typing obligation. */
+        if (!frame.success || (!frame.rejection && r->as.block.rejects && s->guard)) {
+            env_t check = child(e);
+            continuation_t pending = *k;
+            pending.scope = &check;
+            deliver(&pending, s, frame.result ? layout(e, frame.result, x->span, 0) : term(NULL, NULL),
+                    r->as.block.rejects, frame.success, false);
+        }
+    }
+    return true;
+}
+
+static void array_result(env_t *e, stmt_t *site, expr_t *x, continuation_t *k)
+{
+    context_t *c = e->c;
+    stmt_t *s = NEW(c, stmt_t, 1);
+    s->kind = NMF_STMT_IF_LET;
+    s->span = site->span;
+    s->as.if_let.has_else = true;
+    s->as.if_let.value = solve(e, x, NULL).expr;
+    bool read = is(x->as.path.name, "read");
+    name_t n = read ? unique(c, "row", site->span) : word("_");
+    s->as.if_let.name = n;
+    term_t v = read ? term(c->integer, path(c, n)) : term(NULL, NULL);
+    s->as.if_let.then = deliver(k, site, v, true, false, true);
+    if (read)
+        v.expr = literal(c, 0, false, site->span);
+    s->as.if_let.otherwise = deliver(k, site, v, true, true, true);
+    push_stmt(e, e->prefix, e->prefix_capacity, s);
+}
+
+/* A variant only enters this path after closed, typed construction.
+ * No native slot can inject an unchecked tag. Select by constructor
+ * ordinal, never by arm order, and capture the discriminant just once. */
+static void match_statement(env_t *e, stmt_t *s, continuation_t *k)
+{
+    context_t *c = e->c;
+    nmf_value_expr_t *v = &s->as.match;
+    answer_t *a = answer_of(e, v->subject);
+    if (a) {
+        for (size_t i = 0; i < 2; ++i) {
+            nmf_match_arm_t *arm = result_arm(e, v, i);
+            env_t branch = child(e);
+            bind_answer(&branch, a, i, arm->bindings[0], arm->unpacks[0], arm->name.span);
+            body_t b = sequence(&branch, *arm->body, false, k);
+            if (i == a->failed)
+                splice(e, b);
+        }
+        return;
+    }
+    term_t src = solve(e, v->subject, NULL);
+    if (!variant(src.type) || record(src.type))
+        error(e, v->subject->span, "Match requires a variant or a bound Result", NULL);
+    if (!e->symbolic && !bare(e, v->subject))
+        src = capture_value(e, src, s->span);
+    const nmf_value_decl_t *decl = src.type->decl->root->value_decl;
+    if (v->count != decl->count)
+        error(e, s->span, "Non-exhaustive match", NULL);
+    env_t fields = applied(src.type->decl, src.type->args);
+    bool *seen = NEW(c, bool, v->count);
+    stmt_t *select = NEW(c, stmt_t, 1);
+    select->kind = NMF_STMT_CASE;
+    select->span = s->span;
+    if (!e->symbolic)
+        select->as.select.value = src.parts[0].expr;
+    select->as.select.arms = NEW(c, nmf_ast_case_arm_t, v->count);
+    select->as.select.arm_count = v->count - 1;
+    select->as.select.has_default = true;
+    for (size_t i = 0; i < v->count; ++i) {
+        nmf_match_arm_t *arm = v->arms + i;
+        size_t j = 0, start = 1;
+        while (j < decl->count && !same(arm->name, decl->constructors[j].name))
+            start += decl->constructors[j++].fields.count;
+        if (j == decl->count || seen[j])
+            error(e, arm->name.span, "Unknown or duplicate constructor", arm->name.text.data);
+        seen[j] = true;
+        nmf_type_args_t args = decl->constructors[j].fields;
+        if (arm->count != args.count)
+            error(e, arm->name.span, "Wrong constructor arity", arm->name.text.data);
+        env_t branch = child(e);
+        for (size_t z = 0; z < args.count; ++z) {
+            term_t part = e->symbolic ? term(resolve(&fields, args.items[z]), NULL) : src.parts[start + z];
+            bind_pattern(&branch, arm->bindings[z], arm->unpacks[z], part, arm->name.span);
+        }
+        body_t body = sequence(&branch, *arm->body, false, k);
+        if (i == v->count - 1) {
+            select->as.select.fallback = body;
+        } else {
+            nmf_ast_case_arm_t *dest = select->as.select.arms + i;
+            dest->body = body;
+            dest->labels = NEW(c, expr_t *, 1);
+            dest->labels[0] = literal(c, (int32_t)j, false, arm->name.span);
+            dest->label_count = 1;
+        }
+    }
+    if (v->count == 1)
+        splice(e, select->as.select.fallback);
+    else
+        push_stmt(e, e->prefix, e->prefix_capacity, select);
+}

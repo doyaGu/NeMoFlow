@@ -17,7 +17,7 @@ static bool cell_operation(const nmf_ast_expr_t *e)
 static nmf_ast_expr_t *action_invocation(parser_t *p, bool result)
 {
     if (result)
-        pending(p, 4, "Action results");
+        p->extensions = true;
     advance(p);
     p->action_call = true;
     nmf_ast_expr_t *e = selector(p, 0);
@@ -32,7 +32,7 @@ static nmf_ast_expr_t *action_invocation(parser_t *p, bool result)
         return NULL;
     }
     if (e->as.path.count == 2)
-        pending_at(p, e->span, 4, "Qualified action calls");
+        p->extensions = true;
     nmf_ast_arguments_t args = e->as.path.postfix[e->as.path.count-1].as.call;
     for (size_t i = 0; i < args.count; ++i)
         if (!args.items[i].key)
@@ -47,7 +47,7 @@ static void result_guard(parser_t *p, nmf_ast_stmt_t *s, unsigned depth)
             fail(p, "Only call, read or write can have a rejection guard");
             return;
         }
-        pending(p, 4, "Rejection guards");
+        p->extensions = true;
         advance(p);
         s->guard = allocate(p, sizeof(*s->guard));
         if (s->guard)
@@ -58,7 +58,7 @@ static void result_guard(parser_t *p, nmf_ast_stmt_t *s, unsigned depth)
 
 static void match_statement(parser_t *p, nmf_ast_stmt_t *s, unsigned depth)
 {
-    pending(p, 4, "Statement matching");
+    p->extensions = true;
     s->kind = NMF_STMT_MATCH;
     advance(p);
     need(p, '(');

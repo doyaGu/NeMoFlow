@@ -782,7 +782,7 @@ static bool expression(const expr_t *expr, void *user)
         sprintf(p, "%s.%s", first.text.data, n.text.data);
         e->as.path.name.text = (nmf_text_t){p, strlen(p)};
         e->as.path.count = 0;
-    } else if (!belongs(r, OPERATION) && !belongs(r, TYPE))
+    } else if (!belongs(r, OPERATION) && !belongs(r, TYPE) && r->kind != NMF_ROOT_ACTION)
         return bad(l, n, "not a value or operation, use '&' for an instance");
     else if (e->as.path.count > 1 && e->as.path.postfix[1].kind == NMF_POSTFIX_MEMBER && !belongs(r, TYPE))
         return bad(l, n, "an operation is not a module");
@@ -997,6 +997,18 @@ static void check_root(linker_t *l, root_t *r)
                 }
                 nmf_ast_search_expr(&l->walk, o.body);
             }
+            break;
+        case NMF_ROOT_ACTION:
+            type(l, r->as.block.result, TYPE, public);
+            for (size_t i = 0; i < r->as.block.parameter_count; ++i) {
+                nmf_ast_parameter_t p = r->as.block.parameters[i];
+                shadow(l, p.name, true);
+                if (p.dependency)
+                    dependency(l, p.dependency, public);
+                else
+                    type(l, p.value_type, TYPE, public);
+            }
+            nmf_ast_search_block(&l->walk, r->as.block.body);
             break;
         case NMF_ROOT_BLOCK: {
             bool host = false;
