@@ -24,7 +24,7 @@ typedef struct record {
 } record_t;
 
 typedef struct domain {
-    nmf_events_t *first;
+    nmf_events_t *first, *scheduled;
     nmf_event_limits_t used, limit;
     uint64_t paths, wake;
     bool running;
@@ -34,7 +34,7 @@ struct nmf_events {
     domain_t *domain;
     nmf_events_t *next;
     nmf_interpreter_t *in;
-    nmf_event_limits_t limit;
+    nmf_event_limits_t limit, ceiling;
     nmf_event_stats_t stats;
     record_t *head, *tail, *selected;
     route_t *routes;
@@ -52,6 +52,24 @@ static const nmf_pulse_t *port(nmf_events_t *q, unsigned id)
     if (id & OUT)
         return (id & ~OUT) < b->output_count ? b->outputs + (id & ~OUT) : NULL;
     return id < b->input_count ? b->inputs + id : NULL;
+}
+
+static size_t smaller(size_t a, size_t b)
+{
+    return a < b ? a : b;
+}
+
+static nmf_event_limits_t tighter(nmf_event_limits_t a, nmf_event_limits_t b)
+{
+    return (nmf_event_limits_t){smaller(a.records, b.records), smaller(a.bytes, b.bytes),
+                                smaller(a.delays, b.delays), smaller(a.activations, b.activations)};
+}
+
+static void refresh_limit(domain_t *domain)
+{
+    domain->limit = domain->first->ceiling;
+    for (nmf_events_t *p = domain->first->next; p; p = p->next)
+        domain->limit = tighter(domain->limit, p->ceiling);
 }
 
 static bool acquire(nmf_event_limits_t *used, nmf_event_limits_t limit, bool delay)
@@ -190,6 +208,8 @@ void nmf_events_dispose(nmf_events_t *q)
     }
     if (!d->first)
         free(d);
+    else
+        refresh_limit(d);
     free(q->sent);
     free(q);
 }
@@ -206,8 +226,12 @@ bool nmf_events_admissible(nmf_events_t *q)
 {
     if (!q)
         return true;
-    if (!q->busy && q->limit.activations && q->domain->limit.activations)
+    if (q->domain->running && q->domain->scheduled != q)
+        return false;
+    if (!q->busy && q->limit.activations && q->domain->limit.activations) {
+        q->domain->scheduled = NULL;
         return true;
+    }
     q->stats.exhausted++;
     return false;
 }
@@ -240,7 +264,7 @@ nmf_status_t nmf_events_save_boundary(const nmf_events_t *q, nmf_diagnostic_t *d
 {
     if (!q)
         return NMF_INVALID_ARGUMENT;
-    if (q->domain->used.records || q->busy)
+    if (q->domain->used.records || q->busy || q->domain->running)
         return nmf_core_error(
             d, NMF_UNSUPPORTED,
             "E_FLOW_CAPABILITY: pending events require saved payload, order, visits and generations");
@@ -249,25 +273,20 @@ nmf_status_t nmf_events_save_boundary(const nmf_events_t *q, nmf_diagnostic_t *d
 
 nmf_status_t nmf_events_limit(nmf_events_t *q, nmf_event_limits_t local, nmf_event_limits_t global)
 {
-    if (!q || q->domain->used.records || q->busy)
+    if (!q || q->domain->used.records || q->busy || q->domain->running)
         return NMF_INVALID_ARGUMENT;
     q->limit = local;
-    q->domain->limit = global;
+    q->ceiling = global;
+    refresh_limit(q->domain);
     return NMF_OK;
 }
 
-static size_t smaller(size_t a, size_t b)
-{
-    return a < b ? a : b;
-}
 static void join(nmf_events_t *a, nmf_events_t *b)
 {
     domain_t *d = a->domain, *s = b->domain;
     if (d == s)
         return;
-    d->limit = (nmf_event_limits_t){
-        smaller(d->limit.records, s->limit.records), smaller(d->limit.bytes, s->limit.bytes),
-        smaller(d->limit.delays, s->limit.delays), smaller(d->limit.activations, s->limit.activations)};
+    d->limit = tighter(d->limit, s->limit);
     while (s->first) {
         nmf_events_t *q = s->first;
         s->first = q->next;
@@ -283,7 +302,8 @@ static void join(nmf_events_t *a, nmf_events_t *b)
 static nmf_status_t connect_path(nmf_events_t *q, unsigned source, nmf_events_t *to, unsigned dest,
                                  unsigned visits)
 {
-    if (!q || !to || q->domain->used.records || to->domain->used.records)
+    if (!q || !to || q->domain->running || to->domain->running || q->domain->used.records ||
+        to->domain->used.records)
         return NMF_INVALID_ARGUMENT;
     const nmf_pulse_t *x = port(q, source), *y = port(to, dest);
     if (!x || !y || !x->event || !y->event || x->event->identity != y->event->identity)
@@ -338,7 +358,7 @@ bool nmf_events_init(nmf_interpreter_t *in)
     q->domain->first = q;
     q->stats.generation = 1;
     q->limit = (nmf_event_limits_t){4096, 2u << 20, 2048, 4096};
-    q->domain->limit = (nmf_event_limits_t){65536, 32u << 20, 32768, 65536};
+    q->ceiling = q->domain->limit = (nmf_event_limits_t){65536, 32u << 20, 32768, 65536};
     q->sent = calloc(b->output_count + 1, sizeof(bool));
     if (!q->sent)
         return false;
@@ -485,8 +505,20 @@ static bool flush(nmf_events_t *q, stage_t stage, unsigned slot)
     bool ok = true;
     record_t *prev = NULL, *next;
     uint64_t cut = q->arrival;
+    uint32_t relays = 0;
     for (record_t *r = q->head; r && r->data.arrival <= cut; r = next) {
         if (r->stage == stage && (slot == UINT32_MAX || r->data.slot == slot)) {
+            /* Graph entry scans the whole input prefix. A relay, unlike
+             * a graph entry, consumes one record per activation. */
+            if (stage == ARRIVAL && port(q, r->data.slot)->internal) {
+                uint32_t bit = UINT32_C(1) << r->data.slot;
+                if (relays & bit) {
+                    next = r->next;
+                    prev = r;
+                    continue;
+                }
+                relays |= bit;
+            }
             if (!spread(q, r))
                 ok = false;
             next = r->next;
@@ -710,10 +742,11 @@ nmf_status_t nmf_events_run(nmf_events_t *entry, nmf_event_driver_t drive, void 
         group->used.activations++;
         if (q->stats.held.activations > q->stats.peak.activations)
             q->stats.peak.activations = q->stats.held.activations;
+        group->scheduled = q;
         status = drive(user, q, !q->visited);
         if (status != NMF_OK)
             break;
-        if (!q->visited) {
+        if (group->scheduled || !q->visited) {
             status = NMF_INVALID_ARGUMENT;
             break;
         }
@@ -734,6 +767,7 @@ nmf_status_t nmf_events_run(nmf_events_t *entry, nmf_event_driver_t drive, void 
                 nmf_core_error(d, NMF_HOST_FAILED, "E_FLOW_BUDGET: insufficient delayed delivery capacity");
         }
     }
+    group->scheduled = NULL;
     group->running = false;
     return status;
 }
@@ -781,7 +815,8 @@ typedef struct link_plan {
 nmf_status_t nmf_events_assemble(nmf_events_t *parent, nmf_events_t *const *children, size_t count,
                                  nmf_diagnostic_t *d)
 {
-    if (!parent || (!children && count) || parent->assembled || parent->domain->used.records)
+    if (!parent || (!children && count) || parent->assembled || parent->domain->running ||
+        parent->domain->used.records)
         return NMF_INVALID_ARGUMENT;
     const nmf_behavior_t *b = parent->in->b;
     size_t max = b->topology.count + b->input_count + b->output_count;
@@ -817,7 +852,8 @@ nmf_status_t nmf_events_assemble(nmf_events_t *parent, nmf_events_t *const *chil
         address_t a = links[i].from, z = links[i].to;
         const nmf_pulse_t *x = a.q ? port(a.q, a.id) : NULL, *y = z.q ? port(z.q, z.id) : NULL;
         if (!x || !y || !x->event || !y->event || x->event->identity != y->event->identity ||
-            a.q->domain->used.records || z.q->domain->used.records) {
+            a.q->domain->running || z.q->domain->running || a.q->domain->used.records ||
+            z.q->domain->used.records) {
             result = nmf_core_error(d, NMF_INVALID_ARGUMENT,
                                     "E_FLOW_EVENT: missing or incompatible instance on event route %zu", i);
             break;

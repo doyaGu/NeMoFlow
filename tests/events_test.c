@@ -218,6 +218,7 @@ static void budgets(bool rt)
         nmf_event_limits_t cap = generous;
         cap.records = limit;
         CHECK(nmf_events_limit(f.q, generous, cap) == NMF_OK);
+        CHECK(nmf_events_limit(a.q, generous, generous) == NMF_OK);
         CHECK(visit(f, 1) == (limit == 4));
         CHECK(nmf_events_stats(f.q).exhausted == (limit == 4));
         CHECK(nmf_events_stats(a.q).held.records == limit - 3);
@@ -424,6 +425,46 @@ static void returns(bool rt)
     nmf_program_destroy(p);
 }
 
+static void relays(bool rt)
+{
+    nmf_program_t *p = analyze("script G {in go;out a:int;out b:int;pulse p:int;"
+                               "on go {emit p(3);emit p(5);} p->a;on p(let n){emit b(n+1);}}",
+                               NULL);
+    fixture_t f = create(p, 0, rt);
+    CHECK(!visit(f, 1));
+    for (int n = 3; n <= 5; n += 2) {
+        CHECK(!visit(f, 0));
+        CHECK(take(f, n).slot == 0 && take(f, n + 1).slot == 1);
+        empty(f);
+    }
+    CHECK(!nmf_events_ready(f.q));
+    destroy(f);
+    nmf_program_destroy(p);
+}
+
+static void retire(bool rt)
+{
+    nmf_program_t *p = analyze("script G {in go;in item:int;out sent:int;out done:int;"
+                               "on go {emit sent(5);}on item(let n){emit done(n);}}",
+                               NULL);
+    fixture_t f = create(p, 0, rt), old = create(p, 0, rt);
+    CHECK(nmf_events_connect(f.q, 0, old.q, 1, 2) == NMF_OK);
+    CHECK(!visit(f, 1) && nmf_events_stats(f.q).held.delays == 1);
+    destroy(old);
+    CHECK(nmf_events_stats(f.q).cancelled == 1 && nmf_events_stats(f.q).held.records == 0);
+    fixture_t fresh = create(p, 0, rt);
+    CHECK(nmf_events_connect(f.q, 0, fresh.q, 1, 2) == NMF_OK);
+    CHECK(!visit(f, 0) && !nmf_events_ready(fresh.q));
+    CHECK(!visit(f, 1) && !visit(f, 0));
+    CHECK(nmf_events_ready(fresh.q));
+    reset(f);
+    CHECK(!visit(fresh, 0));
+    take(fresh, 5);
+    destroy(fresh);
+    destroy(f);
+    nmf_program_destroy(p);
+}
+
 static void protocol(bool rt)
 {
     nmf_program_t *p = analyze("refine Chapter=int[1..=10];variant Lesson {Text(Chapter);Done();}"
@@ -464,6 +505,8 @@ int main(void)
         paths(i);
         phases(i);
         returns(i);
+        relays(i);
+        retire(i);
         protocol(i);
         composition(i);
     }
