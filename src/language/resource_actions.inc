@@ -168,15 +168,15 @@ static void resource_action(env_t *e, stmt_t *s, expr_t *x, name_t member, args_
             else
                 error(e, a->span, "Ordering requires an integer field", NULL);
         } else {
-            if (op == NMF_ROWS_DROP || a->kind != NMF_EXPR_PATH || a->as.path.count != 1 ||
-                a->as.path.postfix->kind != NMF_POSTFIX_MEMBER)
+            if (op == NMF_ROWS_DROP || a->kind != NMF_EXPR_PATH || a->as.path.count != (size_t)(1 + !!a->as.path.field) ||
+                a->as.path.postfix[a->as.path.count - 1].kind != NMF_POSTFIX_MEMBER)
                 error(e, a->span, "Expected a column handle or declared field", NULL);
             expr_t base = *a;
-            base.as.path.count = 0;
+            base.as.path.count--;
             table = table_argument(e, &base);
             for (size_t i = 0; i < table->schema->as.aggregate.count; ++i) {
                 const nmf_field_decl_t *f = table->schema->as.aggregate.fields + i;
-                if (same(f->name, a->as.path.postfix->as.member))
+                if (same(f->name, a->as.path.postfix[base.as.path.count].as.member))
                     field = f;
             }
             if (!field || field->parameter || !is(field->type.name, "int"))

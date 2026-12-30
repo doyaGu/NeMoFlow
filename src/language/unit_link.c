@@ -647,10 +647,18 @@ static void select_field(linker_t *l, expr_t *x, size_t u, const nmf_dependency_
     if (!schema || x->as.path.count <= offset)
         return;
     const nmf_ast_postfix_t *p = x->as.path.postfix + offset;
-    if (p->kind != NMF_POSTFIX_MEMBER || x->as.path.count != offset + 1)
+    if (p->kind != NMF_POSTFIX_MEMBER) {
         bad(l, x->as.path.name, "expected exactly one bundle member of");
-    else if (!(x->as.path.field = field_named(schema->as.bundle, p->as.member.text)))
+        return;
+    }
+    const nmf_dependency_t *field = field_named(schema->as.bundle, p->as.member.text);
+    if (!field)
         bad(l, p->as.member, "unknown bundle member");
+    else if (x->as.path.count != offset + 1 &&
+             (offset || !field->schema || field->schema->kind != NMF_ROOT_SCHEMA))
+        bad(l, x->as.path.name, "expected exactly one bundle member of");
+    else
+        x->as.path.field = field;
 }
 
 /* A direct child's structural interface is distinct from its private

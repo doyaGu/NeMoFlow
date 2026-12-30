@@ -72,6 +72,7 @@ struct binding {
     nmf_dep_kind_t access;
     answer_t *answer;
     binding_t *borrowed_from;
+    binding_t *projections; /* Stable origin for repeated borrows of a bundle member. */
     bool consumed;
     const root_t *schema;
     nmf_dependencies_t fields;
@@ -508,6 +509,9 @@ static binding_t *position_member(env_t *e, expr_t *x)
     binding_t *group = find(e, x->as.path.name, false);
     if (!group || !group->schema || group->schema->kind != NMF_ROOT_BUNDLE || (!field->schema && !nmf_is_position_role(field->kind)))
         return NULL;
+    for (binding_t *p = group->projections; p; p = p->next)
+        if (same(p->name, field->name))
+            return p;
     expr_t *source = COPY(e->c, x);
     if (group->value.expr)
         source->as.path.name = group->value.expr->as.path.name;
@@ -524,6 +528,10 @@ static binding_t *position_member(env_t *e, expr_t *x)
     b->access = field->kind;
     b->schema = field->schema;
     b->value = term(field->schema ? NULL : resolve(e, field->type), source);
+    if (field->schema && (!e->c->trial || e->c->trial->commit)) {
+        b->next = group->projections;
+        group->projections = b;
+    }
     return b;
 }
 

@@ -519,6 +519,19 @@ static args_t copy_call(context_t *c, expr_t *dst)
     return *args;
 }
 
+/* Resolve the provider separately from the cell suffix. The same bundle
+ * member has one origin for the lifetime of this specialization. */
+static binding_t *cell_provider(env_t *e, expr_t *cell)
+{
+    if (cell->kind != NMF_EXPR_PATH || cell->as.path.base)
+        return NULL;
+    if (!cell->as.path.field)
+        return find(e, cell->as.path.name, false);
+    expr_t prefix = *cell;
+    prefix.as.path.count = 1;
+    return position_member(e, &prefix);
+}
+
 /* The base and column are structural names. Only the row and the new
  * value are evaluated. Keep row evaluation ahead of any payload captures. */
 static term_t array_call(env_t *e, expr_t *x, args_t args)
@@ -527,6 +540,16 @@ static term_t array_call(env_t *e, expr_t *x, args_t args)
     if (args.count != (is(x->as.path.name, "read") ? 1 : 2))
         mismatch(e, x->span, "Expected a cell and, for write, its new value");
     expr_t *cell = args.items[0].value;
+    binding_t *view = cell_provider(e, cell);
+    expr_t suffix;
+    if (view && view->schema && cell->as.path.field && cell->as.path.count > 1) {
+        suffix = *cell;
+        suffix.as.path.count--;
+        suffix.as.path.postfix++;
+        suffix.as.path.name = view->name;
+        suffix.as.path.field = NULL;
+        cell = &suffix;
+    }
     bool dynamic = cell->kind == NMF_EXPR_PATH && cell->as.path.count == 1 &&
                    cell->as.path.postfix->column.text.size;
     if (cell->kind != NMF_EXPR_PATH || cell->as.path.base || args.items[0].key ||
@@ -534,7 +557,6 @@ static term_t array_call(env_t *e, expr_t *x, args_t args)
         (!dynamic && (cell->as.path.count != 2 || cell->as.path.postfix[1].kind != NMF_POSTFIX_MEMBER)) ||
         cell->as.path.postfix[0].kind != NMF_POSTFIX_INDEX)
         mismatch(e, x->span, "Expected a cell of a declared extern array");
-    binding_t *view = find(e, cell->as.path.name, false);
     const nmf_field_decl_t *field = NULL;
     type_t *element = c->integer;
     binding_t *handle = NULL;

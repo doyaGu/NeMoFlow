@@ -86,6 +86,23 @@ script Demo for &lvl {in go;out ok;out missed;view object data:Table=&scores; on
     }""")
     success = ["pass 0 11 1 1 0 0", "pass 1 11 1 1 0 1"]
     execute("branch", control, success)
+    def packed(body):
+        return "import Rows as R; " + fixed(
+            body, "bundle Pack { object t:Table; }", "bundle crew:Pack={t:data};")
+
+    execute("member", packed("""if let Ok(n)=read(crew.t[0].points) {
+        write(crew.t[0].points,n+2) else {return;};
+    }"""), success)
+    execute("memberFlag", packed("""
+        let h=call R.appendFlag(table:crew.t,name:"f");
+        write(crew.t[0,h],true) else {return;};
+        call R.drop(field:h);
+    """), ["pass 0 9 0 3 1 0", "pass 1 9 0 1 0 1"])
+    execute("memberFilter", packed("call R.removeAbove(field:crew.t.points,value:11);"),
+            ["pass 0 9 1 1 0 0", "pass 1 9 0 1 0 1"])
+    build("memberColumn", packed("let p=read(crew.t[0].other) else {return;};"),
+          "Unknown resource column", *ext)
+
     current = control.replace("view object data:Table=&scores;",
                               "local v:CKDataArray=&scores; view read data:Table=v;")
     execute("current", current, success)

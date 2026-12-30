@@ -901,7 +901,7 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
                 rhs->as.path.postfix->as.call.count &&
                 !definition(e, (ref_t){.name = rhs->as.path.name}, NMF_ROOT_OPERATION_DEFINITION)) {
                 expr_t *cell = rhs->as.path.postfix->as.call.items[0].value;
-                binding_t *view = cell->kind == NMF_EXPR_PATH ? find(e, cell->as.path.name, false) : NULL;
+                binding_t *view = cell_provider(e, cell);
                 if (view && view->schema && view->schema->kind == NMF_ROOT_SCHEMA) {
                     array_result(e, s, rhs, &rest);
                     goto complete;
