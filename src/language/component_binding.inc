@@ -25,7 +25,7 @@ static bool live_input(elaboration_t *e, nmf_static_scope_t *env, const symbols_
 
 static void component_arguments(elaboration_t *e, nmf_static_scope_t *env, const symbols_t *syms,
                                 const nmf_ast_root_t *root, nmf_ast_items_t slots,
-                                nmf_ast_arguments_t *args, nmf_ast_name_t owner,
+                                nmf_ast_arguments_t *args, nmf_ast_name_t owner, nmf_ast_items_t overrides,
                                 item_list_t *links, item_list_t *values)
 {
     nmf_ast_argument_t *remaining = nmf_static_alloc(&e->st, args->count * sizeof(*remaining));
@@ -85,6 +85,20 @@ static void component_arguments(elaboration_t *e, nmf_static_scope_t *env, const
             fail(e, x->span, "Input '%s' already has an explicit source", name.text.data);
             return;
         }
+        for (size_t j = 0; j < overrides.count; ++j) {
+            const nmf_ast_item_t *other = overrides.data[j];
+            if (other->kind != NMF_ITEM_PORT || other->as.port.pulse || other->as.port.lane != lane ||
+                !(output ? other->as.port.destination : other->as.port.value))
+                continue;
+            const nmf_ast_expr_t *idx = other->as.port.override_index;
+            nmf_text_t label = other->as.port.name.text;
+            int64_t number;
+            if (idx && nmf_static_int(idx, &number) ? (size_t)number == index :
+                (!idx || nmf_static_string(idx, &label)) && nmf_text_equal(label, name.text)) {
+                fail(e, x->span, "Duplicate binding of port '%s' in arguments and with", name.text.data);
+                return;
+            }
+        }
         if (e->frame)
             x = dependency_use(e, x, output);
         if (e->st.failed)
@@ -139,7 +153,7 @@ static const nmf_ast_item_t *assemble_component(elaboration_t *e, nmf_static_sco
     item_list_t values = {0};
     component_arguments(e, env, syms, root, slots,
                         graph ? &copy->as.graph.arguments : &copy->as.node.arguments,
-                        *nmf_ast_item_name(v), links, &values);
+                        *nmf_ast_item_name(v), graph ? v->as.graph.overrides : v->as.node.body, links, &values);
     if (values.count && !e->st.failed) {
         if (graph)
             copy->as.graph.overrides = (nmf_ast_items_t){values.items, values.count};

@@ -130,6 +130,25 @@ def contracts(directory, cli, unit, engine, data):
     build("ambiguous", cross.replace('pout["X"]', 'X'), "Ambiguous component")
     build("duplicateSlot", cross.replace('pout["X"]', 'pin[0]'), "Duplicate binding")
     build("mode", cross.replace('writes y', 'y'), "requires writes")
+    build("sameOutputTwice", """script S {local x:float=1;local a:float;local b:float;node n:Threshold(pin["X"]:x, pout["X"]:writes a) with { pout X:float writes b;}}""", "Duplicate binding")
+    build("sameInputTwice", """script S {local x:float=1;node n:Threshold(pin["X"]:x) with { pin X:float=2;}}""", "Duplicate binding")
+    build("cannotForward", """block B(read x:int) {export write y:int=x;}script S {local n:int;local v:int;node c:Identity(v) writes b.y;node b:B(x:n);}""", "read-only")
+    build("circularAlias", """script S {graph G {export read x:int=y;export read y:int=x;} pin p:int from G.x;}""", "cyclic alias")
+    build("unusedGrant", """block W(write dst:int){} script S {
+        graph G {in t; pout v:int; on t {v=1;}} node w:W(dst:write G.v);
+    }""", "read-only")
+    forwarded = edges(build("beforeProvider", """block B(write x:int) {export write y:int=x;}script S {local n:int;local v:int;node c:Identity(v) writes b.y;node b:B(x:write n);}"""))
+    n, out = ids(forwarded, "n", "pOut 0")
+    assert forwarded[out][2] == [n]
+    borrowed = edges(build("beforeReader", """block B(read x:int) {export read y:int=x;}script S {local n:int;pin p:int from b.y;node b:B(x:n);}"""))
+    n, tap = ids(borrowed, "n", "p")
+    assert borrowed[tap][2] == [n]
+    reused = edges(build("inline", """inline block B(write x:int){local y:int=3;node c:Identity(y) writes x;}script S {local a:int;inline b:B(x:write a);}"""))
+    source, dest, pin, out = ids(reused, "y", "a", "pIn 0", "pOut 0")
+    assert reused[pin][2] == [source] and reused[out][2] == [dest]
+    same_slot = edges(build("independentGrants", """block A(write x:int,read y:int){node cp:Identity(y) writes x;}script S {local a:int; node a1:A(x:write a,y:a);}"""))
+    a, pin, out = ids(same_slot, "a", "pIn 0", "pOut 0")
+    assert same_slot[pin][2] == same_slot[out][2] == [a]
     build("private", "script S {graph G {local a:int;} pin tap:int from G.local[0];}", "private slot")
     build("twoSources", """script S {pin x:int; graph Y with (a:x){pin b:int;pin a:int from b;} }""",
           "explicit source")
@@ -236,7 +255,7 @@ def contracts(directory, cli, unit, engine, data):
     build("ordinary", "object g:Group {} script S {pout x:int writes &g;}", "assembled Parameter")
     build("payload", parameter + "script S {pout x:bool writes &store;}", "payload type")
     build("exclusive", """script S {local x:int; graph C {pout v:int; in tick;on tick {v=0;}}
-          node n:Identity(x) writes C.v;}""", "only the handlers")
+          node n:Identity(x) writes C.v;}""", "read-only")
     build("deadArm", "script S {wire v:bool=false && (8/0==4);}", "divide by zero")
     build("overflow", "script S {local a:int; local b:int; wire v:int=a+b;}", "overflow int32")
 

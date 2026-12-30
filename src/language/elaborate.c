@@ -4765,7 +4765,7 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
         const nmf_ast_root_t *block = definition->declaration->root;
         if (args.count)
             component_arguments(e, globals, NULL, block, block->as.block.items, &args,
-                                (nmf_ast_name_t){0}, &links, &defaults);
+                                (nmf_ast_name_t){0}, (nmf_ast_items_t){0}, &links, &defaults);
         if (e->st.failed || !instantiate(e, globals, NULL, args, root->span, (nmf_ast_name_t){0}, definition, 0,
                          &out->as.script.items, &instance))
             return NULL;

@@ -211,7 +211,8 @@ static dependency_value_t dependency_slot(elaboration_t *e, dependency_frame_t *
         return (dependency_value_t){0};
     }
     bool local = slot->as.port.lane == NMF_PORT_LOCAL;
-    bool write = (local && (!public || slot->writable)) || slot->as.port.lane == NMF_PORT_OUT;
+    bool write = (local && (!public || slot->writable)) ||
+                 (slot->as.port.lane == NMF_PORT_OUT && !nmf_ast_behavior_items(owner->items));
     bool rooted = owner->script == e->frame->script;
     nmf_ast_name_t reverse[NESTING + 3];
     size_t n = 0;
@@ -351,6 +352,8 @@ static bool dependency_child(elaboration_t *e, dependency_frame_t *f, const nmf_
     return true;
 }
 
+static const nmf_dependency_t *provider_input(dependency_frame_t *, nmf_text_t, nmf_ast_expr_t **);
+
 static dependency_value_t dependency_place(elaboration_t *e, dependency_frame_t *f, const nmf_ast_expr_t *x,
                                            bool forward, size_t hops)
 {
@@ -370,10 +373,22 @@ static dependency_value_t dependency_place(elaboration_t *e, dependency_frame_t 
         return v;
     }
     nmf_ast_name_t name = x->as.path.name;
-    if (!x->as.path.count && !forward) {
+    if (!x->as.path.count) {
         dependency_entry_t *p = dependency_entry(f, name.text);
         if (p)
             return p->value;
+        /* A consumer can precede this provider. Resolve just the one
+         * forwarded formal, preserving every intermediate restriction. */
+        if (forward && f->parent && f->provider) {
+            nmf_ast_expr_t *actual = NULL;
+            const nmf_dependency_t *d = provider_input(f, name.text, &actual);
+            if (d && nmf_is_position_role(d->kind) && actual) {
+                dependency_value_t v = dependency_place(e, f->parent, actual, false, hops + 1);
+                if (v.slot && dependency_type(e, v, f->scope, d, x->span))
+                    dependency_view(e, &v, d);
+                return v;
+            }
+        }
         dependency_value_t alias = dependency_alias(e, f, f->expanded, name, false, x->span);
         if (alias.slot || e->st.failed)
             return alias;
