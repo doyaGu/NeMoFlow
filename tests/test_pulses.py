@@ -246,6 +246,142 @@ def pulses(folder, cli, engine, data):
     ok = build("success", lifecycle.replace("divisor:int=0", "divisor:int=42"))
     assert sent(visits(ok, "", "23")[1], "before", "later", "another") == ["before", "later", "another"]
 
+    keys = """
+    in input;
+    out output;
+    expose sample.pin["Key Waited"] as pin selectedKey;
+
+    @[behavior_state: {flags: 0x0000820C, priority: 100}]
+    node sample: "Key Event" with {
+        pin "Key Waited": "Keyboard Key" = key("Enter");
+        pout "Key State": bool as isHeld;
+    }
+    node alreadyDown: "Binary Switch"(isHeld);
+    node watchPress: "Key Event" with {
+        pin "Key Waited": "Keyboard Key" = selectedKey;
+    }
+    node waitForRelease: "Key Event" with {
+        pin "Key Waited": "Keyboard Key" = selectedKey;
+    }
+
+    alreadyDown.True -> waitForRelease.On;
+    alreadyDown.False -> watchPress.On;
+    waitForRelease.Released -> [waitForRelease.Off, watchPress.On];
+    watchPress.Pressed -> output;
+    input -> [sample.On, alreadyDown];
+    input -> sample.Off delay visits(1) as stopSampling;
+
+    activation waitForRelease.Released: waitForRelease.Off < watchPress.On;
+    activation input: sample.On < alreadyDown;
+    """
+
+    # One real key is shared by the sampler and both watchers. A held key
+    # is not a fresh press. Lowering sampler priority exposes the old value.
+    fresh = build("key", keys)
+    repeated = visits(fresh, "+", "+0", "-", "+")
+    assert ("run", "sample", "0") in repeated[1]
+    assert runs(repeated[1]).count("waitForRelease") == 2
+    assert [sent(f, "output") for f in repeated] == [[], [], [], ["output"]]
+    held = visits(fresh, "+", "+", "-", "+", require_vm=True)
+    assert list(map(runs, held)) == [
+        ["sample", "alreadyDown", "waitForRelease"], ["sample", "waitForRelease"],
+        ["waitForRelease", "watchPress", "waitForRelease"], ["watchPress"]]
+    assert edges(held[0]) == [("send", 5), ("send", 6), ("wait", 7), ("send", 0), ("due", 7)]
+    assert edges(held[2]) == [("send", 2), ("send", 3)] and edges(held[3]) == [("send", 4)]
+    assert ("run", "sample", "0") in held[1] and ("run", "waitForRelease", "0") in held[2]
+    released, pressed = visits(fresh, "-", "+")
+    assert runs(released)[-1] == "watchPress" and sent(pressed, "output") == ["output"]
+    stale = build("stale", keys.replace("priority: 100", "priority: -100"))
+    assert sent(visits(stale, "+")[0], "output") == ["output"]
+    build("noContract", keys.replace("activation input: sample.On < alreadyDown;", ""), "Key State")
+
+    # Caption owns the choice of arm/draw. The parent owns the listener.
+    button = """in go; out home; out armed;
+        graph caption {
+            in draw; out arm; out drawn;
+            node locked: "Binary Switch"(false);
+            node render:Nop;
+            draw -> locked; locked.False -> render; render -> drawn;
+            locked.False -> arm; activation locked.False: render < arm;
+        }
+        node click:Nop; node advance:Nop;
+        go -> caption; caption.arm -> click; caption.drawn -> advance;
+        click -> armed; advance -> home;"""
+    for name, body, order in (
+        ("enabled", button, ["advance", "click"]),
+        ("disabled", button.replace("false", "true"), []),
+        ("reversed", button.replace("out arm; out drawn;", "out drawn; out arm;"), ["click", "advance"]),
+    ):
+        step, = visits(build(name, body), "")
+        assert [n for n in runs(step) if n in ("advance", "click")] == order
+
+    material = """in go; out arrived; out skip; local ball:int=3; local wood:int=3; local id:int=0;
+        node checkMaterial:Test(ball != wood);
+        node advance:Op(id + 1) writes id;
+        go -> checkMaterial; checkMaterial.True -> arrived;
+        checkMaterial.False -> advance; advance -> skip;"""
+    match, = visits(build("same", material), "")
+    other, = visits(build("different", material.replace("ball:int=3", "ball:int=2")), "")
+    assert runs(match) == ["checkMaterial", "advance"] and sent(match, "skip", "arrived") == ["skip"]
+    assert runs(other) == ["checkMaterial"] and sent(other, "skip", "arrived") == ["arrived"]
+    build("handlerExit", root + "on go as choose {} choose.False -> done;", "direct child")
+
+    # Both branches in the caption hand off through a full cycle, once
+    # per owner visit. Request order and execution order are different.
+    lesson = """in go; out finished;
+        node settle:Nop;
+        graph caption {in show;in hide;out shown;out advanced; show -> shown; hide -> advanced;}
+        node showBackdrop:Nop; node placeArrows:Nop; node demo:Nop; node goal:Nop;
+        go -> settle; settle -> [caption.show,showBackdrop,placeArrows];
+        activation settle: caption.show < showBackdrop < placeArrows;
+        caption.shown -> demo delay visits(1) loops;
+        caption.advanced -> goal delay visits(1) loops;
+        goal -> caption.show delay visits(1) loops;
+        demo -> caption.hide delay visits(1) loops; goal -> finished;"""
+    tutorial = build("tutorial", lesson)
+    timeline = visits(tutorial, *[""] * 6, require_vm=True)
+    assert list(map(runs, timeline)) == [["settle", "placeArrows", "showBackdrop", "caption"],
+                                        ["demo"], ["caption"], ["goal"], ["caption"], ["demo"]]
+    assert edges(timeline[0])[:4] == [("send", i) for i in range(4)]
+    assert [edges(step)[-1] for step in timeline] == [("due", i) for i in (4, 7, 5, 6, 4, 7)]
+    reload(tutorial)
+
+
+    join = """in start; in stop; in a; in b; out merged; out joined;
+        lifecycle(start:start, stop:stop);
+        on any(a,b) {emit merged;} on all(a,b) {emit joined;}"""
+    hits = visits(build("join", join), "", "2", "2", "3", "23", "2", "1", "0", "3")
+    assert [sent(step, "merged", "joined") for step in hits] == [
+        [], ["merged"], ["merged"], ["merged", "joined"], ["merged", "joined"],
+        ["merged"], [], [], ["merged"]]
+
+    siblings = """in go; out left; out right; out queued;
+        graph both {in fire; out a; out b; fire -> [a,b];}
+        go -> both;
+        on both.b as second {emit right;}
+        on both.a as first {emit left;}
+        on go {emit queued;}"""
+    # Default order is by real slot. A partial order orders the full
+    # eligible phase, breaking ties by expanded declaration occurrence.
+    for name, clause, expected in (
+        ("natural", "", ["queued", "left", "right"]),
+        ("partial", "order second < first;", ["right", "left", "queued"]),
+    ):
+        frame, = visits(build(name, siblings + clause), "")
+        assert sent(frame, "queued", "left", "right") == expected
+    build("guessed", siblings + 'order "<on #3>" < first;', "Unknown handler")
+    build("phase", root + "in start; in stop; lifecycle(start:start,stop:stop);"
+          "timer later:frames {emit done;} on go as h {} order later < h;",
+          "cannot reverse")
+    group = """in go; out first; out second;
+        generate row for i in 0..2 {
+            node q:Nop; node s:Nop; go -> [q,s];
+            on q as left {emit first;} on s as right {emit second;} order right < left;
+        }
+        on go {}"""
+    group_visit, = visits(build("expanded", group), "")
+    assert sent(group_visit, "first", "second") == ["second", "first"] * 2
+
 
 if __name__ == "__main__":
     with TemporaryDirectory() as temp:
