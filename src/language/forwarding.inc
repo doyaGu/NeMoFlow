@@ -23,6 +23,8 @@ static void expand_route(elaboration_t *e, nmf_static_scope_t *env, symbols_t *s
     nmf_ast_item_t *table = clone(e, v);
     if (!table)
         return;
+    if (v->as.flow.name.text.data)
+        table->as.flow.name = scoped(e, syms->prefix, v->as.flow.name);
     table->as.flow.source = route_step(e, env, syms, v->as.flow.source, true);
     size_t count = v->as.flow.count;
     if (count) {
@@ -139,12 +141,8 @@ static nmf_ast_expr_t *flow_end(elaboration_t *e, nmf_ast_items_t items, nmf_ast
     if (bare && child && child->kind == NMF_ITEM_PORT && child->as.port.pulse &&
         child->as.port.lane == (from ? NMF_PORT_IN : NMF_PORT_OUT))
         return x;
-    if (child && child->kind == NMF_ITEM_PULSE) {
-        nmf_diagnostics_add(e->st.diagnostics, NMF_DIAGNOSTIC_CAPABILITY, e->st.source, x->span,
-                            "This syntax requires H3 (internal pulse routes)");
-        e->st.failed = true;
-        return NULL;
-    }
+    if (bare && child && child->kind == NMF_ITEM_PULSE)
+        return x;
     if (!child || (child->kind != NMF_ITEM_NODE && child->kind != NMF_ITEM_GRAPH)) {
         fail(e, x->span, "Expected a graph pulse or direct child. Bind data with named arguments");
         return NULL;
@@ -229,7 +227,7 @@ static void claim(forwarding_t *f, nmf_ast_name_t child, size_t begin, bool tabl
     }
 }
 
-static void segment(forwarding_t *f, flow_ends_t from, flow_ends_t to, bool loops)
+static void segment(forwarding_t *f, flow_ends_t from, flow_ends_t to, const nmf_ast_item_t *route)
 {
     elaboration_t *e = f->e;
     for (size_t i = 0; i < from.count && !e->st.failed; ++i) {
@@ -254,7 +252,16 @@ static void segment(forwarding_t *f, flow_ends_t from, flow_ends_t to, bool loop
             link->as.connect.from = x;
             link->as.connect.to = to.ends[j];
             link->as.connect.pulse = true;
-            link->as.connect.loops = loops;
+            link->origin = route->origin;
+            link->as.connect.loops = route->as.flow.loops;
+            link->as.connect.name = route->as.flow.name;
+            if (route->as.flow.visits) {
+                /* Delayed paths own fixed positions even within a fan-out. */
+                link->as.connect.visits = (int16_t)route->as.flow.visits->as.unsigned_integer;
+                link->as.connect.written = link;
+                append(e, &f->result, link);
+                continue;
+            }
             *edge = (flow_edge_t){f->result.count, link, NULL, source->last};
             if (source->last)
                 source->last->next = edge;
@@ -266,7 +273,7 @@ static void segment(forwarding_t *f, flow_ends_t from, flow_ends_t to, bool loop
     }
 }
 
-static void route(forwarding_t *f, nmf_ast_expr_t *start, nmf_ast_route_t path, bool loops)
+static void route(forwarding_t *f, nmf_ast_expr_t *start, nmf_ast_route_t path, const nmf_ast_item_t *v)
 {
     if (!path.count)
         return;
@@ -277,12 +284,17 @@ static void route(forwarding_t *f, nmf_ast_expr_t *start, nmf_ast_route_t path, 
         nmf_ast_expr_t *step = path.steps[k];
         size_t begin = f->result.count;
         flow_ends_t to = flow_list(e, f->items, step, false);
-        segment(f, from, to, loops);
+        segment(f, from, to, v);
         if (k)
             claim(f, path.steps[k - 1]->as.path.name, previous, false);
         previous = begin;
-        if (k + 1 < path.count && !e->st.failed)
-            from = flow_list(e, f->items, step, true);
+        if (k + 1 < path.count && !e->st.failed) {
+            const nmf_ast_item_t *middle = flow_target(f->items, step);
+            if (!middle || (middle->kind != NMF_ITEM_NODE && middle->kind != NMF_ITEM_GRAPH))
+                fail(e, step->span, "A chain intermediate must be a direct child, not a pulse");
+            else
+                from = flow_list(e, f->items, step, true);
+        }
     }
 }
 
@@ -432,7 +444,7 @@ static void forwarding_links(elaboration_t *e, item_list_t *output)
         if (v->kind != NMF_ITEM_FLOW)
             append(e, &f.result, v);
         else if (!v->as.flow.count)
-            route(&f, v->as.flow.source, v->as.flow.path, v->as.flow.loops);
+            route(&f, v->as.flow.source, v->as.flow.path, v);
         else {
             if (!choice_slots(e, f.items, v))
                 return;
@@ -443,7 +455,7 @@ static void forwarding_links(elaboration_t *e, item_list_t *output)
                 nmf_ast_expr_t *from = pulse_endpoint(e, sw, "out", arm->otherwise ? 0 : (int64_t)j + 1,
                                                        arm->label_span);
                 if (from)
-                    route(&f, from, arm->path, false);
+                    route(&f, from, arm->path, v);
             }
             claim(&f, sw, begin, true);
         }
@@ -458,8 +470,7 @@ static void forwarding_links(elaboration_t *e, item_list_t *output)
         flow_edge_t *back = group->last;
         for (flow_edge_t *p = group->first; p; p = p->next, back = back->previous) {
             /* Reprinting the expanded graph must not reverse a fan-out twice. */
-            back->link->as.connect.written_to = p->link->as.connect.to;
-            back->link->as.connect.written_loops = p->link->as.connect.loops;
+            back->link->as.connect.written = p->link;
             f.result.items[p->position] = back->link;
         }
     }

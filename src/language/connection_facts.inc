@@ -157,6 +157,10 @@ static void relation(graph_t *g, nmf_static_fact_t *f, const nmf_ast_item_t *v, 
         return;
     if (a.kind == SEND || a.kind == RELAY) {
         f->kind = NMF_FACT_FORWARD;
+        if (v->as.connect.visits) {
+            f->initial_delay = f->current_delay = v->as.connect.visits;
+            return;
+        }
         f->current_delay = delay_value(v->as.connect.delays, "current_delay");
         f->initial_delay = delay_value(v->as.connect.delays, "initial_delay");
         return;

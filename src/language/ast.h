@@ -705,8 +705,8 @@ struct nmf_ast_item {
             bool remote_from, remote_to;
             bool pulse; /* Expanded or recovered control edge. */
             /* Expanded routes are stored in activation-stack order. */
-            nmf_ast_expr_t *written_to;
-            bool written_loops;
+            const nmf_ast_item_t *written; /* Edge at this position before permutation. */
+            int16_t visits; /* Positive source cadence, independent of saved native state. */
             /* Explicit operations on one source's native activation queue. */
             enum { NMF_LINK, NMF_ENQUEUE, NMF_DISPATCH } delivery;
             bool loops; /* The link closes a loop on purpose: an emit's mark. */

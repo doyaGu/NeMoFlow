@@ -1478,12 +1478,16 @@ static int add_link(declaring_t *c, int parent, int from, int to, const nmf_ast_
     }
     nmf_buffer_t b = {0};
     const nmf_ast_value_t *delays = v->as.connect.delays;
-    if (delays)
+    if (v->as.connect.name.text.size)
         nmf_named_role_key(&b, s->roles[parent].key, "named-link", v->as.connect.name.text.data);
     else
         nmf_printf(&b, "%s/link:%zu:%s>%zu:%s", s->roles[parent].key, strlen(s->roles[from].key),
                    s->roles[from].key, strlen(s->roles[to].key), s->roles[to].key);
+    if (!v->as.connect.name.text.size && v->as.connect.visits)
+        nmf_printf(&b, "/visits:%d", v->as.connect.visits);
     int at = keyed(c, &b, NMF_ROLE_LINK, NULL, parent, from, to);
+    if (at >= 0 && v->as.connect.visits)
+        c->s->roles[at].current_delay = c->s->roles[at].initial_delay = v->as.connect.visits;
     if (at >= 0 && delays) {
         c->s->roles[at].current_delay = link_delay(delays, "current_delay");
         c->s->roles[at].initial_delay = link_delay(delays, "initial_delay");

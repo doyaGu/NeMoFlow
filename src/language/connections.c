@@ -437,29 +437,33 @@ static scalar_t evaluate(graph_t *g, const nmf_ast_expr_t *e, unsigned depth)
 typedef struct {
     const binding_t *from, *to;
     nmf_span_t span;
+    int16_t visits;
+    bool named;
+    const nmf_source_t *origin;
 } slot_pair_t;
 
 static bool same_link(const void *left, const void *right)
 {
     const slot_pair_t *a = left, *b = right;
-    return a->from == b->from && a->to == b->to;
+    return a->from == b->from && a->to == b->to && a->visits == b->visits;
 }
 
 /* Compare resolved identities, including aliases and exposed parameters. */
 static const char *unique_link(graph_t *g, const binding_t *from, const binding_t *to,
-                               nmf_span_t span, const char *duplicate)
+                               nmf_span_t span, const nmf_ast_item_t *path, const char *duplicate)
 {
     slot_pair_t *key = nmf_static_alloc(g->st, sizeof(*key));
     if (!key)
         return NULL;
-    *key = (slot_pair_t){from, to, span};
+    *key = (slot_pair_t){from, to, span, path ? path->as.connect.visits : 0,
+                         path && path->as.connect.name.text.size, g->st->source};
     uint64_t hash = nmf_hash_done(nmf_hash_bytes(nmf_hash_pointer(from), &key->to, sizeof(key->to)));
     const slot_pair_t *added = nmf_set_add(&g->unique_links, hash, key);
     if (!added)
         nmf_static_out_of_memory(g->st);
-    else if (added != key) {
+    else if (added != key && !(added->named && key->named)) {
         error(g, span, duplicate);
-        nmf_diagnostics_add(g->st->diagnostics, NMF_DIAGNOSTIC_STATIC, g->st->source, added->span,
+        nmf_diagnostics_add(g->st->diagnostics, NMF_DIAGNOSTIC_STATIC, added->origin, added->span,
                             "first connection of this pair");
         return NULL;
     }
@@ -482,7 +486,11 @@ static nmf_ast_expr_t *endpoint_path(graph_t *g, nmf_ast_expr_t *e)
     return path;
 }
 
-static bool delayed(const nmf_ast_value_t *v);
+/* A saved counter alone never changes the delivery protocol. */
+static bool delayed(const nmf_ast_item_t *v)
+{
+    return v->as.connect.visits || delay_value(v->as.connect.delays, "initial_delay") != 0;
+}
 
 /* Enqueue and dispatch form one explicit, serial activation program per
  * source. Other programs may interleave in the file. A plain link is never
@@ -492,9 +500,7 @@ static const char *delivery(binding_t *edge, binding_t *source)
     const nmf_ast_item_t *v = edge->item;
     if (!source)
         return v->as.connect.delivery ? "Native dispatch needs a resolved source" : NULL;
-    const nmf_ast_value_t *r = v->as.connect.delays;
-    if (r && delayed(nmf_ast_record_field(r, "current_delay")) &&
-             delayed(nmf_ast_record_field(r, "initial_delay")))
+    if (delayed(v))
         return NULL;
     const nmf_ast_item_t *last = source->delivery ? source->delivery->item : NULL;
     if (last && !!last->as.connect.delivery != !!v->as.connect.delivery)
@@ -559,9 +565,8 @@ static void connection(graph_t *g, binding_t *edge)
             why = v->as.connect.delays ? "control endpoint is unbound, ambiguous or has the wrong direction"
                                        : "unbound/ambiguous data endpoint or wrong pulse direction";
         else if (!(why = delivery(edge, a.slot)) && !v->as.connect.delays) {
-            /* Named links between the same two endpoints have independent
-             * identities and delays. Only anonymous duplicates conflict. */
-            why = unique_link(g, a.slot, b.slot, v->span, "duplicate role path for anonymous pulse link");
+            why = unique_link(g, a.slot, b.slot, v->span, v,
+                              "Parallel paths with the same delay must each have a distinct name");
         }
     } else if (!remote && ((a.slot && a.slot == b.slot) || nmf_ast_expr_equal(v->as.connect.from, v->as.connect.to)))
         why = "unbound/ambiguous data endpoint or self-reference";
@@ -587,7 +592,7 @@ static void connection(graph_t *g, binding_t *edge)
         else if ((dst->incoming && !((b.kind == LOCAL || b.kind == POUT) && a.kind == POUT)) || locked)
             why = "parameter has multiple producers or a value plus an explicit source";
         if (!why && a.slot && a.kind == POUT && (b.kind == LOCAL || b.kind == POUT))
-            why = unique_link(g, a.slot, dst, v->as.connect.to->span, "duplicate publication destination");
+            why = unique_link(g, a.slot, dst, v->as.connect.to->span, NULL, "duplicate publication destination");
         dst->incoming = v;
         dst->producer_scope = g;
         /* Locals store snapshots. Only shared pins and published outputs
@@ -623,6 +628,7 @@ static graph_t *index_graph(nmf_static_t *st, nmf_ast_items_t items, bool native
     if (!items.count)
         return g;
     g->bindings = nmf_static_alloc(st, items.count * sizeof(*g->bindings));
+    nmf_set_t paths = {.same = nmf_set_same_text, .arena = st->arena};
     bool target = false, behavior = !native && nmf_ast_behavior_items(items);
     for (size_t i = 0; i < items.count && !st->failed; ++i) {
         const nmf_ast_item_t *v = items.data[i];
@@ -631,11 +637,20 @@ static graph_t *index_graph(nmf_static_t *st, nmf_ast_items_t items, bool native
         b->item = v;
         b->scope = g;
         const nmf_ast_name_t *name = nmf_ast_item_name(v);
-        if (v->kind == NMF_ITEM_CONNECT && v->as.connect.name.text.data)
+        if (v->kind == NMF_ITEM_CONNECT && v->as.connect.name.text.data) {
             name = &v->as.connect.name;
+            if (v->as.connect.pulse) {
+                const void *key = nmf_set_add(&paths, nmf_hash_text(name->text), &name->text);
+                if (!key)
+                    nmf_static_out_of_memory(st);
+                else if (key != &name->text)
+                    nmf_static_fail(st, name->span, "Duplicate pulse path name '%s'", name->text.data);
+            }
+        }
         /* Timer slots belong to their dispatch owner, not the graph's
          * connection namespace. */
-        if (!native && v->kind != NMF_ITEM_TIMER && name && name->text.size) {
+        if (!native && v->kind != NMF_ITEM_TIMER && name && name->text.size &&
+            !(v->kind == NMF_ITEM_CONNECT && v->as.connect.pulse)) {
             b->name = name->text;
             const void *added = nmf_set_add(&g->declarations, nmf_hash_text(b->name), b);
             if (!added)

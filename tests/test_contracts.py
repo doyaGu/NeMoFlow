@@ -105,7 +105,7 @@ def syntax(directory, corpus):
     check('script G { on tick { let v = read(table[0].id) else {return;}; } }', 4)
     check('script G { "on" -> next; frame -> next; node n: B(x: writes "Root local", y: writes &"Root local"); }')
     check('inline block Join(source start, sink done) { activation start: a < b; start -> [a,b]; }', 3)
-    check('script G { in start; pulse p; start -> p; }', 3)
+    check('script G { in start; pulse p; start -> p; }')
     check('overlay Edit for script("Game") { a -> b; }', 7)
     reject('overlay Edit for script("Game") { ref x: edge = edge(a,b,file_id:0); }', "file ID")
     reject('overlay Edit for script("Game") { ref x: edge = edge(a,b,current_delay:32768); }', "signed 16-bit")
@@ -199,7 +199,7 @@ emit done
          "reg n: int; on a {n=1;} on b {n=2;} }", "E_FLOW_RTL_CONFLICT"),
         ("script G { pin x: int; pout y: int; x -> y; }", "named arguments"),
         ("script G { in a; on a {} on a {} }", "already takes"),
-        ("script G { in a; out b; a -> b delay visits(1); }", "requires H3"),
+        ("script G { in a; out b; a -> b as one; a -> b; }", "Parallel paths"),
         ("script G { in a; out b; a -> b; } record R { v: int; }", "requires H4"),
     ):
         invalid.write_text(text)

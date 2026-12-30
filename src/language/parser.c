@@ -2048,7 +2048,6 @@ static void flow_item(parser_t *p, nmf_ast_item_t *item)
             return;
         }
         if (at_word(p, "delay")) {
-            pending(p, 3, "Visit delays");
             advance(p);
             if (!need_word(p, "visits") || !need(p, '('))
                 return;
@@ -2066,7 +2065,6 @@ static void flow_item(parser_t *p, nmf_ast_item_t *item)
         }
         item->as.flow.loops = word(p, "loops");
         if (at_word(p, "as")) {
-            pending(p, 3, "Named pulse paths");
             advance(p);
             structural_name(p, &item->as.flow.name);
         }

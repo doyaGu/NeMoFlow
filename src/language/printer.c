@@ -1306,6 +1306,21 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
             out_t anchor = before_source(b);
             nmf_printf(anchor.text, "@[file_id: %u] ", v->as.connect.file_id);
         }
+        if (!record && v->as.connect.written) {
+            const nmf_ast_item_t *edge = v->as.connect.written;
+            endpoint(b, edge->as.connect.from, NULL);
+            text(b, " -> ");
+            endpoint(b, edge->as.connect.to, NULL);
+            if (edge->as.connect.visits)
+                nmf_printf(b->text, " delay visits(%d)", edge->as.connect.visits);
+            if (edge->as.connect.loops)
+                text(b, " loops");
+            if (edge->as.connect.name.text.size) {
+                text(b, " as ");
+                name(b, edge->as.connect.name);
+            }
+            break;
+        }
         if (record || !v->as.connect.pulse || v->as.connect.name.text.data ||
             v->as.connect.delivery != NMF_LINK)
             text(b, v->as.connect.delivery == NMF_ENQUEUE ? "enqueue " :
@@ -1316,12 +1331,7 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         }
         endpoint(b, v->as.connect.from, record);
         text(b, " -> ");
-        if (!record && v->as.connect.written_to) {
-            endpoint(b, v->as.connect.written_to, NULL);
-            if (v->as.connect.written_loops)
-                text(b, " loops");
-        } else
-            endpoint(b, v->as.connect.to, record);
+        endpoint(b, v->as.connect.to, record);
         if (v->as.connect.delays) {
             const nmf_ast_value_t *delays = v->as.connect.delays;
             text(b, " { ");

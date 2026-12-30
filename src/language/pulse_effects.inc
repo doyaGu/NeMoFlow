@@ -220,12 +220,6 @@ static void competing(access_t *left, access_t *right, binding_t *source, nmf_sp
             }
 }
 
-static bool delayed(const nmf_ast_value_t *v)
-{
-    return v && ((v->kind == NMF_VALUE_UNSIGNED && v->as.unsigned_integer) ||
-                 (v->kind == NMF_VALUE_SIGNED && v->as.signed_integer > 0));
-}
-
 static bool proximity(const nmf_ast_item_t *v)
 {
     return known(v->as.node.guid) ? nmf_guid_equal(v->as.node.guid, (nmf_guid_t){0x2a2a63ca, 0x00826175})
@@ -376,9 +370,7 @@ static void propagation(propagation_t *p, graph_t *g)
         else if (v->as.connect.remote_to && a.slot)
             arc(&a.slot->publishes, qualified_data(g, to), v);
         else if (a.kind == SEND || a.kind == RELAY) {
-            const nmf_ast_value_t *r = v->as.connect.delays;
-            if (r && delayed(nmf_ast_record_field(r, "current_delay")) &&
-                delayed(nmf_ast_record_field(r, "initial_delay")))
+            if (delayed(v))
                 continue;
             subscribe(p, g, from, activation(g, to), v);
         } else if (a.kind == POUT && a.slot && (z.kind == POUT || z.kind == LOCAL))
