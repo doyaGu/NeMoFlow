@@ -27,10 +27,10 @@ script "Saved slots" {
         pin Flag: bool = true;
         pout Result: int = 2147483647;
         local Empty: str = "";
-        link Start -> Done;
+        Start -> Done;
     }
-    link Start -> "Inner data".in[0];
-    link "Inner data".out[0] -> Done;
+    Start -> "Inner data".in[0];
+    "Inner data".out[0] -> Done;
 }
 ]=])
 
@@ -39,7 +39,18 @@ function(roundtrip name body)
     set(base "${SCRATCH}/${name}.nms")
     set(exported "${SCRATCH}/${name}.back.nmf")
     set(rebuilt "${SCRATCH}/${name}.again.nms")
-    file(WRITE "${source}" "${body}")
+    if(name STREQUAL "settings")
+        set(input "${body}")
+        string(REPLACE "pin FromSetting: int;" "pin FromSetting: int from \"Saved mask\";" input "${input}")
+        string(REPLACE "pin Input: int;" "pin Input: int from Options;" input "${input}")
+        string(REPLACE "local Last:" "export inout local Last:" input "${input}")
+        string(REPLACE "Value: int = 1;" "Value: int = 1 writes Inner.Last;" input "${input}")
+        string(REGEX REPLACE " +link [^\n]+\n" "" input "${input}")
+    else()
+        set(input "${body}")
+        string(REGEX REPLACE "(\n +)([^\n;]+ -> )" "\\1link \\2" body "${body}")
+    endif()
+    file(WRITE "${source}" "${input}")
     run_cli(0 "" compile --new "${source}" -o "${base}")
     run_cli(0 "" decompile "${base}" -o "${exported}")
     file(READ "${exported}" actual)

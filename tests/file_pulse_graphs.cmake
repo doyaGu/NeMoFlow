@@ -57,22 +57,22 @@ script "Nested relay" {
             in Start;
             out Done;
             @[priority: -2147483648] node relay: Nop;
-            link Start -> relay.in[0];
-            link relay.out[0] -> Done;
+            Start -> relay.in[0];
+            relay.out[0] -> Done;
         }
         graph Spare {
             in Start;
             out Done;
-            link Start -> Done;
+            Start -> Done;
         }
         graph Idle {
         }
-        link Start -> "Inner relay".in[0];
-        link "Inner relay".out[0] -> Spare.in[0];
-        link Spare.out[0] -> Done;
+        Start -> "Inner relay".in[0];
+        "Inner relay".out[0] -> Spare.in[0];
+        Spare.out[0] -> Done;
     }
-    link Start -> "Outer hub".in[0];
-    link "Outer hub".out[0] -> Done;
+    Start -> "Outer hub".in[0];
+    "Outer hub".out[0] -> Done;
 }
 ]=])
 file(WRITE "${source}" "${ordinary}")
@@ -80,7 +80,8 @@ run_cli(0 "" compile --new "${source}" -o "${base}")
 run_cli(0 "" decompile "${base}" -o "${exported}")
 file(READ "${exported}" actual)
 file(SHA256 "${base}" base_sha)
-set(expected "@[file_id: 1, base_sha256: \"${base_sha}\"]\n${ordinary}\n")
+string(REGEX REPLACE "(\n +)([^\n;]+ -> )" "\\1link \\2" anchored "${ordinary}")
+set(expected "@[file_id: 1, base_sha256: \"${base_sha}\"]\n${anchored}\n")
 without_editor_rectangles(topology "${actual}")
 if(NOT topology STREQUAL expected)
     message(FATAL_ERROR "Expected the original graph hierarchy and control edges. Got\n${actual}")
@@ -133,7 +134,7 @@ refuse_change(missing_priority "@[priority: -2147483648] " "")
 
 # Keep the child's direct data connection in its own graph.
 string(REPLACE "graph \"Inner relay\" {"
-    "graph \"Inner relay\" {\n            local remembered: bool = false;\n            pin Stored: bool;\n            link remembered -> Stored;"
+    "graph \"Inner relay\" {\n            local remembered: bool = false;\n            pin Stored: bool from remembered;"
     with_data "${ordinary}")
 file(WRITE "${SCRATCH}/data.nmf" "${with_data}")
 run_cli(0 "" compile --new "${SCRATCH}/data.nmf" -o "${SCRATCH}/data.nms")
@@ -151,7 +152,7 @@ file(WRITE "${native}.nmf" [=[
 script NativePriority {
     in Run;
     @[priority: 2147483647] node Copy: Identity;
-    link Run -> Copy.in[0];
+    Run -> Copy.in[0];
 }
 ]=])
 run_cli(0 "" compile --new "${native}.nmf" -o "${native}.nms")
@@ -256,27 +257,26 @@ script Geometry {
         in Begin; out Done;
         node InnerLast: Nop;
         node InnerFirst: Nop;
-        link Begin -> InnerFirst.in[0]; link InnerFirst.out[0] -> InnerLast.in[0];
-        link InnerLast.out[0] -> Done;
+        Begin -> InnerFirst.in[0]; InnerFirst.out[0] -> InnerLast.in[0];
+        InnerLast.out[0] -> Done;
     }
     node Side: Nop;
     @[layout: {width: 260}] node Driver: Nop;
-    node Consumer: Identity;
+    node Consumer: Identity(pin[0]: Producer.pout[0]);
     node Producer: Identity;
     graph Feedback {
         in Begin;
         node CycleTail: Nop;
         node CycleA: Nop;
         node CycleB: Nop;
-        link Begin -> CycleA.in[0]; link CycleA.out[0] -> CycleB.in[0];
-        link Later = CycleB.out[0] -> CycleA.in[0] { current_delay: 0, initial_delay: 1 };
-        link CycleB.out[0] -> CycleTail.in[0];
+        Begin -> CycleA.in[0]; CycleA.out[0] -> CycleB.in[0];
+        CycleB.out[0] -> CycleA.in[0] delay visits(1) as Later;
+        CycleB.out[0] -> CycleTail.in[0];
     }
-    link Run -> Driver.in[0]; link Run -> Feedback.in[0];
-    link Driver.out[0] -> Branch.in[0]; link Driver.out[0] -> Side.in[0];
-    link Branch.out[0] -> Final.in[0]; link Side.out[0] -> Final.in[0];
-    link Final.out[0] -> Done;
-    link Producer.pout[0] -> Consumer.pin[0];
+    Run -> Driver.in[0]; Run -> Feedback.in[0];
+    Driver.out[0] -> Branch.in[0]; Driver.out[0] -> Side.in[0];
+    Branch.out[0] -> Final.in[0]; Side.out[0] -> Final.in[0];
+    Final.out[0] -> Done;
 }
 ]=])
 run_cli(0 "" compile --new "${geometry}.nmf" -o "${geometry}.nms")
@@ -308,9 +308,9 @@ script Started {
     graph Child {
         in Begin; out Finish;
         node Relay: Nop;
-        link Begin -> Relay.in[0]; link Relay.out[0] -> Finish;
+        Begin -> Relay.in[0]; Relay.out[0] -> Finish;
     }
-    link Run -> Child.in[0]; link Child.out[0] -> Done;
+    Run -> Child.in[0]; Child.out[0] -> Done;
 }
 ]=])
 run_cli(0 "" compile --new "${saved}.nmf" -o "${saved}.plain.nms")

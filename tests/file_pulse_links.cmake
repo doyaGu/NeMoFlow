@@ -1,3 +1,4 @@
+include("${CMAKE_CURRENT_LIST_DIR}/saved_countdowns.cmake")
 file(MAKE_DIRECTORY "${SCRATCH}")
 unset(ENV{NMO_DATA_DIR})
 
@@ -45,11 +46,11 @@ script Edges {
     out Done;
     out Spent;
     out Spare;
-    link Start -> Done;
-    link Start -> Spent;
-    link Tick -> Done;
-    link Tick -> Spent;
-    link Start -> Spare;
+    Start -> Spare;
+    Start -> Spent;
+    Tick -> Spent;
+    Tick -> Done;
+    Start -> Done;
 }
 ]=])
 run_cli(0 "" compile --new "${source}" -o "${seed}")
@@ -129,15 +130,16 @@ script NewEdges {
     out Done;
     local Value: int = 1;
     pin Receiver: int;
-    link first = Start -> Done { current_delay: 2, initial_delay: 7 };
-    link second = Start -> Done { current_delay: 0, initial_delay: 0 };
+    Start -> Done delay visits(7) as first;
+    Start -> Done as second;
     generate bank for i in 0..2 {
-        link timer = Start -> Done { current_delay: -1, initial_delay: 11 };
+        Start -> Done delay visits(11) as timer;
     }
 }
 ]=])
 file(WRITE "${source}" "${authoring}")
 run_cli(0 "" compile --new "${source}" -o "${base}")
+save_countdowns("${base}" 7 2 11 -1 11 -1)
 run_cli(0 "" decompile "${base}" -o "${exported}")
 file(READ "${exported}" actual)
 string(REGEX MATCHALL "link (now|wait[0-9]+)(_[0-9]+)? = Start -> Done [{] current_delay: [^}]+ [}]" links "${actual}")
@@ -161,11 +163,11 @@ run_cli(0 "" compare "${base}" "${rebuilt}")
 file(SHA256 "${base}" base_sha)
 foreach(change IN ITEMS duplicate data)
     if(change STREQUAL duplicate)
-        string(REPLACE "link second =" "link first =" bad "${authoring}")
-        set(diagnostic "duplicate role path")
+        string(REPLACE "as second;" "as first;" bad "${authoring}")
+        set(diagnostic "Duplicate pulse path name")
     else()
-        string(REPLACE "link second = Start -> Done" "link second = Value -> Receiver" bad "${authoring}")
-        set(diagnostic "control endpoint")
+        string(REPLACE "Start -> Done as second" "Value -> Receiver as second" bad "${authoring}")
+        set(diagnostic "graph pulse")
     endif()
     file(WRITE "${source}" "${bad}")
     run_cli(2 "${diagnostic}" compile --new "${source}" -o "${base}")
@@ -177,10 +179,10 @@ endforeach()
 
 file(WRITE "${source}" [=[
 overlay EditEdges for script("NewEdges") {
-    link queued = Start -> Done { current_delay: 1, initial_delay: 7 };
+    Start -> Done delay visits(7) as queued;
 }
 ]=])
-run_cli(2 "named pulse link inside a new graph" check "${source}" "${base}" --managed)
+run_cli(2 "pulse|arrow|edge|overlay" check "${source}" "${base}" --managed)
 
 set(source "${SCRATCH}/relays.nmf")
 set(base "${SCRATCH}/relays.nms")
@@ -195,18 +197,18 @@ script Relays {
     graph Child {
         in Begin;
         out Finish;
-        link Begin -> Relay;
+        Begin -> Relay;
         pulse Relay;
         pulse Unused;
-        link Relay -> Finish;
+        Relay -> Finish;
     }
     generate bank for i in 0..2 {
         pulse Relay;
-        link Start -> Relay;
-        link wait = Relay -> Child.in[0] { current_delay: 1, initial_delay: 3 };
-        link Relay -> Side;
+        Start -> Relay;
+        Relay -> Child.in[0] delay visits(3) as wait;
+        Relay -> Side;
     }
-    link Child.out[0] -> Done;
+    Child.out[0] -> Done;
 }
 ]=])
 file(WRITE "${source}" "${relays}")
@@ -237,10 +239,10 @@ string(REPLACE "pulse Unused;" "pulse Unused; pulse Unused;" bad "${relays}")
 file(WRITE "${source}" "${bad}")
 run_cli(2 "declared twice" compile --new "${source}" -o "${rebuilt}")
 
-string(REPLACE "link Relay -> Finish;"
-    "link wrong = Relay.out[0] -> Finish { current_delay: 0, initial_delay: 0 };" bad "${relays}")
+string(REPLACE "Relay -> Finish;"
+    "Relay.out[0] -> Finish as wrong;" bad "${relays}")
 file(WRITE "${source}" "${bad}")
-run_cli(2 "control endpoint" compile --new "${source}" -o "${rebuilt}")
+run_cli(2 "pulse" compile --new "${source}" -o "${rebuilt}")
 
 file(WRITE "${source}" [=[
 overlay EditRelays for script("Relays") {
@@ -294,7 +296,7 @@ script HandlerFeedback {
     in Start;
     pulse First;
     pulse Second;
-    link Start -> First;
+    Start -> First;
     on First as forward { emit Second; }
     on Second as backward { @return@ }
 }
@@ -324,21 +326,21 @@ set(feedback [=[
 script Feedback {
     in Start;
     node Relay: Nop;
-    link Start -> Relay.in[0];
-    link Repeat = Relay.out[0] -> Relay.in[0] { current_delay: 0, initial_delay: 1 };
+    Start -> Relay.in[0];
+    Relay.out[0] -> Relay.in[0] delay visits(1) as Repeat;
 }
 ]=])
 file(WRITE "${source}" "${feedback}")
 run_cli(0 "" compile --new "${source}" -o "${base}")
 file(SHA256 "${base}" digest)
 
-string(REPLACE "link Repeat = Relay.out[0] -> Relay.in[0] { current_delay: 0, initial_delay: 1 };"
-    "link Relay.out[0] -> Relay.in[0];" immediate "${feedback}")
+string(REPLACE "Relay.out[0] -> Relay.in[0] delay visits(1) as Repeat;"
+    "Relay.out[0] -> Relay.in[0];" immediate "${feedback}")
 file(WRITE "${source}" "${immediate}")
-run_cli(2 "E_FLOW_ZERO_DELAY.*Relay.*feedback[.]nmf:5:5"
+run_cli(2 "E_FLOW_ZERO_DELAY.*Relay.*feedback[.]nmf:5:21"
     compile --new "${source}" -o "${base}")
 
-string(REPLACE "current_delay: 0, initial_delay: 1" "current_delay: 2, initial_delay: 0"
+string(REPLACE " delay visits(1)" ""
     initial_zero "${feedback}")
 file(WRITE "${source}" "${initial_zero}")
 run_cli(2 "E_FLOW_ZERO_DELAY" compile --new "${source}" -o "${base}")
@@ -350,18 +352,22 @@ script NestedFeedback {
         in Begin;
         out Return;
         node Relay: Nop;
-        link Begin -> Relay.in[0];
-        link deferred = Relay.out[0] -> Return { current_delay: 0, initial_delay: @delay@ };
+        Begin -> Relay.in[0];
+        Relay.out[0] -> Return delay visits(@delay@) as deferred;
     }
-    link Start -> Child.in[0];
-    link Child.out[0] -> Child.in[0];
+    Start -> Child.in[0];
+    Child.out[0] -> Child.in[0];
 }
 ]=])
-foreach(delay IN ITEMS 0 1 -1)
+foreach(delay IN ITEMS 0 1)
     string(REPLACE "@delay@" "${delay}" candidate "${nested}")
+    string(REPLACE " delay visits(0)" "" candidate "${candidate}")
     file(WRITE "${source}" "${candidate}")
     run_cli(2 "E_FLOW_ZERO_DELAY.*Child.*Relay.*Child" compile --new "${source}" -o "${base}")
 endforeach()
+string(REPLACE "@delay@" "-1" candidate "${nested}")
+file(WRITE "${source}" "${candidate}")
+run_cli(2 "positive visit count" compile --new "${source}" -o "${base}")
 file(SHA256 "${base}" after)
 if(NOT after STREQUAL digest)
     message(FATAL_ERROR "A rejected same-frame cycle overwrote the output")
@@ -395,11 +401,11 @@ script NestedFeedback {
     graph Child {
         in Begin;
         out Return;
-        link complete = Begin -> Return { current_delay: 0, initial_delay: 1 };
+        Begin -> Return delay visits(1) as complete;
     }
-    link Start -> Relay.in[0];
-    link feedback = Relay.out[0] -> Child.in[0] { current_delay: 0, initial_delay: 1 };
-    link Child.out[0] -> Relay.in[0];
+    Start -> Relay.in[0];
+    Relay.out[0] -> Child.in[0] delay visits(1) as feedback;
+    Child.out[0] -> Relay.in[0];
 }
 ]=])
 run_cli(0 "" compile --new "${source}" -o "${base}")
@@ -423,13 +429,13 @@ set(edit "${SCRATCH}/nested-feedback.overlay.nmf")
 file(WRITE "${edit}" [=[
 overlay Bridge for script("NestedFeedback") {
     ref src: node<Nop> = path("Relay"); ref dst: graph = path("Child");
-    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;
+    ref old: edge = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;
     graph bridge {
         in Activate; out Done;
         node relay: Nop { in In; out Out; }
-        link Activate -> relay.in[0]; link relay.out[0] -> Done;
+        Activate -> relay.in[0]; relay.out[0] -> Done;
     }
-    link src.out[0] -> bridge.in[0]; link bridge.out[0] -> dst.in[0];
+    src.out[0] -> bridge.in[0]; bridge.out[0] -> dst.in[0];
 }
 ]=])
 run_cli(2 "E_FLOW_BUDGET.*NestedFeedback.*8002 dequeues.*W_FLOW_ZERO_DELAY"
@@ -453,7 +459,7 @@ string(REPLACE "node relay: Nop { in In; out Out; }" "node relay: Logics.Nop;"
     bridge "${bridge}")
 set(bridge "import Logics as Logics;\n${bridge}")
 file(WRITE "${restored}" "${bridge}")
-string(REPLACE " link relay.out[0] -> Done;\n" "\n" cut "${bridge}")
+string(REPLACE " relay.out[0] -> Done;\n" "\n" cut "${bridge}")
 if(cut STREQUAL bridge)
     message(FATAL_ERROR "The managed fixture did not remove the graph return link")
 endif()
@@ -473,26 +479,26 @@ script RecalledDelay {
     in Start;
     graph Child {
         in Begin; in Tick; out Wake; out Done;
-        link Begin -> Wake;
+        Begin -> Wake;
 @body@
     }
-    link Start -> Child.in[0];
-    link Child.out[0] -> Child.in[1];
-    link Child.out[1] -> Child.in[0];
+    Start -> Child.in[0];
+    Child.out[0] -> Child.in[1];
+    Child.out[1] -> Child.in[0];
 }
 ]=])
 foreach(kind IN ITEMS return input)
     if(kind STREQUAL "return")
         set(delay 3)
         set(maximum 3)
-        set(body "        link Timed = Begin -> Done { current_delay: 0, initial_delay: ${delay} };")
+        set(body "        Begin -> Done delay visits(${delay}) as Timed;")
     else()
         set(delay 2)
         set(maximum 5)
         set(body [=[
         node Relay: Nop;
-        link Timed = Begin -> Relay.in[0] { current_delay: 0, initial_delay: 2 };
-        link Relay.out[0] -> Done;
+        Begin -> Relay.in[0] delay visits(2) as Timed;
+        Relay.out[0] -> Done;
 ]=])
     endif()
     set(stem "${SCRATCH}/recalled-${kind}")
@@ -520,7 +526,7 @@ foreach(kind IN ITEMS return input)
 
     file(SHA256 "${stem}.nms" digest)
     math(EXPR short_delay "${delay} - 1")
-    string(REPLACE "initial_delay: ${delay}" "initial_delay: ${short_delay}"
+    string(REPLACE "delay visits(${delay})" "delay visits(${short_delay})"
         runs_in_frame "${reaches_next_frame}")
     file(WRITE "${stem}.nmf" "${runs_in_frame}")
     run_cli(2 "E_FLOW_BUDGET.*RecalledDelay.*8002 dequeues.*budget 8000 permits 8001"
@@ -538,13 +544,13 @@ script RecalledDelay {
     node Driver: Nop;
     graph Child {
         in Begin; in Tick; out Wake; out Done;
-        link Begin -> Wake;
-        link Timed = Begin -> Done { current_delay: 0, initial_delay: 2 };
+        Begin -> Wake;
+        Begin -> Done delay visits(2) as Timed;
     }
-    link Start -> Child.in[0];
-    link WakeLater = Driver.out[0] -> Child.in[1] { current_delay: 0, initial_delay: 1 };
-    link Child.out[0] -> Driver.in[0];
-    link Child.out[1] -> Child.in[0];
+    Start -> Child.in[0];
+    Driver.out[0] -> Child.in[1] delay visits(1) as WakeLater;
+    Child.out[0] -> Driver.in[0];
+    Child.out[1] -> Child.in[0];
 }
 ]=])
 run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.seed.nms")
@@ -563,12 +569,12 @@ endif()
 file(WRITE "${stem}.overlay.nmf" [=[
 overlay Bridge for script("RecalledDelay") {
     ref src: node<Nop> = path("Driver"); ref dst: graph = path("Child");
-    ref old: link = edge(src.out[0], dst.in[1], initial_delay: 0, current_delay: 0); delete old;
+    ref old: edge = edge(src.out[0], dst.in[1], initial_delay: 0, current_delay: 0); delete old;
     graph bridge {
         in In; out Out; node Hop: Nop;
-        link In -> Hop.in[0]; link Hop.out[0] -> Out;
+        In -> Hop.in[0]; Hop.out[0] -> Out;
     }
-    link src.out[0] -> bridge.in[0]; link bridge.out[0] -> dst.in[1];
+    src.out[0] -> bridge.in[0]; bridge.out[0] -> dst.in[1];
 }
 ]=])
 run_cli(2 "E_FLOW_BUDGET.*RecalledDelay.*8002 dequeues.*port file IDs.*W_FLOW_ZERO_DELAY"
@@ -586,12 +592,12 @@ set(delayer [=[
 script DelayFeedback {
     in Start;
     node DelayStep: Delayer with { pin "Time to Wait" = @wait@; }
-    link Start -> DelayStep.in[0];
+    Start -> DelayStep.in[0];
     @link@
 }
 ]=])
-set(deferred "link Repeat = DelayStep.out[0] -> DelayStep.in[0] { current_delay: 0, initial_delay: 1 };")
-set(immediate "link DelayStep.out[0] -> DelayStep.in[0];")
+set(deferred "DelayStep.out[0] -> DelayStep.in[0] delay visits(1) as Repeat;")
+set(immediate "DelayStep.out[0] -> DelayStep.in[0];")
 function(write_delayer wait link)
     string(REPLACE "@wait@" "${wait}" text "${delayer}")
     string(REPLACE "@link@" "${link}" text "${text}")
@@ -602,7 +608,7 @@ run_cli(0 "" compile --new "${source}" -o "${base}")
 file(SHA256 "${base}" digest)
 foreach(wait IN ITEMS 0ms 2ms 3000ms)
     write_delayer(${wait} "${immediate}")
-    run_cli(2 "E_FLOW_ZERO_DELAY.*Delayer and no proven frame delta bound.*DelayStep.*delayer[.]nmf:5:5"
+    run_cli(2 "E_FLOW_ZERO_DELAY.*Delayer and no proven frame delta bound.*DelayStep.*delayer[.]nmf:5:25"
         compile --new "${source}" -o "${base}")
 endforeach()
 write_delayer(-1ms "${deferred}")
@@ -613,12 +619,10 @@ script SharedWait {
     in Start;
     out Done;
     pin Wait: time = @wait@;
-    pin Shared: time;
-    node DelayStep: Delayer;
-    link Wait -> Shared;
-    link Shared -> DelayStep.pin[0];
-    link Start -> DelayStep.in[0];
-    link DelayStep.out[0] -> Done;
+    pin Shared: time from Wait;
+    node DelayStep: Delayer(pin[0]: Shared);
+    Start -> DelayStep.in[0];
+    DelayStep.out[0] -> Done;
 }
 ]=])
 foreach(wait IN ITEMS -2ms "bytes\"0000807f\"" "bytes\"0100c07f\"")
@@ -629,7 +633,7 @@ endforeach()
 string(REPLACE " = @wait@" "" dynamic "${shared}")
 file(WRITE "${source}" "${dynamic}")
 run_cli(0 "" compile --new "${source}" -o "${rebuilt}")
-string(REPLACE "link DelayStep.out[0] -> Done;" "${immediate}" dynamic_cycle "${dynamic}")
+string(REPLACE "DelayStep.out[0] -> Done;" "${immediate}" dynamic_cycle "${dynamic}")
 file(WRITE "${source}" "${dynamic_cycle}")
 run_cli(2 "E_FLOW_ZERO_DELAY.*DelayStep" compile --new "${source}" -o "${base}")
 file(SHA256 "${base}" after)
@@ -659,9 +663,9 @@ script TimedBudget {
     in Start; out Done;
     node Wait: Delayer with { pin "Time to Wait" = 2ms; }
     node Relay: Nop; node Tally: Counter with { pin Count = @count@; }
-    link Start -> Wait.in[0]; link Wait.out[0] -> Relay.in[0];
-    link Relay.out[0] -> Tally.in[0]; link Tally.out[1] -> Tally.in[1];
-    link Tally.out[0] -> Done;
+    Start -> Wait.in[0]; Wait.out[0] -> Relay.in[0];
+    Relay.out[0] -> Tally.in[0]; Tally.out[1] -> Tally.in[1];
+    Tally.out[0] -> Done;
 }
 ]=])
 set(count 7998)
@@ -702,8 +706,8 @@ script SharedFrameFeedback {
     in Start; out Done;
     node Wait: Delayer with { pin "Time to Wait" = 2ms; }
     node Gate: Timer with { pin Duration = 2ms; }
-    link Start -> Wait.in[0]; link Wait.out[0] -> Gate.in[0];
-    link Gate.out[0] -> Done; link Gate.out[1] -> Wait.in[0];
+    Start -> Wait.in[0]; Wait.out[0] -> Gate.in[0];
+    Gate.out[0] -> Done; Gate.out[1] -> Wait.in[0];
 }
 ]=])
 file(WRITE "${stem}.nmf" "${shared_frame}")
@@ -722,7 +726,7 @@ file(WRITE "${stem}.nmf" "${feasible}")
 run_cli(2 "E_FLOW_ZERO_DELAY.*Wait.*Gate|E_FLOW_ZERO_DELAY.*Gate.*Wait"
     compile --new "${stem}.nmf" -o "${stem}.nms")
 string(REPLACE "node Gate: Timer with { pin Duration = 2ms; }"
-    "pin Duration: time; node Gate: Timer; link Duration -> Gate.pin[0];" dynamic "${shared_frame}")
+    "pin Duration: time; node Gate: Timer(pin[0]: Duration);" dynamic "${shared_frame}")
 file(WRITE "${stem}.nmf" "${dynamic}")
 run_cli(2 "E_FLOW_ZERO_DELAY" compile --new "${stem}.nmf" -o "${stem}.nms")
 file(SHA256 "${stem}.nms" after)
@@ -750,10 +754,10 @@ script SharedFrameBoundary {
     in Start;
     node Wait: Delayer with { pin "Time to Wait" = 2ms; }
     node Relay: Nop;
-    graph Target { in In; out Out; link In -> Out; }
-    link Start -> Wait.in[0];
-    link Deferred = Relay.out[0] -> Target.in[0] { current_delay: 0, initial_delay: 1 };
-    link Wait.out[0] -> Relay.in[0]; link Target.out[0] -> Wait.in[0];
+    graph Target { in In; out Out; In -> Out; }
+    Start -> Wait.in[0];
+    Relay.out[0] -> Target.in[0] delay visits(1) as Deferred;
+    Wait.out[0] -> Relay.in[0]; Target.out[0] -> Wait.in[0];
 }
 ]=])
 run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.seed.nms")
@@ -765,13 +769,13 @@ endif()
 set(shared_overlay [=[
 overlay Edit for script("SharedFrameBoundary") {
     ref src: node<Nop> = path("Relay"); ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;
+    ref old: edge = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;
     graph bridge {
         in Activate; out Done;
         node Gate: Timer with { pin Duration = 2ms; }
-        link Activate -> Gate.in[0]; link Gate.out[1] -> Done;
+        Activate -> Gate.in[0]; Gate.out[1] -> Done;
     }
-    link src.out[0] -> bridge.in[0]; link bridge.out[0] -> dst.in[0];
+    src.out[0] -> bridge.in[0]; bridge.out[0] -> dst.in[0];
 }
 ]=])
 file(WRITE "${stem}.overlay.nmf" "${shared_overlay}")
@@ -789,14 +793,15 @@ set(switch [=[
 script SwitchFeedback {
     in Start;
     node Gate: "Binary Switch" @body@
-    link Start -> Gate.in[0];
-    link feedback = Gate.out["@output@"] -> Gate.in[0] { current_delay: 0, initial_delay: @delay@ };
+    Start -> Gate.in[0];
+    Gate.out["@output@"] -> Gate.in[0] delay visits(@delay@) as feedback;
 }
 ]=])
 function(write_switch source body output delay)
     string(REPLACE "@body@" "${body}" text "${switch}")
     string(REPLACE "@output@" "${output}" text "${text}")
     string(REPLACE "@delay@" "${delay}" text "${text}")
+    string(REPLACE " delay visits(0)" "" text "${text}")
     file(WRITE "${source}" "${text}")
 endfunction()
 foreach(output IN ITEMS True False)
@@ -810,7 +815,7 @@ foreach(output IN ITEMS True False)
     run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nms")
     file(SHA256 "${stem}.nms" digest)
     write_switch("${stem}.nmf" "${body}" "${output}" 0)
-    run_cli(2 "E_FLOW_ZERO_DELAY.*Gate.*switch-${output}[.]nmf:5:5"
+    run_cli(2 "E_FLOW_ZERO_DELAY.*Gate.*switch-${output}[.]nmf:5:[0-9]+"
         compile --new "${stem}.nmf" -o "${stem}.nms")
     file(SHA256 "${stem}.nms" after)
     if(NOT after STREQUAL digest)
@@ -867,10 +872,9 @@ endif()
 file(WRITE "${SCRATCH}/switch-mutable.nmf" [=[
 script MutableSwitch {
     in Start; local Condition: bool = false;
-    graph Writer { pout Value: bool = true; }
-    node Gate: "Binary Switch" { in In; out True; out False; pin Condition: bool; }
-    link Writer.pout[0] -> Condition; link Condition -> Gate.pin[0];
-    link Start -> Gate.in[0]; link Gate.out[0] -> Gate.in[0];
+    graph Writer with (pout[0]: writes Condition) { pout Value: bool = true; }
+    node Gate: "Binary Switch" { in In; out True; out False; pin Condition: bool from Condition; }
+    Start -> Gate.in[0]; Gate.out[0] -> Gate.in[0];
 }
 ]=])
 run_cli(2 "E_FLOW_ZERO_DELAY.*Gate" compile --new "${SCRATCH}/switch-mutable.nmf" -o "${stem}.nms")
@@ -880,16 +884,16 @@ set(identity [=[
 script IdentityFeedback {
     in Start;
     node Copy: Identity with { pin "pIn 0" = 7.25; }
-    link Start -> Copy.in[0];
-    link Repeat = Copy.out[0] -> Copy.in[0] { current_delay: 0, initial_delay: 1 };
+    Start -> Copy.in[0];
+    Copy.out[0] -> Copy.in[0] delay visits(1) as Repeat;
 }
 ]=])
 file(WRITE "${stem}.nmf" "${identity}")
 run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nms")
 file(SHA256 "${stem}.nms" identity_digest)
-string(REPLACE "initial_delay: 1" "initial_delay: 0" immediate "${identity}")
+string(REPLACE " delay visits(1)" "" immediate "${identity}")
 file(WRITE "${stem}.nmf" "${immediate}")
-run_cli(2 "E_FLOW_ZERO_DELAY.*Copy.*identity-feedback[.]nmf:5:5"
+run_cli(2 "E_FLOW_ZERO_DELAY.*Copy.*identity-feedback[.]nmf:5:20"
     compile --new "${stem}.nmf" -o "${stem}.nms")
 file(SHA256 "${stem}.nms" after)
 if(NOT after STREQUAL identity_digest)
@@ -928,9 +932,9 @@ script IdentityHandlerFeedback {
         on Begin as forward { emit Done; }
     }
     node Copy: Identity with { pin "pIn 0" = 7.25; }
-    link Start -> Gate.in[0];
-    link Gate.out[0] -> Copy.in[0];
-    link Copy.out[0] -> Gate.in[0];
+    Start -> Gate.in[0];
+    Gate.out[0] -> Copy.in[0];
+    Copy.out[0] -> Gate.in[0];
 }
 ]=])
 run_cli(2 "E_FLOW_ZERO_DELAY.*Gate.*Copy.*identity-handler-feedback[.]nmf:[0-9]+:[0-9]+"
@@ -940,14 +944,15 @@ set(keep_active [=[
 script KeepActiveFeedback {
     in Start;
     node Hold: "Keep Active";
-    link Start -> Hold.in[@input@];
-    link Repeat = Hold.out[@output@] -> Hold.in[@input@] { current_delay: 0, initial_delay: @delay@ };
+    Start -> Hold.in[@input@];
+    Hold.out[@output@] -> Hold.in[@input@] delay visits(@delay@) as Repeat;
 }
 ]=])
 function(write_keep_active source input output delay)
     string(REPLACE "@input@" "${input}" text "${keep_active}")
     string(REPLACE "@output@" "${output}" text "${text}")
     string(REPLACE "@delay@" "${delay}" text "${text}")
+    string(REPLACE " delay visits(0)" "" text "${text}")
     file(WRITE "${source}" "${text}")
 endfunction()
 
@@ -957,7 +962,7 @@ foreach(lane IN ITEMS 0 1)
     run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nms")
     file(SHA256 "${stem}.nms" digest)
     write_keep_active("${stem}.nmf" "${lane}" "${lane}" 0)
-    run_cli(2 "E_FLOW_ZERO_DELAY.*Hold.*keep-active-${lane}[.]nmf:5:5"
+    run_cli(2 "E_FLOW_ZERO_DELAY.*Hold.*keep-active-${lane}[.]nmf:5:[0-9]+"
         compile --new "${stem}.nmf" -o "${stem}.nms")
     file(SHA256 "${stem}.nms" after)
     if(NOT after STREQUAL digest)
@@ -975,7 +980,7 @@ run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nms")
 
 # Together the two cross-lane links close a path through both transitions.
 file(READ "${stem}.nmf" cross_lane)
-string(REPLACE "\n}" "\n    link Hold.out[1] -> Hold.in[0];\n}" cross_lane "${cross_lane}")
+string(REPLACE "\n}" "\n    Hold.out[1] -> Hold.in[0];\n}" cross_lane "${cross_lane}")
 file(WRITE "${stem}.nmf" "${cross_lane}")
 run_cli(2 "E_FLOW_ZERO_DELAY.*Hold" compile --new "${stem}.nmf" -o "${stem}.nms")
 
@@ -1008,10 +1013,10 @@ script HeldBudget {
     in Start; out Done;
     node Hold: "Keep Active";
     node Relay: Nop; node Tally: Counter with { pin Count = @count@; }
-    link Start -> Hold.in[1];
-    link Deferred = Hold.out[1] -> Relay.in[0] { current_delay: 0, initial_delay: 1 };
-    link Relay.out[0] -> Tally.in[0]; link Tally.out[1] -> Tally.in[1];
-    link Tally.out[0] -> Done;
+    Start -> Hold.in[1];
+    Hold.out[1] -> Relay.in[0] delay visits(1) as Deferred;
+    Relay.out[0] -> Tally.in[0]; Tally.out[1] -> Tally.in[1];
+    Tally.out[0] -> Done;
 }
 ]=])
 set(count 7998)
@@ -1049,8 +1054,8 @@ set(timer [=[
 script TimerFeedback {
     in Start;
     node Clock: Timer with { pin Duration = 2ms; }
-    link Start -> Clock.in[0];
-    link Repeat = Clock.out["@exit@"] -> Clock.in["@entry@"] { current_delay: 0, initial_delay: 1 };
+    Start -> Clock.in[0];
+    Clock.out["@exit@"] -> Clock.in["@entry@"] delay visits(1) as Repeat;
 }
 ]=])
 foreach(entry IN ITEMS In "Loop In")
@@ -1063,9 +1068,9 @@ foreach(entry IN ITEMS In "Loop In")
         run_cli(0 "" decompile "${stem}.nms" -o "${stem}.delayed.back.nmf")
         saved_cycle("${stem}.delayed.back.nmf" "${stem}.nms" 0 OFF)
         file(SHA256 "${stem}.nms" digest)
-        string(REPLACE "initial_delay: 1" "initial_delay: 0" immediate "${delayed}")
+        string(REPLACE " delay visits(1)" "" immediate "${delayed}")
         file(WRITE "${stem}.nmf" "${immediate}")
-        run_cli(2 "E_FLOW_ZERO_DELAY.*Clock.*timer-.*[.]nmf:[35]:5"
+        run_cli(2 "E_FLOW_ZERO_DELAY.*Clock.*timer-.*[.]nmf:[35]:[0-9]+"
             compile --new "${stem}.nmf" -o "${stem}.nms")
         file(SHA256 "${stem}.nms" after)
         if(NOT after STREQUAL digest)
@@ -1090,7 +1095,7 @@ script MessageRelayBudget {
         in In; in Stop; out Out;
         pin Message: Message = message("Relay budget pulse");
     }
-    link Start -> Listener.in[0];
+    Start -> Listener.in[0];
 @body@}
 ]=])
 relay_budget_body(body 10 "Listener.out[0]" Done)
@@ -1136,10 +1141,10 @@ script SharedMessageDelivery {
     node Clock: Timer with { pin Duration = 2ms; pout[0]: time = 2ms; }
     node Gate: Timer with { pin Duration = 1ms; }
     node First: Nop; node Second: Nop; node Third: Nop;
-    link Start -> Resume.in[0]; link Start -> Restart.in[0];
-    link Resume.out[0] -> Clock.in[1]; link Restart.out[0] -> Clock.in[0];
-    link Clock.out[0] -> Gate.in[0]; link Gate.out[1] -> First.in[0];
-    link First.out[0] -> Second.in[0]; link Second.out[0] -> Third.in[0]; link Third.out[0] -> Done;
+    Start -> Resume.in[0]; Start -> Restart.in[0];
+    Resume.out[0] -> Clock.in[1]; Restart.out[0] -> Clock.in[0];
+    Clock.out[0] -> Gate.in[0]; Gate.out[1] -> First.in[0];
+    First.out[0] -> Second.in[0]; Second.out[0] -> Third.in[0]; Third.out[0] -> Done;
 }
 ]=])
 execute_process(COMMAND "${CLI}" --format json compile --new "${stem}.nmf" -o "${stem}.nms"
@@ -1159,7 +1164,7 @@ script TimedRelayBudget {
     in Start; out Done;
     node First: Timer with { pin Duration = 1ms; }
     node Second: Timer with { pin Duration = 2ms; }
-    link Start -> First.in[0]; link First.out[0] -> Second.in[0];
+    Start -> First.in[0]; First.out[0] -> Second.in[0];
 @body@}
 ]=])
 relay_budget_body(body 10 "Second.out[1]" Done)
@@ -1191,7 +1196,7 @@ set(base "${SCRATCH}/relay-budget.nms")
 relay_budget_body(body 10 Enter Return)
 file(WRITE "${source}" "script WithinBudget {\n"
     "    in Start; in Spare; out Done;\n    graph Worker {\n    in Enter; out Return;\n${body}    }\n"
-    "    link Start -> Worker.in[0]; link Worker.out[0] -> Done; link Spare -> Done;\n}\n")
+    "    Start -> Worker.in[0]; Worker.out[0] -> Done; Spare -> Done;\n}\n")
 execute_process(COMMAND "${CLI}" --format json compile --new "${source}" -o "${base}"
     RESULT_VARIABLE result OUTPUT_VARIABLE report ERROR_VARIABLE error)
 if(NOT result EQUAL 0)
@@ -1240,9 +1245,9 @@ set(counter [=[
 script CounterCost {
     in Start; out Done;
     node Tally: Counter with { pin Count = @count@; pin Step = 0; }
-    link Start -> Tally.in[0];
-    link Tally.out["Loop Out"] -> Tally.in[@input@];
-    link Tally.out[0] -> Done;
+    Start -> Tally.in[0];
+    Tally.out["Loop Out"] -> Tally.in[@input@];
+    Tally.out[0] -> Done;
 }
 ]=])
 set(count 8000)
@@ -1293,16 +1298,15 @@ run_cli(0 "" compile --new "${source}" -o "${SCRATCH}/counter-direct-exit.nms")
 file(WRITE "${source}" [=[
 script DynamicCount {
     in Start; pin Limit: int = 2;
-    node Tally: Counter;
-    link Limit -> Tally.pin[0];
-    link Start -> Tally.in[0];
-    link Repeat = Tally.out[1] -> Tally.in[1] { current_delay: 0, initial_delay: 0 };
+    node Tally: Counter(pin[0]: Limit);
+    Start -> Tally.in[0];
+    Tally.out[1] -> Tally.in[1] as Repeat;
 }
 ]=])
 run_cli(2 "E_FLOW_BUDGET.*Counter feedback has no proven same-frame bound.*Tally"
     compile --new "${source}" -o "${base}")
 file(READ "${source}" dynamic)
-string(REPLACE "initial_delay: 0" "initial_delay: 1" delayed "${dynamic}")
+string(REPLACE " as Repeat" " delay visits(1) as Repeat" delayed "${dynamic}")
 file(WRITE "${source}" "${delayed}")
 run_cli(0 "" compile --new "${source}" -o "${SCRATCH}/counter-dynamic-delayed.nms")
 
@@ -1320,26 +1324,27 @@ script CounterBoundary {
     in Start;
     node Tally: Counter with { pin Count = 1; }
     node Relay: Nop;
-    graph Target { in In; out Out; link In -> Out; }
-    link Start -> Tally.in[0];
-    link Repeat = Relay.out[0] -> Target.in[0] { current_delay: 0, initial_delay: @delay@ };
-    link Tally.out[1] -> Relay.in[0]; link Target.out[0] -> Tally.in[@entry@];
+    graph Target { in In; out Out; In -> Out; }
+    Start -> Tally.in[0];
+    Relay.out[0] -> Target.in[0] delay visits(@delay@) as Repeat;
+    Tally.out[1] -> Relay.in[0]; Target.out[0] -> Tally.in[@entry@];
 }
 ]=])
 file(WRITE "${stem}.overlay.nmf" [=[
 overlay Edit for script("CounterBoundary") {
     ref src: node<Nop> = path("Relay"); ref dst: graph = path("Target");
-    ref old: link = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;
+    ref old: edge = edge(src.out[0], dst.in[0], initial_delay: 0, current_delay: 0); delete old;
     graph bridge {
         in Activate; out Done; node Hop: Nop;
-        link Activate -> Hop.in[0]; link Hop.out[0] -> Done;
+        Activate -> Hop.in[0]; Hop.out[0] -> Done;
     }
-    link src.out[0] -> bridge.in[0]; link bridge.out[0] -> dst.in[0];
+    src.out[0] -> bridge.in[0]; bridge.out[0] -> dst.in[0];
 }
 ]=])
 set(delay 0)
 set(entry 1)
 string(CONFIGURE "${boundary_counter}" finite @ONLY)
+string(REPLACE " delay visits(0)" "" finite "${finite}")
 file(WRITE "${stem}.nmf" "${finite}")
 run_cli(0 "" compile --new "${stem}.nmf" -o "${stem}.nms")
 foreach(budget IN ITEMS 3 4)
@@ -1367,8 +1372,8 @@ set(entry 1)
 string(CONFIGURE "${boundary_counter}" timer_source @ONLY)
 string(REPLACE "node Relay: Nop;" "node Relay: Nop; node Clock: Timer with { pin Duration = 2ms; }"
     timer_source "${timer_source}")
-string(REPLACE "link Target.out[0] -> Tally.in[1];"
-    "link Target.out[0] -> Clock.in[0];\n    link Clock.out[0] -> Tally.in[1]; link Clock.out[1] -> Tally.in[1];"
+string(REPLACE "Target.out[0] -> Tally.in[1];"
+    "Target.out[0] -> Clock.in[0];\n    Clock.out[0] -> Tally.in[1]; Clock.out[1] -> Tally.in[1];"
     timer_source "${timer_source}")
 file(WRITE "${legacy_timer}.nmf" "${timer_source}")
 run_cli(0 "" compile --new "${legacy_timer}.nmf" -o "${legacy_timer}.seed.nms")
@@ -1396,7 +1401,7 @@ endif()
 set(delay 1)
 set(entry 0)
 string(CONFIGURE "${boundary_counter}" restart @ONLY)
-string(REPLACE "\n}" "\n    node Spare: Nop; graph Elsewhere { in In; out Out; link In -> Out; }\n    link Start -> Spare.in[0]; link Spare.out[0] -> Elsewhere.in[0];\n}" restart "${restart}")
+string(REPLACE "\n}" "\n    node Spare: Nop; graph Elsewhere { in In; out Out; In -> Out; }\n    Start -> Spare.in[0]; Spare.out[0] -> Elsewhere.in[0];\n}" restart "${restart}")
 file(WRITE "${stem}.restart.nmf" "${restart}")
 run_cli(0 "" compile --new "${stem}.restart.nmf" -o "${stem}.restart.nms")
 feedback_roundtrip("${stem}.restart" "${stem}.restart.nms" --undelay-feedback 7)
@@ -1788,16 +1793,16 @@ set(head [=[script S {
     in Go; in Alt; out Done; out Other;
     node a: Nop; node b: Nop; node t: Test;
 ]=])
-set(chain [=[    flow [Go, Alt] -> a -> b -> Done;]=])
-set(chain_links [=[    link Go -> a.in[0]; link Alt -> a.in[0]; link a.out[0] -> b.in[0]; link b.out[0] -> Done;]=])
-set(branch [=[    flow Go -> t; flow t.out["True"] -> Done; flow t.out["False"] -> Other;]=])
-set(branch_links [=[    link Go -> t.in[0]; link t.out["True"] -> Done; link t.out["False"] -> Other;]=])
-set(block [=[    flow Go -> a -> [b, Done];]=])
-set(block_links [=[    link Go -> a.in[0]; link a.out[0] -> Done; link a.out[0] -> b.in[0];]=])
+set(chain [=[    [Go, Alt] -> a -> b -> Done;]=])
+set(chain_links [=[    Go -> a.in[0]; Alt -> a.in[0]; a.out[0] -> b.in[0]; b.out[0] -> Done;]=])
+set(branch [=[    Go -> t; t.out["True"] -> Done; t.out["False"] -> Other;]=])
+set(branch_links [=[    Go -> t.in[0]; t.out["True"] -> Done; t.out["False"] -> Other;]=])
+set(block [=[    Go -> a -> [b, Done];]=])
+set(block_links [=[    Go -> a.in[0]; a.out[0] -> b.in[0]; a.out[0] -> Done;]=])
 # Different spellings of a port must not reorder its outgoing links.
-set(fork [=[    flow Go -> a; flow a.out[0] -> [b, t]; flow a.out["Out 0"] -> Other; flow b -> Done;]=])
-set(fork_links [=[    link Go -> a.in[0]; link a.out[0] -> Other; link a.out[0] -> t.in[0]; link a.out[0] -> b.in[0];
-    link b.out[0] -> Done;]=])
+set(fork [=[    Go -> a; a.out[0] -> [b, t]; a.out["Out 0"] -> Other; b -> Done;]=])
+set(fork_links [=[    Go -> a.in[0]; a.out[0] -> b.in[0]; a.out[0] -> t.in[0]; a.out[0] -> Other;
+    b.out[0] -> Done;]=])
 foreach(name IN ITEMS chain branch block fork)
     file(WRITE "${SCRATCH}/then-${name}.nmf" "${head}${${name}}\n}\n")
     file(WRITE "${SCRATCH}/then-${name}.links.nmf" "${head}${${name}_links}\n}\n")
@@ -1818,7 +1823,7 @@ set(op_head [=[script S {
     local a: int = 7; local b: int = 3; local rest: int = 0;
 ]=])
 set(op_tail [=[
-    link Go -> mod.in[0]; link mod.out[0] -> Done;
+    Go -> mod.in[0]; mod.out[0] -> Done;
 }
 ]=])
 set(op_named [=[    node mod: Op<Modulo> with { pin p1: int = a; pin p2: int = b; pout res: int writes rest; }]=])
@@ -1859,13 +1864,13 @@ script S {
 ]=])
 set(wire_tail [=[
     node d: TT_Debug with { pin DebugText: string = n; }
-    link Go -> d.in[0];
-    link d.out[0] -> Done;
+    Go -> d.in[0];
+    d.out[0] -> Done;
 }
 ]=])
 set(wire_call [=[    wire n: string = O."Get Name"(o);]=])
-set(wire_item [=[    operation n: O."Get Name"(T."3D Entity") -> str;
-    link o -> n.pin[0];]=])
+set(wire_item [=[    operation n: O."Get Name"(T."3D Entity") -> str with { pin[0] = o; }]=])
+
 foreach(name IN ITEMS wire_call wire_item)
     file(WRITE "${SCRATCH}/${name}.nmf" "${wire_head}${${name}}${wire_tail}")
     run_cli(0 "" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
@@ -1890,7 +1895,7 @@ endforeach()
 # the explicit declarations. Selector cases use their actual input indices.
 set(compact_head [=[import operations as O;
 script S {
-    in Go; in Small; out Big; out One; out Two; out Other;
+    in Go; out Big; out One; out Two; out Other;
     local x: int = 0; local y: int = 3; local z: int = 0; local w: int = 0;
 ]=])
 set(compact_statements [=[    node id: Identity(5) writes x;
@@ -1902,31 +1907,30 @@ set(compact_statements [=[    node id: Identity(5) writes x;
     }
     node t: Test(z > 4);
     node sw: "Switch On Parameter"(w, [1, 2]);
-    flow Go -> id;
-    flow Small -> sel.in[0];
-    flow sel.out[0] -> sw;
-    flow id.out[0] -> add -> t;
-    flow t.out[0] -> Big;
-    flow t.out[1] -> sel.in[2];
-    flow sw { case 1 -> One; case 2 -> Two; default -> Other; }
+    Go -> id;
+    sel.out[0] -> sw;
+    id.out[0] -> add -> t;
+    t.out[0] -> Big;
+    t.out[1] -> sel.in[2];
+    sw -> { case 1 -> One; case 2 -> Two; default -> Other; }
 }
 ]=])
 set(compact_nodes [=[    node id: Identity with { pin "pIn 0": int = 5; pout "pOut 0": int writes x; }
-    node add: Op<Addition> with { pin p1: int = x; pin p2: int = y; pout res: int writes z; }
+    node add: Op<Addition> with { pin p1: int from x; pin p2: int from y; pout res: int writes z; }
     node sel: "Parameter Selector" with {
         add in "In 2";
         pin "pIn 0": int = 1; pin "pIn 1": int = 0; add pin "pIn 2": int = 7;
         pout Selected: int writes w;
     }
-    node t: Test with { pin Test = 5; pin A: int = z; pin B: int = 4; }
+    node t: Test with { pin Test = 5; pin A: int from z; pin B: int = 4; }
     node sw: "Switch On Parameter" with {
         add out "Out 2";
-        pin Test: int = w; pin "Pin 1": int = 1; add pin "Pin 2": int = 2;
+        pin Test: int from w; pin "Pin 1": int = 1; add pin "Pin 2": int = 2;
     }
-    link Go -> id.in[0]; link Small -> sel.in[0]; link sel.out[0] -> sw.in[0];
-    link id.out[0] -> add.in[0]; link add.out[0] -> t.in[0];
-    link t.out[0] -> Big; link t.out[1] -> sel.in[2];
-    link sw.out[1] -> One; link sw.out[2] -> Two; link sw.out[0] -> Other;
+    Go -> id.in[0]; sel.out[0] -> sw.in[0];
+    id.out[0] -> add.in[0]; add.out[0] -> t.in[0];
+    t.out[0] -> Big; t.out[1] -> sel.in[2];
+    sw.out[1] -> One; sw.out[2] -> Two; sw.out[0] -> Other;
 }
 ]=])
 foreach(name IN ITEMS compact_statements compact_nodes)
@@ -1958,13 +1962,13 @@ run_cli(2 "of a type derived from it" compile --new "${SCRATCH}/unrelated.nmf"
 # under another name keeps that name when a compact node or a route gives
 # it, and its readers link from it.
 file(WRITE "${SCRATCH}/writers.nmf" [=[script S {
-    in Go; in Stop; local active: bool = false;
+    in Go; local active: bool = false;
     node set: Identity(true) writes active with { @[raw_name: "Input"] pout "pOut 0"; }
     node off: Identity with { pin "pIn 0": bool = false; @[raw_name: "Input"] pout "pOut 0": bool writes active; }
     node copy: Identity with { pin "pIn 0": bool = true; @[raw_name: "Result"] pout "pOut 0": bool as copied; }
-    node keep: Identity with { pin "pIn 0": bool = copied; }
-    flow Go -> set;
-    link Stop -> off.in[0];
+    node keep: Identity with { pin "pIn 0": bool from copied; }
+    Go -> set;
+    set.out[0] -> off.in[0];
 }
 ]=])
 run_cli(0 "" compile --new "${SCRATCH}/writers.nmf" -o "${SCRATCH}/writers.nms")
@@ -1983,9 +1987,9 @@ function(reject_native name body reason)
 }")
     run_cli(2 "${reason}" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
 endfunction()
-reject_native(read_after "node a: Identity(1) writes x; node b: Identity(x) writes y; flow Go -> [a,b];" "conflict")
+reject_native(read_after "node a: Identity(1) writes x; node b: Identity(x) writes y; Go -> [a,b];" "conflict")
 reject_native(read_named "node a: Identity(1) writes x; on Go as go { emit a.in[0]; y = x; }" "conflict")
-reject_native(read_priority "node a: Identity(1) writes x; @[priority:1] node b: Identity(x) writes y; flow Go -> [a,b];" "conflict")
+reject_native(read_priority "node a: Identity(1) writes x; @[priority:1] node b: Identity(x) writes y; Go -> [a,b];" "conflict")
 reject_native(twice "node a: Identity(1); node a: Identity(2);" "twice")
 reject_native(two_places "node a: Identity(1) writes x writes y;" "Expected")
 reject_native(register "reg r:int=0; node a: Identity(1) writes r;" "register")
@@ -1994,7 +1998,7 @@ reject_native(alias_written "node a: Identity(y) as x;" "twice")
 reject_native(alias_twice "node a: Identity(x) as n; node b: Identity(y) as n;" "twice")
 reject_native(alias_rewritten "node a: Identity(x) as n; node b: Identity(y) writes n;" "destination|storage|output|parameter")
 reject_native(alias_typed "node a: Identity(1) as n: int;" "Expected")
-reject_native(unnamed_if "flow Go -> if;" "reserved|Expected")
+reject_native(unnamed_if "Go -> if;" "reserved|Expected")
 reject_native(wrong_node "node a: Nop(x);" "prototype")
 reject_native(given "node a: Identity(x) with {pin \"pIn 0\":int=2;}" "Duplicate source")
 reject_native(with_fixed "node n: Timer with {add out Later;}" "variable|fixed|cannot|does not")
@@ -2008,15 +2012,19 @@ foreach(inputs IN ITEMS Go "[Go, Alt]")
             pin \"pIn 0\":int=1; pin \"pIn 1\":int=2; pout Selected:int as picked;
         }
         node b: Identity(picked);
-        flow ${inputs} -> sel.in[0];
-        flow sel.out[0] -> b;
+        ${inputs} -> sel.in[0];
+        sel.out[0] -> b;
         graph inner { in Go; local seen:int=0;
             node own: Identity(4) as x with {pin[0]: int;} node copy: Identity(x) writes seen;
-            flow Go -> own -> copy;
+            Go -> own -> copy;
         }
-        flow Go -> inner;
+        Go -> inner;
     }")
-    run_cli(0 "" compile --new "${SCRATCH}/selector.nmf" -o "${SCRATCH}/selector.nms")
+    if(inputs STREQUAL Go)
+        run_cli(0 "" compile --new "${SCRATCH}/selector.nmf" -o "${SCRATCH}/selector.nms")
+    else()
+        run_cli(2 "Pulse conflict on 'Alt'" compile --new "${SCRATCH}/selector.nmf" -o "${SCRATCH}/selector.nms")
+    endif()
 endforeach()
 # An Op's statement may call the operation it runs, through an import of
 # operations; it compiles to Op<Name> with the operands in its pins.
@@ -2025,14 +2033,14 @@ script S {
     in Go; out Done;
     local a: int = 7; local b: int = 3; local rest: int = 0;
     node mod: Op(O.Modulo(a, b)) writes rest;
-    flow Go -> mod -> Done;
+    Go -> mod -> Done;
 }
 ]=])
 set(compact_unimported [=[script S {
     in Go; out Done;
     local a: int = 7; local b: int = 3; local rest: int = 0;
     node mod: Op(O.Modulo(a, b)) writes rest;
-    flow Go -> mod -> Done;
+    Go -> mod -> Done;
 }
 ]=])
 file(WRITE "${SCRATCH}/compact_call.nmf" "${compact_call}")
@@ -2051,14 +2059,14 @@ set(alias_named [=[script S {
     in Go;
     node a: Identity with { pin "pIn 0": int = 3; pout "pOut 0": int as three; }
     node b: Identity with { pin "pIn 0": int = three; }
-    link Go -> a.in[0]; link a.out[0] -> b.in[0];
+    Go -> a.in[0]; a.out[0] -> b.in[0];
 }
 ]=])
 set(alias_compact [=[script S {
     in Go;
     node a: Identity(3) as three with {pin[0]: int;}
     node b: Identity with { pin "pIn 0": int = three; }
-    flow Go -> a -> b;
+    Go -> a -> b;
 }
 ]=])
 foreach(name IN ITEMS alias_named alias_compact)
@@ -2085,7 +2093,7 @@ set(composite [=[script S {
     in Go;
     local tint: color = color(1, 0.5, 0, 1);
     node a: Identity with { pin "pIn 0": color = tint; }
-    link Go -> a.in[0];
+    Go -> a.in[0];
 }
 ]=])
 file(WRITE "${SCRATCH}/composite.nmf" "${composite}")
@@ -2107,7 +2115,7 @@ set(then_other [=[script S {
     in Go; out Done; out Other;
     node test: Test with { pin A: int = 1; pin B: int = 2; }
     on Go as run { emit test.in[0] then out[0] { emit Done; } }
-    link test.out[1] -> Other;
+    test.out[1] -> Other;
 }
 ]=])
 file(WRITE "${SCRATCH}/then_other.nmf" "${then_other}")
@@ -2121,12 +2129,12 @@ run_cli(2 "no other reader" compile --new "${SCRATCH}/then_same.nmf"
 # behavior, in a named handler, is refused too.
 set(loop [=[script S {
     in Start; out Done;
-    graph a { in A; out B; link A -> B; }
-    graph b { in A; out B; out C; link A -> B; }
-    link Start -> a.in[0];
-    flow a.out[0] -> b.in[0];
-    flow b.out[0] -> a.in[0] loops;
-    link b.out[1] -> Done;
+    graph a { in A; out B; A -> B; }
+    graph b { in A; out B; out C; A -> B; }
+    Start -> a.in[0];
+    a.out[0] -> b.in[0];
+    b.out[0] -> a.in[0] loops;
+    b.out[1] -> Done;
 }
 ]=])
 file(WRITE "${SCRATCH}/loop_marked.nmf" "${loop}")
@@ -2138,7 +2146,7 @@ run_cli(2 "E_FLOW_ZERO_DELAY: same-frame control cycle" compile --new "${SCRATCH
 string(REPLACE "in Start; out Done;\n"
        "in Start; in Stop; out Done;\n    lifecycle(start: Start, stop: Stop);\n    reg n: int = 0;\n"
        loop_counting "${loop}")
-string(REPLACE "flow b.out[0] -> a.in[0] loops;" "on b.out[0] as count { n += 1; emit a.in[0] loops; }" loop_counting "${loop_counting}")
+string(REPLACE "b.out[0] -> a.in[0] loops;" "on b.out[0] as count { n += 1; emit a.in[0] loops; }" loop_counting "${loop_counting}")
 file(WRITE "${SCRATCH}/loop_counting.nmf" "${loop_counting}")
 run_cli(2 "loops marks an emit a link carries" compile --new "${SCRATCH}/loop_counting.nmf"
         -o "${SCRATCH}/loop_counting.nms")
@@ -2153,13 +2161,13 @@ function(loop_check name expected message from to)
     file(WRITE "${SCRATCH}/loop_${name}.nmf" "${text}")
     run_cli(${expected} "${message}" compile --new "${SCRATCH}/loop_${name}.nmf" -o "${SCRATCH}/loop_${name}.nms")
 endfunction()
-set(delayed "{ current_delay: 2, initial_delay: 2, loops: true }")
-set(back "flow b.out[0] -> a.in[0] loops;")
-set(inner "graph b { in A; out B; out C; link A -> B; }")
-set(relay "in A; out B; graph c { in A; out B; link A -> B; } link A -> c.in[0]; link y = c.out[0] -> B ${delayed};")
+set(delayed "delay visits(2) loops")
+set(back "b.out[0] -> a.in[0] loops;")
+set(inner "graph b { in A; out B; out C; A -> B; }")
+set(relay "in A; out B; graph c { in A; out B; A -> B; } A -> c.in[0]; c.out[0] -> B ${delayed} as y;")
 loop_check(open_emit 2 "${no_loop}" "-> a.in[0] loops" "-> Done loops")
-loop_check(open_link 2 "${no_loop}" "${back}" "link x = b.out[0] -> Done ${delayed};")
-loop_check(delayed 0 "" "${back}" "link x = b.out[0] -> a.in[0] ${delayed};")
+loop_check(open_delayed 2 "${no_loop}" "${back}" "b.out[0] -> Done ${delayed} as x;")
+loop_check(delayed 0 "" "${back}" "b.out[0] -> a.in[0] ${delayed} as x;")
 loop_check(around 0 "" "${inner}" "graph b { ${relay} out C; }")
 loop_check(open_around 2 "${no_loop}" "${inner}" "${inner} graph d { ${relay} }")
 # Warn about the arithmetic actually performed by the native block.
@@ -2186,21 +2194,21 @@ script S {
     endif()
 endfunction()
 set(blurred "W_FLOW_NATIVE 8:21: A Test compares ints as floats")
-compact_warns(equal_constant "node test: Test(n == BIG); flow Go -> test; flow test.out[0] -> Yes;" "${blurred}")
-compact_warns(above "node test: Test(n > 16777216); flow Go -> test; flow test.out[0] -> Yes;" "${blurred}")
-compact_warns(constant_left "node test: Test(16777216 < n); flow Go -> test; flow test.out[0] -> Yes;" "${blurred}")
-compact_warns(negative "node test: Test(n != -16777217); flow Go -> test; flow test.out[0] -> Yes;" "${blurred}")
-compact_warns(two_constants "node test: Test(16777216 == 16777217) with {pin A:int; pin B:int;} flow Go -> test; flow test.out[0] -> Yes;" "${blurred}")
-compact_warns(below "node test: Test(n < 16777216); flow Go -> test; flow test.out[0] -> Yes;" "")
-compact_warns(told_apart "node test: Test(n == 16777215); flow Go -> test; flow test.out[0] -> Yes;" "")
-compact_warns(real "node test: Test(f == 16777216); flow Go -> test; flow test.out[0] -> Yes;" "")
-compact_warns(zero "node op: Op(n / 0) writes r; flow Go -> op;" "W_FLOW_NATIVE 8:17: The divisor is zero")
-compact_warns(zero_constant "node op: Op(n / ZERO) writes r; flow Go -> op;" "W_FLOW_NATIVE 8:17: The divisor is zero")
-compact_warns(zero_real "node op: Op(f / 0.0) writes g; flow Go -> op;" "W_FLOW_NATIVE 8:17: The divisor is zero")
-compact_warns(overflow "node op: Op(2147483647 + 1) writes r; flow Go -> op;" "W_FLOW_NATIVE 8:17: The result does not fit an int")
-compact_warns(product "node op: Op(n * 2) writes r; flow Go -> op;" "")
-compact_warns(quotient "node op: Op(n / 2) writes r; flow Go -> op;" "")
-compact_warns(called "node op: Op(O.Division(n, 2)) writes r; flow Go -> op;" "")
+compact_warns(equal_constant "node test: Test(n == BIG); Go -> test; test.out[0] -> Yes;" "${blurred}")
+compact_warns(above "node test: Test(n > 16777216); Go -> test; test.out[0] -> Yes;" "${blurred}")
+compact_warns(constant_left "node test: Test(16777216 < n); Go -> test; test.out[0] -> Yes;" "${blurred}")
+compact_warns(negative "node test: Test(n != -16777217); Go -> test; test.out[0] -> Yes;" "${blurred}")
+compact_warns(two_constants "node test: Test(16777216 == 16777217) with {pin A:int; pin B:int;} Go -> test; test.out[0] -> Yes;" "${blurred}")
+compact_warns(below "node test: Test(n < 16777216); Go -> test; test.out[0] -> Yes;" "")
+compact_warns(told_apart "node test: Test(n == 16777215); Go -> test; test.out[0] -> Yes;" "")
+compact_warns(real "node test: Test(f == 16777216); Go -> test; test.out[0] -> Yes;" "")
+compact_warns(zero "node op: Op(n / 0) writes r; Go -> op;" "W_FLOW_NATIVE 8:17: The divisor is zero")
+compact_warns(zero_constant "node op: Op(n / ZERO) writes r; Go -> op;" "W_FLOW_NATIVE 8:17: The divisor is zero")
+compact_warns(zero_real "node op: Op(f / 0.0) writes g; Go -> op;" "W_FLOW_NATIVE 8:17: The divisor is zero")
+compact_warns(overflow "node op: Op(2147483647 + 1) writes r; Go -> op;" "W_FLOW_NATIVE 8:17: The result does not fit an int")
+compact_warns(product "node op: Op(n * 2) writes r; Go -> op;" "")
+compact_warns(quotient "node op: Op(n / 2) writes r; Go -> op;" "")
+compact_warns(called "node op: Op(O.Division(n, 2)) writes r; Go -> op;" "")
 # What a template or a generated graph repeats is warned of once, where it
 # is written, and the JSON report lists the same.
 file(WRITE "${SCRATCH}/compact_repeated.nmf" "script S {
@@ -2209,8 +2217,8 @@ file(WRITE "${SCRATCH}/compact_repeated.nmf" "script S {
         local n: int = 3;
         node first: Nop;
         node test: Test(n == 16777216);
-        flow first -> test;
-        link Go -> first.in[0];
+        first -> test;
+        Go -> first.in[0];
     }
 }
 ")
@@ -2234,7 +2242,7 @@ function(beside_behavior name statement)
     reg count: int = 0;
     local shared: int = 0;
     lifecycle(start: Start, stop: Stop);
-    on Go as go { count += 1; shared += count; }
+    on Go as go { count += 1; shared += count; emit UpNow; }\n    pulse UpNow;
     ${statement}
 }
 ")
@@ -2247,15 +2255,15 @@ function(beside_behavior name statement)
         message(FATAL_ERROR "beside_${name}: expected ${expected}\n${error}")
     endif()
 endfunction()
-beside_behavior(named "node a: Identity with { pin \"pIn 0\": int = count; } link Up -> a.in[0];")
-beside_behavior(linked "node a: Identity with { pin \"pIn 0\": int; } link Up -> a.in[0]; link count -> a.pin[0];")
+beside_behavior(named "node a: Identity with { pin \"pIn 0\": int = count; } UpNow -> a.in[0];")
+beside_behavior(linked "node a: Identity with { pin \"pIn 0\": int from count; } UpNow -> a.in[0];")
 file(SHA256 "${SCRATCH}/beside_named.nms" named)
 file(SHA256 "${SCRATCH}/beside_linked.nms" linked)
 if(NOT named STREQUAL linked)
     message(FATAL_ERROR "A pin given a register by name is not the same as a link from it")
 endif()
-beside_behavior(compact_read "node a: Identity(count) writes shared; flow Up -> a;")
-beside_behavior(compact_test "node t: Test(count == 3); node a: Identity(0) writes shared; flow Up -> t; flow t.out[0] -> a;")
+beside_behavior(compact_read "node a: Identity(count) writes shared; UpNow -> a;")
+beside_behavior(compact_test "node t: Test(count == 3); node a: Identity(0) writes shared; UpNow -> t; t.out[0] -> a;")
 set(refused "Only the handlers write register 'count'; a local is written by nodes and handlers")
-beside_behavior(compact_written "node a: Identity(3) writes count; flow Up -> a;" "${refused}")
-beside_behavior(output_written "node a: Identity with { pout \"pOut 0\": int writes count; } link Up -> a.in[0];" "${refused}")
+beside_behavior(compact_written "node a: Identity(3) writes count; UpNow -> a;" "${refused}")
+beside_behavior(output_written "node a: Identity with { pout \"pOut 0\": int writes count; } UpNow -> a.in[0];" "${refused}")

@@ -7,8 +7,8 @@ export block Relay {
     in Enter;
     out Exit;
     node no_op: Nop;
-    link Enter -> no_op.in[0];
-    link no_op.out[0] -> Exit;
+    Enter -> no_op.in[0];
+    no_op.out[0] -> Exit;
 }
 ]=])
 
@@ -38,13 +38,13 @@ script PulseNames {
     node Native: Nop;
     node Inline: names.Relay;
     node Blank: Nop;
-    link First -> Native.in[0];
-    link Second -> Inline.in[0];
-    link Third -> Blank.in[0];
-    link Reserved -> Other;
-    link Native.out[0] -> Main;
-    link Inline.out[0] -> Main;
-    link Blank.out[0] -> Empty;
+    First -> Native.in[0];
+    Second -> Inline.in[0];
+    Third -> Blank.in[0];
+    Reserved -> Other;
+    Native.out[0] -> Main;
+    Inline.out[0] -> Main;
+    Blank.out[0] -> Empty;
 }
 ]=])
 run_cli(0 "" compile --new "${source}" -o "${seed}")

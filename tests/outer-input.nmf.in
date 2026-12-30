@@ -10,9 +10,7 @@ script Ready {
     local Deps: T."Delete Dependencies";
     local Outer: float = 3.5;
     local Label: str = "";
-    operation describe: O.Convert(time) -> str;
-    link Wait -> describe.pin[0];
-    link describe.pout[0] -> Label;
+    operation describe: O.Convert(time) -> str with { pin[0] = Wait; pout[0] writes Label; }
     graph Inner {
         in Go;
         out Went;
@@ -20,40 +18,28 @@ script Ready {
         local Seed: float = 0.0;
         local Delay: time = 5ms;
         local Shown: str = "";
-        node Pause: L.Delayer;
-        node Total: L.Identity;
-        node Hold: L.Delayer;
-        node Peek: L.Delayer;
-        node Echo: L.Delayer;
+        node Pause: L.Delayer(pin[0]: Pending);
+        node Total: L.Identity(pin[0]: Seed);
+        node Hold: L.Delayer(pin[0]: Delay);
+        node Peek: L.Delayer(pin[0]: Pending);
+        node Echo: L.Delayer(pin[0]: Pending);
         node OtherNode: L.Identity;
-        operation show: O.Convert(time) -> str;
-        link Go -> Pause.in[0];
-        link Pause.out[0] -> Total.in[0];
-        link Total.out[0] -> Went;
-        link Pending -> Pause.pin[0];
-        link Seed -> Total.pin[0];
-        link Delay -> Hold.pin[0];
-        link Delay -> show.pin[0];
-        link show.pout[0] -> Shown;
-        link Pending -> Peek.pin[0];
-        link Pending -> Echo.pin[0];
+        operation show: O.Convert(time) -> str with { pin[0] = Delay; pout[0] writes Shown; }
+        Go -> Pause.in[0];
+        Pause.out[0] -> Total.in[0];
+        Total.out[0] -> Went;
     }
     graph Other {
         local Mark: time = 7ms;
-        node Keep: L.Delayer;
-        link Mark -> Keep.pin[0];
+        node Keep: L.Delayer(pin[0]: Mark);
     }
-    node Borrow: L.Delayer;
-    node Drop: R."Object Delete";
-    node Say: L."Array Save";
-    link Wait -> Borrow.pin[0];
-    link Deps -> Drop.pin[1];
-    link Back -> Say.pin[0];
-    link Start -> Inner.in[0];
-    link Inner.out[0] -> Done;
+    node Borrow: L.Delayer(pin[0]: Wait);
+    node Drop: R."Object Delete"(pin[1]: Deps);
+    node Say: L."Array Save"(pin[0]: Back);
+    Start -> Inner.in[0];
+    Inner.out[0] -> Done;
 }
 script Elsewhere {
     local Shared: time = 9ms;
-    node Lend: L.Delayer;
-    link Shared -> Lend.pin[0];
+    node Lend: L.Delayer(pin[0]: Shared);
 }
