@@ -845,6 +845,8 @@ if(Python3_Interpreter_FOUND)
         add_test(NAME nmf_actions COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/test_actions.py" "$<TARGET_FILE:nmf_cli>" "$<TARGET_FILE:nmf_unit>"
             "$<TARGET_FILE:test_nmf_engine>" "${libnmo_DATA_DIR}" "$<TARGET_FILE:test_nmf_libnmo_runtime>")
+        # nemoflow-unit takes the catalog from the environment alone.
+        set_tests_properties(nmf_actions PROPERTIES ENVIRONMENT "NMO_DATA_DIR=${libnmo_DATA_DIR}")
         add_test(NAME nmf_assembly COMMAND "${Python3_EXECUTABLE}" -B
             "${CMAKE_CURRENT_SOURCE_DIR}/test_assembly.py" "$<TARGET_FILE:nmf_cli>"
             "$<TARGET_FILE:nmf_unit>" "$<TARGET_FILE:test_nmf_engine>" "${libnmo_DATA_DIR}")

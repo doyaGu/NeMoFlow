@@ -44,7 +44,7 @@ jobs:
       run:
         shell: bash
     env:
-      LIBNMO_REF: 68f7c4b2c80f71dd92bf9fce876dcca4e385ad48
+      LIBNMO_REF: 275722d5bbd9855a4adbfb390e86881247f32418
     steps:
       # Sources, goldens and libnmo's data are read byte for byte.
       - name: Keep line endings as committed

@@ -189,7 +189,7 @@ write count = 1
 write count = 2
 emit done
 # visit 4 0 stop tick
-""")
+""", newline="\n")
     assert (directory / "count.nms").read_bytes() == (directory / "named.nms").read_bytes()
     invalid = directory / "invalid.nmf"
     for text, diagnostic in (
