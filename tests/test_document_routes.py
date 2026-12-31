@@ -228,8 +228,8 @@ script controller for &host {
     go -> nested.in[0];
 }
 """
-    for owner, variant in [(120, 'dense'), (1, 'sparse')]:
-        script = nested.replace('id: 120; name:', f'id: {owner}; name:')
+    for owner, limit, variant in [(120, 120, 'dense'), (1, 120, 'sparse'), (1, 1, 'grown')]:
+        script = nested.replace('id: 120; name:', f'id: {owner}; name:').replace('max_id: 120;', f'max_id: {limit};')
         original = compile_new(script, variant + '-nested')
         graph = behavior_graphs.Graphs(export(original))
         order = list(graph.objects)
@@ -237,7 +237,7 @@ script controller for &host {
         interface = graph.fields(shared)['shared']['source'].name
         backing = graph.fields(interface)['direct']['source'].name
         assert order.index(backing) < order.index(shared) < order.index(interface)
-        assert order.index('host') == (0 if variant == 'sparse' else len(order) - 1)
+        assert order.index('host') == (0 if variant != 'dense' else len(order) - 1)
         inner = graph.body('nested')
         links = [order.index(r.name) for r in inner['links']]
         assert links == sorted(links) and links[-1] < order.index(interface)

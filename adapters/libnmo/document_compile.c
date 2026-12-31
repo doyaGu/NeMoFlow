@@ -192,13 +192,13 @@ static nmo_status_t registration(const nmf_ast_t *tree, const nmo_object_reposit
     if (!limit || !nmf_ast_record_field(document, "format"))
         return NMO_OK;
     size_t max = limit->as.unsigned_integer;
-    if (nmf_ast_record_field(document, "format")->as.unsigned_integer != 8 || !count || count > max)
+    if (nmf_ast_record_field(document, "format")->as.unsigned_integer != 8 || !count)
         return NMO_OK;
     for (size_t j = 1; j < tree->root_count; ++j)
         if (!tree->roots[j]->as.script.native_host || tree->roots[j]->as.script.native_binding)
             return NMO_OK;
-    size_t first = max - count + 1, kept = 0;
-    bool dense = true;
+    bool dense = count <= max;
+    size_t first = dense ? max - count + 1 : 1, kept = 0;
     size_t *slots = calloc(count, sizeof(*slots));
     if (!slots)
         return NMO_ERR_NOMEM;
@@ -212,7 +212,7 @@ static nmo_status_t registration(const nmf_ast_t *tree, const nmo_object_reposit
         size_t id = object->file_id;
         if (!id)
             continue;
-        if (i != kept || id < first || id > max || slots[id - first])
+        if (!dense || i != kept || id < first || id > max || slots[id - first])
             dense = false;
         else
             slots[id - first] = 1;
@@ -224,8 +224,9 @@ static nmo_status_t registration(const nmf_ast_t *tree, const nmo_object_reposit
     }
     dense = dense && slots[count - 1];
     size_t low = 0;
-    while (slots[low])
-        ++low;
+    if (dense)
+        while (slots[low])
+            ++low;
     size_t fresh = count - kept;
     traversal_t walk = {.repo = repo, .entries = calloc(fresh, sizeof(registration_t)),
                         .count = fresh, .result = calloc(fresh, sizeof(size_t))};
