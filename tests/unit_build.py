@@ -1825,6 +1825,34 @@ script Main for &world {
 }'''
         self.build(mutated_prog, 'Pulse conflict')
 
+    def test_imported_block_record_literal(self):
+        self.put('curve.nmf', '''export block FadeCurve {
+    in go; out done;
+    local curve: "2D Curve" = {
+        keys: [
+            {flags: 0x10000001, point: [0, 0], tcb: [0, 0, 0], ease: [0, 0], tangents: [0.0001, 0, 1, 0]},
+            {flags: 0x10000001, point: [1, 1], tcb: [0, 0, 0], ease: [0, 0], tangents: [1, 0, 0.001, 0]}
+        ],
+        interpolation: 0
+    };
+    node prog: "Bezier Progression" with {
+        pin Duration: Time = 100ms;
+        pin A: float = 0;
+        pin B: float = 1;
+        pin "Progression Curve": "2D Curve" from curve;
+    }
+    go -> prog.In;
+    prog.Out -> done;
+}''')
+        entry = '''import "./curve.nmf" as Curve;
+object world: Level {}
+script Main for &world {
+    in go; out done;
+    node fade: Curve.FadeCurve;
+    go -> fade -> done;
+}'''
+        self.build(entry)
+
 
 if __name__ == '__main__':
     unittest.main()
