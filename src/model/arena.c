@@ -6,12 +6,15 @@
 #include <string.h>
 
 /* The strictest alignment a block hands out. MSVC's C library leaves
- * max_align_t to C++; nothing it has needs more than these. */
+ * max_align_t to C++. Its jmp_buf, which specialization keeps in an arena,
+ * holds vector registers and needs more than the scalars do. */
 #ifdef _MSC_VER
+#include <setjmp.h>
 typedef union {
     long double real;
     long long integer;
     void *pointer;
+    jmp_buf jump;
 } align_t;
 #else
 typedef max_align_t align_t;
