@@ -176,6 +176,8 @@ struct nmf_unit_audit;
 /* Capture a sealed native schedule from an existing graph, or reproduce it
  * from a closed structural module before checking or writing the result. */
 nmf_status_t nmf_native_order_key(const char *path, const char *data_dir, char key[65], nmf_diagnostic_t *);
+nmf_status_t nmf_unit_native_order_key(const struct nmf_unit_plan *, const char *data_dir, char key[65],
+                                       nmf_diagnostic_t *);
 nmf_status_t nmf_unit_preserve_order(const struct nmf_unit_plan *, const char *data_dir, const char *key,
                                      const char *output, nmf_diagnostic_t *);
 nmf_status_t nmf_unit_audit_native(const struct nmf_unit_plan *, const char *data_dir,

@@ -226,6 +226,7 @@ def schedule(folder, cli, unit, data):
     original = out.read_bytes()
     key = invoke(unit, 'native-order', out).strip()
     assert re.fullmatch('[0-9a-f]{64}', key)
+    assert invoke(unit, 'native-order', '--library', library, entry).strip() == key
     build = [*cmd, '--native-order', key]
     invoke(*build, entry)
     assert out.read_bytes() == original

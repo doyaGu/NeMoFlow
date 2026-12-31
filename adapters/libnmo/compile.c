@@ -593,6 +593,20 @@ nmf_status_t nmf_render_unit(const nmf_unit_plan_t *plan, const char *data_dir, 
     return render(NULL, plan, data_dir, profile, output, capture, d);
 }
 
+nmf_status_t nmf_unit_native_order_key(const nmf_unit_plan_t *plan, const char *data_dir, char key[65],
+                                       nmf_diagnostic_t *d)
+{
+    if (!plan || !key)
+        return nmf_core_error(d, NMF_INVALID_ARGUMENT, "Expected an assembly plan and output buffer");
+    static const char *const probe = "0000000000000000000000000000000000000000000000000000000000000000";
+    nmf_buffer_t graph = {0};
+    nmf_status_t status = render(probe, plan, data_dir, NULL, NULL, &graph, d);
+    if (status == NMF_OK)
+        status = nmf_native_order_digest(&graph, data_dir, key, d);
+    free(graph.data);
+    return status;
+}
+
 nmf_status_t nmf_unit_preserve_order(const nmf_unit_plan_t *plan, const char *data_dir, const char *key,
                                      const char *output, nmf_diagnostic_t *d)
 {
