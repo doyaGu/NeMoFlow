@@ -147,6 +147,16 @@ static nmo_status_t create_script(nmo_behavior_execution_t *execution, void *dat
                               &s->order, &s->expected, s->storage, s->report);
 }
 
+/* Windows names a source with '/' and a canonical path with '\\'. */
+static bool path_separator(char c)
+{
+#ifdef _WIN32
+    return c == '/' || c == '\\';
+#else
+    return c == '/';
+#endif
+}
+
 static bool same_import_root(const nmf_fs_t *fs, const char *entry, const char *output)
 {
     char *dest = fs->canonical_path(fs->user, output);
@@ -154,13 +164,14 @@ static bool same_import_root(const nmf_fs_t *fs, const char *entry, const char *
         free(dest);
         return false;
     }
-#ifdef _WIN32
-    const char slash = '\\';
-#else
-    const char slash = '/';
-#endif
-    const char *a = strrchr(entry, slash), *b = strrchr(dest, slash);
-    bool same = a && b && a - entry == b - dest && !memcmp(entry, dest, (size_t)(a - entry));
+    size_t a = strlen(entry), b = strlen(dest);
+    while (a && !path_separator(entry[a - 1]))
+        a--;
+    while (b && !path_separator(dest[b - 1]))
+        b--;
+    bool same = a && a == b;
+    for (size_t i = 0; same && i < a; i++)
+        same = entry[i] == dest[i] || (path_separator(entry[i]) && path_separator(dest[i]));
     free(dest);
     return same;
 }
