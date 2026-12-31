@@ -153,8 +153,8 @@ export extern block "Object Delete" {
     pin "Dependency Options": T."Delete Dependencies";
 }
 
-@[guid: guid"4ca718cc-03520c5a", version: 65536, name: "Object Rename"]
-export extern block "Object Rename 4CA718CC-03520C5A" {
+@[guid: guid"4cae18cc-03520c5a", version: 65536]
+export extern block "Object Rename" {
     in In;
     out Out;
     pin Name: str;
@@ -297,12 +297,4 @@ export extern block "Attach Script" {
 
 @[guid: guid"d0b7adf3-d3ff3cf6", version: 65536]
 export extern block Dummy0 {
-}
-
-@[guid: guid"4cae18cc-03520c5a", version: 65536, name: "Object Rename"]
-export extern block "Object Rename 4CAE18CC-03520C5A" {
-    in In;
-    out Out;
-    pin Name: str;
-    target Target: T."Behavioral Object";
 }
