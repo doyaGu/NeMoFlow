@@ -475,6 +475,56 @@ runs. Use `copy.Done -> inspect;` when inspection requires a completed copy.
 Delayed paths have their own countdown. Outer forks still see accesses
 from all branches.
 
+#### Reusable blocks, role banks and host effect contracts
+
+`block`, `inline block` and nested `graph` declarations accept `float`
+compile-time parameters alongside `int`, `bool` and `str`, as well as
+fixed-size or variadic role banks (`object`, `script`, `read`, `write`,
+`inout` and `bundle`):
+
+```nmf
+export block ConvexObject(
+    object entity: Entity3D,
+    object meshes[]: Mesh,
+    mass: float = 1.0,
+) {
+    const count: int = len(meshes);
+    in physicalize;
+    out done;
+    node body: Physicalize with {
+        target Target: CK3dEntity = entity;
+        pin Mass: float = mass;
+        setting "Convex Count": int = count;
+        generate item for i in 0..count {
+            add pin ("convex " + str(i + 1)): CKMesh = meshes[i];
+        }
+    }
+    physicalize -> body.Physicalize;
+    body.Out1 -> done;
+}
+```
+
+- `len(xs)` returns the compile-time length of a static list or role bank.
+- Writable elements passed into `write xs[]: T` or `inout xs[]: T` keep
+  explicit per-element markers at the call site, such as
+  `dsts: [write d0, write d1]` or `slots: [inout s0, inout s1]`. Bundle
+  banks accept either named bundle instances or inline `{ ... }` records,
+  and track aliases and permissions per element and member.
+- Static record presets support strict field-checked overrides with
+  `{ Base with field: value, ... }`. Unknown, duplicate or type-incompatible
+  override keys fail static checking. Inside `node ... with { ... }`,
+  `generate` loops can emit repeated dynamic slots with computed string
+  names via `add pin (expr): T = ...` or `add pout (expr): T writes ...`.
+- Native `extern block` declarations carry declarative host-effect and
+  cancellation contracts via `@[host_effects: [...]]` (`domain`, `access`,
+  `target`, `pin`, `hierarchy`) and `@[cancel_inputs: [...]]`. When a
+  targeted slot resolves statically — directly or through unwritten private
+  `local` slots and nested `graph` input pins — to a single assembled `&ref`
+  and any `hierarchy` pin resolves to `false` (including an omitted
+  `Hierarchy = false` default such as `Show` or `Hide`), pulse conflict
+  analysis isolates the effect to that specific object so disjoint targets
+  commute without an `activation` order.
+
 ### Editing objects in an existing document
 
 The [edit example](examples/document-edit.nmf) renames the platform, moves
@@ -712,22 +762,40 @@ default, readable output of the lift as input to the converter.
 ```sh
 "$cli" decompile --objects --lift Menu.nmo -o lifted.nmf
 python3 tools/nmf_unbind.py lifted.nmf -o Menu.nmf
-nemoflow-unit compile --root . --library library --native-order "$verified_order" -o rebuilt.nmo Menu.nmf
+verified_order=$("$NEMOFLOW_UNIT" native-order --root . --library library Menu.nmf)
+"$NEMOFLOW_UNIT" compile --root . --library library --native-order "$verified_order" -o rebuilt.nmo Menu.nmf
+"$NEMOFLOW_UNIT" audit --root . --library library Menu.nmf
 ```
 
 The converter reads the canonical export before hand edits. It removes file
 order, editor layout and unused parameters, declares immediate forks with
 `activation` in physical submission order, keeps visit delays, and declares
 shared storage in the owning graph. When a graph depends on native scheduling,
-`verified_order` must come from an independently verified portable build
-of that graph using the same catalog. The compiler checks it before publishing.
-Changes to topology require new evidence. Public names such as
+`native-order` derives the schedule witness either from an existing binary
+(`nemoflow-unit native-order Menu.nmo`) or directly from a linked unit plan
+(`nemoflow-unit native-order --root . --library library Menu.nmf`). The
+compiler verifies the witness before publishing; changes to topology require
+new evidence. Public names such as
 `@[name: "Gameplay_Init"] script gameplayInit for &allGameplay` survive
 source renaming. Particle emitters also use their public names for seeds.
 
+`nemoflow-unit audit` emits an `audit-v1` report over the linked unit tree:
+
+- `activation`: classifies each explicit `activation` contract as `REQUIRED`
+  (a proven data or host-effect dependency), `OPAQUE` (an unannotated native
+  prototype), or `COMMUTATIVE` (every reachable pair commutes and the
+  ordering constraint can be removed).
+- `inout`: reports `inout` formals that are never read (`NARROW_WRITE`),
+  never written (`NARROW_READ`), or `UNUSED` across all specializations.
+- `pout-snapshot`: flags `pout` ports read across pulse boundaries without
+  guaranteed fresh publication (`LIVE` vs `DOMINATED` or `UNREFERENCED`).
+
 This mode targets execution equivalence. New scripts receive fresh IDs.
-In dense v8 documents the compiler retains public object IDs and emits
-script dependencies before their consumers. Keep the bound export to
+In `format: 8` documents the compiler retains declared object IDs and
+registers script dependencies before their consumers; even when newly
+synthesized behaviors, links and parameters push the total object count past
+`document.max_id`, declared objects keep their positions while generated
+records register in graph traversal order. Keep the bound export to
 reproduce the original file bytes, including the editor layout.
 
 By default, the exporter starts with the graph inputs and follows pulse
@@ -1224,8 +1292,13 @@ types can constrain the layout by GUID. Access requires a supported codec.
 A missing row takes the rejection path. A stale object, denied operation or
 wrong representation faults the handler. Earlier writes remain visible.
 
-Import the intrinsic modules explicitly. The compiler supplies their
-contracts independently of the native declarations from `nemoflow-unit generate`.
+Import the host contract modules explicitly from `library/`. Each module
+declares its types, pure operations and synchronous actions with
+`@[host_type: "..."] extern type`, `@[host_operation: "..."] extern operation`
+and `@[host_action: "..."] extern action`. These attributes are restricted to
+library modules so user code cannot forge host capabilities, and the six
+files live alongside — rather than inside — the catalog declarations written
+by `nemoflow-unit generate`.
 
 | Module | Operations |
 |---|---|
