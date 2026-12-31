@@ -4,5 +4,5 @@ script S {
         extern array Energy = object("Energy") { column Points: int; }
     node relay: Nop;
     Go -> relay.in[0];
-    on Go as run { if let Ok(p) = read(Energy[0].Points) { call relay(); } }
+    on Go as run { if let Ok(p) = fetch(Energy[0].Points) { call relay(); } }
 }

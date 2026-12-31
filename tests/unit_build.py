@@ -210,7 +210,7 @@ script S { in i; in start; in stop; lifecycle(start: start, stop: stop);
         source = '''mount "./first.nmf" as Player;
 mount "./second.nmf" as Menu;
 script Display { in k; out m;
-    node x: "Identity" with { pin "pIn 0": int = Player.State.n; pout "pOut 0": int; }
+    node x: "Identity" with { pin "pIn 0": int from Player.State.n; pout "pOut 0": int; }
     k -> x -> m;
 }
 document {}'''
@@ -232,7 +232,7 @@ document {}'''
         msg = self.build('mount "./provider.nmf" as D;', "relationships in 'cam'")
         self.assertIn('provider.nmf:1:', msg)
         src = ('script S { in go; out done; local x: int = 1; graph kid { export local a: int = 4; } '
-               'node n: Identity with { pin "pIn 0": int = kid.a; pout "pOut 0": int; } go -> n -> done; }')
+               'node n: Identity with { pin "pIn 0": int from kid.a; pout "pOut 0": int; } go -> n -> done; }')
         self.build(src)
         self.build(src.replace('export ', ''), 'private graph member')
         self.build(src.replace('= 4;', '= x;'), 'not a constant')
@@ -769,14 +769,14 @@ script Main {
         switch = 'node ifButtonInactive: "Binary Switch"(buttonInactive);'
         font = '''node selectGameFont03a: "Parameter Selector" with {
         in "In 0" as inactive; in "In 1" as normal;
-        pin "pIn 0": "Font Type" = gameFont03a;
-        pin "pIn 1": "Font Type" = gameFont03;
+        pin "pIn 0": "Font Type" from gameFont03a;
+        pin "pIn 1": "Font Type" from gameFont03;
         pout Selected: "Font Type" = 0 as selectedOutput2;
     }'''
         label = '''node textSelected: "2D Text" with {
-        target Target: CK2dEntity = widget;
-        pin Font: "Font Type" = selectedOutput2;
-        pin Text: string = caption;
+        target Target: CK2dEntity from widget;
+        pin Font: "Font Type" from selectedOutput2;
+        pin Text: string from caption;
         pin Alignment: Alignment = "Center";
         pin Margins: rect = rect(2, 2, 2, 2);
         pin Offset: vector2 = vector2(0, 0);
@@ -1094,7 +1094,7 @@ script Main {
     local shared: int = 5; local result: int = 0;
     graph inner(read sample: int = shared, inout dest: int = result) {
         in go; out finished;
-        pin value: int = sample;
+        pin value: int from sample;
         wire next: int = O.Addition(sample, sample);
         node save: Identity(next) writes dest;
         go -> save -> finished;
@@ -1104,7 +1104,7 @@ script Main {
 }'''
         self.build(source)
         self.expect_locals('Main', result=10)
-        self.build(source.replace('int = sample;', 'int = shared;'), 'not a constant')
+        self.build(source.replace('int from sample;', 'int from shared;'), 'is not declared in this graph')
         self.build(source.replace('inout dest:', 'read dest:'), 'read-only')
 
     def test_match_effects_visit_scrutinee_and_scoped_arms(self):
@@ -1113,7 +1113,7 @@ script Main {
     in Run; pin x: int = 0; pout output: int = 0;
     on Run as run {
         let v = make Box::B(x);
-        output = match (v) => { B(n) => n; };
+        output = match v { B(n) => n };
     }
 }''')
         self.assertEqual([(r[2], r[3]) for r in self.effects()], [('read', 'x'), ('assign', 'output')])
@@ -1172,8 +1172,8 @@ script Main {in go; out done;
         for text, reason in [
             ('import "./parts.nmf" as A; script Main = A.Private;', 'private module member'),
             ('import "./parts.nmf" as A; import "././parts.nmf" as B; script S {}', 'module already bound'),
-            ('script S { local value: int = 1; graph G { pin x: int = value; } }', 'value'),
-            ('script S { graph P { local x: int; } graph G { pin x: int = P.x; } }', 'P'),
+            ('script S { local value: int = 1; graph G { pin x: int from value; } }', 'value'),
+            ('script S { graph P { local x: int; } graph G { pin x: int from P.x; } }', 'P'),
             ('include "parts.nmf";', 'E_FLOW_SYNTAX'),
             ('template T() {}', 'E_FLOW_SYNTAX'),
             ('use "parts.nmf"();', 'E_FLOW_SYNTAX'),
@@ -1249,7 +1249,7 @@ document {}''')
             self.assertIn('local selectedMode: int', again)
             self.assertIn('writes selectedMode;', again)
             self.assertIn('screenModes.selectedMode, parameter: &' + symbol + '}', again)
-            self.assertIn('= &' + symbol + ';', again)
+            self.assertIn('from &' + symbol + ';', again)
             self.assertEqual(original, self.build(again))
         self.assertEqual(original, self.build(text.replace('graph screenModes {', 'graph scan {')
                                               .replace('screenModes.out[', 'scan.out[').replace('screenModes.in[', 'scan.in[')
@@ -1524,7 +1524,7 @@ export script toggle for &World.level {
         pout Value: float = 0.5 as v;
     }
     node readProg: Identity with {
-        pin "pIn 0": float = v;
+        pin "pIn 0": float from v;
         pout "pOut 0": float;
     }
     start -> [showA.In, hideB.In];
@@ -1799,8 +1799,8 @@ script Main for &world {
     local targetA: CKBeObject = &btnA;
     local hierFalse: bool = false;
     node showA: Show with {
-        target Target: CKBeObject = targetA;
-        pin Hierarchy: bool = hierFalse;
+        target Target: CKBeObject from targetA;
+        pin Hierarchy: bool from hierFalse;
     }
     graph sub(object b: Entity2D = &btnB) {
         in show;
@@ -1818,7 +1818,7 @@ script Main for &world {
     in init; in go;
     local targetA: CKBeObject = &btnA;
     node mutate: Identity(&btnB) writes targetA;
-    node showA: Show with { target Target: CKBeObject = targetA; }
+    node showA: Show with { target Target: CKBeObject from targetA; }
     node showB: Show with { target Target: CKBeObject = &btnB; }
     init -> mutate.In;
     go -> [showA.In, showB.In];

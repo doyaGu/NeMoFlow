@@ -751,8 +751,8 @@ static void external_access(propagation_t *p, binding_t *h, access_t *pending,
                             const nmf_ast_expr_t *call, bool action)
 {
     nmf_text_t name = nmf_ast_callee(call);
-    bool write = nmf_text_is(name, "write");
-    if (!name.data || (!action && !write && !nmf_text_is(name, "read") && !nmf_text_is(name, "position")))
+    bool write = nmf_text_is(name, "store");
+    if (!name.data || (!action && !write && !nmf_text_is(name, "fetch") && !nmf_text_is(name, "position")))
         return;
     nmf_ast_arguments_t args = call->as.path.postfix[0].as.call;
     for (size_t i = 0; i < args.count; ++i) {

@@ -62,7 +62,7 @@ script S for &host {
             pout Object: CKObject as made;
         }
         node each: "Collection Iterator" with {
-            pin Collection: Collection = collection;
+            pin Collection: Collection from collection;
             pout Element: CKBeObject as element;
         }
         graph inner(
@@ -76,20 +76,20 @@ script S for &host {
             in input;
             out output;
             node setAttribute: "Set Attribute" with {
-                target Target: CKBeObject = element;
+                target Target: CKBeObject from element;
                 pin Attribute: Attribute = attribute("Floor");
-                add pin "Attribute Value": Floor = floor;
+                add pin "Attribute Value": Floor from floor;
             }
             node copy: "Object Copy" with {
-                pin "Dependency Options": "Copy Dependencies" = copied;
-                pin Original: CKBeObject = element;
+                pin "Dependency Options": "Copy Dependencies" from copied;
+                pin Original: CKBeObject from element;
             }
             node progress: "Bezier Progression" with {
-                pin "Progression Curve": "2D Curve" = curve;
+                pin "Progression Curve": "2D Curve" from curve;
             }
             node remove: "Object Delete" with {
-                pin Object: CKObject = made;
-                pin "Dependency Options": "Delete Dependencies" = deleted;
+                pin Object: CKObject from made;
+                pin "Dependency Options": "Delete Dependencies" from deleted;
             }
             input -> setAttribute.in[0];
             setAttribute.out[0] -> copy.in[0];
@@ -121,8 +121,8 @@ foreach(fragment IN ITEMS
         "local deleted: \"Delete Dependencies\" = dependencies(\"none\");"
         "classes: [{class: 1, flags: 0x00000003}, {class: 19, flags: 0x00000007}]"
         "pout Element: CKBeObject as elementOutput;"
-        "pin Original: CKBeObject = &elementOutput;"
-        "pin Object: CKObject = &objectOutput;"
+        "pin Original: CKBeObject from &elementOutput;"
+        "pin Object: CKObject from &objectOutput;"
         "setting \"Loop-Framedelay?\": int = 3;"
         "local odd: bool = bytes\"02000000\";"
         "local turn: angle = 90deg;"
@@ -131,7 +131,7 @@ foreach(fragment IN ITEMS
         "local facing: euler_angles = euler_angles(90deg, 0deg, -45deg);"
         "local side: Alignment = \"Right\";"
         "point: [1, 1]"
-        "pin \"Progression Curve\": \"2D Curve\" = &curve;"
+        "pin \"Progression Curve\": \"2D Curve\" from &curve;"
         "local loaded: Collection = {objects: []};"
         "local held: Collection = {objects: [&host]};"
         "local several: Collection = {objects: [&host, &other, &host]};")

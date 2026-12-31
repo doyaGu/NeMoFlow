@@ -7,20 +7,20 @@ script Penalty {
  order hit < save;
  order save < badrow;
  on Hit as hit {
-   if let Ok(points) = read(Energy[0].Points) { let _ = write(Energy[0].Points, points - 200); }
+   if let Ok(points) = fetch(Energy[0].Points) { let _ = store(Energy[0].Points, points - 200); }
    emit Done;
  }
  on Probe as probe {
-   let found = read(Energy[3]."Bonus Points");
+   let found = fetch(Energy[3]."Bonus Points");
    if let Err(reason) = found { if reason == NotFound { emit Missing; } } else { emit Done; }
  }
  on Save as save {
-   let saved = write(Energy[Row].Points, Points / Divisor);
+   let saved = store(Energy[Row].Points, Points / Divisor);
    if let Err(reason) = saved { if reason == NotFound { emit Missing; } } else { emit Done; }
  }
  on BadRow as badrow {
-   let _ = write(Energy[0].Points, 55);
-   let _ = write(Energy[Row + 1 / Divisor].Points, Points);
+   let _ = store(Energy[0].Points, 55);
+   let _ = store(Energy[Row + 1 / Divisor].Points, Points);
    emit Done;
  }
 }

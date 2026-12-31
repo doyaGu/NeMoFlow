@@ -849,9 +849,45 @@ static bool written_as(const nmf_extern_type_t *type, const nmf_ast_expr_t *x)
     return false;
 }
 
+/* The member a named argument of `Type(name: value)` gives, or SIZE_MAX
+ * after a failure. A structure whose members cannot be told apart by name
+ * is written by place only. */
+static size_t named_member(nmf_static_t *c, const nmf_extern_type_t *type, const nmf_ast_expr_t *key)
+{
+    nmf_text_t name = {0};
+    if (key->kind == NMF_EXPR_PATH && !key->as.path.base && !key->as.path.count)
+        name = key->as.path.name.text;
+    else if (!nmf_static_string(key, &name)) {
+        if (!c->failed)
+            nmf_static_fail(c, key->span, "Expected the name of a member of '%s'", type->name);
+        return SIZE_MAX;
+    }
+    for (size_t i = 0; i < type->info.members; i++) {
+        const char *one = type->members[i].name;
+        if (!one || !*one) {
+            nmf_static_fail(c, key->span, "'%s' has an unnamed member; write its members by place",
+                            type->name);
+            return SIZE_MAX;
+        }
+        for (size_t j = 0; j < i; j++)
+            if (!strcmp(type->members[j].name, one)) {
+                nmf_static_fail(c, key->span,
+                                "'%s' has two members named '%s'; write its members by place",
+                                type->name, one);
+                return SIZE_MAX;
+            }
+    }
+    for (size_t i = 0; i < type->info.members; i++)
+        if (nmf_text_is(name, type->members[i].name))
+            return i;
+    nmf_static_fail(c, key->span, "'%s' has no member '%s'", type->name, name.data);
+    return SIZE_MAX;
+}
+
 /* Type(values): a value of a declared type made of that many binary32
  * numbers (its `components`), or of its members, each a value of the
- * member's type, each evaluated. */
+ * member's type, each evaluated. A structure's members are given all by
+ * place or all by name; named ones are stored in declaration order. */
 static const nmf_ast_expr_t *construct(nmf_static_t *c, nmf_static_scope_t *scope,
                                         const nmf_ast_expr_t *e, const nmf_extern_type_t *type,
                                         unsigned depth)
@@ -878,22 +914,37 @@ static const nmf_ast_expr_t *construct(nmf_static_t *c, nmf_static_scope_t *scop
     nmf_ast_argument_t *items = steps ? nmf_static_alloc(c, args.count * sizeof(*items)) : NULL;
     if (!items)
         return NULL;
-    for (size_t i = 0; i < args.count; i++) {
+    bool named = structure && args.count && args.items[0].key;
+    for (size_t i = 0; i < args.count; i++)
+        items[i].value = NULL;
+    for (size_t at = 0; at < args.count; at++) {
+        size_t i = at;
+        if (structure && (args.items[at].key != NULL) != named) {
+            nmf_static_fail(c, (args.items[at].key ? args.items[at].key : args.items[at].value)->span,
+                            "Name every member of '%s' or none", type->name);
+            return NULL;
+        }
+        if (named && (i = named_member(c, type, args.items[at].key)) == SIZE_MAX)
+            return NULL;
+        if (items[i].value) {
+            nmf_static_fail(c, args.items[at].key->span, "Member '%s' of '%s' is given twice",
+                            type->members[i].name, type->name);
+            return NULL;
+        }
         bool floating = structure ? nmf_guid_equal(type->parts[i]->guid, NMF_GUID_FLOAT) : !angles;
-        const nmf_ast_expr_t *x = nmf_static_argument(c, scope, args.items[i].value, depth + 1, floating);
+        const nmf_ast_expr_t *x = nmf_static_argument(c, scope, args.items[at].value, depth + 1, floating);
         double n;
         if (!x)
             return NULL;
-        if (structure && (args.items[i].key || !written_as(type->parts[i], x))) {
-            nmf_static_fail(c, args.items[i].value->span,
-                            "Member '%s' of '%s' is an unnamed value of type '%s'",
+        if (structure && !written_as(type->parts[i], x)) {
+            nmf_static_fail(c, args.items[at].value->span, "Member '%s' of '%s' is a value of type '%s'",
                             type->members[i].name, type->name, type->parts[i]->name);
             return NULL;
         }
         if (!structure &&
-            (args.items[i].key || !(angles ? nmf_static_angle(x, &n) : nmf_static_number(x, &n)) ||
+            (args.items[at].key || !(angles ? nmf_static_angle(x, &n) : nmf_static_number(x, &n)) ||
              !isfinite((float)n))) {
-            nmf_static_fail(c, args.items[i].value->span,
+            nmf_static_fail(c, args.items[at].value->span,
                             angles ? "A value of type '%s' is made of unnamed angles, such as 90deg"
                                    : "A value of type '%s' is made of unnamed finite numbers", type->name);
             return NULL;

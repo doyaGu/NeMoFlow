@@ -1826,8 +1826,8 @@ set(op_tail [=[
     Go -> mod.in[0]; mod.out[0] -> Done;
 }
 ]=])
-set(op_named [=[    node mod: Op<Modulo> with { pin p1: int = a; pin p2: int = b; pout res: int writes rest; }]=])
-set(op_locals [=[    node mod: Op with { pin p1: int = a; pin p2: int = b; pout res: int writes rest; local[0]: int = 708790966; local[1]: int = 1966754336; }]=])
+set(op_named [=[    node mod: Op<Modulo> with { pin p1: int from a; pin p2: int from b; pout res: int writes rest; }]=])
+set(op_locals [=[    node mod: Op with { pin p1: int from a; pin p2: int from b; pout res: int writes rest; local[0]: int = 708790966; local[1]: int = 1966754336; }]=])
 foreach(name IN ITEMS op_named op_locals)
     file(WRITE "${SCRATCH}/${name}.nmf" "${op_head}${${name}}${op_tail}")
     run_cli(0 "" compile --new "${SCRATCH}/${name}.nmf" -o "${SCRATCH}/${name}.nms")
@@ -1863,13 +1863,13 @@ script S {
     local b: int = 3;
 ]=])
 set(wire_tail [=[
-    node d: TT_Debug with { pin DebugText: string = n; }
+    node d: TT_Debug with { pin DebugText: string from n; }
     Go -> d.in[0];
     d.out[0] -> Done;
 }
 ]=])
 set(wire_call [=[    wire n: string = O."Get Name"(o);]=])
-set(wire_item [=[    operation n: O."Get Name"(T."3D Entity") -> str with { pin[0] = o; }]=])
+set(wire_item [=[    operation n: O."Get Name"(T."3D Entity") -> str with { pin[0] from o; }]=])
 
 foreach(name IN ITEMS wire_call wire_item)
     file(WRITE "${SCRATCH}/${name}.nmf" "${wire_head}${${name}}${wire_tail}")
@@ -1947,13 +1947,13 @@ endif()
 # types still fail.
 file(WRITE "${SCRATCH}/derived.nmf" [=[script S {
     local ratio: float = 0.5;
-    node mix: Interpolator with { pin Value: percentage = ratio; }
+    node mix: Interpolator with { pin Value: percentage from ratio; }
 }
 ]=])
 run_cli(0 "" compile --new "${SCRATCH}/derived.nmf" -o "${SCRATCH}/derived.nms")
 file(WRITE "${SCRATCH}/unrelated.nmf" [=[script S {
     local ratio: str = "half";
-    node mix: Interpolator with { pin Value: percentage = ratio; }
+    node mix: Interpolator with { pin Value: percentage from ratio; }
 }
 ]=])
 run_cli(2 "of a type derived from it" compile --new "${SCRATCH}/unrelated.nmf"
@@ -2058,14 +2058,14 @@ run_cli(2 "imported native operation" compile --new "${SCRATCH}/compact_unimport
 set(alias_named [=[script S {
     in Go;
     node a: Identity with { pin "pIn 0": int = 3; pout "pOut 0": int as three; }
-    node b: Identity with { pin "pIn 0": int = three; }
+    node b: Identity with { pin "pIn 0": int from three; }
     Go -> a.in[0]; a.out[0] -> b.in[0];
 }
 ]=])
 set(alias_compact [=[script S {
     in Go;
     node a: Identity(3) as three with {pin[0]: int;}
-    node b: Identity with { pin "pIn 0": int = three; }
+    node b: Identity with { pin "pIn 0": int from three; }
     Go -> a -> b;
 }
 ]=])
@@ -2083,7 +2083,7 @@ file(READ "${SCRATCH}/alias_named.back.nmf" back)
 if(NOT back MATCHES "link a\\.pout\\[0\\] -> b\\.pin\\[0\\];")
     message(FATAL_ERROR "A pin reading an output by its name is not linked to it\n${back}")
 endif()
-string(REPLACE "pin \"pIn 0\": int = three;" "pin \"pIn 0\": int = three; pout \"pOut 0\": int as three;"
+string(REPLACE "pin \"pIn 0\": int from three;" "pin \"pIn 0\": int from three; pout \"pOut 0\": int as three;"
        alias_twice "${alias_named}")
 file(WRITE "${SCRATCH}/alias_twice.nmf" "${alias_twice}")
 run_cli(2 "'three' is declared twice in this graph" compile --new "${SCRATCH}/alias_twice.nmf"
@@ -2092,7 +2092,7 @@ run_cli(2 "'three' is declared twice in this graph" compile --new "${SCRATCH}/al
 set(composite [=[script S {
     in Go;
     local tint: color = color(1, 0.5, 0, 1);
-    node a: Identity with { pin "pIn 0": color = tint; }
+    node a: Identity with { pin "pIn 0": color from tint; }
     Go -> a.in[0];
 }
 ]=])
@@ -2255,7 +2255,7 @@ function(beside_behavior name statement)
         message(FATAL_ERROR "beside_${name}: expected ${expected}\n${error}")
     endif()
 endfunction()
-beside_behavior(named "node a: Identity with { pin \"pIn 0\": int = count; } UpNow -> a.in[0];")
+beside_behavior(named "node a: Identity with { pin \"pIn 0\": int from count; } UpNow -> a.in[0];")
 beside_behavior(linked "node a: Identity with { pin \"pIn 0\": int from count; } UpNow -> a.in[0];")
 file(SHA256 "${SCRATCH}/beside_named.nms" named)
 file(SHA256 "${SCRATCH}/beside_linked.nms" linked)

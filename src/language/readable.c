@@ -110,7 +110,7 @@ static bool bind_port(nmf_arena_t *a, nmf_ast_items_t *items, const nmf_ast_item
             copy->as.operation.bindings = (nmf_ast_items_t){ports, old.count + 1};
             *pin = (nmf_ast_item_t){.kind = NMF_ITEM_PORT, .as.port.lane = lane,
                                     .as.port.override_index = slot->as.port.index};
-            value->mode = NMF_ARG_VALUE;
+            value->mode = publish ? NMF_ARG_VALUE : NMF_ARG_FROM;
         } else if (child && owner->kind == NMF_ITEM_NODE && owner->as.node.exact) {
             nmf_ast_items_t body = owner->as.node.body;
             const nmf_ast_expr_t *index = slot->as.port.index;

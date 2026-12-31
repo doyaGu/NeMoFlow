@@ -47,8 +47,8 @@ script Example {{
     build("projection", script(f"n={product}.second;", record), scenario="expect reg n 9")
     build("ignoredFault", script("n=make Pair<int>(second:n/0,first:1).first;", record),
           scenario="expect fault yes\nexpect emits\nexpect reg n 3")
-    build("payload", script(f"""n=match(make Maybe::Some({product}))=>{{
-        Some({{second,first:_}})=>second; Empty()=>1/0; }};""",
+    build("payload", script(f"""n=match make Maybe::Some({product}) {{
+        Some({{second,first:_}})=>second, Empty()=>1/0 }};""",
           record + "variant Maybe { Some(Pair<int>); Empty(); }"), scenario="expect reg n 9")
     for key, body, diagnostic in [
         ("duplicate", "let a=make Pair<int>(first:n,first:n);", "Duplicate record field"),
@@ -71,41 +71,41 @@ action bump(inout v:int, read live:int, old:int) -> Pair<int> rejects {
     return make Pair<int>(second:live,first:old);
 }
 action forward(inout counter:int) -> Pair<int> rejects {
-    let pair=call bump(old:counter,live:counter,v:inout counter) else {reject;};
+    let pair=call bump(old:counter,live:counter,v:inout counter) else {reject;}
     return pair;
 }
 """
     call = "call forward(counter:inout n)"
-    build("commit", script(f"let {{first,second}}={call} else {{return;}}; n=first; other=second;", change),
+    build("commit", script(f"let {{first,second}}={call} else {{return;}} n=first; other=second;", change),
           scenario="expect emits done\nexpect reg n 3\nexpect reg other 7")
-    build("rejected", script(f"n=7; let result={call}; match(result){{ "
+    build("rejected", script(f"n=7; let result={call}; match result {{ "
           "Err(_) => {emit missed; return;} Ok({second,first:_}) => {other=second;} }", change),
           scenario="expect emits missed\nexpect fault no\nexpect reg n 11\nexpect reg other 9")
     build("discard", script(f"n=7;let _={call};", change),
           scenario="expect emits done\nexpect reg n 11")
-    build("checked", script("let p=call bounded(x:n) else {return;};other=p;",
+    build("checked", script("let p=call bounded(x:n) else {return;}other=p;",
           "refine P=int[0..=10];action bounded(x:int)->P rejects {if x<0||x>10 {reject;}return x;}"),
           scenario="expect reg other 3")
-    build("joined", script("let x=n;let v=make Side::Left();match(v){"
+    build("joined", script("let x=n;let v=make Side::Left();match v {"
           "Left()=>{if x<0||x>10{return;}} Right()=>{return;}} let y:P=x;other=y;",
           "variant Side {Left(); Right();} refine P=int[0..=10];"), scenario="expect reg other 3")
     scoped = "action f() rejects {}"
-    build("armScope", script("let r=call f();match(r){Ok(_)=>{let tmp=1;n=tmp;}Err(_)=>{}} "
+    build("armScope", script("let r=call f();match r {Ok(_)=>{let tmp=1;n=tmp;}Err(_)=>{}} "
           "let tmp=5;other=tmp;", scoped), scenario="expect reg n 1\nexpect reg other 5")
     build("ifScope", script("let r=call f();if let Ok(_) = r {let tmp=1;n=tmp;} "
           "let tmp=5;other=tmp;", scoped), scenario="expect reg n 1\nexpect reg other 5")
-    build("armEscape", script("let r=call f();match(r){Ok(_)=>{let tmp=1;}Err(_)=>{}} n=tmp;",
+    build("armEscape", script("let r=call f();match r {Ok(_)=>{let tmp=1;}Err(_)=>{}} n=tmp;",
           scoped), "tmp")
-    build("singleEscape", script("let v=make One::Only();match(v){Only()=>{let tmp=1;}} n=tmp;",
+    build("singleEscape", script("let v=make One::Only();match v {Only()=>{let tmp=1;}} n=tmp;",
           "variant One {Only();}"), "tmp")
-    build("unselected", script("let r=call f();match(r){Ok(_)=>{}Err(_)=>{n=absent;}}", scoped),
+    build("unselected", script("let r=call f();match r {Ok(_)=>{}Err(_)=>{n=absent;}}", scoped),
           "Unknown value")
-    build("unknownGuard", script("call f() else {absent=1;return;};", scoped), "assignment target")
-    build("absentOutput", script("call f() else {emit typo;return;};", scoped), "Unknown emit")
-    build("reason", script("let r=call f();match(r){Ok(_)=>{}Err(e)=>{if e==NotFound{n=1;}}}",
+    build("unknownGuard", script("call f() else {absent=1;return;}", scoped), "assignment target")
+    build("absentOutput", script("call f() else {emit typo;return;}", scoped), "Unknown emit")
+    build("reason", script("let r=call f();match r {Ok(_)=>{}Err(e)=>{if e==NotFound{n=1;}}}",
           scoped), "Wrong Result error")
-    build("chosen", script(f"let result={call}; other=match(result)=>{{"
-          "Err(_)=>1/0; Ok({second,first:_})=>second;};", change),
+    build("chosen", script(f"let result={call}; other=match result {{"
+          "Err(_)=>1/0, Ok({second,first:_})=>second};", change),
           scenario="expect emits done\nexpect reg n 7\nexpect reg other 7")
     build("scalar", script("let n2=call sum(y:other,x:n); n=n2;",
           "action sum(x:int,y:int)->int{return x+y;}"), scenario="expect reg n 12")
@@ -120,29 +120,29 @@ action seek(inout dst:int,x:int)->int {
     for i in x..=10 {dst=dst+1; if i==9 {return dst;}}
     return 10;
 }"""), scenario="expect emits done\nexpect reg n 4\nexpect reg other 4")
-    build("reverse", script("call seek(dst:inout n) else {emit missed;return;};",
+    build("reverse", script("call seek(dst:inout n) else {emit missed;return;}",
           "action seek(inout dst:int) rejects {for i in 3..0 step -1 {dst=dst+i;if i==2 {reject;}}}"),
           scenario="expect emits missed\nexpect reg n 8")
-    build("unhandled", script("call fails(dst:write n,x:n) else {emit missed;return;};",
+    build("unhandled", script("call fails(dst:write n,x:n) else {emit missed;return;}",
           "action fails(write dst:int,x:int) rejects {dst=x+1; dst=x/(x-x);}"),
           scenario="expect fault yes\nexpect emits\nexpect reg n 4")
     build("conditional", script(f"if let Ok(p)={call} {{other=p.second;}}", change),
           scenario="expect reg other 7")
-    build("variant", script("let q=make M::A(n); match(q){B()=>{other=1/0;} A(x)=>{other=x;}}",
+    build("variant", script("let q=make M::A(n); match q {B()=>{other=1/0;} A(x)=>{other=x;}}",
           "variant M { A(int); B(); }"), scenario="expect reg other 3")
     for key, decl, body, error in [
         ("noReturn", "action A(x:int)->int{if x>0 {return x;}}", "", "Missing action return"),
-        ("cell", "action A(){let x=read(Missing[0].Id) else {return;};}", "", "Unknown extern array"),
+        ("cell", "action A(){let x=fetch(Missing[0].Id) else {return;}}", "", "Unknown extern array"),
         ("update", "action A(write x:int){x=0;}", "update {call A(x:write n);}", "assignments and if"),
         ("unbounded", "action A(x:int){for i in 0..x {return;}}", "", "at most 64"),
         ("zeroStep", "action A(){for i in 0..1 step 0 {}}", "", "nonzero step"),
         ("cycleCall", "action A(){call B();} action B(){call A();}", "", "Recursive"),
         ("implicit", change, f"{call};", "Result binding"),
         ("lost", change, f"let r={call};", "must be matched"),
-        ("unsafe", change, f"let r={call} else {{n=3;}};", "must terminate"),
+        ("unsafe", change, f"let r={call} else {{n=3;}}", "must terminate"),
         ("missingMode", change, "let r=call forward(counter:n);", "exact parameter mode"),
-        ("missingArm", change, f"let r={call}; match(r){{Err(_)=>{{}}}}", "exhaustive"),
-        ("duplicateArm", change, f"let r={call}; match(r){{Err(_)=>{{}} Err(_)=>{{}}}}", "one Ok"),
+        ("missingArm", change, f"let r={call}; match r {{Err(_)=>{{}}}}", "exhaustive"),
+        ("duplicateArm", change, f"let r={call}; match r {{Err(_)=>{{}} Err(_)=>{{}}}}", "one Ok"),
         ("hidden", change, f"let r={call}; let x=make Pair<int>(first:r,second:0);", "complete Result"),
         ("readonly", "action A(read x:int){x=1;}", "", "cannot write through read-only"),
         ("writeonly", "action A(write x:int){x=x+1;}", "", "write-only"),
@@ -150,7 +150,7 @@ action seek(inout dst:int,x:int)->int {
          "", "cannot write through read-only"),
         ("copy", "action A(write x:int){}", "let a=n; call A(x:write a);", "requires a position"),
         ("capture", "action A()->int{return n;}", "", "Unknown value"),
-        ("unit", "action A() rejects {}", "let r=call A(); match(r){Ok(x)=>{}Err(_)=>{}}", "Ok(_)"),
+        ("unit", "action A() rejects {}", "let r=call A(); match r {Ok(x)=>{}Err(_)=>{}}", "Ok(_)"),
         ("badReject", "action A(){reject;}", "", "rejects signature"),
     ]:
         build(key, script(body, decl), error)
@@ -184,11 +184,11 @@ action adjust(inout total:int,read initial:int){
     build("pinBorrow", client.replace("n=acc;", "call inc(x:inout base);"), "exceeds the available")
 
     array = directory / "cells.nmf"
-    array.write_text(script("let value=call fetch(index:0) else {emit missed; return;}; n=value;", """
+    array.write_text(script("let value=call fetch(index:0) else {emit missed; return;} n=value;", """
 extern array Energy = object("Energy") { column Points:int; }
 action fetch(index:int)->int rejects {
-    let points=read(Energy[index].Points) else {reject;};
-    write(Energy[index].Points,points+1) else {reject;};
+    let points=fetch(Energy[index].Points) else {reject;}
+    store(Energy[index].Points,points+1) else {reject;}
     return points;
 }"""))
     scn = array.with_suffix(".scn")
@@ -213,10 +213,10 @@ expect fault yes
 
     # P1-07. A bad row cannot suppress the arithmetic fault in the RHS.
     put = directory / "save.nmf"
-    put.write_text(script("call store(row:-1,value:n,divisor:d) else {emit missed;return;};", """
+    put.write_text(script("call store(row:-1,value:n,divisor:d) else {emit missed;return;}", """
 extern array Energy = object("Energy") { column Points:int; }
 action store(row:int,value:int,divisor:int) rejects {
-    write(Energy[row].Points,value/divisor) else {reject;};
+    store(Energy[row].Points,value/divisor) else {reject;}
 }""", "pin d:int=1;"))
     scn = put.with_suffix(".scn")
     scn.write_text("""rows Energy 0
@@ -326,7 +326,7 @@ start->[a.start,b.start]; left->a.tick;right->b.tick; a.first->newItem; b.first-
     replace(baseline.replace("emit done;", "result=1;emit done;"), "synchronous prefix")
     replace(baseline.replace("amount*2", "amount/0"), "may-fault")
     replace(baseline.replace("emit done;", "let x=3;emit done;"), "cost")
-    before.write_text(script(f"let r={call} else {{return;}}; other=r.second;", change))
+    before.write_text(script(f"let r={call} else {{return;}} other=r.second;", change))
     replace(before.read_text().replace("return pair;", "reject;"), "reject")
     summary = invoke(unit, "effects", "--library", library, before)
     rows = [r.split("\t") for r in summary.splitlines() if r.startswith("main.nmf#Example\t")]
@@ -334,7 +334,7 @@ start->[a.start,b.start]; left->a.tick;right->b.tick; a.first->newItem; b.first-
     assert events.index("may-fault") < events.index("assign") < events.index("reject"), events
     assert events.count("read") == 3 and all(r[5].endswith("#Example.n") for r in rows if r[2]=="read"), rows
     assert rows[-2][2] == "cost" and int(rows[-2][3]) > 0
-    before.write_text(script("call validate(pass:true) else {return;};",
+    before.write_text(script("call validate(pass:true) else {return;}",
           "action validate(pass:bool) rejects {if !pass {reject;}}"))
     replace(before.read_text().replace("pass:true", "pass:false"), "argument")
     before.write_text(script("n=1;", "action f(){}", "go -> missed;"))
@@ -396,7 +396,7 @@ object scores:DataArray {
 }
 object lvl:Level {name:"Level";}
 script G for &lvl {in go;out removed:int;view object data:Table=&scores;
-    on go {if let Ok(_) = write(data[0].lives,0) {emit removed(1);}}
+    on go {if let Ok(_) = store(data[0].lives,0) {emit removed(1);}}
 }"""
     summary = check_effect(table, table)
     assert "\tborrow\tdata\tobject\tmain.nmf#scores" in summary

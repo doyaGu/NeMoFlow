@@ -207,7 +207,18 @@ static nmf_ast_value_t *object_fields(parser_t *p, unsigned depth, object_contex
             object_unit(p, key.text, item);
         nmf_ast_field_t field = {key.text, item};
         PUSH(p, fields, field);
-        if (!take(p, ';') && !take(p, ','))
+        /* A declaration's own body ends every field with ';'. A record in a
+         * value position separates fields with ',', as other lists do. */
+        if (depth == 0 && context != OBJECT_EDIT) {
+            if (p->lex.kind == ',')
+                fail(p, "A field of an object body ends with ';'");
+            else if (p->lex.kind == '}')
+                fail(p, "The last field of an object body also ends with ';'");
+            else
+                need(p, ';');
+        } else if (p->lex.kind == ';') {
+            fail(p, "The fields of a record value are separated by ','");
+        } else if (!take(p, ','))
             break;
     }
     if (!need(p, '}'))

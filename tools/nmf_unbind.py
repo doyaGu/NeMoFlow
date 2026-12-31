@@ -127,6 +127,18 @@ def unnamed_inputs(text, bindings):
 NODE = re.compile(r'    (?:@\[.*?\] )?node (\w+): ')
 
 
+def supplied(operand):
+    """A compact node's operand as the pin clause it stands for: a constant
+    is the pin's value, anything else its live source."""
+    constant = re.fullmatch(r'true|false|none|-?\d+(?:\.\d+)?', operand)
+    return ('= ' if constant else 'from ') + operand
+
+
+def retyped(line, kind, actual):
+    """Change a slot's declared type, whether it holds a value or names a source."""
+    return line.replace(f': {kind} =', f': {actual} =').replace(f': {kind} from ', f': {actual} from ')
+
+
 def explicit_inputs(body):
     """Give folded node arguments a slot where a local can be referenced.
     These temporary expansions are discarded unless the lane can be rebuilt."""
@@ -137,7 +149,7 @@ def explicit_inputs(body):
             switch = re.fullmatch(r'"Switch On Parameter"\((&?[\w.]+), \[([0-9, -]+)\]\);', line[head.end():])
             test = re.fullmatch(r'Test\((&?[\w.]+) == (true|false)\);', line[head.end():])
             if switch:
-                lines += [head[0] + '"Switch On Parameter" with {', f'        pin Test: int = {switch[1]};']
+                lines += [head[0] + '"Switch On Parameter" with {', f'        pin Test: int {supplied(switch[1])};']
                 for index, value in enumerate(switch[2].split(', '), 1):
                     add = 'add ' if index > 1 else ''
                     lines.append(f'        {add}pin "Pin {index}": int = {value};')
@@ -147,7 +159,7 @@ def explicit_inputs(body):
                 continue
             if test:
                 lines += [head[0] + 'Test with {', '        pin Test: "Comparison Operator" = "Equal";',
-                          f'        pin A: bool = {test[1]};', f'        pin B: bool = {test[2]};', '    }']
+                          f'        pin A: bool {supplied(test[1])};', f'        pin B: bool = {test[2]};', '    }']
                 continue
             inline = re.fullmatch(r'(.+? with \{) (.+;) \}', line)
             if inline:
@@ -263,7 +275,7 @@ def shared_storage(source, original, bindings):
                         lines[i] = line[:operand.start(1)] + value + line[operand.end(1):]
             if line == '    }':
                 node = None
-            slot = re.fullmatch(r'        (?:@\[.*?\] )?(?:add )?(pin|target)(?: [^:]+|\[\d+\]): (\w+|"[^"]+") = (.+);', line)
+            slot = re.fullmatch(r'        (?:@\[.*?\] )?(?:add )?(pin|target)(?: [^:]+|\[\d+\]): (\w+|"[^"]+") (=|from) (.+);', line)
             if node and slot:
                 index = re.match(r'\[(\d+)\]', line[slot.end(1):])
                 if slot[1] == 'target':
@@ -272,17 +284,19 @@ def shared_storage(source, original, bindings):
                     pin = pins[int(index[1])] if int(index[1]) < len(pins) else None
                 else:
                     pin = next(pending, None)
-                if slot[2].startswith('"') and re.fullmatch(r'-?\d+', slot[3]):
+                if slot[2].startswith('"') and re.fullmatch(r'-?\d+', slot[4]):
                     # Dynamic enum indices have no standalone named member.
                     continue
-                if pin and (slot[3].lstrip('&') in symbols or slot[2] == 'Script' or re.fullmatch(
+                if pin and (slot[4].lstrip('&') in symbols or slot[2] == 'Script' or re.fullmatch(
                         r'true|false|none|-?\d+(?:\.\d+)?(?:ms|s|deg)?|"(?:[^"\\]|\\.)*"|(?:vector[23]|color|message)\(.+\)',
-                        slot[3])):
+                        slot[4])):
                     words = re.findall(r'[A-Za-z0-9]+', line[slot.end(1):slot.start(2)])
                     suffix = ''.join(word[0].upper() + word[1:] for word in words)
                     label = node + ('Target' if slot[1] == 'target' else suffix)
-                    value = capture(pin, slot[2], slot[3], label)
-                    lines[i] = line[:slot.start(3)] + value + ';'
+                    value = capture(pin, slot[2], slot[4], label)
+                    # A value moved into a local leaves the pin reading that local.
+                    spelled = slot[3] if value == slot[4] else 'from'
+                    lines[i] = line[:slot.start(3)] + spelled + ' ' + value + ';'
         if implicit and order[-len(implicit):] == implicit:
             order = order[:-len(implicit)]
         if set(order) != declarations.keys() or len(order) != len(declarations):
@@ -534,7 +548,7 @@ def standalone(text):
             continue
         if s == '}':
             scopes.pop(indent + 4, None)
-        target = re.fullmatch(r'target [^:]+: (\w+) = (&?[\w.]+);', s)
+        target = re.fullmatch(r'target [^:]+: (\w+) (?:=|from) (&?[\w.]+);', s)
         if target and indent - 4 in scopes:
             targets.add((scopes[indent - 4], target[2], target[1]))
         if not s or indent not in scopes:
@@ -555,7 +569,7 @@ def standalone(text):
         link = IMMEDIATE.fullmatch(s)
         if link:
             forks[scope, link[1]].append((i, link[2]))
-        slot = re.fullmatch(r'(pin|pout|local) (\w+): (\w+) = (&?[\w.]+);', s)
+        slot = re.fullmatch(r'(pin|pout|local) (\w+): (\w+) (?:=|from) (&?[\w.]+);', s)
         if slot:
             slots[scope + '.' + slot[2]] = (i, scope, slot[1], slot[3], slot[4])
 
@@ -597,11 +611,11 @@ def standalone(text):
             continue
         j, _, origin, actual, value = slots[source]
         if (kind, actual) in [('CK3dObject', 'CK3dEntity'), ('Time', 'float')]:
-            lines[i] = lines[i].replace(f': {kind} =', f': {actual} =')
+            lines[i] = retyped(lines[i], kind, actual)
         if (kind == actual == 'CKSound' and origin == 'local' and value == 'none'
                 and (path, 'CKWaveSound') in targets):
             for k in (i, j):
-                lines[k] = lines[k].replace(': CKSound =', ': CKWaveSound =')
+                lines[k] = retyped(lines[k], 'CKSound', 'CKWaveSound')
 
     for path, entries in missing.items():
         start = nodes[path]
@@ -611,7 +625,7 @@ def standalone(text):
             if lane != 'local' or source.rpartition('.')[0] != scope:
                 raise ValueError(f'cannot recover {path}.pin[{index}] from {source}')
             name = source.rpartition('.')[2]
-            lines[start] += '\n' + ' ' * (4 * len(path.split('.'))) + f'pin[{index}]: {kind} = {name};'
+            lines[start] += '\n' + ' ' * (4 * len(path.split('.'))) + f'pin[{index}]: {kind} from {name};'
     ordered = order_scripts(shared_storage('\n'.join(lines), text, bindings), ranks)
     return positions(ordered, text)
 

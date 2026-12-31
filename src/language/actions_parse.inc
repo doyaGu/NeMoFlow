@@ -8,7 +8,7 @@ static bool followed_by(const parser_t *p, int kind)
 static bool cell_operation(const nmf_ast_expr_t *e)
 {
     nmf_text_t name = nmf_ast_callee(e);
-    return (nmf_text_is(name, "read") || nmf_text_is(name, "write")) &&
+    return (nmf_text_is(name, "fetch") || nmf_text_is(name, "store")) &&
            !e->as.path.name.quoted && e->as.path.count == 1;
 }
 
@@ -44,7 +44,7 @@ static void result_guard(parser_t *p, nmf_ast_stmt_t *s, unsigned depth)
 {
     if (!p->failed && at_word(p, "else")) {
         if (s->kind == NMF_STMT_LET && !s->action_call && !cell_operation(s->as.let.value)) {
-            fail(p, "Only call, read or write can have a rejection guard");
+            fail(p, "Only call, fetch or store can have a rejection guard");
             return;
         }
         p->extensions = true;
@@ -52,6 +52,10 @@ static void result_guard(parser_t *p, nmf_ast_stmt_t *s, unsigned depth)
         s->guard = allocate(p, sizeof(*s->guard));
         if (s->guard)
             *s->guard = block(p, depth + 1);
+        /* A statement that ends with a block takes no semicolon. */
+        if (!p->failed && p->lex.kind == ';')
+            fail(p, "A guard block is not followed by ';'");
+        return;
     }
     need(p, ';');
 }
@@ -61,9 +65,8 @@ static void match_statement(parser_t *p, nmf_ast_stmt_t *s, unsigned depth)
     p->extensions = true;
     s->kind = NMF_STMT_MATCH;
     advance(p);
-    need(p, '(');
-    s->as.match.subject = selector(p, 0);
-    if (!need(p, ')') || !need(p, '{'))
+    s->as.match.subject = match_subject(p, 0);
+    if (!need(p, '{'))
         return;
     struct { nmf_match_arm_t *items; size_t count, capacity; } arms = {0};
     do {

@@ -256,7 +256,7 @@ static stmt_t *host_step(env_t *e, binding_t *table, const nmf_field_decl_t *fie
     steps[0].as.index = row ? row : literal(c, 0, false, at);
     steps[1].kind = NMF_POSTFIX_MEMBER;
     steps[1].as.member = field ? field->name : word("$value");
-    expr_t *call = path(c, word("read"));
+    expr_t *call = path(c, word("fetch"));
     call->span = at;
     call->as.path.count = 1;
     nmf_ast_postfix_t *arg = call->as.path.postfix = NEW(c, nmf_ast_postfix_t, 1);

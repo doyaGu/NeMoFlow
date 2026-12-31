@@ -49,7 +49,7 @@ script S for &host {
             pin "Maximum Speed": float = 100;
             pout "Relative Speed": float as relative;
         }
-        node font: TT_CreateFontEx with { pin "Font Name": string = label; }
+        node font: TT_CreateFontEx with { pin "Font Name": string from label; }
         node copyLabel: Identity(label) writes blank;
         node pick: "Parameter Selector" with { pin "pIn 1": float = 0.5; pout Selected: float writes picked; }
         graph inner(read count: int = count) {
@@ -188,7 +188,7 @@ script S for &host {
         }
         expose onKeyEnter.pin["Key Waited"] as pin waited;
         node other: "Key Event" with {
-            pin "Key Waited": "Keyboard Key" = waited;
+            pin "Key Waited": "Keyboard Key" from waited;
         }
         input -> onKeyEnter.in[0];
         onKeyEnter.out[0] -> other.in[0];
@@ -206,7 +206,7 @@ file(READ "${stem}.lift.nmf" lifted)
 # The source's alias is not saved: the lift names the pin after its own name.
 foreach(fragment IN ITEMS
         "expose onKeyEnter.pin[\"Key Waited\"] as pin keyWaitedInput;"
-        "pin \"Key Waited\": \"Keyboard Key\" = keyWaitedInput;")
+        "pin \"Key Waited\": \"Keyboard Key\" from keyWaitedInput;")
     string(FIND "${lifted}" "${fragment}" at)
     if(at LESS 0)
         message(FATAL_ERROR "Missing '${fragment}' in ${stem}.lift.nmf")
@@ -244,7 +244,7 @@ script S for &host {
             pin "Shadow Size": vector2 = vector2(4, 0);
         }
         node get: "Get Cell" with {
-            pin "Row Index": int = row;
+            pin "Row Index": int from row;
             pin "Column Index": int = 0;
             pout "Cell Value": int as cellValue;
         }
@@ -266,7 +266,7 @@ script S for &host {
     graph show(read sample: float = pick.chosen) {
         in input;
         out output;
-        pin seen: float = sample;
+        pin seen: float from sample;
         input -> output;
     }
     Start -> g.in[0];
@@ -284,7 +284,7 @@ foreach(fragment IN ITEMS
         "without pin \"Shadow Distance\";"
         "pin \"Shadow Size\": vector2 = vector2(4, 0);"
         "O.Subtraction("
-        "= &chosenOutput;")
+        "from &chosenOutput;")
     string(FIND "${lifted}" "${fragment}" at)
     if(at LESS 0)
         message(FATAL_ERROR "Missing '${fragment}' in ${stem}.lift.nmf")

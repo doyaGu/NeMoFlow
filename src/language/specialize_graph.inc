@@ -730,7 +730,7 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
             if (!s->unpack)
                 local_name(e, n);
             nmf_text_t callee = nmf_ast_callee(s->as.let.value);
-            if (!is(n, "_") && (nmf_text_is(callee, "read") || nmf_text_is(callee, "write")) &&
+            if (!is(n, "_") && (nmf_text_is(callee, "fetch") || nmf_text_is(callee, "store")) &&
                 !definition(e, (ref_t){.name=s->as.let.value->as.path.name}, NMF_ROOT_OPERATION_DEFINITION)) {
                 array_result(e, s, s->as.let.value, &rest);
                 goto complete;
@@ -902,7 +902,7 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
         case NMF_STMT_IF_LET: {
             expr_t *rhs = s->as.if_let.value;
             nmf_text_t fn = nmf_ast_callee(rhs);
-            if ((nmf_text_is(fn, "read") || nmf_text_is(fn, "write")) && rhs->as.path.count == 1 &&
+            if ((nmf_text_is(fn, "fetch") || nmf_text_is(fn, "store")) && rhs->as.path.count == 1 &&
                 rhs->as.path.postfix->as.call.count &&
                 !definition(e, (ref_t){.name = rhs->as.path.name}, NMF_ROOT_OPERATION_DEFINITION)) {
                 expr_t *cell = rhs->as.path.postfix->as.call.items[0].value;

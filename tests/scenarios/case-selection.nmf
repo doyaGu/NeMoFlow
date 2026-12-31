@@ -5,7 +5,7 @@ script PickScript {
  lifecycle(start: Start, stop: Stop);
  on Pick as pick {
    sel += 1;
-   case sel { 1, 2: { emit Low; } 3: { emit Three; } default: { emit Other; } }
-   case sel == 3 { true: { emit Three; } }
+   case sel { 1, 2 => { emit Low; } 3 => { emit Three; } default => { emit Other; } }
+   case sel == 3 { true => { emit Three; } }
  }
 }

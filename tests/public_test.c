@@ -21,12 +21,12 @@ static const char penalty[] =
     "script Penalty {\n"
     " in Hit; in Probe; out Done; out Missing;\n"
     " on Hit as hit {\n"
-    "   if let Ok(points) = read(Energy[0].Points) {\n"
-    "     let _ = write(Energy[0].Points, points - 200);\n"
+    "   if let Ok(points) = fetch(Energy[0].Points) {\n"
+    "     let _ = store(Energy[0].Points, points - 200);\n"
     "   }\n"
     "   emit Done;\n"
     " }\n"
-    " on Probe as probe { let _ = read(Energy[3].\"Bonus Points\"); emit Done; }\n"
+    " on Probe as probe { let _ = fetch(Energy[3].\"Bonus Points\"); emit Done; }\n"
     "}\n";
 
 static const char beside[] = "script Beside {\n"

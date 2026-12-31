@@ -17,8 +17,8 @@ block Twice {
     pin x: int;
     pout y: int;
     operation double: Addition(int, int) -> int with {
-        pin[0] = x;
-        pin[1] = x;
+        pin[0] from x;
+        pin[1] from x;
         pout[0] writes y;
     }
 }
@@ -28,17 +28,17 @@ script S {
     local n: int = 3;
     pout total: float;
     operation sum: Addition(float, Share) -> Share with {
-        pin[0] = a;
-        pin["Pin 1"] = b;
+        pin[0] from a;
+        pin["Pin 1"] from b;
     }
     operation negative: Opposite(float) -> float with {
-        pin[0] = a;
+        pin[0] from a;
         pout[0] writes total;
     }
     operation pick: Random() -> float;
     operation scaled: Scale(float, int) -> float with {
-        pin[0] = a;
-        pin[1] = n;
+        pin[0] from a;
+        pin[1] from n;
     }
     node twice: Twice(pin[0]: n);
 }

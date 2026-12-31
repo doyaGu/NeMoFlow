@@ -243,9 +243,10 @@ static nmf_ast_item_t *compact_port(elaboration_t *e, nmf_static_scope_t *env, c
     port->as.port.name = name;
     port->as.port.override_index = NULL;
     port->as.port.added = added;
-    if (lane == NMF_PORT_IN)
+    if (lane == NMF_PORT_IN) {
         port->as.port.value = value;
-    else {
+        port->as.port.argument = true;
+    } else {
         if ((node->as.node.alias.text.data && port->as.port.alias.text.data) ||
             (node->as.node.destination && port->as.port.destination)) {
             fail(e, port->span, "Duplicate alias or writes role for the same output");

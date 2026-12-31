@@ -6,7 +6,7 @@ script S {
     reg count: int = 0;
     lifecycle(start: Start, stop: Stop);
     on Go as go { count += 1; shared = count; emit show.in[0]; emit Done; }
-    node show: Identity { in In; out Out; pin "pIn 0": int = count; pout "pOut 0": int; }
+    node show: Identity { in In; out Out; pin "pIn 0": int from count; pout "pOut 0": int; }
     on Up as clear { shared = 0; }
     order go < clear;
 }

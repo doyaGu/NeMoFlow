@@ -53,7 +53,7 @@ NOMINAL = """variant Maybe<T> { Empty(); Some(T); }
 refine Percent = int[0..=100];
 operation Clamp { (x:int) -> Percent = x < 0 ? 0 : (x > 100 ? 100 : x); }
 operation ReadOr {
-    (x:Maybe<int>, fallback:int) -> int = match (x) => {Empty()=>fallback; Some(v)=>v;};
+    (x:Maybe<int>, fallback:int) -> int = match x {Empty()=>fallback, Some(v)=>v};
 }
 script Test {
     in Start; in Stop; in Run;
@@ -78,14 +78,14 @@ script Main {
     reg result:int=0;
     on Run as run {
         let choice=Choose(flag,NoneOf(),make Maybe<int>::Some(7));
-        result=match(choice)=>{Empty()=>5;Some(v)=>v;};
+        result=match choice {Empty()=>5,Some(v)=>v};
     }
 }
 """
 
 PAYLOAD = """variant Maybe<T> { Empty(); Some(T); }
 operation Wrap<T> { (x:T)->Maybe<T> = make Maybe<T>::Some(x); }
-operation Ignore { (x:int)->int = match (make Maybe<int>::Some(1/x)) => { Empty()=>1; Some(_)=>7; }; }
+operation Ignore { (x:int)->int = match make Maybe<int>::Some(1/x) { Empty()=>1, Some(_)=>7 }; }
 script Main {
  in Start; in Stop; in Run; in Fail; in Skip; in Direct;
  lifecycle(start:Start, stop:Stop);
@@ -95,14 +95,14 @@ script Main {
  on Run as run {
     let a = Wrap(4);
     let b = a;
-    result = match (a) => { Some(v)=>v+v; Empty()=>1/divisor; };
+    result = match a { Some(v)=>v+v, Empty()=>1/divisor };
  }
  on Skip as skip {
-    result = divisor==0 ? 6 : match (make Maybe<int>::Some(1/divisor)) => { Some(_)=>9; Empty()=>4; };
+    result = divisor==0 ? 6 : match make Maybe<int>::Some(1/divisor) { Some(_)=>9, Empty()=>4 };
  }
  on Fail as fail { result=Ignore(divisor); }
  on Direct as direct {
-    result = match (make Maybe<int>::Some(1/divisor)) => { Some(_)=>9; Empty()=>4; };
+    result = match make Maybe<int>::Some(1/divisor) { Some(_)=>9, Empty()=>4 };
  }
 }
 """
@@ -158,14 +158,14 @@ operation Explicit<T> { (x:T)->T=Id::<T>(x); }
     choose = SCORE.split("operation Larger")[0]
     maybe = choose + identity + """variant Maybe<T> { Empty(); Some(T); }
 operation NoneOf<T> { ()->Maybe<T> = make Maybe<T>::Empty(); }
-operation ReadOr { (v:Maybe<int>)->int = match (v) => { Empty()=>0; Some(k)=>k; }; }
-operation Deep { (v:Maybe<Maybe<int>>)->int = match (v) => { Empty()=>1; Some(k)=>ReadOr(k); }; }
+operation ReadOr { (v:Maybe<int>)->int = match v { Empty()=>0, Some(k)=>k }; }
+operation Deep { (v:Maybe<Maybe<int>>)->int = match v { Empty()=>1, Some(k)=>ReadOr(k) }; }
 """
     check(maybe + script("output=ReadOr(NoneOf());"))
     check(maybe + script("output=Deep(Id(NoneOf()));"))
     bounded = maybe + """refine Small=int[0..=5];
 operation Wrap<T>{(x:T)->Maybe<T>=make Maybe<T>::Some(x);}
-operation Use{(x:Maybe<Small>)->int=match(x)=>{Empty()=>0;Some(v)=>v;};}
+operation Use{(x:Maybe<Small>)->int=match x {Empty()=>0,Some(v)=>v};}
 """
     check(bounded + script("output=Use(Wrap(5));"))
     check(bounded + script("output=Use(Wrap(6));"), "Cannot prove")
@@ -239,7 +239,7 @@ operation Triangle<A,B,C> { (a:Edge<A,B>,b:Edge<B,C>,c:Edge<C,A>)->int=1; }
     native = "block Sink<T> {pin value:T;} script S {local x:int;local y:int;node n:Op"
     compact = compile_source(folder, "compact", native + "(x+1) writes y;}")
     expanded = compile_source(folder, "expanded", native +
-        "<Addition> with {pin p1:int=x;pin p2:int=1;pout res:int writes y;}}")
+        "<Addition> with {pin p1:int from x;pin p2:int=1;pout res:int writes y;}}")
     assert compact.read_bytes() == expanded.read_bytes()
     for attribute, external in (("compatible_class:T", "block X {}"), ("derives:T, size:4", "type X;")):
         check('block Bad<T> { @[guid:guid"12345678-12345678", ' + attribute +
@@ -317,9 +317,9 @@ operation Outer<T> where Ordered<T> { (x:T)->T=Inner(x); }
     check(coverage + script("output=Outer(x);"))
     check(coverage.replace("time", "bool") + script(""), "No matching")
     check(coverage.replace("where Ordered<T>", "") + script(""), "No matching")
-    for left, right in (("p", "7"), ("7", "p")):
+    for left, right in ((" from p", "=7"), ("=7", " from p")):
         repeated = "block B<T>(x:T) {pin v:T=x;} script S { local p:int=7;" + (
-            f"node a:B<int>(x:0) with {{pin v={left};}} node b:B<int>(x:0) with {{pin v={right};}} }}")
+            f"node a:B<int>(x:0) with {{pin v{left};}} node b:B<int>(x:0) with {{pin v{right};}} }}")
         graph = compile_source(folder, "shared", repeated)
         plain = repeated.replace("B<T>(x:T) {pin v:T", "B(x:int) {pin v:int").replace("B<int>", "B")
         assert graph.read_bytes() == compile_source(folder, "plain", plain).read_bytes()
@@ -371,9 +371,9 @@ def check_values(folder):
     for escape in ("return;", "output=x/z;", "if x>0 {return;} else {output=x/z;}"):
         check(types + script("let z=0; let y=x; if y<0 || y>100 {" + escape + "} let p:P=y; output=p;"))
     check(types + script("let y=x; if y<0 || y>100 {if x>0{return;}} let p:P=y;"), "Cannot prove")
-    check(types + script("let z=0; case x/z {1:{output=1;} default:{output=2;}} let p:P=x;"))
-    for fallback, why in (("default:{return;}", None), ("", "Cannot prove")):
-        check(types + script("let y=x; if y<0||y>100 {case x {1:{return;} " + fallback + "}} let p:P=y;"), why)
+    check(types + script("let z=0; case x/z {1=>{output=1;} default=>{output=2;}} let p:P=x;"))
+    for fallback, why in (("default=>{return;}", None), ("", "Cannot prove")):
+        check(types + script("let y=x; if y<0||y>100 {case x {1=>{return;} " + fallback + "}} let p:P=y;"), why)
     for value, why in (("5", None), ("10*10", None), ("101", "Cannot prove")):
         check(types + script("let p:P=k;output=p;").replace("on Run", f"const k:int={value}; on Run"), why)
     for short in ("false && x/z==3", "true || x/z==3"):
@@ -383,9 +383,9 @@ def check_values(folder):
     check(types + "operation Dup { (x:P)->int=x; (x:H)->int=x; }" + script(""), "Duplicate erased")
     for statement in ("let v=2;output=v;", "for v in 0..1 {output=v;}"):
         check("variant Box { B(int); }" + script("let v=make Box::B(3);" + statement), "shadowed")
-    check('variant Box { B(int); }' + script('let v=make "Box"::B(x); output=match(v)=>{B(n)=>n;};'))
+    check('variant Box { B(int); }' + script('let v=make "Box"::B(x); output=match v {B(n)=>n};'))
     check(NOMINAL.replace("100 : x", "101 : x"), "Cannot prove")
-    check(NOMINAL.replace("Empty()=>fallback;", ""), "Non-exhaustive")
+    check(NOMINAL.replace("Empty()=>fallback, ", ""), "Non-exhaustive")
     check(NOMINAL.replace("Some(v)=>v", "Some(x)=>x"), "shadowing")
     check(NOMINAL.replace("Some(v)=>v", "Empty()=>1"), "duplicate constructor")
     check(NOMINAL.replace("Some(v)=>v", "Some()=>0"), "arity")
@@ -394,7 +394,7 @@ def check_values(folder):
     check("refine int=int[1..=3];" + script(""), "built-in")
     for static in ("wire w:int", "pin p:int", "const c"):
         check("variant V { A(int); } script S {" + static +
-              "=match(make V::A(1))=>{ A(x)=>x; };}", "Only handler values")
+              "=match make V::A(1) { A(x)=>x };}", "Only handler values")
     check(NOMINAL.replace("Some(T);", "Some(Maybe<T>);"), "Recursive")
     check(NOMINAL.replace("0..=100", "100..=0"), "Empty")
     check(NOMINAL.replace("Some(T);", "Some(T); Some();"), "Duplicate constructor")
@@ -544,7 +544,7 @@ def check_guarded_updates(folder):
 variant Pair { Both(int,int); }
 variant Maybe { Empty(); Some(int); }
 variant Switch { Set(bool); }
-operation Get { (v:V)->int=match(v)=>{A(n)=>n;}; }
+operation Get { (v:V)->int=match v {A(n)=>n}; }
 script Core {
     in Start; in Stop; in Run; out Done;
     reg x:int=5; reg y:int=2;
@@ -552,7 +552,7 @@ script Core {
     lifecycle(start:Start, stop:Stop);
     on Run as run { update {
 """
-    guarded = "x=match(make V::A(x/divisor))=>{A(n)=>n;};"
+    guarded = "x=match make V::A(x/divisor) {A(n)=>n};"
     # Drive both choices, including a zero divisor on a suppressed path,
     # and re-enter after faults to expose any partial or stale writes.
     steps = ("visit 1 0 Start\nvisit 2 0 Run\ninput flag 1\nvisit 3 0 Run\n"
@@ -560,22 +560,22 @@ script Core {
     for label, body in (
         ("operation", "x=Get(make V::A(y)); y=x;"),
         ("short", "if flag && divisor>0 {" + guarded + "} y=x;"),
-        ("predicate", "if (match(make Switch::Set(flag))=>{Set(t)=>t;}) {x=y;} y=x;"),
+        ("predicate", "if (match make Switch::Set(flag) {Set(t)=>t}) {x=y;} y=x;"),
         ("sparse", "if false {" + guarded + "} y=x; result=y;"),
         ("double", guarded + " y=x;} update {" + guarded + " y=x;"),
         ("conditional", "if flag {" + guarded + "} else {y=x;} result=y+1;"),
         ("last", "if flag {" + guarded + "} else {y=x;} y=y+1;"),
         ("compare", "if divisor!=0 {" + guarded + "} y=y+1;"),
-        ("nested", "if flag {if divisor>0 {x=match(make V::A(y))=>{A(n)=>n;};}} y=y+1;"),
-        ("single", "result=match(make V::A(y))=>{A(n)=>n;};"),
-        ("publish", "result=match(make V::A(y))=>{A(n)=>n;}; y=x/divisor;"),
+        ("nested", "if flag {if divisor>0 {x=match make V::A(y) {A(n)=>n};}} y=y+1;"),
+        ("single", "result=match make V::A(y) {A(n)=>n};"),
+        ("publish", "result=match make V::A(y) {A(n)=>n}; y=x/divisor;"),
         ("overwrite", guarded + " x=y; y=x;"),
-        ("choice", "x=match(make V::A(flag ? y : x/divisor))=>{A(n)=>n;}; y=x;"),
-        ("tag", "x=match(flag ? make Maybe::Some(y) : make Maybe::Empty())=>"
-                "{Some(n)=>n;Empty()=>x/divisor;}; y=x;"),
-        ("pair", "x=match(make Pair::Both(x/divisor,match(make V::A(y))=>{A(n)=>n;}))"
-                 "=>{Both(a,b)=>a+b;}; y=x;"),
-        ("math", "x=match(make V::A(x/divisor+y*divisor))=>{A(n)=>n;}; y=x;"),
+        ("choice", "x=match make V::A(flag ? y : x/divisor) {A(n)=>n}; y=x;"),
+        ("tag", "x=match flag ? make Maybe::Some(y) : make Maybe::Empty() "
+                "{Some(n)=>n,Empty()=>x/divisor}; y=x;"),
+        ("pair", "x=match(make Pair::Both(x/divisor,match make V::A(y) {A(n)=>n}))"
+                 " {Both(a,b)=>a+b}; y=x;"),
+        ("math", "x=match make V::A(x/divisor+y*divisor) {A(n)=>n}; y=x;"),
     ):
         graph = compile_source(folder, "sample-" + label, declarations + body + "} emit Done; } }")
         scenario = graph.with_suffix(".scn")
@@ -624,9 +624,9 @@ def check_update_values(folder):
  in Start; in Stop; in Run; in Fail; in Skip; out Done;
  reg x:int=5; reg y:int=2; reg flag:bool=false; pin divisor:int=0;
  lifecycle(start:Start,stop:Stop); order run < fail; order fail < skip;
- on Run as run { update {x=match(make V::A(y))=>{A(n)=>n;}; y=x;} emit Done; }
- on Fail as fail {update {x=match(make V::A(y))=>{A(n)=>n;}; y=x/divisor;} }
- on Skip as skip { update { if false {x=match(make V::A(x/divisor))=>{A(n)=>n;};} y=y+1;} }
+ on Run as run { update {x=match make V::A(y) {A(n)=>n}; y=x;} emit Done; }
+ on Fail as fail {update {x=match make V::A(y) {A(n)=>n}; y=x/divisor;} }
+ on Skip as skip { update { if false {x=match make V::A(x/divisor) {A(n)=>n};} y=y+1;} }
 }"""
     graph = compile_source(folder, "nominal-update", program)
     scenario = folder / "nominal-update.scn"
@@ -642,9 +642,9 @@ def check_update_values(folder):
     if RUNTIME:
         subprocess.run([RUNTIME[0], DATA, folder, manifest], check=True)
         for mode, y, body, expected in (
-            ("swap", 2, "x=match(make V::A(y))=>{A(n)=>n;}; y=x;", [1, 0]),
-            ("fault", 0, "x=match(make V::A(y))=>{A(n)=>n;}; y=x/y;", [1, 0, 1]),
-            ("skip", 0, "if false {x=match(make V::A(x/y))=>{A(n)=>n;};} y=y+1;", [1]),
+            ("swap", 2, "x=match make V::A(y) {A(n)=>n}; y=x;", [1, 0]),
+            ("fault", 0, "x=match make V::A(y) {A(n)=>n}; y=x/y;", [1, 0, 1]),
+            ("skip", 0, "if false {x=match make V::A(x/y) {A(n)=>n};} y=y+1;", [1]),
         ):
             name = "update-" + mode
             text = declaration + f"""script Core {{ in Start; in Stop; in Run; out Done;
@@ -677,8 +677,8 @@ script Core { in Start; in Stop; in Run; out Done;
 reg x:int=X; reg y:int=Y; reg flag:bool=true;
 lifecycle(start:Start,stop:Stop);
 on Run as run {
- let v=make V::Both(x/y, match(make V::Both(y,y))=>{Both(a,b)=>a;});
- x=match(v)=>{Both(a,b)=>a;}; emit Done;
+ let v=make V::Both(x/y, match make V::Both(y,y) {Both(a,b)=>a});
+ x=match v {Both(a,b)=>a}; emit Done;
 } }""".replace("X", str(x)).replace("Y", str(y))
         compile_source(folder, name, program)
         scenario = folder / (name+".scn")
@@ -697,8 +697,8 @@ on Run as run {
     for x, y, operands in ((0, -1, [1, 0]), (2, 0, [-2147483648, 0])):
         name = f"pure-order{x}_{y}"
         text = """variant V { Both(int,int); }
-operation Build { (a:int,b:int)->int = match(make V::Both(1/a,
- match(make V::Both(-2147483648/b,b))=>{Both(c,d)=>c;}))=>{Both(c,d)=>c;}; }
+operation Build { (a:int,b:int)->int = match make V::Both(1/a,
+ match make V::Both(-2147483648/b,b) {Both(c,d)=>c}) {Both(c,d)=>c}; }
 script Core { in Start; in Stop; in Run; out Done;
 reg x:int=X; reg y:int=Y; reg flag:bool=true; lifecycle(start:Start,stop:Stop);
 on Run as run { x=Build(x,y); emit Done; } }""".replace("X",str(x)).replace("Y",str(y))
@@ -811,7 +811,7 @@ export operation Copy<T> { (x:T) -> T=Keep(x); }
         "seen=Lib.Copy(!seen); n=Lib.Copy(n);",
         "n=Lib.Copy(n); seen=Lib.Copy(!seen);",
         'let y=seen?10:3; if y>9 {return;} let p:Small=y; let v=make "Maybe"<T>::Some(n); '
-        "n=Lib.Copy(match(v)=>{ Empty()=>n; Some(item)=>item; }); seen=Lib.Copy(p>2);",
+        "n=Lib.Copy(match v { Empty()=>n, Some(item)=>item }); seen=Lib.Copy(p>2);",
     )):
         library.write_text(helpers)
         source.write_text("""import "./helpers.nmf" as Lib;
@@ -839,8 +839,8 @@ overlay Edit for script("Main") {
             compile_source(folder, "standalone", standalone)
             for old, new, why in (("y>9", "y>10", "Cannot prove"),
                                   (" n=Lib.Copy", " let v=1; n=Lib.Copy", "shadowed"),
-                                  ("if y>9", "if !match(make Maybe<T>::Some(n))=>{"
-                                   "Some(_)=>true;Empty()=>false;}", "Parenthesize")):
+                                  ("if y>9", "if !match make Maybe<T>::Some(n) {"
+                                   "Some(_)=>true,Empty()=>false}", "Parenthesize")):
                 compile_source(folder, "standalone-bad", standalone.replace(old, new), why)
                 source.write_text(original.replace(old, new))
                 cli("compile", source, base, "-o", folder / "invalid.nms", "--managed", reject=why)

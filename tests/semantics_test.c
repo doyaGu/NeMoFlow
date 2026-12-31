@@ -29,8 +29,8 @@ typedef struct {
                   "operation Pick { (a:int,b:int)->int=a; (a:bool,b:bool)->bool=b; }"
 static const sample_t standalone[] = {
     OK("extern array A=object(\"Data\"){column X:int;} operation Id<T>{(v:T)->T=v;}" SCRIPT
-       "in Go; pout outValue:int=0; on Go as go { if let Ok(n)=read(A[Id::<int>(0)].X) {"
-       "outValue=Id(n); let _=write(A[Id(0)].X,Id::<int>(n)); } }}"),
+       "in Go; pout outValue:int=0; on Go as go { if let Ok(n)=fetch(A[Id::<int>(0)].X) {"
+       "outValue=Id(n); let _=store(A[Id(0)].X,Id::<int>(n)); } }}"),
     RTL(SCRIPT "graph G{pout x:int;} expose G.pout[0] as pout p; in A; on A as go{let r=\vp;}}",
         "not a register, local, slot or constant"),
     RTL(SCRIPT "graph G{pout x:int;} expose G.pout[0] as pout p; in A; on A as go{\vp=1;}}",
@@ -46,26 +46,26 @@ static const sample_t standalone[] = {
     OK("operation L{()->int=1;()->bool=true;}operation R{()->int=2;()->time=2ms;}"
        "operation Pick{(a:int,b:int)->int=a;(a:bool,b:bool)->bool=a;}" SCRIPT
        "generate e for i in 0..0{in A;on A as h{let r=Pick(L(),R());}}}"),
-    BAD(SCRIPT "generate e for i in 0..0{in A;on A as h{if let Ok(a)=\vread(1){}}}}", "takes a cell"),
+    BAD(SCRIPT "generate e for i in 0..0{in A;on A as h{if let Ok(a)=\vfetch(1){}}}}", "takes a cell"),
     OK("extern array A=object(\"Data\"){column X:int;}" SCRIPT
-       "generate e for i in 0..0{in Go;on Go as h{let r=read(A[i].X);if let Ok(n)=r{let q:int=n;}"
+       "generate e for i in 0..0{in Go;on Go as h{let r=fetch(A[i].X);if let Ok(n)=r{let q:int=n;}"
        "if let Err(e)=r{if e==NotFound{return;}}}}}"),
     BAD("extern array A=object(\"Data\"){column X:int;}" SCRIPT
-       "generate e for i in 0..0{in Go;on Go as h{if let Ok(\vn)=write(A[i].X,2){}}}}", "no value"),
-    OK(SCRIPT "generate e for i in 0..0{in A;on A as h{case i{1:{}2:{}}}}}"),
+       "generate e for i in 0..0{in Go;on Go as h{if let Ok(\vn)=store(A[i].X,2){}}}}", "no value"),
+    OK(SCRIPT "generate e for i in 0..0{in A;on A as h{case i{1=>{}2=>{}}}}}"),
     BAD(SCRIPT "generate e for i in 0..0{in A;on A as h{let n=1;let \vn=2;}}}", "already declared"),
-    BAD(SCRIPT "generate e for i in 0..0{in A;on A as h{case i{i:{}\vi:{}}}}}", "appears twice"),
+    BAD(SCRIPT "generate e for i in 0..0{in A;on A as h{case i{i=>{}\vi=>{}}}}}", "appears twice"),
     BAD(OVERLOADS SCRIPT "generate e for i in 0..0 {in A;on A as h{let r=\vF();}}}", "Ambiguous operation"),
     OK(OVERLOADS SCRIPT "generate e for i in 0..0 {in A;on A as h{let r:int=F();let b:bool=F();}}}"),
     OK(OVERLOADS SCRIPT "generate e for i in 0..0 {in A;on A as h{let r=Pick(F(),1);let q=Pick(1,F());}}}"),
-    BAD(SCRIPT "generate e for i in 0..0 {in A;on A as h{case 1{\vtrue:{}}}}}", "another type"),
-    BAD(SCRIPT "generate e for i in 0..0 {in A;on A as h{case 1{1:{}\v1:{}}}}}", "appears twice"),
+    BAD(SCRIPT "generate e for i in 0..0 {in A;on A as h{case 1{\vtrue=>{}}}}}", "another type"),
+    BAD(SCRIPT "generate e for i in 0..0 {in A;on A as h{case 1{1=>{}\v1=>{}}}}}", "appears twice"),
     BAD(SCRIPT "generate e for i in 0..0 {in A;on A as h{update{\vlet r=1;}}}}", "assignments and if"),
     BAD(SCRIPT "generate e for i in 0..0 {in A;on A as h{update{\vreturn;}}}}", "assignments and if"),
     BAD(SCRIPT "generate e for i in 0..0 {in A;on A as h{if let Ok(a)=\v1{}}}}", "if let matches"),
-    OK(SCRIPT "generate e for i in 0..0 {in A;on A as h{case 1{1:{}2:{}}return;}}}"),
-    RTL(SCRIPT "generate e for i in 0..1 {in A;on A as h{case 1{\vtrue:{}}}}}", "selector's type"),
-    RTL(SCRIPT "generate e for i in 0..1 {in A;on A as h{case 1{1:{}\v1:{}}}}}", "appears twice"),
+    OK(SCRIPT "generate e for i in 0..0 {in A;on A as h{case 1{1=>{}2=>{}}return;}}}"),
+    RTL(SCRIPT "generate e for i in 0..1 {in A;on A as h{case 1{\vtrue=>{}}}}}", "selector's type"),
+    RTL(SCRIPT "generate e for i in 0..1 {in A;on A as h{case 1{1=>{}\v1=>{}}}}}", "appears twice"),
     RTL(SCRIPT "generate e for i in 0..1 {in A;on A as h{update{\vlet r=1;}}}}", "assignments and if"),
     RTL(SCRIPT "generate e for i in 0..1 {in A;on A as h{if let Ok(a)=\v1{}}}}", "if let matches"),
     OK(SCRIPT "generate empty for i in 0..0 {const t=i; local v:int=[1][i+2]; local x:int=1/t;}}"),
@@ -118,7 +118,7 @@ static const sample_t standalone[] = {
     OK(SCRIPT "in Start; in Stop; lifecycle(start:Start, stop:Stop);"
               "generate bank for i in 0..2 {in I; out O; timer t:frames{emit O;}"
               "fsm F(initial:X){state X{timer t:frames{emit O;} on I as fire{after t(1); cancel t;}}}}}"),
-    OK(SCRIPT "generate bank for i in 0..2 {in I; out O; on I as fire{case i {i:{emit O;}}}}}"),
+    OK(SCRIPT "generate bank for i in 0..2 {in I; out O; on I as fire{case i {i=>{emit O;}}}}}"),
     OK(SCRIPT "generate bank for i in 0..2 {generate row for j in 0..2 {pulse \"in\";}}"
               "in A; out B; on A as h{emit bank[1].row[0].\"in\";} on bank[1].row[0].\"in\" as g{emit B;} }"),
     BAD(SCRIPT "generate bank for i in 0..2 {in I; on I as fire{let \vi=7; let x=i;}}}", "already declared"),
@@ -163,7 +163,7 @@ static const sample_t standalone[] = {
               "expose A.pin[0] as pin z from v; local v:int;}"),
     OK(SCRIPT "node A:HostOnly {pin p:int from v;} local v:int;}"),
     OK(SCRIPT "pout v:int=1 writes x; local x:int; pin p:int from x;}"),
-    OK(OP SCRIPT "local x:bool; operation inv:Not(bool)->bool with {pin[0]=x; pout[0] writes x;}}"),
+    OK(OP SCRIPT "local x:bool; operation inv:Not(bool)->bool with {pin[0] from x; pout[0] writes x;}}"),
     BAD("block Unused(k:int) {in A; A->\vMissing.in[k];}", "not declared"),
     BAD("block Unused {expose \vMissing.pin[0] as pin p;}", "not declared"),
     BAD("const Bad=true; " SCRIPT "local v:int=\vBad;}", "int32"),
@@ -195,8 +195,8 @@ static const sample_t standalone[] = {
     BAD(SCRIPT "pout a:int writes b; pout b:int writes \va; pout c:int writes a;}", "output propagation"),
     BAD(SCRIPT "pout x:int writes p; graph g {pout a:int writes b; pout b:int;}"
                "expose g.pout[0] as pout p; expose g.pout[1] as pout q writes \vp;}", "output propagation"),
-    BAD(OP SCRIPT "operation inv:Not(bool)->bool with {pin[\"Pin 0\"]=\vinv.pout[0];}}", "cyclic parameter reference"),
-    BAD(OP SCRIPT "pin x:bool; operation inv:Not(bool)->bool with {pin[\v\"Unknown\"]=x;}}", "Unknown operation slot"),
+    BAD(OP SCRIPT "operation inv:Not(bool)->bool with {pin[\"Pin 0\"] from \vinv.pout[0];}}", "cyclic parameter reference"),
+    BAD(OP SCRIPT "pin x:bool; operation inv:Not(bool)->bool with {pin[\v\"Unknown\"] from x;}}", "Unknown operation slot"),
     BAD(SCRIPT "graph A {pin p:int;} expose A.pin[0] as pin x from w; \vwire w:int=x+1;}", "cyclic wire"),
     BAD(SCRIPT "in a; out b; a->b delay visits(1) as L;\n"
                "a->b delay visits(2) as \vL;}", "Duplicate pulse path"),
@@ -246,14 +246,14 @@ static const sample_t standalone[] = {
        "inline block PipeLanes(bundle lanes[]:Lane, source go, sink done) {"
        "const n:int=len(lanes);"
        "generate step for i in 0..n {"
-       "node c:Copy with {pin \"pIn 0\":int=lanes[i].src; pout \"pOut 0\":int writes lanes[i].dst;}}"
+       "node c:Copy with {pin \"pIn 0\":int from lanes[i].src; pout \"pOut 0\":int writes lanes[i].dst;}}"
        "go->step[0].c.In;"
        "generate links for i in 0..(n-1) {step[i].c.Out->step[i+1].c.In;}"
        "step[n-1].c.Out->done;}"
        "block ForwardAll<T>(read ins[]:T, write outs[2]:T) {"
        "in go; out done; const outCount:int=len(outs);"
-       "node c0:Copy with {pin \"pIn 0\":T=ins[0]; pout \"pOut 0\":T writes outs[0];}"
-       "node c1:Copy with {pin \"pIn 0\":T=ins[outCount-1]; pout \"pOut 0\":T writes outs[1];}"
+       "node c0:Copy with {pin \"pIn 0\":T from ins[0]; pout \"pOut 0\":T writes outs[0];}"
+       "node c1:Copy with {pin \"pIn 0\":T from ins[outCount-1]; pout \"pOut 0\":T writes outs[1];}"
        "go->c0.In; c0.Out->c1.In; c1.Out->done;}"
        "block BumpAll(inout slots[]:int) {"
        "in go; out done;"
@@ -271,8 +271,8 @@ static const sample_t standalone[] = {
        "block UseMulti(read vals[]:int) {"
        "in go; out done;"
        "node m:MultiPin with {"
-       "pin \"pIn 0\":int=vals[0];"
-       "generate extra for i in 1..len(vals) {add pin (\"pIn \"+str(i)):int=vals[i];}}"
+       "pin \"pIn 0\":int from vals[0];"
+       "generate extra for i in 1..len(vals) {add pin (\"pIn \"+str(i)):int from vals[i];}}"
        "go->m.In; m.Out->done;}"
        SCRIPT "local v0:int=1; local v1:int=2; local v2:int=3; node u:UseMulti(vals:[v0,v1,v2]);}"),
     /* Role Bank negative invariants. */
@@ -297,7 +297,7 @@ static const sample_t standalone[] = {
      "E_FLOW_SYNTAX", "on each element of '[...]'"},
     BAD("@[guid:guid\"15151652-aeefffd5\",version:65536,host_effects:[]]"
         "extern block Copy {in In; out Out; pin \"pIn 0\":int; pout \"pOut 0\":int;}"
-        "block B(inout slots[]:int) {node c:Copy with {pin \"pIn 0\":int=slots[0]; pout \"pOut 0\":int writes slots[0];}}"
+        "block B(inout slots[]:int) {node c:Copy with {pin \"pIn 0\":int from slots[0]; pout \"pOut 0\":int writes slots[0];}}"
         SCRIPT "local a:int=0; local b:int=0; node n:B(slots:[\va,inout b]);}", "requires inout binding"),
     BAD("block B(read ins[3]:int) {local x:int=ins[0];}"
         SCRIPT "local a:int=1; local b:int=2; \vnode n:B(ins:[a,b]);}", "expects 3 elements, got 2"),

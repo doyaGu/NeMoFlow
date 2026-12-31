@@ -369,11 +369,11 @@ script Ops {
     local b: float = 2.0;
     local e: T."3D Entity";
     pout total: float;
-    operation sum: O.Addition(time, float) -> time with { pin[0] = a; pin[1] = b; }
-    operation root: O."Square Root"(float) -> float with { pin[0] = b; }
-    operation twice: O.Addition(float, float) -> float with { pin[0] = root.pout[0]; pin[1] = root.pout[0]; pout[0] writes total; }
+    operation sum: O.Addition(time, float) -> time with { pin[0] from a; pin[1] from b; }
+    operation root: O."Square Root"(float) -> float with { pin[0] from b; }
+    operation twice: O.Addition(float, float) -> float with { pin[0] from root.pout[0]; pin[1] from root.pout[0]; pout[0] writes total; }
     operation mouse: O."Get Mouse X"() -> int;
-    operation named: O."Get Name"(T."3D Entity") -> str with { pin[0] = e; }
+    operation named: O."Get Name"(T."3D Entity") -> str with { pin[0] from e; }
 }
 ]=])
 set(operated "\
@@ -434,8 +434,8 @@ import operations as O;
 script OperationPair {
     local a: int = 17; local b: int = 23;
     pout modern_value: int; pout legacy_value: int;
-    operation modern: O.Addition(int, int) -> int with { pin[0] = a; pin[1] = b; pout[0] writes modern_value; }
-    operation legacy: O.Addition(int, int) -> int with { pin[0] = a; pin[1] = b; pout[0] writes legacy_value; }
+    operation modern: O.Addition(int, int) -> int with { pin[0] from a; pin[1] from b; pout[0] writes modern_value; }
+    operation legacy: O.Addition(int, int) -> int with { pin[0] from a; pin[1] from b; pout[0] writes legacy_value; }
 }
 ]=])
 run_cli(0 "${lib}" compile --new "${SCRATCH}/operation-pair.nmf" -o "${SCRATCH}/modern.nms")
@@ -516,9 +516,9 @@ script RetainedOperations {
         setting Options: int = 3;
         node dormant: G.Gate;
         operation add: O.Addition(int, int) -> int with {
-            pin[0] = twice.pout[0]; pin[1] = constant; pout[0] writes [Also, Sum];
+            pin[0] from twice.pout[0]; pin[1] from constant; pout[0] writes [Also, Sum];
         }
-        operation twice: O.Addition(int, int) -> int with { pin[0] = Value; pin[1] = Value; }
+        operation twice: O.Addition(int, int) -> int with { pin[0] from Value; pin[1] from Value; }
         Start -> Done;
     }
     Start -> Compute.in[0];

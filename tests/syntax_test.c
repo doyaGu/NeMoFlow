@@ -182,8 +182,8 @@ static void searches(void)
         " graph inner {\n"
         "  in Go;\n  out Done;\n  reg m: int = 0;\n"
         "  on Go as go {\n"
-        "   case (m) {\n    1: { if (m == 2) { after late(250ms); } }\n"
-        "    default: { m = 3; }\n   }\n"
+        "   case (m) {\n    1 => { if (m == 2) { after late(250ms); } }\n"
+        "    default => { m = 3; }\n   }\n"
         "  }\n"
         "  timer late: time { emit Done; }\n"
         " }\n"
@@ -446,7 +446,7 @@ static void formats_templates(void)
         "variant Maybe<T>{Empty();Some(T,);}\n"
         "refine Percent=int[0..=100];\n"
         "operation Get<T> where CaptureValue<T> {"
-        " (v:Maybe<T>,fallback:T)->T=match(v)=>{Empty()=>fallback;Some(x,)=>x;}; }\n"
+        " (v:Maybe<T>,fallback:T)->T=match v {Empty()=>fallback,Some(x,)=>x}; }\n"
         "block Box<U>(initial:U) where LocalStore<U> {pin p:U=initial;}\n"
         "script Main=Box<int>(initial:1);\n"
         "script Other {node a:prototype<int>; node b:prototype<guid>; node c:Lib.Box<Lib.T,>;"
@@ -508,7 +508,7 @@ static void formats_expressions(void)
         {"\"call\"(1)", "\"call\"(1)"},
         {"Lib.F ::< Maybe<int>,bool >(x)", "Lib.F::<Maybe<int>, bool>(x)"},
         {"make Lib.Maybe<int>::Some(3)", "make Lib.Maybe<int>::Some(3)"},
-        {"match(x)=>{Some(v)=>v;Empty()=>0;}", "match (x) => { Some(v) => v; Empty() => 0; }"},
+        {"match x {Some(v)=>v,Empty()=>0}", "match x { Some(v) => v, Empty() => 0 }"},
         {"lifecycle.start", "lifecycle.start"},
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
@@ -544,7 +544,7 @@ static void formats_expressions(void)
         "    local g: Collection = { objects: [host] };\n"
         "    local h: T = { a: 1, b: object(\"host\"), c: vec3(1, 2, 3) };\n"
         "    in Go;\n"
-        "    on Go as run { if ({ a: 1 }) {} case ({ a: 1 }) { 0: {} } }\n"
+        "    on Go as run { if ({ a: 1 }) {} case ({ a: 1 }) { 0 => {} } }\n"
         "}\n",
     };
     for (size_t i = 0; i < sizeof(roundtrip_sources) / sizeof(*roundtrip_sources); i++) {

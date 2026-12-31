@@ -1,15 +1,15 @@
 [parse]
 status=0
-tree sha256=f606a0ca46645456f930d25275472119022ab42bce9b4e2d1e43949aa66320e6 size=2550
+tree sha256=c936db56c4d63233f9ce4d06714e63371f604d97d57a364bf0547b52e1baced3 size=2552
 [format]
 status=0
-text sha256=77280c245dcb751e507eed46a9c97e851f882ce17d3afbbb4d304c5bcc151789 size=1148
+text sha256=40dd8df6b84edfc4116ba1d496c37d3d44395fe81c3935a76793cc1ff83fa283 size=1150
 stable=1
 faithful=1
 [analyze]
 status=0
 behavior Penalty inputs=4 outputs=2 registers=0 handlers=4 statements=17
-expanded sha256=05a414a427f2fa6aacf48945bda097d3cd5adb57de72de209f0691f6f85bcba9 size=1164
+expanded sha256=6c10533f17db51ec8d1e0d1ff439a4c802a5c3408ffa76a35289081bd3648416 size=1166
 [run]
 behavior Penalty visits=14 faults=6 pulses=10 trace sha256=83c3bd743ea957631f759e58668672cf316f5951864ff14454a5c8e73f096a1f size=1179
 [lower]
@@ -17,4 +17,4 @@ behavior Penalty has no native graph
 [build]
 behavior Penalty is not built: status=4 detail=E_FLOW_CAPABILITY: checked arrays require libnmo-sync-v3
 [damage]
-cases=440 diagnostics sha256=9c495c18eedf4dae2c81ed3d541a40fa489681649e763a5cbd2e89e5e7358c22 size=41367
+cases=440 diagnostics sha256=aaef37d23457c3835223ab31cc187b4ac86a8c1f9bbf96447061de8427c50134 size=41375

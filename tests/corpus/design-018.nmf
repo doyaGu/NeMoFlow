@@ -9,7 +9,7 @@ block StoredListener(event: str = "Custom Ping") {
     local scratch: Buffer = bytes"0001020304";
     local curve: "2D Curve" = saved_value(file_id: CurveValueId);
     node listener: "Wait Message" {
-        target Target: "Behavioral Object" = actor;
+        target Target: "Behavioral Object" from actor;
         in In;
         in Stop;
         out Out;

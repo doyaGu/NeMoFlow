@@ -88,6 +88,8 @@ function(check_standalone case source scenario patterns)
         set(expected_ops "&&;||;&&;||;!;!=")
     endif()
     if(expected_ops)
+        # The arrow of a case arm is punctuation, not an operator.
+        string(REPLACE " => {" " {" inspected "${inspected}")
         string(REGEX MATCHALL "&&|[|][|]|!=|==|[-+*/%?<>!]" operators "${inspected}")
         if(NOT operators STREQUAL expected_ops)
             message(FATAL_ERROR "Unexpected operators in ${case}: ${operators}\n${inspected}")
@@ -213,7 +215,7 @@ foreach(scenario IN LISTS cases)
     elseif(case STREQUAL "every-third")
         reject_edit("${base}.inline.nmf" "${base}.nms" "4E4D4601-00000001" "4E4D4601-00000002")
     elseif(case STREQUAL "case-selection")
-        reject_edit("${base}.inline.nmf" "${base}.nms" "1, 2:" "1, 4:")
+        reject_edit("${base}.inline.nmf" "${base}.nms" "1, 2 =>" "1, 4 =>")
         reject_edit("${base}.inline.nmf" "${base}.nms" "case sel == 3" "case sel == 4")
     elseif(case STREQUAL "sync-calls")
         reject_edit("${base}.inline.nmf" "${base}.nms" "expected: Expected" "expected: Actual")
@@ -324,7 +326,7 @@ check_variant("folded-locals"
         let c = 1; let d = 2; if c == d { n = 3; } b = !b; }"
     "let condition = true && b;if condition;let inverted = !b;b = inverted")
 check_variant("folded-between"
-    "on Next as work { case b { true: { n = 5; } }
+    "on Next as work { case b { true => { n = 5; } }
         if true && b { emit Fire; } if 3 * 4 == 12 { n = 4; } b = !b; }"
     "case b;let condition = true && b;if condition;n = 4;b = !b")
 check_variant("folded-guards"
@@ -361,11 +363,11 @@ check_names(guard_11 negate_3)
 
 # Keep both signed endpoints verbatim, without a new fault path.
 check_variant("folded-upper-bound"
-    "on Next as work { case b { true: { n = 2147483647; } }
+    "on Next as work { case b { true => { n = 2147483647; } }
         if true && b { emit Fire; } if 3 * 4 == 12 { n = 2147483646; } b = !b; }"
     "n = 2147483647;n = 2147483646;b = !b")
 check_variant("folded-lower-bound"
-    "on Next as work { case b { true: { n = -2147483648; } }
+    "on Next as work { case b { true => { n = -2147483648; } }
         if true && b { emit Fire; } if 3 * 4 == 12 { n = -2147483647; } b = !b; }"
     "n = -2147483648;n = -2147483647;b = !b")
 check_variant("descending-edge"
@@ -396,31 +398,31 @@ run(0 "" check "${SCRATCH}/frame-exit.inline.nmf" "${SCRATCH}/frame-exit.nms")
 reject_edit("${SCRATCH}/frame-exit.inline.nmf" "${SCRATCH}/frame-exit.nms" "return;" "emit Fire;")
 
 check_variant("case-remainder"
-    "on Next as pick { case n % 3 { 0, 2: { n += 1; } default: { n += 2; } } emit Fire; }"
-    "case n % 3;0, 2:;default:")
+    "on Next as pick { case n % 3 { 0, 2 => { n += 1; } default => { n += 2; } } emit Fire; }"
+    "case n % 3;0, 2 =>;default =>")
 check_variant("case-nested"
     "on Next as choose { case n {
-        0: { case b { false: { b = true; emit Fire; } true: { n += 1; } } }
-        default: { b = false; }
-    } }" "case n;case b;false:;true:" "visit 6 0 Next\n")
+        0 => { case b { false => { b = true; emit Fire; } true => { n += 1; } } }
+        default => { b = false; }
+    } }" "case n;case b;false =>;true =>" "visit 6 0 Next\n")
 check_variant("case-negation"
-    "on Next as pick { case !b { true: { emit Fire; b = true; } false: { n += 1; } } }"
-    "case !b;false:;true:")
+    "on Next as pick { case !b { true => { emit Fire; b = true; } false => { n += 1; } } }"
+    "case !b;false =>;true =>")
 check_variant("case-shared-tail"
     "on Next as pick { case n {
-        0: { emit Fire; n = 1; return; }
-        1: { n += 1; }
-        default: { n = 0; }
+        0 => { emit Fire; n = 1; return; }
+        1 => { n += 1; }
+        default => { n = 0; }
     } b = true; }"
-    "case n;return;default:" "visit 6 0 Next\n")
+    "case n;return;default =>" "visit 6 0 Next\n")
 check_variant("case-guard"
     "on Next as pick { case n {
-        0: { if b { return; } n = 1; }
-        default: { n = 0; }
+        0 => { if b { return; } n = 1; }
+        default => { n = 0; }
     } b = true; emit Fire; }"
     "case n;if b;return" "visit 6 0 Next\n")
 check_variant("case-exit"
-    "on Next as select { n += 1; case n { 1: { return; } default: { n += 2; } } emit Fire; }"
+    "on Next as select { n += 1; case n { 1 => { return; } default => { n += 2; } } emit Fire; }"
     "case n;return")
 check_variant("return-after-store"
     "on Next as stepper { if b { n = 2; return; } b = true; emit Fire; }" "n = 2;return")
@@ -434,8 +436,8 @@ check_variant("guard-call"
 check_variant("case-call"
     "node check: \"NeMoFlow Check Int v1\";
      on Next as select { case n {
-         0: { call check(actual: val, expected: 4); n = 1; }
-         default: { call check(actual: n, expected: 0); }
+         0 => { call check(actual: val, expected: 4); n = 1; }
+         default => { call check(actual: n, expected: 0); }
      } emit Fire; }" "case n;call ;actual: val;actual: n")
 check_variant("pulse-chain"
     "pulse Hop; pulse Reply; Next -> Hop; Hop -> Reply;
@@ -524,12 +526,12 @@ check_program("lazy-choice" [=[
 script Choice {
     in Begin; in End; in Next; out Fire;
     lifecycle(start: Begin, stop: End);
-    pin match: bool from Which; pout number: int = 1;
+    pin matched: bool from Which; pout number: int = 1;
     wire Selected: int = number > 0 ? number : 1;
     wire Which: bool = Selected == 1;
-    on Next as work { if match { emit Fire; } number = -number; }
+    on Next as work { if matched { emit Fire; } number = -number; }
 }
-]=] "wire ;[?] number : 1;-> match;if match" "input match 1\n")
+]=] "wire ;[?] number : 1;-> matched;if matched" "input matched 1\n")
 
 file(STRINGS "${list}" executed)
 list(FILTER executed INCLUDE REGEX "-standalone[.]scn")

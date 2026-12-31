@@ -249,7 +249,7 @@ set(native_operation [=[
 import operations as ops;
 script Sample {
     local Left: int = 2; local Right: int = 3;
-    operation sum: ops.Addition(int, int) -> int with { pin[0] = Left; pin[1] = Right; }
+    operation sum: ops.Addition(int, int) -> int with { pin[0] from Left; pin[1] from Right; }
 }
 ]=])
 file(WRITE "${SCRATCH}/native-operation.nmf" "${native_operation}")

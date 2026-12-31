@@ -1711,8 +1711,8 @@ static void test_operations(void)
         "import operations as O;\n"
         "script Ops {\n"
         " local a: time = 1.5s; local b: float = 2.0; pout total: float;\n"
-        " operation sum: O.Addition(time, float) -> time with {pin[0]=a; pin[\"Pin 1\"]=b;}\n"
-        " operation root: O.\"Square Root\"(float) -> float with {pin[0]=b; pout[0] writes total;}\n"
+        " operation sum: O.Addition(time, float) -> time with {pin[0] from a; pin[\"Pin 1\"] from b;}\n"
+        " operation root: O.\"Square Root\"(float) -> float with {pin[0] from b; pout[0] writes total;}\n"
         " operation mouse: O.\"Get Mouse X\"() -> int;\n"
         "}\n";
     static const char expected[] =
@@ -1749,7 +1749,7 @@ static void test_operations(void)
     static const char unlinked[] = "import operations as O;\n"
                                    "script Ops {\n"
                                    " local b: float = 2.0;\n"
-                                   " operation root: O.\"Square Root\"(float) -> float with {pin[1]=b;}\n"
+                                   " operation root: O.\"Square Root\"(float) -> float with {pin[1] from b;}\n"
                                    "}\n";
     const nmf_source_t one[] = {{"main.nmf", unlinked, sizeof(unlinked) - 1}};
     CHECK(script(&host, one, 1, NULL, NULL, &out, &d) == NMF_INVALID_SOURCE);

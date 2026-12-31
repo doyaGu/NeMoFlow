@@ -60,7 +60,7 @@ function(ledger graph)
     file(READ "${SCRATCH}/${graph}.flow-commit.json" manifest)
     string(JSON manifest_schema GET "${manifest}" schema)
     string(JSON language GET "${manifest}" language)
-    if(NOT manifest_schema EQUAL 3 OR NOT language STREQUAL "0.4")
+    if(NOT manifest_schema EQUAL 3 OR NOT language STREQUAL "0.5")
         message(FATAL_ERROR "${graph}: unexpected manifest schema ${manifest_schema}")
     endif()
     string(JSON actual GET "${map}" kind)
@@ -533,7 +533,7 @@ file(READ "${SCRATCH}/bridge.patch.json" patch)
 string(JSON protocol GET "${patch}" region_protocol)
 string(JSON layout GET "${patch}" operations 0 layout)
 string(JSON language GET "${patch}" language)
-if(NOT language STREQUAL "0.4" OR NOT protocol EQUAL 49 OR NOT layout STREQUAL "dag.v1")
+if(NOT language STREQUAL "0.5" OR NOT protocol EQUAL 49 OR NOT layout STREQUAL "dag.v1")
     message(FATAL_ERROR "Unexpected region protocol or layout in the patch")
 endif()
 string(JSON invalid SET "${patch}" region_protocol 999)
@@ -1823,7 +1823,7 @@ file(WRITE "${SCRATCH}/bound-lib.nmf" [=[
 import operations as Math;
 export block Calc {
     local N: int = 6; pin Output: int from Sub.pout[0];
-    operation Sub: Math.Subtraction(int, int) -> int with {pin[0] = N; pin[1] = N;}
+    operation Sub: Math.Subtraction(int, int) -> int with {pin[0] from N; pin[1] from N;}
 }
 ]=])
 set(HEAD "import operations as O;\nimport \"./bound-lib.nmf\" as Lib;\n")
@@ -1831,7 +1831,7 @@ set(bound [=[
     graph bridge {
         in Go; out Done; target Actor: CKBeObject from Receiver;
         local Value: int = 7; pin Sum: int from Add.pout[0];
-        operation Add: O.Addition(int, int) -> int with {pin[0] = Value; pin[1] = Value;}
+        operation Add: O.Addition(int, int) -> int with {pin[0] from Value; pin[1] from Value;}
         graph Inner with (target[0]: Receiver) {
             target Child: CKBeObject;
             operation Spare: O.Addition(int, int) -> int;

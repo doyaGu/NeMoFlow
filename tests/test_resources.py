@@ -86,10 +86,10 @@ export schema Progress for DataArray {enabledFlag:int at 0;}
 object scores:DataArray {name:"Score";columns:[{name:"level",type:int},{name:"1",type:int},{name:"2",type:int},{name:"3",type:int},{name:"4",type:int},{name:"points",type:int}]; rows:[[9,1,2,3,4,34]];}
 object lvl:Level{name:"Level";}
 action score(read current:T.Current)->int rejects {
- let level=read(current[0].number) else {reject;};
- let old=read(current[0].points) else {reject;};
- write(current[0].points,old+level) else {reject;};
- let total=read(current[0].points) else {reject;};
+ let level=fetch(current[0].number) else {reject;}
+ let old=fetch(current[0].points) else {reject;}
+ store(current[0].points,old+level) else {reject;}
+ let total=fetch(current[0].points) else {reject;}
  return total;
 }
 script Demo for &lvl {
@@ -98,13 +98,13 @@ script Demo for &lvl {
  view read current:T.Current=active;
  on go {
    let result=call score(current:current);
-   match(result){Err(_)=>{return;} Ok(total)=>{
-   write(current[0].number,total) else {return;};
+   match result {Err(_)=>{return;} Ok(total)=>{
+   store(current[0].number,total) else {return;}
    }}
  }
 }"""
     execute("score", score, ["pass 0 43 3 2 0 0", "pass 1 43 2 1 0 1"])
-    execute("noScore", score.replace("old=read(current[0]", "old=read(current[5]"),
+    execute("noScore", score.replace("old=fetch(current[0]", "old=fetch(current[5]"),
             ["pass 0 9 2 0 0 0", "pass 1 9 2 0 0 0"])
     build("pointsRole", score.replace("current:T.Current=active", "current:T.Progress=active"),
           "same resource schema", *ext)
@@ -120,24 +120,24 @@ script Demo for &lvl {view object buttons:ChoiceRows=&choices;}"""
           "Incompatible parameter representation")
     build("missingWidget", choice.replace("CK2dEntity", "Unregistered"),
           "No parameter representation evidence")
-    build("noCatalog", fixed("let n=read(data[0].points) else {return;};"), "libnmo-sync-v3")
-    build("badColumn", fixed("let n=read(data[0].missing) else {return;};"), "Unknown resource column")
-    build("badWrite", fixed("write(data[0].points,true) else {return;};"), "Incompatible nominal")
+    build("noCatalog", fixed("let n=fetch(data[0].points) else {return;}"), "libnmo-sync-v3")
+    build("badColumn", fixed("let n=fetch(data[0].missing) else {return;}"), "Unknown resource column")
+    build("badWrite", fixed("store(data[0].points,true) else {return;}"), "Incompatible nominal")
     execute("actions", """
 schema Table for DataArray {points:int at 0; active:Parameter<bool> at 1;}
 object flag:Parameter {name:"Active";guid:guid"1ad52a8e-5e741920";value:"0";}
 object scores:DataArray {name:"Score";columns:[{name:"Raw",type:int},{name:"on",type:Parameter,guid:guid"1ad52a8e-5e741920"}];rows:[[9,&flag]];}
 object lvl:Level{name:"Level";}
 action A(object t:Table)->int rejects {
-let n=read(t[0].points) else {reject;};
-write(t[0].active,true) else {reject;};
-let v=read(t[0].active) else {reject;};
+let n=fetch(t[0].points) else {reject;}
+store(t[0].active,true) else {reject;}
+let v=fetch(t[0].active) else {reject;}
 if v {return n+1;} reject;
 }
-script Demo for &lvl {in go;out ok;out missed;view object data:Table=&scores; on go {let x=call A(t:data) else {emit missed;return;};write(data[0].points,x) else {return;}; emit ok;}}
+script Demo for &lvl {in go;out ok;out missed;view object data:Table=&scores; on go {let x=call A(t:data) else {emit missed;return;}store(data[0].points,x) else {return;} emit ok;}}
 """, ["pass 0 10 2 2 2 0", "pass 1 10 1 1 0 1"])
-    control = fixed("""if let Ok(n)=read(data[0].points) {
-        write(data[0].points,n+2) else {return;};
+    control = fixed("""if let Ok(n)=fetch(data[0].points) {
+        store(data[0].points,n+2) else {return;}
     }""")
     success = ["pass 0 11 1 1 0 0", "pass 1 11 1 1 0 1"]
     execute("branch", control, success)
@@ -147,17 +147,17 @@ script Demo for &lvl {in go;out ok;out missed;view object data:Table=&scores; on
         return "import Rows as R; " + fixed(
             body, "bundle Pack { object t:Table; }", "bundle crew:Pack={t:data};")
 
-    execute("member", packed("""if let Ok(n)=read(crew.t[0].points) {
-        write(crew.t[0].points,n+2) else {return;};
+    execute("member", packed("""if let Ok(n)=fetch(crew.t[0].points) {
+        store(crew.t[0].points,n+2) else {return;}
     }"""), success)
     execute("memberFlag", packed("""
         let h=call R.appendFlag(table:crew.t,name:"f");
-        write(crew.t[0,h],true) else {return;};
+        store(crew.t[0,h],true) else {return;}
         call R.drop(field:h);
     """), ["pass 0 9 0 3 1 0", "pass 1 9 0 1 0 1"])
     execute("memberFilter", packed("call R.removeAbove(field:crew.t.points,value:11);"),
             ["pass 0 9 1 1 0 0", "pass 1 9 0 1 0 1"])
-    build("memberColumn", packed("let p=read(crew.t[0].other) else {return;};"),
+    build("memberColumn", packed("let p=fetch(crew.t[0].other) else {return;}"),
           "Unknown resource column", *ext)
 
     current = control.replace("view object data:Table=&scores;",
@@ -194,12 +194,12 @@ object lvl:""")
             ["pass 0 11 1 1 0 0", "pass 1 0 1 0 0 1"])
     fault = ["pass 0 9 0 0 0 1", "pass 1 9 0 0 0 1"]
     execute("null", current.replace("=&scores;", "=none;"), fault)
-    execute("missing", fixed("""write(data[2].points,4) else {
-        write(data[0].points,77) else {return;};
+    execute("missing", fixed("""store(data[2].points,4) else {
+        store(data[0].points,77) else {return;}
         return;
-    };"""),
+    }"""),
             ["pass 0 77 0 2 0 0", "pass 1 77 0 1 0 1"])
-    execute("fault", fixed("write(data[2].points,4 / 0) else {emit missed;return;};"), fault)
+    execute("fault", fixed("store(data[2].points,4 / 0) else {emit missed;return;}"), fault)
 
     native = build("lazyPayload", """import operations as O;
 object scores:DataArray {name:"Score";columns:[{name:"i",type:int}];rows:[[9]];}
@@ -211,9 +211,9 @@ script Demo for &lvl {
  local targetRow:int=2;
  wire payload:int=O.Division(numerator,divisor);
  node store:"Set Cell" with {
-   pin "Row Index":int=targetRow;
+   pin "Row Index":int from targetRow;
    pin "Column Index":int=0;
-   pin Value:int=payload;
+   pin Value:int from payload;
    target Target:CKDataArray=&scores;
  }
  go -> store;
@@ -227,7 +227,7 @@ script Demo for &lvl {
     append = 'let h=call R.appendFlag(table:data,name:"excluded");'
     build("expired", rows(append + "call R.drop(field:h);call R.drop(field:h);"), "Expired column handle")
     build("copy", rows(append + "let x=h;"), "cannot be copied")
-    use = "write(data[0,h],true) else {return;};"
+    use = "store(data[0,h],true) else {return;}"
     build("join", rows(append + "if true {call R.drop(field:h);}" + use), "live column handle")
     build("loop", rows(append + "for i in 0..1 {call R.drop(field:h);}"), "outer column")
     build("alien", rows(append + use.replace("data", "alias"), "view object alias:Table=&scores;"),
@@ -236,22 +236,22 @@ script Demo for &lvl {
     build("forged", rows("let h=0;" + use), "live column handle")
     build("badType", rows(append + use.replace("true", "1")), "Incompatible nominal")
     execute("count", rows("""let n=call R.count(table:data);
-        write(data[0].points,n) else {return;};"""), ["pass 0 1 1 1 0 0", "pass 1 1 1 1 0 1"])
-    flag = rows(append + use + """let b=read(data[0,h]) else {return;};
-        if b {write(data[0].points,32) else {return;};}
+        store(data[0].points,n) else {return;}"""), ["pass 0 1 1 1 0 0", "pass 1 1 1 1 0 1"])
+    flag = rows(append + use + """let b=fetch(data[0,h]) else {return;}
+        if b {store(data[0].points,32) else {return;}}
         call R.drop(field:h);""")
     execute("flag", flag, ["pass 0 32 1 4 2 0", "pass 1 32 0 1 0 1"])
     expired = invoke(engine, data, "--resources", directory / "flag.nms", "expire")
     assert expired.splitlines()[0] == "pass 0 9 0 1 0 1", expired
     execute("remove", rows(append + """
-        for i in 0..1 {write(data[i,h],true) else {return;};}
+        for i in 0..1 {store(data[i,h],true) else {return;}}
         call R.removeEqual(field:h,value:true);
         call R.drop(field:h);""").replace("[[9]]", "[[9],[12]]"),
         ["pass 0 12 1 4 3 0", "pass 1 12 0 1 0 1"])
     execute("filter", rows("call R.removeBelow(field:data.points,value:10);").replace("[[9]]", "[[9],[12]]"),
             ["pass 0 12 1 1 0 0", "pass 1 12 0 1 0 1"])
     video = "import Video as V; " + fixed("""
-        let selected=call V.listModes(driver:0,into:data,installed:write installed) else {return;};
+        let selected=call V.listModes(driver:0,into:data,installed:write installed) else {return;}
         """, items="pout installed:int=8;")
     build("badLayout", video.replace("points:int", "points:str").replace("type:int", "type:str").replace(
         "[[9]]", '[["str"]]'), "Incompatible video result layout")
@@ -274,9 +274,9 @@ script Demo for &lvl {
  export local installedDriver:int=7;
  export local installedMode:int=8;
  on go {
-   let driver=call V.listDrivers(into:devices,installed:write installedDriver) else {return;};
-   let n=call V.listModes(driver:driver,into:data,installed:write installedMode) else {return;};
-   write(data[0].points,n+10) else {return;};
+   let driver=call V.listDrivers(into:devices,installed:write installedDriver) else {return;}
+   let n=call V.listModes(driver:driver,into:data,installed:write installedMode) else {return;}
+   store(data[0].points,n+10) else {return;}
    emit ok;
  }
 }"""
@@ -305,7 +305,7 @@ script Demo for &lvl {
     pout "Installed Driver": int writes installedDriver;
  }
  node modes:"TT List ScreenModes" with {
-    pin "Driver ID":int=installedDriver;
+    pin "Driver ID":int from installedDriver;
     pin "Return: Modes":CKDataArray=&scores;
     pout "Installed Mode":int writes installedMode;
  }
@@ -313,9 +313,9 @@ script Demo for &lvl {
  list.OK -> modes;
  modes.OK -> ok;
 }"""
-        high = scan.replace("write(data[0].points,n+10) else {return;};", "")
+        high = scan.replace("store(data[0].points,n+10) else {return;}", "")
         for driver in (0, 1):
-            old = build(f"tt{driver}", reference.replace("int=installedDriver", f"int={driver}"))
+            old = build(f"tt{driver}", reference.replace("int from installedDriver", f"int={driver}"))
             new = build(f"video{driver}", high.replace("driver:driver", f"driver:driver+{driver}"), None, *ext)
             for mode in ("normal", "vm"):
                 native_rows = invoke(engine, data, "--video", old, mode)
@@ -324,18 +324,18 @@ script Demo for &lvl {
 
     key = 'import Input as I; ' + fixed("""
         let down=call I.isHeld(binding:selectedKey);
-        if down { write(data[0].points,14) else {return;}; }
+        if down { store(data[0].points,14) else {return;} }
     """, items='pin selectedKey:"Keyboard Key"=key("Enter");')
     build("notKey", key.replace('"Keyboard Key"=key("Enter")', "int=28"), "readable host binding")
     execute("key", key, ["pass 0 14 0 1 0 0", "pass 1 14 0 0 0 0"])
     draw = 'import Text as T; ' + fixed("""
-        call T.draw(surface:v,text:"ok") else {return;};
+        call T.draw(surface:v,text:"ok") else {return;}
     """, 'object screen:Entity2D{name:"Surface";}', 'pin v:CK2dEntity=&screen;')
     execute("draw", draw, ["draw Surface ok", "pass 0 9 0 0 0 0", "draw Surface ok", "pass 1 9 0 0 0 0"])
     caption = """import Rows as R; import Log as L;
         schema Table for DataArray {points:int at 0; caption:str at 1;}
         action find(object a:Table)->string rejects {
-            let t=call R.textAt(table:a,row:0,index:1) else {reject;};
+            let t=call R.textAt(table:a,row:0,index:1) else {reject;}
             return t;
         }
         object scores:DataArray {name:"Score";columns:[{name:"i",type:int},{name:"s",type:str}];
@@ -343,14 +343,14 @@ script Demo for &lvl {
         object lvl:Level{name:"Level";}
         script Demo for &lvl { in go;out ok;view object data:Table=&scores;
             on go {
-                let t=call find(a:data) else {return;};
-                write(data[0].caption,"new") else {return;};
+                let t=call find(a:data) else {return;}
+                store(data[0].caption,"new") else {return;}
                 call L.error(text:t);
                 emit ok;
             }
         }"""
     execute("snapshot", caption, ["log old", "pass 0 9 2 1 0 0", "pass 1 9 2 1 0 1"])
-    execute("direct", caption.replace("call R.textAt(table:a,row:0,index:1)", "read(a[0].caption)"),
+    execute("direct", caption.replace("call R.textAt(table:a,row:0,index:1)", "fetch(a[0].caption)"),
             ["log old", "pass 0 9 1 1 0 0", "pass 1 9 1 1 0 1"])
     raw = caption.replace("object a:Table", "object a:DataArray").replace("find(a:data)", "find(a:&scores)")
     execute("fixedCaption", raw, ["log old", "pass 0 9 2 1 0 0", "pass 1 9 2 1 0 1"])
@@ -369,9 +369,9 @@ script Demo for &lvl {
         return "import Float32 as F; " + fixed(body)
 
     divide = number("""
-        let u=read(data[0].points) else {return;};
+        let u=fetch(data[0].points) else {return;}
         let ratio=F.divide(F.fromInt(u),F.fromInt(3));
-        if ratio > 2.99 && ratio < 3.01 {write(data[0].points,18) else {return;};}
+        if ratio > 2.99 && ratio < 3.01 {store(data[0].points,18) else {return;}}
     """)
     execute("ratio", divide, ["pass 0 18 1 1 0 0", "pass 1 18 1 0 0 0"])
     execute("nonfinite", divide.replace("fromInt(3)", "fromInt(0)"),
@@ -379,15 +379,15 @@ script Demo for &lvl {
     execute("short", number("if true || F.divide(F.fromInt(2),F.fromInt(0))>1.0 {emit ok;}"),
             ["pass 0 9 0 0 0 0", "pass 1 9 0 0 0 0"])
     floats = fixed("""
-        write(data[0].ratio,1.75) else {return;};
-        let v=read(data[0].ratio) else {return;};
-        if v>1.7 {write(data[0].points,42) else {return;};}
+        store(data[0].ratio,1.75) else {return;}
+        let v=fetch(data[0].ratio) else {return;}
+        if v>1.7 {store(data[0].points,42) else {return;}}
     """).replace("at 0;", "at 0; ratio:float at 1;").replace(
         "type:int}", 'type:int},{name:"r",type:float}').replace("[[9]]", "[[9,0.0]]")
-    sample = "let v=read(data[0].ratio) else {return;};"
+    sample = "let v=fetch(data[0].ratio) else {return;}"
     shared = floats.split("on go")[0] + f"in again; on go {{{sample}}} on again {{{sample}}} }}"
     build("sharedReads", shared, None, *ext)
-    build("readWrite", shared.replace(sample, "write(data[0].ratio,1.0) else {return;};", 1),
+    build("readWrite", shared.replace(sample, "store(data[0].ratio,1.0) else {return;}", 1),
           "E_FLOW_RTL_CONFLICT", *ext)
     execute("floatColumn", floats, ["pass 0 42 1 2 0 0", "pass 1 42 0 1 0 1"])
 
@@ -409,7 +409,7 @@ script Demo for &lvl {
     sender = """inline block SendOne(host sender: BeObject, read recipient: CKGroup, notice: string) {
  export node send: "Send Message" with {
    pin Message: Message = message(notice);
-   pin Dest: CKBeObject = recipient;
+   pin Dest: CKBeObject from recipient;
    without target;
  }
 }
@@ -437,7 +437,7 @@ script Receive for &grp {
     group = sender.replace('"Send Message"', '"Send Message To Group"').replace(
         "Dest: CKBeObject", "Group: CKGroup")
     broadcast = sender.replace('"Send Message"', '"Broadcast Message"').replace(
-        "pin Dest: CKBeObject = recipient;", "")
+        "pin Dest: CKBeObject from recipient;", "")
     for name, program, mask in [("one", sender, 1), ("members", group, 3), ("all", broadcast, 7)]:
         out = build(name, program)
         for mode in ("normal", "vm"):

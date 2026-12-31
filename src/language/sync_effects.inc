@@ -159,7 +159,7 @@ static void sync_expr(sync_t *p, const expr_t *x)
             nmf_ast_arguments_t args = part->as.call;
             bool cell =
                 !x->value_expr && args.count && j == 0 &&
-                (nmf_text_is(x->as.path.name.text, "read") || nmf_text_is(x->as.path.name.text, "write"));
+                (nmf_text_is(x->as.path.name.text, "fetch") || nmf_text_is(x->as.path.name.text, "store"));
             for (size_t k = 0; k < args.count; ++k) {
                 const expr_t *arg = args.items[k].value;
                 if (cell && !k && arg->kind == NMF_EXPR_PATH && arg->as.path.count == 2 &&
@@ -177,7 +177,7 @@ static void sync_expr(sync_t *p, const expr_t *x)
                 }
                 const char *field = sync_source(p, args.items[0].value->span);
                 event(p, "may-fault", "array", x->span);
-                event(p, nmf_text_is(x->as.path.name.text, "read") ? "load" : "store", field, x->span);
+                event(p, nmf_text_is(x->as.path.name.text, "fetch") ? "load" : "store", field, x->span);
                 event(p, "result", "NotFound", x->span);
                 event(p, "postcondition", sync_source(p, x->span), x->span);
             } else if (!x->value_expr) {

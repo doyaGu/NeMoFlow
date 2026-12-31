@@ -10,7 +10,7 @@ script Ready {
     local Deps: T."Delete Dependencies";
     local Outer: float = 3.5;
     local Label: str = "";
-    operation describe: O.Convert(time) -> str with { pin[0] = Wait; pout[0] writes Label; }
+    operation describe: O.Convert(time) -> str with { pin[0] from Wait; pout[0] writes Label; }
     graph Inner {
         in Go;
         out Went;
@@ -24,7 +24,7 @@ script Ready {
         node Peek: L.Delayer(pin[0]: Pending);
         node Echo: L.Delayer(pin[0]: Pending);
         node OtherNode: L.Identity;
-        operation show: O.Convert(time) -> str with { pin[0] = Delay; pout[0] writes Shown; }
+        operation show: O.Convert(time) -> str with { pin[0] from Delay; pout[0] writes Shown; }
         Go -> Pause.in[0];
         Pause.out[0] -> Total.in[0];
         Total.out[0] -> Went;

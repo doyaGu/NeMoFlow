@@ -202,45 +202,59 @@ static bool pattern(parser_t *p, nmf_match_arm_t *a)
     return true;
 }
 
-/* Trial reads use a copied lexer. Only the complete delimiter commits. */
-static bool value_head(parser_t *p, bool make)
+/* `make` stays a contextual word: a trial read with a copied lexer decides,
+ * and only the complete delimiter commits. `match` is reserved. */
+static bool value_head(parser_t *p)
 {
     nmf_lexer_t l = p->lex;
     nmf_lexer_next(&l);
-    if (make) {
+    if (l.kind != NMF_TOKEN_IDENTIFIER && l.kind != NMF_TOKEN_STRING)
+        return false;
+    nmf_lexer_next(&l);
+    if (l.kind == '.') {
+        nmf_lexer_next(&l);
         if (l.kind != NMF_TOKEN_IDENTIFIER && l.kind != NMF_TOKEN_STRING)
             return false;
         nmf_lexer_next(&l);
-        if (l.kind == '.') {
-            nmf_lexer_next(&l);
-            if (l.kind != NMF_TOKEN_IDENTIFIER && l.kind != NMF_TOKEN_STRING)
-                return false;
-            nmf_lexer_next(&l);
-        }
     }
-    if (!make && l.kind != '(')
-        return false;
-    if (!make || l.kind == '<') {
+    if (l.kind == '<') {
         unsigned level = 1;
         do {
             nmf_lexer_next(&l);
             if (!l.kind)
                 return false;
-            if (l.kind == (make ? '<' : '('))
+            if (l.kind == '<')
                 ++level;
-            if (l.kind == (make ? '>' : ')'))
+            if (l.kind == '>')
                 --level;
         } while (level);
         nmf_lexer_next(&l);
     }
-    if (make && l.kind == '(') {
+    if (l.kind == '(') {
         nmf_lexer_next(&l);
         if (l.kind != NMF_TOKEN_IDENTIFIER)
             return false;
         nmf_lexer_next(&l);
         return l.kind == ':';
     }
-    return l.kind == (make ? NMF_TOKEN_SCOPE : NMF_TOKEN_FAT_ARROW);
+    return l.kind == NMF_TOKEN_SCOPE;
+}
+
+/* The subject of a match ends where its arms begin, as a statement head
+ * does. A record or another match in it is written in parentheses. */
+static nmf_ast_expr_t *match_subject(parser_t *p, unsigned depth)
+{
+    if (p->lex.kind == '{') {
+        fail(p, "A record as a match subject must be parenthesized");
+        return NULL;
+    }
+    nmf_ast_expr_t *e = selector(p, depth);
+    const nmf_ast_expr_t *inner = e && !p->failed && !e->grouping ? nmf_ast_header_match(e) : NULL;
+    if (inner)
+        fail_at(p, inner->span, "Parenthesize a match used as a match subject");
+    if (!p->failed && p->lex.kind == NMF_TOKEN_FAT_ARROW)
+        fail(p, "Write '{' directly after the match subject");
+    return e;
 }
 
 static nmf_ast_expr_t *algebraic(parser_t *p, unsigned depth, bool make)
@@ -279,9 +293,8 @@ static nmf_ast_expr_t *algebraic(parser_t *p, unsigned depth, bool make)
         e->as.path.postfix = call;
         e->as.path.count = 1;
     } else {
-        need(p, '(');
-        v->subject = selector(p, depth + 1);
-        if (!need(p, ')') || !take(p, NMF_TOKEN_FAT_ARROW) || !need(p, '{'))
+        v->subject = match_subject(p, depth + 1);
+        if (!need(p, '{'))
             return NULL;
         struct { nmf_match_arm_t *items; size_t count, capacity; } arms = {0};
         do {
@@ -289,9 +302,10 @@ static nmf_ast_expr_t *algebraic(parser_t *p, unsigned depth, bool make)
             if (!pattern(p, &a))
                 return NULL;
             a.value = selector(p, depth + 1);
-            need(p, ';');
             PUSH(p, arms, a);
-        } while (!p->failed && p->lex.kind != '}');
+            if (!p->failed && p->lex.kind == ';')
+                fail(p, "The arms of a match expression are separated by ','");
+        } while (!p->failed && take(p, ',') && p->lex.kind != '}');
         need(p, '}');
         v->arms = arms.items;
         v->count = arms.count;

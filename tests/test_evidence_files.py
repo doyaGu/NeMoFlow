@@ -180,7 +180,7 @@ def exercise_host(folder, target, fixture):
     }""", [modify("timer",-1,"0.00000000001"),modify("timer",-2,"262145")])
     structure = """script Components { in Run;
         local floor:Floor=Floor("Bounding Box",true,2,false,true);
-        node take:"Get Component" with { pin Variable:Floor=floor;
+        node take:"Get Component" with { pin Variable:Floor from floor;
             pout "Component 1":Geometry; pout "Component 2":bool; pout "Component 3":int;
             add pout "Component 4":bool; add pout "Component 5":bool; }
         Run->take;

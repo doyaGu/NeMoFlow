@@ -658,6 +658,7 @@ struct nmf_ast_item {
             bool conditional;
             bool absent; /* `without`: a slot of its block the node does not have */
             bool added;  /* `add`: a dynamic slot added after its block's own */
+            bool argument; /* Its value is a compact node's argument, not a clause of its own. */
             /* `@[saved_active: true]`: a pulse active when saved, as a
              * script's start is; `@[disabled: true]`: an input that was
              * off. */

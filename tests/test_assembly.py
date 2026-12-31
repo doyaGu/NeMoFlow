@@ -100,7 +100,7 @@ def contracts(directory, cli, unit, engine, data):
     build("pullCycle", "script S {pin a:int from b; pin b:int from a;}", "cyclic parameter reference")
     build("opSlot", """import operations as O;
         script S {local a:int; operation plus: O.Addition(int,int) -> int with {
-            pin[0] = a; pin["Pin 0"] = a;
+            pin[0] from a; pin["Pin 0"] from a;
         }}""", "Duplicate operation slot")
 
     shared = edges(build("shared", """script S {
@@ -117,10 +117,10 @@ def contracts(directory, cli, unit, engine, data):
             graph Relay with (value: snapshot) { pin value:int; pin next:int from value; }
             expose Relay.pin["next"] as pin feed;
             operation accumulate: O.Addition(int,int) -> int with {
-                pin[0] = total; pin[1] = amount; pout[0] writes total;
+                pin[0] from total; pin[1] from amount; pout[0] writes total;
             }
             operation publish: O.Addition(int,int) -> int with {
-                pin[0] = feed; pin[1] = amount; pout[0] writes snapshot;
+                pin[0] from feed; pin[1] from amount; pout[0] writes snapshot;
             }
         }"""
     rows = edges(build("stored", feedback))
@@ -128,7 +128,7 @@ def contracts(directory, cli, unit, engine, data):
     assert rows[forward][2] == [value] and rows[value][2] == [snapshot]
     a, b = (row[2] for row in rows.values() if row[1] == "operation")
     assert [rows[i][2] for i in a + b] == [[total], [amount], [total], [forward], [amount], [snapshot]]
-    build("opCycle", feedback.replace("= total;", "= accumulate.pout[0];"), "cyclic parameter")
+    build("opCycle", feedback.replace("from total;", "from accumulate.pout[0];"), "cyclic parameter")
 
     cross = """script S { local x:float=1; local y:float;
         node n:Threshold(pin["X"]:x, pout["X"]:writes y); }"""
@@ -219,8 +219,8 @@ def contracts(directory, cli, unit, engine, data):
     screen = edges(build("screen", """import operations as O; script Modes { local a:int=5; local b:int=6; local x:float; local y:float;
         wire convertH:float = O.Convert(height);
         wire convertW:float = O.Convert(width);
-        node h: Identity with {pin "pIn 0":int=a; pout "pOut 0":int as height;}
-        node w: Identity with {pin "pIn 0":int=b; pout "pOut 0":int as width;}
+        node h: Identity with {pin "pIn 0":int from a; pout "pOut 0":int as height;}
+        node w: Identity with {pin "pIn 0":int from b; pout "pOut 0":int as width;}
         node hh: Identity(convertH) writes y;
         node ww: Identity(convertW) writes x;
         }"""))
@@ -350,17 +350,75 @@ def contracts(directory, cli, unit, engine, data):
         wire shape:str=O."Get Name"(activeBall);
         wire key:str=O."Get Name"(activeBall);
         node select: "Switch On Parameter" with {
-            pin Test:str=shape; pin "Pin 1":str="Stone";
+            pin Test:str from shape; pin "Pin 1":str="Stone";
         }
         node lookup: "Get Key Row" with {
-            target Target:CKDataArray=table;
-            add pin "Key Value":str=key; add pout Ballname:str="";
+            target Target:CKDataArray from table;
+            add pin "Key Value":str from key; add pout Ballname:str="";
         }
         request -> lookup;
         lookup.Found -> select;
     }""")
     invoke(engine, data, "--data-names", names)
     invoke(engine, data, "--data-runtime", directory)
+
+    # '=' gives a value or a fixed identity; a live source is named with from,
+    # on a graph's pin, on a node's pin and in an operation's binding.
+    def logged(name, text):
+        source = directory / (name + ".nmf")
+        source.write_text(text)
+        log = invoke(cli, "--library", library, "compile", "--new", source, "-o", source.with_suffix(".nms"))
+        return source.with_suffix(".nms").read_bytes(), log
+
+    sources = """import operations as O; import types as T;
+        script Sources {
+            in go; out ok;
+            local n: int = 3; local total: int = 0; local sink: int = 0;
+            pin Level: int from n;
+            node copy: Identity with { pin "pIn 0": int from n; pout "pOut 0": int writes sink; }
+            node next: Op(n + 1) writes total with { pout res: int; }
+            operation sum: O.Addition(int, int) -> int with { pin[0] from n; pin[1] from total; }
+            go -> copy -> next -> ok;
+        }"""
+    build("sources", sources)
+    for new, old in (('pin Level: int from n;', 'pin Level: int = n;'),
+                     ('pin "pIn 0": int from n;', 'pin "pIn 0": int = n;')):
+        assert new in sources
+        build("valued", sources.replace(new, old), "A live source is written 'from'")
+
+    # A role parameter that stands for one object may be written either way:
+    # the slot holds that object.
+    identity = """import Visuals as Vis;
+        object first: Entity2D { name: "First"; }
+        object lvl: Level { name: "Level"; }
+        script Main for &lvl {
+            in go;
+            graph sub(object shown: Entity2D = &first) {
+                in show;
+                node reveal: Vis.Show with { target Target = shown; }
+                show -> reveal.In;
+            }
+            go -> sub.show;
+        }"""
+    held, _ = logged("identity", identity)
+    linked, _ = logged("identitySource", identity.replace("target Target = shown;", "target Target from shown;"))
+    assert linked == held
+
+    # A host structure's members may be named; the stored value is the same.
+    def floor(arguments):
+        return f"""import types as T;
+        script Values {{ local surface: T.Floor = T.Floor({arguments}); }}"""
+
+    values = ["0", "true", "0", "false", "true"]
+    spelled = ['"Floor Geometry"', '"Moving Floor"', '"Floor Type"', '"Use Hierarchy?"', '"First Contact?"']
+    by_place = build("byPlace", floor(", ".join(values))).read_bytes()
+    named = [f"{name}: {value}" for name, value in zip(spelled, values)]
+    assert build("byName", floor(", ".join(named))).read_bytes() == by_place
+    assert build("byNameReordered", floor(", ".join(reversed(named)))).read_bytes() == by_place
+    build("mixedMembers", floor(", ".join([values[0]] + named[1:])), "Name every member of 'Floor' or none")
+    build("twiceMember", floor(", ".join(named[:-1] + [named[0]])), "is given twice")
+    build("unknownMember", floor(", ".join(named[:-1] + ["nothing: 0"])), "'Floor' has no member 'nothing'")
+
 
 
 if __name__ == "__main__":

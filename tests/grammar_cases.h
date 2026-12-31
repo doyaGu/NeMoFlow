@@ -127,10 +127,36 @@ static int grammar_cases(const char *suite)
     static const char *const forms[] = {
         "const a = -(%s);", "const a = (%s).x;", "const a = (%s).in[0];",
         "const a = (%s)[1];", "const a = (%s) ? 1 : 2;", "const a = f(target:(%s),);",
-        BODY "on frame as run {if (%s) {} }}", BODY "on frame as run {case x {(%s):{}}}}",
+        BODY "on frame as run {if (%s) {} }}", BODY "on frame as run {case x {(%s)=>{}}}}",
         EDIT "graph G {wire value:int=(%s) + 2;}}", SCRIPT "raw self={field:(%s)};}",
     };
     static const struct { const char *scope, *source; } valid[] = {
+        /* Revision 0.5: a bare match subject, match expression arms in commas,
+         * case arms with '=>', guard blocks without ';', fetch and store, from on
+         * an operation's inputs, and a trailing comma wherever a list is in commas. */
+        {"standalone", "extern type E = enum {A:1, B:2,}; extern type F = flags {One:1,};\n"
+         "extern type S = struct {a: int, b: int,}; extern operation Add { (int, int,)->int; }\n"
+         "extern class Thing {a: int; b: float;}\n"
+         "variant V { A(int); B(); }\n"
+         BODY "in Go; out Done; reg n: int = 0;\n"
+         "operation acc: Add(int, int) -> int with {pin[0] from n; pin[1] from n; pout[0] writes n;}\n"
+         "on any(Go, Done,) as run {\n"
+         " match v { A(k) => { n = k; } B() => { emit Done; } }\n"
+         " match (pick(v)) { A(k) => { n = k; } B() => {} }\n"
+         " let k = match v { A(k) => k, B() => 0, };\n"
+         " let j = match (match v { A(k) => v, B() => v }) { A(k) => k, B() => 0 };\n"
+         " if (match v { A(k) => true, B() => false }) { emit Done; }\n"
+         " case k { 1, 2 => { emit Done; } default => { n = 0; } }\n"
+         " let cell = fetch(T[0].id) else { return; }\n"
+         " store(T[0].id, cell + 1) else { return; }\n"
+         " let _ = store(T[1].id, 0); if let Ok(c) = fetch(T[1].id) { n = c; }\n"
+         " call fetch(x: 1); n = \"store\"(2) + \"fetch\"(3);\n"
+         "}\n"
+         "node s: Nop with {pin A: int from n; pin B: int = 3; target T = &obj;}\n"
+         "local floor: Floor = Floor(\"Floor Type\": 2, moving: true); local make: int = 1; wire w: int = make;}"},
+        {"standalone", "object o: Camera {fov: 60; data: {a: 1, b: [1, 2], c: {d: 2,},}; }\n"
+         "@[file_id: 3, base_sha256: " SHA "] object p: Camera {\"fov\": 60, \"far\": 1,}\n"
+         "document {files: []; plugins: [];}"},
         {"standalone", "import \"./lib.nmf\" as L; import Catalog as C;\n"
          "@[guid: " GUID "] extern type T = struct {a: int, b: L.\"A B\"};\n"
          "extern type Bits = flags {\"\":0, One:1, Two:1+1}; extern type Kind = enum {A:1};\n"
@@ -143,11 +169,11 @@ static int grammar_cases(const char *suite)
          "in Start; in Stop; out Done; pulse tick; reg n: int = 0; lifecycle(stop:Stop,start:Start,);\n"
          "on lifecycle.start as begin {after t(2, value:1,);}\n"
          "timer t(value:int,):frames {n += value; emit tick;} timer w():wall {} timer u:time {}\n"
-         "on any(Start,tick) as go { if let Ok(v) = read(A[0].value) { n %= v; }"
-         " else if let Err(_) = read(A[1].value) {return;} else {cancel t;} }\n"
+         "on any(Start,tick) as go { if let Ok(v) = fetch(A[0].value) { n %= v; }"
+         " else if let Err(_) = fetch(A[1].value) {return;} else {cancel t;} }\n"
          "on all(Start,Stop) as both {update {n *= 2;} for i in 4..=0 step -1 {n -= i;}}\n"
          "on rise(n>1) as edge{} on fall(n>1) as other{} on change(n) as delta{}\n"
-         "on message(\"Ready\",target:self) as receive {case n {1,2:{emit Done;} default:{return;}}}\n"
+         "on message(\"Ready\",target:self) as receive {case n {1,2=>{emit Done;} default=>{return;}}}\n"
          "fsm Mode(initial:A){state A {enter {} on frame as next{goto B;} exit {}} state B {}}\n"
          "order Mode.A.next < begin; }"},
         {"standalone", BODY "local x:float=18446744073709551615; local y:float=-18446744073709551615;"
@@ -168,7 +194,7 @@ static int grammar_cases(const char *suite)
         {"managed", "overlay O for \"document\".x {} overlay P for \"manager\".x {}"},
         {"standalone", BODY "in \"self\"; out \"_\"; on \"self\" as h{ emit \"_\"; }}"},
         {"standalone", BODY "node x: \"Stop & Go\" { in \"\"; pin \"\": int; out Y; }\n"
-         "on x.out[0] as run {if ({v:true}).v {emit x.in[0];} case (default) {1:{return;}}} }"},
+         "on x.out[0] as run {if ({v:true}).v {emit x.in[0];} case (default) {1=>{return;}}} }"},
         {"standalone", BODY "on change(((x)) /* end */) as e {} on message(\"ok\",) as m {}"
          " on any((A), B /* last */) as j {} on all(A,B) as d {}"
          " on frame as q {let _ = any(1,); after wait(1s,);}}"},
@@ -206,9 +232,9 @@ static int grammar_cases(const char *suite)
         {"standalone", BODY "[a, b.out[0],] -> c -> [d, e.in[1]]; a -> n loops;\n"
          "bank[0].sw -> {case -2147483648 -> chain -> [x, y]; case 2147483647 -> _;"
          "default -> \"_\";} }"},
-        {"standalone", BODY "on A as a {let v=make \"Box\"::B(2); if (!match(v)=>{B(n)=>n>0;}) {} }}"},
-        {"managed", EDIT "graph G {on A as a {for i in 0..(match(v)=>{B(n)=>n;}) {} }} }"},
-        {"anchored", EVENTS "on A as a {let v=make Lib.\"Box\"<int>::B(3); if ok && (match(v)=>{B(n)=>true;}) {} }}"},
+        {"standalone", BODY "on A as a {let v=make \"Box\"::B(2); if (!match v {B(n)=>n>0}) {} }}"},
+        {"managed", EDIT "graph G {on A as a {for i in 0..(match v {B(n)=>n}) {} }} }"},
+        {"anchored", EVENTS "on A as a {let v=make Lib.\"Box\"<int>::B(3); if ok && (match v {B(n)=>true}) {} }}"},
         {"standalone", BODY "node n: Identity(flag ? x : y,) as saved writes [a, b] with {"
          "pout Result: int = 2 as value writes c; } node cmp: Compare(x,y) writes done;"
          "node pick: \"Switch On Parameter\"(choice, [2, 3]); node f: Worker(n: flag ? a : b);"
@@ -236,9 +262,27 @@ static int grammar_cases(const char *suite)
          "@[disabled:true] expose A.pin[0] as pin V; expose A.pout[0] as pout Result; }"},
     };
     static const struct { const char *source, *reason; } bad[] = {
-        {BODY "on A as a {if !\vmatch(v)=>{B(n)=>true;} {} }}", "Parenthesize"},
-        {EDIT "graph G {on A as a {if ok && \vmatch(v)=>{B(n)=>true;} {} }} }", "Parenthesize"},
-        {EVENTS "on A as a {for i in 0..(k+1) step ok?1:\vmatch(v)=>{B(n)=>n;} {} }}", "Parenthesize"},
+        /* Revision 0.5: each older spelling is refused where it stands. */
+        {BODY "on A as a {match v \v=> {B(n)=>{}}}}", "directly after the match subject"},
+        {BODY "on A as a {let k = match v {B(n)=>n\v; C()=>0};}}", "separated by ','"},
+        {BODY "on A as a {match \vmatch v {B(n)=>n} {C()=>{}}}}", "Parenthesize a match used as a match subject"},
+        {BODY "on A as a {match \v{a:1} {C()=>{}}}}", "must be parenthesized"},
+        {BODY "on A as a {let \vmatch = 1;}}", "reserved"},
+        {BODY "on A as a {case k {1\v: {}}}}", "A case arm is written"},
+        {BODY "on A as a {case k {1=>{} default\v: {}}}}", "A case arm is written"},
+        {BODY "on A as a {let c = fetch(T[0].id) else {return;}\v;}}", "not followed by ';'"},
+        {BODY "on A as a {store(T[0].id, 1) else {return;}\v;}}", "not followed by ';'"},
+        {BODY "on A as a {let c = read(T[0].id) \velse {return;}}}", "Only call, fetch or store"},
+        {"object o: Camera {fov: 60\v, far: 1;}", "ends with ';'"},
+        {"object o: Camera {fov: 60; far: 1\v}", "also ends with ';'"},
+        {"object o: Camera {data: {a: 1\v; b: 2};}", "separated by ','"},
+        {"document {files: []\v, plugins: [];}", "ends with ';'"},
+        {"extern class Thing {a: int\v, b: float;}", "ends with ';'"},
+        {BODY "operation op: Add(int)->int with {pin[0] \v= x;}}", "Expected 'from'"},
+        {BODY "operation op: Add(int)->int with {pin[0] from \v3;}}", "data endpoint"},
+        {BODY "on A as a {if !\vmatch v {B(n)=>true} {} }}", "Parenthesize"},
+        {EDIT "graph G {on A as a {if ok && \vmatch v {B(n)=>true} {} }} }", "Parenthesize"},
+        {EVENTS "on A as a {for i in 0..(k+1) step ok?1:\vmatch v {B(n)=>n} {} }}", "Parenthesize"},
         {"script S \von none {}", "script host"},
         {"overlay O \von script(\"S\") {}", "for"},
         {"\vbehavior B {}", "Expected"},
@@ -299,7 +343,6 @@ static int grammar_cases(const char *suite)
         {EDIT "ref e:edge=edge(a,b,current_delay:1,\vcurrent_delay:2);}", "repeated edge assertion"},
         {"extern operation Op {(int)\v- >int;}", "->"},
         {"operation Op {(x:int)\v-/* split */> int=x;}", "->"},
-        {BODY "operation op:Add(int,\v)->int;}", "input"},
         {BODY "node n:lib.\v\"\";}", "empty"},
         {BODY "node n:\vself.X;}", "qualifier"},
         {BODY "wire x:int=\v\"\".value;}", "path name"},
@@ -308,14 +351,12 @@ static int grammar_cases(const char *suite)
         {EDIT "ref r:node<\v\"\">=path(\"r\");}", "empty"},
         {EDIT "graph G {on \vn.in[0] as go{}}}", "pulse or event"},
         {BODY "on frame as run {emit \vn.out[0];}}", "pulse output"},
-        {BODY "on any(A /* end */\v,) as run {}}", "trailing comma"},
-        {EDIT "graph G {on all(A,(B)\v,) as run {}}}", "trailing comma"},
         {EVENTS "on fall((x > 1)\v,) as run {}}", "trailing comma"},
         {BODY "on change(x\v,) as run {}}", "trailing comma"},
         {BODY "on rise(x\v,) as run {}}", "trailing comma"},
         {BODY "on frame as run {after t(1,\v2);}}", "parameter name"},
         {BODY "on frame as run {if \v{a:true} {}}}", "parenthesized"},
-        {BODY "on frame as run {case x {default:{} \v1:{}}}}", "Expected '}'"},
+        {BODY "on frame as run {case x {default=>{} \v1=>{}}}}", "Expected '}'"},
         {BODY "wire x:int=1?\v;", "expression"},
         {BODY "node a:Nop;\n /* comment */\v", "end of the source"},
         {SCRIPT "node a:\v\"\";}", "empty"},

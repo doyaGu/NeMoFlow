@@ -150,14 +150,14 @@ def fixtures():
         if not fault:
             captured += ((3, 4),) if flag else ((1, 0),)
         yield Case(maybe, """let v=flag ? make Maybe<int>::Some(x/y) : make Maybe<int>::Empty();
-                    x=match(v)=>{Empty()=>1;Some(_)=>y;};""",
+                    x=match v {Empty()=>1,Some(_)=>y};""",
                    f".arms .unit .int (.choose .flag (.make 7 true .unit .int {div}) "
                    "(.make 7 false .unit .int .unit)) (.word 1) .readY",
                    f".arms (.choose .flag (.right {div_ok}) (.left .unit)) .word .readY",
                    (x, y, flag), captured, 5, aborted_capture=fault)
     for flag, y in ((1, 0), (0, 0), (0, 2)):
         yield Case(maybe, """let v=flag ? make Maybe<int>::Some(x) : make Maybe<int>::Empty();
-                     x=match(v)=>{Empty()=>x/y; Some(n)=>n;};""",
+                     x=match v {Empty()=>x/y, Some(n)=>n};""",
                    ".arms .unit .int (.choose .flag (.make 7 true .unit .int .readX) "
                    f"(.make 7 false .unit .int .unit)) {div} (.localAt 0)",
                    f".arms (.choose .flag (.right .readX) (.left .unit)) {div_ok} {var}",
@@ -167,7 +167,7 @@ def fixtures():
     for flag in (0, 1):
         yield Case("variant Choice<T> {Zero(); Pair(T,T); One(T);}",
                    """let v=flag ? make Choice<int>::One(x) : make Choice<int>::Zero();
-                      x=match(v)=>{ Zero()=>y; Pair(a,b)=>a/b; One(n)=>n; };""",
+                      x=match v { Zero()=>y, Pair(a,b)=>a/b, One(n)=>n };""",
                    ".choose .flag .readX .readY", ".choose .flag .readX .readY",
                    (8, 0, flag), ((1, bool(flag)), (1, 2*flag), (1, 0), (1, 0),
                                   (1+flag, 8*flag)), 5, latent_arithmetic=True)
@@ -180,7 +180,7 @@ def fixtures():
     for x, y in ((8, 2), (8, 0), (-2147483648, -1)):
         captures = ((2, 4), (2, 0), (3, 2), (4, 2), (4, 0), (4, 4), (4, 2))
         yield Case("variant V { Both(int,int); }",
-                   "let v=make V::Both(x/y,match(make V::Both(y,y))=>{Both(a,b)=>a;});x=1;",
+                   "let v=make V::Both(x/y,match make V::Both(y,y) {Both(a,b)=>a});x=1;",
                    f".bind (.pair {div} (.bind .readY (.bind .readY (.localAt 1)))) (.word 1)",
                    f".bind (.pair {div_ok} (.bind .readY (.bind .readY {var}))) .word",
                    (x, y, 1), captures if y == 2 else (), 5, normal_captures=captures)

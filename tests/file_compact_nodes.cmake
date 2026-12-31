@@ -13,12 +13,12 @@ equivalent(copy "node n: Identity(1) as result writes [y, x];"
     "${copy} as result writes [y, x]; }")
 equivalent(index [=[node n: Identity(3) as v with {pin[0]: int;} node b: Identity(v) writes y;]=]
     [=[node n: Identity with {pin "pIn 0": int = 3; pout "pOut 0": int as v;}
-       node b: Identity with {pin "pIn 0": int = v; pout "pOut 0": int writes y;}]=])
+       node b: Identity with {pin "pIn 0": int from v; pout "pOut 0": int writes y;}]=])
 reject(unknown "node n: Nop(x);" "supported prototype")
 reject(ambiguous "node n: Identity(3) as v;" "ambiguous")
 reject(double "node n: Identity(x) as a with {pout[0] as b;}" "Duplicate alias")
 reject(doubleWrite "node n: Identity(x) writes x with {pout[0] writes y;}" "Duplicate alias")
-reject(doublePin "node n: Identity(x) with {pin[0] = y;}" "Duplicate source")
+reject(doublePin "node n: Identity(x) with {pin[0] from y;}" "Duplicate source")
 reject(shape "node n: Identity(x) with {add pout Extra: int;}" "slot shape")
 reject(badSlot "node n: Identity(x) with {pin[1]: int;}" "Unknown compact slot")
 reject(wrongType "node n: Identity(x) with {pout[0]: float;}" "Conflicting types")
@@ -31,31 +31,31 @@ reject(unbound "node n: Op(O.Addition(x, y));" "imported native operation")
 
 set(pre "local x: int; local y: int; local flag: bool;")
 equivalent(gate [=[node n: "Binary Switch"(flag);]=]
-    [=[node n: "Binary Switch" with {pin Condition = flag;}]=])
+    [=[node n: "Binary Switch" with {pin Condition from flag;}]=])
 set(code 0)
 foreach(op IN ITEMS == != < <= > >=)
     math(EXPR code "${code}+1")
     equivalent(test "node n: Test(x ${op} 1);"
-        "node n: Test with {pin Test = ${code}; pin A: int = x; pin B: int = 1;}")
+        "node n: Test with {pin Test = ${code}; pin A: int from x; pin B: int = 1;}")
 endforeach()
 equivalent(menu "node add: Op(x + 1) as sum writes x; node clear: Identity(0) writes x; node n: Identity(sum) writes y;"
-    [=[node add: Op<Addition> with {pin p1: int = x; pin p2: int = 1; pout res: int as sum writes x;}
+    [=[node add: Op<Addition> with {pin p1: int from x; pin p2: int = 1; pout res: int as sum writes x;}
        node clear: Identity with {pin "pIn 0": int = 0; pout "pOut 0": int writes x;}
-       node n: Identity with {pin "pIn 0": int = sum; pout "pOut 0": int writes y;}]=])
+       node n: Identity with {pin "pIn 0": int from sum; pout "pOut 0": int writes y;}]=])
 set(imports "import operations as O;")
 equivalent(saved "node d: Op(O.Division(1.0, x)) as v with {pout res: float = 0.11111111;}"
-    "node d: Op<Division> with {pin p1: float = 1.0; pin p2: int = x; pout res: float = 0.11111111 as v;}")
+    "node d: Op<Division> with {pin p1: float = 1.0; pin p2: int from x; pout res: float = 0.11111111 as v;}")
 equivalent(unary [=[local arr: Array; node n: Op(O."Get Row Count"(arr)) as rows; node m: Op(rows - 1) writes y;]=]
-    [=[local arr: Array; node n: Op<"Get Row Count"> with {pin p1: Array = arr; pin p2: none; pout res: int as rows;}
-       node m: Op<Subtraction> with {pin p1: int = rows; pin p2: int = 1; pout res: int writes y;}]=])
+    [=[local arr: Array; node n: Op<"Get Row Count"> with {pin p1: Array from arr; pin p2: none; pout res: int as rows;}
+       node m: Op<Subtraction> with {pin p1: int from rows; pin p2: int = 1; pout res: int writes y;}]=])
 reject(signature "node n: Op(O.Modulo(flag, x));" "No matching native signature")
 set(imports "")
 
 equivalent(named [=[node n: Test(x > y) with {@[raw_name: "iB"] pin B: int;}]=]
-    [=[node n: Test with {pin Test = 5; pin A: int = x; @[raw_name: "iB"] pin B: int = y;}]=])
+    [=[node n: Test with {pin Test = 5; pin A: int from x; @[raw_name: "iB"] pin B: int from y;}]=])
 equivalent(backward "node a: Identity(3) as v; node b: Identity(v) writes y;"
     [=[node a: Identity with {pin "pIn 0": int = 3; pout "pOut 0": int as v;}
-       node b: Identity with {pin "pIn 0": int = v; pout "pOut 0": int writes y;}]=])
+       node b: Identity with {pin "pIn 0": int from v; pout "pOut 0": int writes y;}]=])
 equivalent(explicit "node n: Identity(1) writes x;" "${copy} writes x; }")
 reject(source "node n: Identity(pin[0]: x, pin[0]: y);" "Duplicate")
 set(pre "local loadingCount: float; local sizefactor: float;")
@@ -66,13 +66,13 @@ equivalent(base
     "node n: Identity(pout[0]: writes loadingCount) with {pin \"pIn 0\": float = 9;
      add pin \"Pin 1\": float = 0; pout \"pOut 0\": float = 9; add pout \"pOut 1\": float writes sizefactor;}")
 set(pre [=[local a: CKWaveSound; local b: CKWaveSound; local c: CKWaveSound;
-    node selectSound: "Parameter Selector" with {add in "In 2"; pin "pIn 0": CKWaveSound = a;
-    pin "pIn 1": CKWaveSound = b; add pin "pIn 2": CKWaveSound = c; pout Selected: CKWaveSound as selected;}]=])
+    node selectSound: "Parameter Selector" with {add in "In 2"; pin "pIn 0": CKWaveSound from a;
+    pin "pIn 1": CKWaveSound from b; add pin "pIn 2": CKWaveSound from c; pout Selected: CKWaveSound as selected;}]=])
 equivalent(sound "node n: Test(selected != none);"
-    "node n: Test with {pin Test = 2; pin A: CKWaveSound = selected; pin B: CKWaveSound = none;}")
+    "node n: Test with {pin Test = 2; pin A: CKWaveSound from selected; pin B: CKWaveSound = none;}")
 set(pre "local x: int;")
 set(sw [=[node sw: "Switch On Parameter"(x, [9, -2]);]=])
-set(slots [=[node sw: "Switch On Parameter" with {pin Test: int = x; pin "Pin 1": int = 9;
+set(slots [=[node sw: "Switch On Parameter" with {pin Test: int from x; pin "Pin 1": int = 9;
     add pin "Pin 2": int = -2; add out "Out 2";}]=])
 equivalent(labels "${sw}" "${slots}")
 reject(duplicate [=[node n: "Switch On Parameter"(x, [0, -0]);]=] "Duplicate switch label")
@@ -89,11 +89,11 @@ equivalent(generated "generate bank for i in 0..1 { ${sw} }
     "generate bank for i in 0..1 { ${slots} } bank[0].sw.out[2] -> Hit; bank[0].sw.out[2] -> Miss;")
 equivalent(limits [=[node sw: "Switch On Parameter"(x, [-2147483648, 2147483647]);
     sw -> {case -2147483648 -> _; case 2147483647 -> Hit; default -> _;}]=]
-    [=[node sw: "Switch On Parameter" with {pin Test: int = x; pin "Pin 1": int = -2147483648;
+    [=[node sw: "Switch On Parameter" with {pin Test: int from x; pin "Pin 1": int = -2147483648;
        add pin "Pin 2": int = 2147483647; add out "Out 2";} sw.out[2] -> Hit;]=])
-equivalent(actual [=[node sw: "Switch On Parameter" with {pin Test: int = x; pin "Pin 1": int = 9;
+equivalent(actual [=[node sw: "Switch On Parameter" with {pin Test: int from x; pin "Pin 1": int = 9;
     add pin "Pin 80": int = -2; add out "Out 70";} sw -> {case 9 -> _; case -2 -> Hit; default -> _;}]=]
-    [=[node sw: "Switch On Parameter" with {pin Test: int = x; pin "Pin 1": int = 9;
+    [=[node sw: "Switch On Parameter" with {pin Test: int from x; pin "Pin 1": int = 9;
     add pin "Pin 80": int = -2; add out "Out 70";} sw.out[2] -> Hit;]=])
 reject(notSwitch "node sw: Nop; ${table}" "Switch On Parameter child")
 reject(swapped "${sw} sw -> {case -2 -> _; case 9 -> _; default -> _;}" "Expected case 9")
@@ -105,14 +105,14 @@ reject(namedReader "${sw} ${table} sw.out[\"None\"] -> Miss;" "outside the choic
 reject(subscriber "${sw} ${table} on sw.out[0] as listener { emit Hit; }" "outside the choice")
 reject(successor "${sw} ${table} on Go as start {emit sw.in[0] then out[1] {emit Hit;}}" "outside the choice")
 reject(exposed "${sw} expose sw.pin[2] as pin shared; ${table}" "cannot be exposed")
-string(REPLACE "int = 9" "int = x" shared "${slots}")
-string(REPLACE "int = x" "int" linked "${shared}")
+string(REPLACE "int = 9" "int from x" shared "${slots}")
+string(REPLACE "int from x" "int" linked "${shared}")
 string(REPLACE "Switch On Parameter\"" "Switch On Parameter\"(pin[0]: x, pin[1]: x)" linked "${linked}")
 equivalent(shared "${shared} ${edges}" "${linked} ${edges}")
 reject(shared "${shared} ${table}" "independent int32")
 string(REPLACE "add out \"Out 2\";" "" unbalanced "${slots}")
 reject(unbalanced "${unbalanced} ${table}" "one arm per label")
-string(REPLACE "pin Test: int = x" "pin Test: float = 1.0" floating "${slots}")
+string(REPLACE "pin Test: int from x" "pin Test: float = 1.0" floating "${slots}")
 reject(float "${floating} ${table}" "int test and label")
 
 set(pre "in Go; local x: int; local y: int;")
@@ -123,8 +123,8 @@ equivalent(physical "${producer} node m: Identity(n.pout[0]) writes y;"
     "${producer} node m: Identity(a) writes y;")
 equivalent(snapshot "node n: Identity(x) as a writes y; wire w: int = a; node m: Identity(w) writes x;
     on Go as h {let snap = y;}"
-    [=[node n: Identity with {pin "pIn 0": int = x; pout "pOut 0": int as a writes y;}
-       wire w: int = a; node m: Identity with {pin "pIn 0": int = w; pout "pOut 0": int writes x;}
+    [=[node n: Identity with {pin "pIn 0": int from x; pout "pOut 0": int as a writes y;}
+       wire w: int = a; node m: Identity with {pin "pIn 0": int from w; pout "pOut 0": int writes x;}
        on Go as h {let snap = y;}]=])
 reject(aliasWrite "${producer} node m: Identity(x) writes a;" "Local or graph output")
 reject(nativeWrite "${producer} node m: Identity(x) writes n.pout[0];" "Local or graph output")
@@ -140,17 +140,17 @@ set(imports "block Identity {in In; out Out; pin X: int; pout Y: int;}")
 reject(shadow "node n: Identity(x);" "supported prototype")
 set(imports "import operations as O;")
 equivalent(modulo "node n: Op(O.Modulo(x, 2)) writes y;"
-    "node n: Op<Modulo> with {pin p1: int = x; pin p2: int = 2; pout res: int writes y;}")
+    "node n: Op<Modulo> with {pin p1: int from x; pin p2: int = 2; pout res: int writes y;}")
 equivalent(multiply "node n: Op(x * 2) writes y;"
-    "node n: Op<Multiplication> with {pin p1: int = x; pin p2: int = 2; pout res: int writes y;}")
+    "node n: Op<Multiplication> with {pin p1: int from x; pin p2: int = 2; pout res: int writes y;}")
 equivalent(divide "node n: Op(x / 2) writes y;"
-    "node n: Op<Division> with {pin p1: int = x; pin p2: int = 2; pout res: int writes y;}")
+    "node n: Op<Division> with {pin p1: int from x; pin p2: int = 2; pout res: int writes y;}")
 reject(unaryPin [=[node n: Op(O."Square Root"(1.0)) with {pin p2: int;}]=] "typeless")
 reject(ambiguousOp "node n: Op(1 + 2) as sum;" "ambiguous")
 reject(extraOperand "node n: Op(O.Modulo(x, y, x));" "unary or binary")
 set(pre "local sky: CK3dEntity; local mesh: CKMesh;")
 equivalent(objects [=[node n: Op(O."Get Current"(sky)) as m writes mesh with {pin p2: none; pout res: CKMesh;}]=]
-    [=[node n: Op<"Get Current"> with {pin p1: CK3dEntity = sky; pin p2: none; pout res: CKMesh as m writes mesh;}]=])
+    [=[node n: Op<"Get Current"> with {pin p1: CK3dEntity from sky; pin p2: none; pout res: CKMesh as m writes mesh;}]=])
 
 set(imports "const Five: int = 5;")
 set(pre "")

@@ -77,14 +77,14 @@ script S {
         pin Class: classid = "Wave Sound";
         pout Object: CKObject as sound;
     }
-    node load: "Sound Load" with { target Target: CKWaveSound = sound; }
+    node load: "Sound Load" with { target Target: CKWaveSound from sound; }
 }
 ]=])
 run_cli(0 "" compile --new "${SCRATCH}/native.nmf" -o "${SCRATCH}/native.nms")
 file(WRITE "${SCRATCH}/unsafe.nmf" [=[
 script S {
     local objectRef: CKObject = none;
-    node load: "Sound Load" with { target Target: CKWaveSound = objectRef; }
+    node load: "Sound Load" with { target Target: CKWaveSound from objectRef; }
 }
 ]=])
 run_cli(2 "target requires a source" compile --new "${SCRATCH}/unsafe.nmf" -o "${SCRATCH}/invalid.nms")
@@ -93,7 +93,7 @@ run_cli(2 "target requires a source" compile --new "${SCRATCH}/unsafe.nmf" -o "$
 # cannot borrow the native edge's compatibility, in either source order.
 set(consumer [=[
     local obj: CKObject = none;
-    node sink: "Sound Load" with { target Target: CKWaveSound = obj; }
+    node sink: "Sound Load" with { target Target: CKWaveSound from obj; }
 ]=])
 set(producer [=[
     node src: "Object Create" with {

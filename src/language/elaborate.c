@@ -103,6 +103,13 @@ static void warn(elaboration_t *e, nmf_span_t span, const char *text)
         e->warnings = w;
     e->last_warning = w;
 }
+/* A pin reads a place through `from place`. After '=' stands a value or
+ * a fixed identity, never a place. */
+static void live_source(elaboration_t *e, const nmf_ast_expr_t *x)
+{
+    if (x && x->mode != NMF_ARG_FROM)
+        fail(e, x->span, "A live source is written 'from'; '=' gives a value or a fixed identity");
+}
 
 static nmf_text_t literal(const char *s)
 {
@@ -3267,6 +3274,8 @@ static const nmf_ast_item_t *own_bindings(elaboration_t *e, nmf_static_scope_t *
         if (!x || (!out && x->mode != NMF_ARG_FROM && !named_slot(env, syms, x) &&
                    !qualified_slot(e, env, syms, x)))
             return v;
+        if (!out)
+            live_source(e, x);
         bind_data(e, env, syms, links, here, v, x);
         nmf_ast_item_t *bare = clone(e, v);
         if (bare) {
@@ -3432,6 +3441,8 @@ static nmf_ast_items_t connect_by_name(elaboration_t *e, nmf_static_scope_t *env
                 append(e, &kept, port);
                 continue;
             }
+            if (!port->as.port.argument)
+                live_source(e, source);
             nmf_ast_item_t *link = slot_link(e, owner, port,
                                              remote || direct || !read ? port->as.port.value
                                                       : alias_path(e, read, port->as.port.value));
@@ -5429,6 +5440,20 @@ static void check_anchors(elaboration_t *e, const nmf_ast_t *ast)
 /* Bound graphs keep their native routing and parameter ownership. Expand
  * only positional inputs, before the document codec checks saved slots.
  * Newly authored scripts in the same document still take the ordinary path. */
+/* The document binds a saved script's pins itself; the spelling of a
+ * live source is checked here. */
+static void bound_source(elaboration_t *e, nmf_static_scope_t *env, const symbols_t *syms,
+                         const nmf_ast_item_t *port)
+{
+    if (!connectable(port) || port->as.port.lane == NMF_PORT_OUT || port->as.port.argument)
+        return;
+    const nmf_ast_expr_t *x = port->as.port.value;
+    bool direct = x && x->kind == NMF_EXPR_PATH && x->as.path.count &&
+                  x->as.path.postfix[x->as.path.count - 1].kind == NMF_POSTFIX_PORT;
+    if (x && (direct || named_slot(env, syms, x) || qualified_slot(e, env, syms, x)))
+        live_source(e, x);
+}
+
 static nmf_ast_items_t bound_inputs(elaboration_t *e, nmf_ast_items_t input, symbols_t *outer)
 {
     nmf_static_scope_t env = {.parent = &e->globals[e->unit]};
@@ -5441,6 +5466,33 @@ static nmf_ast_items_t bound_inputs(elaboration_t *e, nmf_ast_items_t input, sym
         if (nmf_ast_item_name(body.data[i]))
             declare_symbol(e, &scope, body.data[i]);
     native_warnings(e, &env, &scope, math);
+    /* A pin reads a node's output by the name its with gives it. Only this
+     * check looks these names up; the document resolves them itself. */
+    symbols_t names = {.parent = &scope};
+    for (size_t i = 0; i < body.count && !e->st.failed; ++i) {
+        const nmf_ast_item_t *v = body.data[i];
+        for (size_t j = 0; v->kind == NMF_ITEM_NODE && j < v->as.node.body.count && !e->st.failed; ++j) {
+            const nmf_ast_item_t *port = v->as.node.body.data[j];
+            if (port->kind != NMF_ITEM_PORT || !port->as.port.alias.text.data ||
+                find_symbol(&names, port->as.port.alias.text) || find_symbol(&scope, port->as.port.alias.text))
+                continue;
+            nmf_ast_item_t *alias = clone(e, port);
+            if (!alias)
+                break;
+            alias->as.port.name = port->as.port.alias;
+            alias->as.port.alias = port->as.port.name;
+            alias->as.port.alias_owner = v->as.node.name;
+            declare_symbol(e, &names, alias);
+        }
+    }
+    for (size_t i = 0; i < body.count && !e->st.failed; ++i) {
+        const nmf_ast_item_t *v = body.data[i];
+        if (v->kind == NMF_ITEM_PORT)
+            bound_source(e, &env, &names, v);
+        else if (v->kind == NMF_ITEM_NODE)
+            for (size_t j = 0; j < v->as.node.body.count; ++j)
+                bound_source(e, &env, &names, v->as.node.body.data[j]);
+    }
     for (size_t i = 0; i < body.count && !e->st.failed; ++i) {
         if (!body.data[i]->flat && body.data[i]->kind != NMF_ITEM_GENERATE)
             continue;

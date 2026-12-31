@@ -157,7 +157,7 @@ object score:""" + original.split('object score:')[1].replace('scripts: [&relay]
     original_slots = '{local: &fade.curve, parameter: &curveCell}' + storage
     restored = shared_storage(mixed, original_slots, storage)
     assert 'local rampA: float = 0;\n' + curve + '\n    local rampTime: Time = 200ms;' in restored
-    assert '@[raw_name: "Duration"] pin Time: Time = rampTime;' in restored
+    assert '@[raw_name: "Duration"] pin Time: Time from rampTime;' in restored
     assert shared_storage(mixed, original_slots, storage.replace('&aDefault,', '&unrelated,')) == mixed
 
     wrapped = storage.replace('packed: &duration, constant:', '\n packed: &duration,\n constant:')
@@ -181,7 +181,7 @@ object score:""" + original.split('object score:')[1].replace('scripts: [&relay]
     ordered = shared_storage(select, supplies, {'choose': 'locals: [&b, &number, &a]',
                                                 'choose.sw': 'pins: [&testInput, &two, &three]'})
     assert ordered.index('local swPin2: int = 3;') < ordered.index('local n:') < ordered.index('local swPin1: int = 2;')
-    assert 'pin "Pin 1": int = swPin1;' in ordered and 'add pin "Pin 2": int = swPin2;' in ordered
+    assert 'pin "Pin 1": int from swPin1;' in ordered and 'add pin "Pin 2": int from swPin2;' in ordered
 
     # With dense IDs the group registers after its dependencies. New
     # behaviors get fresh file IDs, independent of the table position.
@@ -213,15 +213,15 @@ script controller for &host {
     local initial: int = 7;
     graph nested(read seed: int = initial) {
         in start;
-        pin sample: int = seed;
+        pin sample: int from seed;
         local hi: float = 1;
         local lo: float = 0;
         local duration: Time = 300ms;
         node copy: Identity(sample);
         node linear: "Linear Progression" with {
-            @[raw_name: "Duration"] pin Time: Time = duration;
-            pin A: float = lo;
-            pin B: float = hi;
+            @[raw_name: "Duration"] pin Time: Time from duration;
+            pin A: float from lo;
+            pin B: float from hi;
         }
         start -> copy -> linear.in[0];
     }

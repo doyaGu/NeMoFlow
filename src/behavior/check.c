@@ -154,7 +154,7 @@ static bool exact_string(const nmf_ast_expr_t *e, nmf_text_t *out)
 }
 static bool array_action(const nmf_ast_expr_t *e)
 {
-    return calls(e, "read") || calls(e, "write");
+    return calls(e, "fetch") || calls(e, "store");
 }
 
 static nmf_type_t type_named(nmf_text_t name)
@@ -1134,10 +1134,10 @@ static void iteration(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s)
     c->locals.count--;
 }
 
-/* read(Array[row].Column) or write(Array[row].Column, value) */
+/* fetch(Array[row].Column) or store(Array[row].Column, value) */
 static nmf_type_t array_operation(checker_t *c, nmf_action_t *a, const nmf_ast_expr_t *call)
 {
-    bool write = calls(call, "write");
+    bool write = calls(call, "store");
     nmf_ast_arguments_t args = call->as.path.count == 1 ? arguments_of(call)
                                                          : (nmf_ast_arguments_t){0};
     const nmf_ast_expr_t *address = args.count && !args.items[0].key ? args.items[0].value : NULL;
@@ -1170,7 +1170,7 @@ static nmf_type_t array_operation(checker_t *c, nmf_action_t *a, const nmf_ast_e
     }
     if (column < 0) {
         fail(c, call->span, "%s takes a cell of a declared extern array, written Array[row].Column",
-             write ? "write" : "read");
+             write ? "store" : "fetch");
         return NMF_TYPE_INVALID;
     }
     a->kind = NMF_ACTION_ARRAY;
@@ -1217,7 +1217,7 @@ static void match_result(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s)
         int i = bare(value) ? find_local(c, value->as.path.name.text) : -1;
         if (i < 0 || (c->locals.items[i].type != NMF_TYPE_READ_RESULT &&
                       c->locals.items[i].type != NMF_TYPE_WRITE_RESULT)) {
-            fail(c, value->span, "if let matches read(...), write(...) or a local holding a Result");
+            fail(c, value->span, "if let matches fetch(...), store(...) or a local holding a Result");
             return;
         }
         c->locals.items[i].used = true;

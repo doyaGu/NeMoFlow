@@ -1,4 +1,4 @@
-// NeMoFlow 0.4 host contract library: checked DataArray row and column operations.
+// NeMoFlow 0.5 host contract library: checked DataArray row and column operations.
 @[host_type: "rows.table_view.v1"]
 export extern type TableView;
 @[host_type: "rows.table_source.v1"]

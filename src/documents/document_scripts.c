@@ -2040,8 +2040,6 @@ static void slot_head(projection *p, const char *lane_word, symbol *s, nmf_text_
     nmf_literal_write_name(p->out, word(type_name));
     if (!strcmp(lane_word, "pout") && s->value_text.size)
         nmf_append(p->out, s->value_text.data, s->value_text.size);
-    if (strcmp(lane_word, "pout"))
-        nmf_printf(p->out, " = ");
 }
 /* A data link reads as the name of the parameter at its other end, which
  * must be a plain identifier. */
@@ -2109,10 +2107,13 @@ static bool link_pin(projection *p, const val *b, symbol *pin, size_t i, int dep
         return !p->out->failed;
     }
     slot_head(p, target ? "target" : "pin", pin, name->as.text, type_name, depth);
+    /* The parameter at the other end is a live source: `from name`. */
     if (is(source, NONE))
-        nmf_printf(p->out, "none");
-    else
+        nmf_printf(p->out, " = none");
+    else {
+        nmf_printf(p->out, " from ");
         nmf_append(p->out, source->as.text.data, source->as.text.size);
+    }
     nmf_printf(p->out, ";\n");
     pin->linked = true;
     return !p->out->failed;
@@ -3176,11 +3177,12 @@ static bool declare_slots(projection *p, const val *b, nmf_text_t graph, size_t 
                         (shared ? read && type(read->object, "ParameterIn") && plain_parameter(p, source)
                                 : is(source, NONE) || plain_parameter(p, source));
                 if (shown) {
-                    nmf_printf(&lines, " = ");
                     if (is(source, NONE))
-                        nmf_printf(&lines, "none");
-                    else
+                        nmf_printf(&lines, " = none");
+                    else {
+                        nmf_printf(&lines, " from ");
                         nmf_append(&lines, source->as.text.data, source->as.text.size);
+                    }
                 }
             }
             if (!shown) {

@@ -233,7 +233,7 @@ bool nmf_reserved_word(const char *text, size_t size)
         "setting",   "target",   "pulse",    "wire",    "graph",  "node",      "operation",
         "raw",       "io",       "behavior", "link",    "expose", "as",
         "ref",       "delete",   "region",   "replace", "with",   "lifecycle", "generate",
-        "for",       "let",      "update",   "if",      "else",   "case",
+        "for",       "let",      "update",   "if",      "else",   "case",     "match",
         "default",   "call",     "emit",     "after",   "cancel", "goto",      "return",
         "fsm",       "state",    "enter",    "exit",    "true",   "false",     "none",
         "self",      "_"};
@@ -882,7 +882,7 @@ static nmf_ast_expr_t *path(parser_t *p, unsigned depth, nmf_ast_name_t name, nm
             called = true;
             step.kind = NMF_POSTFIX_CALL;
             bool cell = !chain.count && !base && !name.quoted &&
-                        (nmf_text_is(name.text, "read") || nmf_text_is(name.text, "write"));
+                        (nmf_text_is(name.text, "fetch") || nmf_text_is(name.text, "store"));
             step.as.call = arguments(p, depth + 1, action_call ? ACTION_ARGS : cell ? CELL_ARGS : VALUE_ARGS);
             need(p, ')');
         } else if (take(p, '[')) {
@@ -1053,9 +1053,9 @@ static nmf_ast_expr_t *primary(parser_t *p, unsigned depth)
         return NULL;
     }
     nmf_ast_name_t name = {0};
-    if (at_word(p, "make") && value_head(p, true))
+    if (at_word(p, "make") && value_head(p))
         return algebraic(p, depth, true);
-    if (at_word(p, "match") && value_head(p, false))
+    if (at_word(p, "match"))
         return algebraic(p, depth, false);
     if (kind == NMF_TOKEN_STRING) {
         bool have = string(p, &name);
@@ -1371,8 +1371,8 @@ static bool event_shape(parser_t *p, const nmf_ast_expr_t *e)
     nmf_lexer_t delimiter = p->lex;
     delimiter.cursor = last->grouping ? last->grouping->span.end : last->span.end;
     nmf_lexer_next(&delimiter);
-    if (delimiter.kind == ',') {
-        fail_at(p, delimiter.span, "A pulse list or edge event cannot have a trailing comma");
+    if (edge && delimiter.kind == ',') {
+        fail_at(p, delimiter.span, "An edge event takes one expression and cannot have a trailing comma");
         return false;
     }
     if (edge)
@@ -1426,6 +1426,15 @@ static void successors(parser_t *p, nmf_ast_stmt_t *s, unsigned depth)
     s->then_count = list.count;
 }
 
+/* The arrow of a value branch: `label => { ... }`. */
+static void case_arrow(parser_t *p)
+{
+    if (!p->failed && p->lex.kind == ':')
+        fail(p, "A case arm is written 'label => { ... }'");
+    else if (!p->failed && !take(p, NMF_TOKEN_FAT_ARROW))
+        fail_found(p, "Expected '=>' but found %s");
+}
+
 static void reject_via(parser_t *p)
 {
     if (at_word(p, "via"))
@@ -1447,7 +1456,7 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
         fail(p, "A synchronous action cannot schedule work or update a batch");
         return NULL;
     }
-    if (at_word(p, "match") && followed_by(p, '(')) {
+    if (at_word(p, "match")) {
         match_statement(p, &s, depth);
     } else if (word(p, "if")) {
         nmf_ast_block_t *then, *otherwise;
@@ -1504,7 +1513,7 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
         need(p, '{');
         while (!p->failed && p->lex.kind != '}') {
             if (word(p, "default")) {
-                need(p, ':');
+                case_arrow(p);
                 s.as.select.has_default = true;
                 s.as.select.fallback = block(p, depth + 1);
                 break;
@@ -1518,7 +1527,7 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
                 if (label)
                     PUSH(p, labels, label);
             } while (take(p, ','));
-            need(p, ':');
+            case_arrow(p);
             nmf_ast_case_arm_t arm = {labels.items, labels.count, block(p, depth + 1)};
             PUSH(p, arms, arm);
         }
@@ -1554,12 +1563,12 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
         s.kind = NMF_STMT_CALL;
         s.as.call = action_invocation(p, false);
         result_guard(p, &s, depth);
-    } else if (at_word(p, "write") && followed_by(p, '(')) {
+    } else if (at_word(p, "store") && followed_by(p, '(')) {
         p->extensions = true;
         s.kind = NMF_STMT_WRITE;
         s.as.call = selector(p, 0);
         if (!p->failed && !cell_operation(s.as.call))
-            fail(p, "Expected a standalone write operation");
+            fail(p, "Expected a standalone store operation");
         result_guard(p, &s, depth);
     } else if (word(p, "after")) {
         s.kind = NMF_STMT_AFTER;
@@ -1756,8 +1765,6 @@ static nmf_ast_function_t function(parser_t *p)
         }
         if (!qualified_type(p, &f.inputs[f.input_count++]) || !take(p, ','))
             break;
-        if (p->lex.kind == ')')
-            fail(p, "Expected a function input type after ','");
     }
     need(p, ')');
     arrow(p);
@@ -1865,10 +1872,12 @@ static void operation_bindings(parser_t *p, nmf_ast_item_t *item)
             fail(p, "Expected a static operation slot index or label");
             return;
         }
-        if (!need(p, ']') || !(input ? need(p, '=') : need_word(p, "writes")))
+        if (!need(p, ']') || !need_word(p, input ? "from" : "writes"))
             return;
         nmf_ast_expr_t *e = selector(p, 0);
         validate_actual(p, e, input ? NMF_ARG_FROM : NMF_ARG_WRITES);
+        if (input && e)
+            e->mode = NMF_ARG_FROM;
         if (input)
             port->as.port.value = e;
         else
@@ -4254,8 +4263,6 @@ static bool type_declaration(parser_t *p, nmf_ast_root_t *root)
             PUSH(p, list, m);
             if (!take(p, ','))
                 break;
-            if (p->lex.kind == '}')
-                fail(p, "Expected a type member after ','");
         }
         need(p, '}');
         root->as.type.body = body;

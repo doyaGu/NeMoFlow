@@ -316,10 +316,10 @@ script Motion for &platform {
     }
     node alreadyDown: "Binary Switch"(isHeld);
     node watchPress: "Key Event" with {
-        pin "Key Waited": "Keyboard Key" = selectedKey;
+        pin "Key Waited": "Keyboard Key" from selectedKey;
     }
     node waitForRelease: "Key Event" with {
-        pin "Key Waited": "Keyboard Key" = selectedKey;
+        pin "Key Waited": "Keyboard Key" from selectedKey;
     }
 
     alreadyDown.True -> waitForRelease.On;

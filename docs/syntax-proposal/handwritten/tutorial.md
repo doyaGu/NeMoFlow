@@ -149,14 +149,14 @@ acceptChoice.enabled -> output;
 on begin {
     let lesson = Book.keyAt(chapter);
     case lesson {
-        Book.welcome, Book.rotate, Book.lookUp, Book.move: { emit advance; }
-        Book.life:       { emit extraLife.watch; }
-        Book.stone:      { emit stonePad.watch; }
-        Book.wood:       { emit ramp.watch; }
-        Book.bonus:      { emit bonus.watch; }
-        Book.checkpoint: { emit checkpoint.watch; }
-        Book.finish:     { emit finishDelay; }
-        default:         { emit complete; }
+        Book.welcome, Book.rotate, Book.lookUp, Book.move => { emit advance; }
+        Book.life =>       { emit extraLife.watch; }
+        Book.stone =>      { emit stonePad.watch; }
+        Book.wood =>       { emit ramp.watch; }
+        Book.bonus =>      { emit bonus.watch; }
+        Book.checkpoint => { emit checkpoint.watch; }
+        Book.finish =>     { emit finishDelay; }
+        default =>         { emit complete; }
     }
 }
 
@@ -210,7 +210,7 @@ advanceChapter -> skip;
 export action captionFor(object captions: DataArray, cursor: int) -> string rejects {
     if !Book.valid(cursor) { reject; }
     let index = Book.captionColumn(cursor);
-    let text = call Rows.textAt(table: captions, row: 0, index: index) else { reject; };
+    let text = call Rows.textAt(table: captions, row: 0, index: index) else { reject; }
     return text;
 }
 ```

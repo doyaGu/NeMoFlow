@@ -212,7 +212,7 @@ def countdown(folder, cli):
 def schedule(folder, cli, unit, data):
     os.environ['NMO_DATA_DIR'] = data
     library = Path(__file__).resolve().parents[1] / 'library'
-    assert invoke(cli, '--revision') == invoke(unit, '--revision') == '0.4\n'
+    assert invoke(cli, '--revision') == invoke(unit, '--revision') == '0.5\n'
     entry = folder / 'order.nmf'
     out = folder / 'order.nms'
     seed = """script Dispatch { in start; out done;
@@ -267,7 +267,7 @@ def package(folder, cli, unit, data):
         snapshot = json.loads(canonical)
         assert snapshot['target'] == hashlib.sha256(expected).hexdigest()
         assert snapshot['instances'] == [{'script': 'choices'}]
-        assert snapshot['language'] == '0.4'
+        assert snapshot['language'] == '0.5'
         assert snapshot['host'] == 'native'
         invoke(unit, 'check', '--library', library, '--profile', 'libnmo-message-v1', moved, success=False)
         owner = snapshot['owners'][0]

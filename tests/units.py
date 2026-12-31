@@ -100,7 +100,7 @@ script Main {
         definition = '''@[guid: guid"33b99f51-07d95c45", version: 65536]
 extern block Identity {}
 export block Probe(read refSlot: CKDataArray) {
-    node lookup: Identity with {target Target: CKDataArray = refSlot;}
+    node lookup: Identity with {target Target: CKDataArray from refSlot;}
 }'''
         self.entry.write_text(definition)
         result = self.invoke('effects', self.entry)
@@ -614,7 +614,7 @@ export block SyncProbe(
                 let d = call V.listDrivers(into: drivers, installed: write onlyWrittenInstalled) else {
                     call L.error(text: "driver error");
                     return;
-                };
+                }
                 if d >= 0 { emit done; }
             }
         }
@@ -657,8 +657,8 @@ script Main for &lvl {
     local targetA: T."Behavioral Object" = &btnA;
     local hierFalse: bool = false;
     node showA: Vis.Show with {
-        target Target = targetA;
-        pin Hierarchy: bool = hierFalse;
+        target Target from targetA;
+        pin Hierarchy: bool from hierFalse;
     }
     graph sub(object b: Entity2D = &btnB) {
         in show;
@@ -691,7 +691,7 @@ script Main for &lvl {
         pin "pIn 0": T."Behavioral Object" = &btnB;
         pout "pOut 0": T."Behavioral Object" writes targetA;
     }
-    node showA: Vis.Show with { target Target = targetA; }
+    node showA: Vis.Show with { target Target from targetA; }
     node showB: Vis.Show with { target Target = &btnB; }
     init -> mutate.In;
     go -> [showA.In, showB.In];

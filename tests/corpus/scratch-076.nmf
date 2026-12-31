@@ -12,8 +12,8 @@ overlay EnergyPenalty for script("Gameplay_Energy") {
                         initial_delay: 0, current_delay: 0);
 
     replace old with deduct_points {
-        if let Ok(points) = read(Energy[0].Points) {
-            let _ = write(Energy[0].Points, points - Penalty);
+        if let Ok(points) = fetch(Energy[0].Points) {
+            let _ = store(Energy[0].Points, points - Penalty);
         }
         emit life.in[0];
     }

@@ -15,8 +15,8 @@ script Exits {
    emit Late;
  }
  on Pick as pick {
-   case n % 7 { 3: { if let Ok(points) = read(Energy[0].Points) { n = points; return; } emit Late; }
-              default: { return; } }
+   case n % 7 { 3 => { if let Ok(points) = fetch(Energy[0].Points) { n = points; return; } emit Late; }
+              default => { return; } }
    emit Seen;
    after soon(1);
  }

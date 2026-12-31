@@ -353,7 +353,7 @@ static void array_result(env_t *e, stmt_t *site, expr_t *x, continuation_t *k)
     term_t operation = solve(e, x, NULL);
     s->as.if_let.value = operation.expr;
     bool boolean = operation.cell_type == c->boolean;
-    bool read = is(x->as.path.name, "read");
+    bool read = is(x->as.path.name, "fetch");
     name_t n = read ? unique(c, "row", site->span) : word("_");
     s->as.if_let.name = n;
     term_t v = read ? term(operation.cell_type, path(c, n)) : term(NULL, NULL);

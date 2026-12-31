@@ -11,13 +11,13 @@ script StepPatterns {
     lifecycle(start: Start, stop: Stop);
     on Pick as pick {
         case sel {
-            0: { sel = 1; emit Zero; }
-            1, 2: { sel = 5; emit One; }
-            default: { sel = 0; emit Other; }
+            0 => { sel = 1; emit Zero; }
+            1, 2 => { sel = 5; emit One; }
+            default => { sel = 0; emit Other; }
         }
     }
     on Flip as flip {
-        case p { true: { emit Same; } }
+        case p { true => { emit Same; } }
         same = p == q;
         if p != q { emit Differ; }
         update { p = q; q = !p; }

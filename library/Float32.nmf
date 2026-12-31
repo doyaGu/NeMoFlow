@@ -1,4 +1,4 @@
-// NeMoFlow 0.4 host contract library: single-precision IEEE 754 operations.
+// NeMoFlow 0.5 host contract library: single-precision IEEE 754 operations.
 @[host_operation: "float32.from_int.v1"]
 export extern operation fromInt {
     (value: int) -> float;

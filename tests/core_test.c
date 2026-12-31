@@ -471,7 +471,7 @@ static void checks_types_and_bounds(void)
     /* An extern array names its object. */
     rejects("extern array Energy = path(\"E\") { column Points: int; }\n"
             "script S { in Hit; out Done;"
-            " on Hit as hit { let _ = read(Energy[0].Points); emit Done; } }",
+            " on Hit as hit { let _ = fetch(Energy[0].Points); emit Done; } }",
             NMF_INVALID_SOURCE, "names its array object as object(");
     rejects("script Invalid {\n"
             " in Work; reg score: int = 0;\n"
@@ -536,9 +536,11 @@ static void checks_grammar(void)
             "@[guid: guid\"4E4D4605-00000002\"] extern type Marks = flags { On: Offset * 2 };");
     rejects("@[guid: guid\"4E4D4605-00000001\"] extern type Effect = enum { A: 2 > 1 };",
             NMF_INVALID_SOURCE, "integer of 32 bits");
-    rejects_syntax("extern type E = enum { A: 1, };", "type member");
-    rejects_syntax("extern type F = flags { A: 1, };", "type member");
-    rejects_syntax("extern type T = struct { A: int, };", "type member");
+    /* A list in commas takes a trailing one. */
+    accepts("@[guid: guid\"4E4D4605-00000011\"] extern type E = enum { A: 1, };"
+            "@[guid: guid\"4E4D4605-00000012\"] extern type F = flags { A: 1, };"
+            "@[guid: guid\"4E4D4605-00000013\"] extern type T = struct { A: int, };");
+    rejects_syntax("extern type E = enum { A: 1,, };", "Expected");
     accepts("script S { in A; in B; lifecycle(\"start\": A, stop: B,);"
             "fsm M(\"initial\": Idle,) { state Idle { enter {} exit {} } } }");
     accepts("overlay Edit for script(\"Main\") { ref g: graph = "
@@ -674,8 +676,8 @@ static void checks_operation_bodies(void)
             "needs two values of one type");
     rejects("operation F { () -> int = r; } script S { reg r: int = 0; }",
             NMF_INVALID_SOURCE, "'r' is not a parameter or definition-site constant");
-    rejects("operation F { () -> int = read(0); }", NMF_INVALID_SOURCE,
-            "'read' has no pure computation contract");
+    rejects("operation F { () -> int = fetch(0); }", NMF_INVALID_SOURCE,
+            "'fetch' has no pure computation contract");
     rejects("@[guid: guid\"00000001-00000002\"] extern operation Native { () -> int; }\n"
             "operation F { () -> int = Native(); }", NMF_INVALID_SOURCE,
             "'Native' has no pure computation contract");
@@ -734,8 +736,8 @@ static void checks_conflicts(void)
 #define ARRAYS(name) "extern array A=object(\"Storage\"){column Points:int;}" \
                      "extern array B=object(\"" name "\"){column Points:int;}"
 #define FORK "script S{in Go;graph left{" LIFECYCLE "in Go;" \
-             "on Go as put{let _=write(A[0].Points,7);}}" \
-             "graph right{" LIFECYCLE "in Go;on Go as get{let _=read(B[1].Points);}}" \
+             "on Go as put{let _=store(A[0].Points,7);}}" \
+             "graph right{" LIFECYCLE "in Go;on Go as get{let _=fetch(B[1].Points);}}" \
              "Go -> [left.in[2],right.in[2]];}"
     rejects(ARRAYS("Storage") FORK, NMF_INVALID_SOURCE, "Pulse conflict");
     accepts(ARRAYS("Other") FORK);
@@ -770,15 +772,15 @@ static void checks_conflicts(void)
     /* A column is one resource whatever the row; reads are shared. */
     rejects("extern array Energy = object(\"Energy\") { column Points: int; column Bonus: int; }\n"
             SCRIPT(" in A; in B; out Done;\n"
-                   " on A as first { if let Ok(points) = read(Energy[0].Points) { emit Done; } }\n"
-                   " on B as second { let _ = write(Energy[1].Points, 5); }\n"),
+                   " on A as first { if let Ok(points) = fetch(Energy[0].Points) { emit Done; } }\n"
+                   " on B as second { let _ = store(Energy[1].Points, 5); }\n"),
             NMF_INVALID_SOURCE,
             CONFLICT("6:19", "first and second access array column Energy.Points"));
     accepts("extern array Energy = object(\"Energy\") { column Points: int; column Bonus: int; }\n"
             SCRIPT(" in A; in B; in C; out Done;\n"
-                   " on A as first { if let Ok(points) = read(Energy[0].Points) { emit Done; } }\n"
-                   " on C as again { if let Ok(points) = read(Energy[0].Points) { emit Done; } }\n"
-                   " on B as second { let _ = write(Energy[0].Bonus, 5); }\n"));
+                   " on A as first { if let Ok(points) = fetch(Energy[0].Points) { emit Done; } }\n"
+                   " on C as again { if let Ok(points) = fetch(Energy[0].Points) { emit Done; } }\n"
+                   " on B as second { let _ = store(Energy[0].Bonus, 5); }\n"));
     /* Entities declared apart can be the same saved object. */
     rejects("extern object trap: Entity3D = object(\"Trap_01\");\n"
             "extern object same: Entity3D = object(\"Trap_01\");\n"
@@ -840,7 +842,7 @@ static void checks_conflicts(void)
                    " on A as work { n += 1; }\n"
                    " on B as other {\n"
                    "  if (false) { n = 0; }\n"
-                   "  case (2) { 1: { n = 5; } default: { emit Done; } }\n"
+                   "  case (2) { 1 => { n = 5; } default => { emit Done; } }\n"
                    "  let unread = false && (n > 0);\n"
                    "  let chosen = true ? 1 : n;\n"
                    "  for i in 0..0 { n = 9; }\n"
@@ -848,9 +850,9 @@ static void checks_conflicts(void)
     rejects(SCRIPT(" in A; in B; out Done; reg n: int = 0;\n"
                    " on A as work { n += 1; }\n"
                    " on B as other {\n"
-                   "  case (1) { 1: { n = 5; } default: { emit Done; } }\n"
+                   "  case (1) { 1 => { n = 5; } default => { emit Done; } }\n"
                    " }\n"),
-            NMF_INVALID_SOURCE, CONFLICT("6:19", "work and other access register n"));
+            NMF_INVALID_SOURCE, CONFLICT("6:21", "work and other access register n"));
     /* Arming reads the duration; a local the callback uses was read where it
      * was bound; the callback is a handler of its own. */
     rejects(SCRIPT(" in A; in B; out Done; reg wait: time = 10ms;\n"
@@ -875,8 +877,8 @@ static void checks_conflicts(void)
     rejects("extern array Energy = object(\"Energy\") { column Points: int; }\n"
             "extern array Alias = object(\"Energy\") { column Points: int; }\n"
             SCRIPT(" in A; in B;\n"
-                   " on A as first { let _ = read(Energy[0].Points); }\n"
-                   " on B as second { let _ = write(Alias[1].Points, 5); }\n"),
+                   " on A as first { let _ = fetch(Energy[0].Points); }\n"
+                   " on B as second { let _ = store(Alias[1].Points, 5); }\n"),
             NMF_INVALID_SOURCE, "first and second access array column Energy.Points without ordering");
 }
 
@@ -888,9 +890,9 @@ static void checks_resource_aliases(void)
         "extern object trap: Entity3D = object(\"Trap\");"
         "extern object alias: Entity3D = object(\"Trap\");"
         SCRIPT("in Go; out Read; order write_point < inspect; "
-               "on lifecycle.start as write_point { let _ = write(Energy[0].Points, 7); "
+               "on lifecycle.start as write_point { let _ = store(Energy[0].Points, 7); "
                "let q = position(trap); } "
-               "on Go as inspect { if let Ok(n) = read(Alias[0].Points) { "
+               "on Go as inspect { if let Ok(n) = fetch(Alias[0].Points) { "
                "if (n == 7) { emit Read; } } let p = position(alias); }");
     const nmf_source_t source = SOURCE("resources.nmf", text);
     nmf_program_t *program = NULL;
@@ -1487,7 +1489,7 @@ static void checks_review_regressions(void)
     rejects("script S {\n"
             "    extern array A = object(\"Data\") { column v: int; }\n"
             "    in Go; out Done;\n"
-            "    on Go as go { if let Ok(_) = read(A[0].v) { emit Done loops; } }\n"
+            "    on Go as go { if let Ok(_) = fetch(A[0].v) { emit Done loops; } }\n"
             "}\n",
             NMF_INVALID_SOURCE, "loops marks a loop, but nothing 'Done' starts leads back here");
 

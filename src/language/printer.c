@@ -349,6 +349,15 @@ static void value_binding(out_t *b, nmf_ast_name_t id, const nmf_unpack_t *unpac
     text(b, " }");
 }
 
+static bool group_head(out_t *b, const nmf_ast_expr_t *e, const char *keyword);
+static void expression_at(out_t *b, const nmf_ast_expr_t *e, int minimum);
+
+/* The subject ends where the arms begin, as a statement head does. */
+static void match_subject(out_t *b, const nmf_ast_expr_t *e)
+{
+    expression_at(b, e, group_head(b, e, NULL) ? NMF_PREC_PRIMARY + 1 : NMF_PREC_CONDITIONAL);
+}
+
 static void pattern(out_t *b, const nmf_match_arm_t *a)
 {
     raw(b, a->name);
@@ -417,17 +426,18 @@ static void expression_at(out_t *b, const nmf_ast_expr_t *e, int minimum)
         if (e->value_expr) {
             const nmf_value_expr_t *v = e->value_expr;
             if (v->subject) {
-                text(b, "match (");
-                expression(b, v->subject);
-                text(b, ") => { ");
+                text(b, "match ");
+                match_subject(b, v->subject);
+                text(b, " { ");
                 for (size_t i = 0; i < v->count; ++i) {
                     const nmf_match_arm_t *a = &v->arms[i];
+                    if (i)
+                        text(b, ", ");
                     pattern(b, a);
                     text(b, " ");
                     expression(b, a->value);
-                    text(b, "; ");
                 }
-                text(b, "}");
+                text(b, " }");
             } else {
                 text(b, "make ");
                 type_reference(b, v->make);
@@ -664,13 +674,13 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
                     expression_at(b, arm->labels[k], !k && group_head(b, arm->labels[k], "default")
                                                           ? NMF_PREC_PRIMARY + 1 : NMF_PREC_CONDITIONAL);
                 }
-                text(b, ":");
+                text(b, " =>");
                 block(b, arm->body, depth + 2);
                 text(b, "\n");
             }
             if (s->as.select.has_default) {
                 indent(b, depth + 1);
-                text(b, "default:");
+                text(b, "default =>");
                 block(b, s->as.select.fallback, depth + 2);
                 text(b, "\n");
             }
@@ -714,9 +724,9 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
             name(b, s->as.target);
             break;
         case NMF_STMT_MATCH:
-            text(b, "match (");
-            expression(b, s->as.match.subject);
-            text(b, ") {\n");
+            text(b, "match ");
+            match_subject(b, s->as.match.subject);
+            text(b, " {\n");
             for (size_t j = 0; j < s->as.match.count; ++j) {
                 const nmf_match_arm_t *arm = s->as.match.arms + j;
                 indent(b, depth + 1);
@@ -796,6 +806,8 @@ static void block(out_t *b, nmf_ast_block_t body, unsigned depth)
         if (s->guard) {
             text(b, " else");
             block(b, *s->guard, depth + 1);
+            text(b, "\n");
+            continue;
         }
         text(b, ";\n");
     }

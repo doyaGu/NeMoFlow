@@ -133,7 +133,7 @@ static nmf_guid_t empty_runtime_type(capture_scope_t *c, const nmf_ast_expr_t *x
         break;
     case NMF_EXPR_PATH: {
         nmf_text_t called = nmf_ast_callee(x);
-        if (nmf_text_is(called, "read") || nmf_text_is(called, "write")) {
+        if (nmf_text_is(called, "fetch") || nmf_text_is(called, "store")) {
             result = empty_result_type(c, x);
             break;
         }
@@ -219,8 +219,8 @@ static nmf_guid_t empty_result(unsigned kind) { return (nmf_guid_t){0x4e4d46ff, 
 static nmf_guid_t empty_result_type(capture_scope_t *c, const nmf_ast_expr_t *x)
 {
     nmf_text_t name = nmf_ast_callee(x);
-    bool write = nmf_text_is(name, "write");
-    if (write || nmf_text_is(name, "read")) {
+    bool write = nmf_text_is(name, "store");
+    if (write || nmf_text_is(name, "fetch")) {
         nmf_ast_type_ref_t ref;
         nmf_ast_arguments_t args = {0};
         nmf_operation_call_name(x, &ref, &args);
@@ -237,7 +237,7 @@ static nmf_guid_t empty_result_type(capture_scope_t *c, const nmf_ast_expr_t *x)
                                         address->as.path.postfix[1].as.member.text);
         if (!column) {
             fail(c->e, x->span, "%s takes a cell of a declared extern array, written Array[row].Column",
-                 write ? "write" : "read");
+                 write ? "store" : "fetch");
         } else {
             empty_runtime_type(c, address->as.path.postfix[0].as.index, NMF_GUID_INT, 0);
             if (write) empty_runtime_type(c, args.items[1].value, NMF_GUID_INT, 0);
@@ -322,7 +322,7 @@ static bool empty_statement(const nmf_ast_stmt_t *s, void *user)
     } else if (s->kind == NMF_STMT_IF_LET) {
         nmf_guid_t type = empty_result_type(c, s->as.if_let.value);
         if (!nmf_guid_equal(type, empty_result(1)) && !nmf_guid_equal(type, empty_result(2)))
-            fail(c->e, s->as.if_let.value->span, "if let matches read(...), write(...) or a local holding a Result");
+            fail(c->e, s->as.if_let.value->span, "if let matches fetch(...), store(...) or a local holding a Result");
         if (nmf_guid_equal(type, empty_result(2)) && !s->as.if_let.err && !nmf_text_is(s->as.if_let.name.text, "_"))
             fail(c->e, s->as.if_let.name.span, "A write has no value; match it with Ok(_)");
         c->pending_name = s->as.if_let.name.text;
@@ -344,7 +344,7 @@ static bool invalid_capture(const nmf_ast_expr_t *expr, void *user)
     if (nmf_operation_call_name(expr, &operation, &args)) {
         if (nmf_scopes_resolve_operation(scopes, c->scope, operation) != NMF_NO_OPERATION ||
             nmf_scopes_declares(scopes, c->scope, name.text) ||
-            nmf_text_is(name.text, "read") || nmf_text_is(name.text, "write") ||
+            nmf_text_is(name.text, "fetch") || nmf_text_is(name.text, "store") ||
             nmf_text_is(name.text, "position") || nmf_text_is(name.text, "object") ||
             nmf_text_is(name.text, "saved_value") || nmf_text_is(name.text, "message") ||
             nmf_text_is(name.text, "attribute") || nmf_text_is(name.text, "subchunk") ||

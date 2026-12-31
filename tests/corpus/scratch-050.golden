@@ -17,4 +17,4 @@ behavior listener graph sha256=a732f7aeb91b43a9f3048269501a2b19a679903cbe6d90090
 [build]
 behavior listener is not built: status=4 detail=E_FLOW_CAPABILITY: message target must be one saved origin behavioral object
 [damage]
-cases=416 diagnostics sha256=dd25ba16b156a6de9d248626ac9a81fb1c7dcaaf857ee62329fa1636b737d2aa size=40233
+cases=416 diagnostics sha256=c2bb48df6679bbd3689a281a310e79a1fac62199f266180a54bd3ad68286ddb1 size=40192

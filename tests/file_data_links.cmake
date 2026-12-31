@@ -233,10 +233,10 @@ script StoredFeedback {
     }
     expose Relay.pin["Forward"] as pin Feed;
     operation accumulate: O.Addition(int, int) -> int with {
-        pin[0] = Total; pin[1] = Increment; pout[0] writes Total;
+        pin[0] from Total; pin[1] from Increment; pout[0] writes Total;
     }
     operation publish: O.Addition(int, int) -> int with {
-        pin[0] = Feed; pin[1] = Increment; pout[0] writes Snapshot;
+        pin[0] from Feed; pin[1] from Increment; pout[0] writes Snapshot;
     }
 }
 ]=])
@@ -246,7 +246,7 @@ run_cli(0 "" decompile --no-import "${base}" -o "${exported}")
 check_roundtrip("${base}" "${exported}" "${rebuilt}" "${SCRATCH}/stored-feedback.again.nmf")
 file(SHA256 "${base}" base_sha)
 
-string(REPLACE "pin[0] = Total;" "pin[0] = publish.pout[0];"
+string(REPLACE "pin[0] from Total;" "pin[0] from publish.pout[0];"
     cycle "${feedback}")
 string(REPLACE "pin[0]: Snapshot" "pin[0]: accumulate.pout[0]"
     cycle "${cycle}")
@@ -297,7 +297,7 @@ script SavedCycles {
         node relay: Nop { in In; out Out; }
         In -> relay.in[0]; relay.out[0] -> Out;
     }
-    operation step: O.Addition(int, int) -> int with { pin[0] = Forward; pin[1] = One; }
+    operation step: O.Addition(int, int) -> int with { pin[0] from Forward; pin[1] from One; }
     Start -> Source.in[0];
     Source.out[0] -> Target.in[0];
     Target.out[0] -> Done;
@@ -864,10 +864,10 @@ script SharedInputs {
     wire Half: int = Alias / 2;
     wire Quotient: int = Alias / Divisor;
     wire Rest: int = Alias % -3;
-    operation unbound: operations.Division(int, int) -> int with { pin[0] = Value; pin[1] = Unbound; }
-    operation unsafe: operations.Division(int, int) -> int with { pin[0] = Value; pin[1] = Alias; }
-    operation random: operations.Random(int, int) -> int with { pin[0] = Value; pin[1] = Value; }
-    operation effectful: operations.Superior(int, int) -> bool with { pin[0] = Sample; pin[1] = Value; }
+    operation unbound: operations.Division(int, int) -> int with { pin[0] from Value; pin[1] from Unbound; }
+    operation unsafe: operations.Division(int, int) -> int with { pin[0] from Value; pin[1] from Alias; }
+    operation random: operations.Random(int, int) -> int with { pin[0] from Value; pin[1] from Value; }
+    operation effectful: operations.Superior(int, int) -> bool with { pin[0] from Sample; pin[1] from Value; }
     graph Child with (pin[0]: Alias, pin[1]: Divisor) {
         pin Argument: int;
         pin Denominator: int;
@@ -908,15 +908,15 @@ script LiftEffects {
     local Value: int = 5;
     local Divisor: int = 1;
     local Published: bool;
-    operation safe: O.Equal(int, int) -> bool with { pin[0] = Value; pin[1] = Divisor; }
-    operation publisher: O.Not(bool) -> bool with { pin[0] = safe.pout[0]; pout[0] writes Published; }
+    operation safe: O.Equal(int, int) -> bool with { pin[0] from Value; pin[1] from Divisor; }
+    operation publisher: O.Not(bool) -> bool with { pin[0] from safe.pout[0]; pout[0] writes Published; }
     operation random: O.Random() -> bool;
-    operation guarded: O.And(bool, bool) -> bool with { pin[0] = Gate; pin[1] = random.pout[0]; }
-    operation division: O.Division(int, int) -> int with { pin[0] = Value; pin[1] = Divisor; }
-    operation comparison: O.Equal(int, int) -> bool with { pin[0] = division.pout[0]; pin[1] = Value; }
+    operation guarded: O.And(bool, bool) -> bool with { pin[0] from Gate; pin[1] from random.pout[0]; }
+    operation division: O.Division(int, int) -> int with { pin[0] from Value; pin[1] from Divisor; }
+    operation comparison: O.Equal(int, int) -> bool with { pin[0] from division.pout[0]; pin[1] from Value; }
     graph Nested {
         local A: bool;
-        operation invert: O.Not(bool) -> bool with { pin[0] = A; }
+        operation invert: O.Not(bool) -> bool with { pin[0] from A; }
     }
 }
 ]=])
@@ -955,18 +955,18 @@ script Arithmetic {
     graph ZeroDivisor {
         local A: int = 5;
         local "$wire.literal": int = 0;
-        operation unsafe: O.Division(int, int) -> int with { pin[0] = A; pin[1] = "$wire.literal"; }
+        operation unsafe: O.Division(int, int) -> int with { pin[0] from A; pin[1] from "$wire.literal"; }
     }
     graph Overflow {
         local A: int = 5;
         local "$wire.literal": int = -1;
-        operation unsafe: O.Division(int, int) -> int with { pin[0] = A; pin[1] = "$wire.literal"; }
+        operation unsafe: O.Division(int, int) -> int with { pin[0] from A; pin[1] from "$wire.literal"; }
     }
     graph WrittenSlot {
         local A: int = 5;
         local "$wire.literal": int = 2;
-        operation writer: O.Addition(int, int) -> int with { pin[0] = A; pin[1] = A; pout[0] writes "$wire.literal"; }
-        operation unsafe: O.Division(int, int) -> int with { pin[0] = A; pin[1] = "$wire.literal"; }
+        operation writer: O.Addition(int, int) -> int with { pin[0] from A; pin[1] from A; pout[0] writes "$wire.literal"; }
+        operation unsafe: O.Division(int, int) -> int with { pin[0] from A; pin[1] from "$wire.literal"; }
     }
 }
 ]=])
@@ -1014,10 +1014,10 @@ script Remainder {
     local "$wire.literal": int = -3;
     graph Observer { pin Number: int; }
     operation quotient: O.Division(int, int) -> int with {
-        pin[0] = Value; pin[1] = "$wire.literal"; // publish
+        pin[0] from Value; pin[1] from "$wire.literal"; // publish
     }
-    operation product: O.Multiplication(int, int) -> int with { pin[0] = quotient.pout[0]; pin[1] = "$wire.literal"; }
-    operation difference: O.Subtraction(int, int) -> int with { pin[0] = Value; pin[1] = product.pout[0]; }
+    operation product: O.Multiplication(int, int) -> int with { pin[0] from quotient.pout[0]; pin[1] from "$wire.literal"; }
+    operation difference: O.Subtraction(int, int) -> int with { pin[0] from Value; pin[1] from product.pout[0]; }
 }
 ]=])
 foreach(case IN ITEMS share_quotient share_product share_input bounded_product different_dividend different_divisor
@@ -1034,12 +1034,12 @@ foreach(case IN ITEMS share_quotient share_product share_input bounded_product d
     elseif(case STREQUAL bounded_product)
         string(REPLACE "local \"$wire.literal\": int = -3;" "wire Divisor: int = Value / 2147483647 + 2;"
                fixture "${fixture}")
-        string(REPLACE "= \"$wire.literal\";" "= Divisor;" fixture "${fixture}")
+        string(REPLACE "from \"$wire.literal\";" "from Divisor;" fixture "${fixture}")
         string(REPLACE "graph Observer {" "graph Observer with (pin[0]: product.pout[0]) {" fixture "${fixture}")
     elseif(case STREQUAL different_dividend)
-        string(REPLACE "Value; pin[1] = product" "Other; pin[1] = product" fixture "${fixture}")
+        string(REPLACE "Value; pin[1] from product" "Other; pin[1] from product" fixture "${fixture}")
     elseif(case STREQUAL different_divisor)
-        string(REPLACE "quotient.pout[0]; pin[1] = \"$wire.literal\"" "quotient.pout[0]; pin[1] = Other" fixture "${fixture}")
+        string(REPLACE "quotient.pout[0]; pin[1] from \"$wire.literal\"" "quotient.pout[0]; pin[1] from Other" fixture "${fixture}")
     elseif(case STREQUAL publishing_helper)
         string(REPLACE "// publish" "pout[0] writes Published;" fixture "${fixture}")
         string(REPLACE "local Value:" "local Published: int; local Value:" fixture "${fixture}")
@@ -1049,7 +1049,7 @@ import operations as O;
 script Remainder {
     local Value: int = -7;
     local "$wire.literal": int = -3;
-    operation legacy: O.Modulo(int, int) -> int with { pin[0] = Value; pin[1] = "$wire.literal"; }
+    operation legacy: O.Modulo(int, int) -> int with { pin[0] from Value; pin[1] from "$wire.literal"; }
 }
 ]=])
     elseif(case STREQUAL zero)

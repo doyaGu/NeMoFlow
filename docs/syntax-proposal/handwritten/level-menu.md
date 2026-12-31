@@ -69,7 +69,7 @@ node storeLevel: "Set Cell" with {
     target Target: CKDataArray = menuInit.current;
     pin "Row Index": int = 0;
     pin "Column Index": int = 0;
-    pin Value: int = levelNumber;
+    pin Value: int from levelNumber;
 }
 toLevelNumber -> storeLevel;
 storeLevel.Found -> loadLevel;
@@ -204,10 +204,10 @@ export block FreshPress {
     }
     node alreadyDown: "Binary Switch"(isHeld);
     node watchPress: "Key Event" with {
-        pin "Key Waited": "Keyboard Key" = selectedKey;
+        pin "Key Waited": "Keyboard Key" from selectedKey;
     }
     node waitForRelease: "Key Event" with {
-        pin "Key Waited": "Keyboard Key" = selectedKey;
+        pin "Key Waited": "Keyboard Key" from selectedKey;
     }
 
     alreadyDown.True -> waitForRelease.On;
@@ -246,7 +246,7 @@ on input {
 ```nmf
 local secondButton: CK2dEntity = controls.level02;
 node clickLevel02: "TT PushButton2" with {
-    target Target: CK2dEntity = secondButton;
+    target Target: CK2dEntity from secondButton;
 }
 node second: UI.ChoiceCaption(
     widget: secondButton, title: titles.level02, inactive: buttonInactive,
@@ -276,14 +276,14 @@ export block ChoiceCaption(
     node locked: "Binary Switch"(inactive);
     node font: "Parameter Selector" with {
         in "In 0" as disabled; in "In 1" as enabled;
-        pin "pIn 0": "Font Type" = dimmed;
-        pin "pIn 1": "Font Type" = regular;
+        pin "pIn 0": "Font Type" from dimmed;
+        pin "pIn 1": "Font Type" from regular;
         pout Selected: "Font Type" = 0 as selected;
     }
     node label: "2D Text" with {
-        target Target: CK2dEntity = button;
-        pin Font: "Font Type" = selected;
-        pin Text: string = caption;
+        target Target: CK2dEntity from button;
+        pin Font: "Font Type" from selected;
+        pin Text: string from caption;
         // 对齐、边距、禁用槽、设置和已保存输出见原件
     }
 
@@ -384,14 +384,14 @@ export view read progress: Level.Progress = dbLevelfreischaltung;
 
 ```nmf
 on scoreReady {
-    write(current[0].points, total) else { return; };
+    store(current[0].points, total) else { return; }
     emit stored;
 }
 ```
 
 ```nmf
 on showScore {
-    let points = read(current[0].points) else { return; };
+    let points = fetch(current[0].points) else { return; }
     call Score.show(value: points);
 }
 ```

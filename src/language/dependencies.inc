@@ -910,7 +910,15 @@ static nmf_ast_expr_t *dependency_use(elaboration_t *e, nmf_ast_expr_t *x, bool 
     if (x && !e->st.failed && x->kind == NMF_EXPR_VALUE && x->as.value->kind == NMF_VALUE_REF &&
         (write || x->mode == NMF_ARG_FROM)) {
         dependency_value_t p = document_position(e, x);
-        return p.source ? p.source : x;
+        if (!p.source || p.source->mode == x->mode)
+            return p.source ? p.source : x;
+        /* The position stands where the reference stood: still after from. */
+        nmf_ast_expr_t *position = nmf_static_alloc(&e->st, sizeof(*position));
+        if (!position)
+            return x;
+        *position = *p.source;
+        position->mode = x->mode;
+        return position;
     }
     if (!x || e->st.failed || x->kind == NMF_EXPR_VALUE)
         return x;

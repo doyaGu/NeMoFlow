@@ -108,6 +108,15 @@ static bool integer_cases(nmf_ast_items_t body)
     return true;
 }
 
+/* A compact argument is the pin's value or its source, bare: `from` belongs
+ * to the pin clause it replaces. */
+static void operand_text(nmf_buffer_t *out, const nmf_ast_expr_t *x)
+{
+    nmf_ast_expr_t bare = *x;
+    bare.mode = NMF_ARG_VALUE;
+    nmf_ast_write_expr(out, &bare);
+}
+
 static bool positional_node(writer *w, nmf_buffer_t *out, const readable_item *node, int indent)
 {
     if (!node->as.node.with_values || node->as.node.type.count != 1 || node->as.node.has_arguments)
@@ -173,22 +182,22 @@ static bool positional_node(writer *w, nmf_buffer_t *out, const readable_item *n
         nmf_literal_write_name(out, operation);
         nmf_printf(out, "(");
     }
-    nmf_ast_write_expr(out, p[test ? 1 : 0]->as.port.value);
+    operand_text(out, p[test ? 1 : 0]->as.port.value);
     if (choose) {
         nmf_printf(out, ", [");
         for (size_t i = 1; i <= body.count / 2; i++) {
             if (i > 1)
                 nmf_printf(out, ", ");
-            nmf_ast_write_expr(out, p[i]->as.port.value);
+            operand_text(out, p[i]->as.port.value);
         }
         nmf_printf(out, "]");
     } else if (infix) {
         nmf_printf(out, " %s ", infix);
-        nmf_ast_write_expr(out, p[test ? 2 : 1]->as.port.value);
+        operand_text(out, p[test ? 2 : 1]->as.port.value);
     } else if (op) {
         if (!p[1]->as.port.typeless) {
             nmf_printf(out, ", ");
-            nmf_ast_write_expr(out, p[1]->as.port.value);
+            operand_text(out, p[1]->as.port.value);
         }
         nmf_printf(out, ")");
     }

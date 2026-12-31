@@ -253,7 +253,7 @@ int main(void)
         "on Go as arm{let pos=position(ball);saved=pos;after back(1);}"
         "timer back:frames{call probe();call restore(target:ball,Position:saved);emit Done;}}", NULL, lifetime);
     run("extern array A=object(\"Data\"){column X:int;}script S{" PORTS
-        "out Done;on Go as put{if let Ok(_) = write(A[1].X,42){emit Done;}}}", NULL, rows);
+        "out Done;on Go as put{if let Ok(_) = store(A[1].X,42){emit Done;}}}", NULL, rows);
     ranges();
     reject("for i in 0..=100 {}", "64 iterations");
     reject("for i in 0..1 step 0 {}", "provably positive");

@@ -537,8 +537,8 @@ static binding_t *cell_provider(env_t *e, expr_t *cell)
 static term_t array_call(env_t *e, expr_t *x, args_t args)
 {
     context_t *c = e->c;
-    if (args.count != (is(x->as.path.name, "read") ? 1 : 2))
-        mismatch(e, x->span, "Expected a cell and, for write, its new value");
+    if (args.count != (is(x->as.path.name, "fetch") ? 1 : 2))
+        mismatch(e, x->span, "Expected a cell and, for store, its new value");
     expr_t *cell = args.items[0].value;
     binding_t *view = cell_provider(e, cell);
     expr_t suffix;
@@ -735,11 +735,13 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
                 return d->root->as.operation_definition.external
                            ? host_operation_call(e, x, d, args)
                            : call(e, x, d, args, want);
+            /* A bare fetch or store is the cell action even beside an action
+             * of that name: an action is only ever reached through call. */
+            if (!e->pure && !name.qualifier.text.data && !x->type_args &&
+                (is(name.name, "fetch") || is(name.name, "store")))
+                return array_call(e, x, args);
             if (!e->pure && definition(e, name, NMF_ROOT_ACTION))
                 mismatch(e, x->span, "A synchronous action requires call");
-            if (!e->pure && !name.qualifier.text.data && !x->type_args &&
-                (is(name.name, "read") || is(name.name, "write")))
-                return array_call(e, x, args);
             if (!name.qualifier.text.data && !x->type_args && is(name.name, "vec3"))
                 return term(simple(e, name.name), x);
             if (!name.qualifier.text.data && !x->type_args && is(name.name, "len")) {

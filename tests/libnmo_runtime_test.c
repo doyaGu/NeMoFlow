@@ -424,7 +424,7 @@ static bool test_node_shares_data_with_behavior(nmo_context_t *ctx, const char *
         "    reg base: int = 0;\n"
         "    lifecycle(start: Start, stop: Stop);\n"
         "    on Go as go { base = 1; n += 1; if n == 2 { emit Hit; } }\n"
-        "    node set: Identity with { pin \"pIn 0\": int = base; pout \"pOut 0\": int writes n; }\n"
+        "    node set: Identity with { pin \"pIn 0\": int from base; pout \"pOut 0\": int writes n; }\n"
         "    Set -> set.in[0];\n"
         "}\n"
         "script Harness {\n"

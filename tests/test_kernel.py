@@ -12,7 +12,7 @@ from kernel_decode import OPS, decode, records, require, wiring
 PROOF = Path(__file__).resolve().parents[1] / "proof"
 NMF = dict(save="let saved = x;", restore="y = saved;", flip="flag = !flag;",
            swap="update { x = y; y = x; }", guarded="update { x = y; y = x / y; }",
-           probe="let _ = read(Energy[0].Points);", emit="emit Done;")
+           probe="let _ = fetch(Energy[0].Points);", emit="emit Done;")
 NMF.update({op: f"x = x {sign} y;" for op, sign in zip(OPS, "+-*/%")})
 
 

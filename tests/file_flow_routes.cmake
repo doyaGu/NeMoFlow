@@ -121,7 +121,7 @@ reject(alias "node read: Identity(saved) writes y; Go -> [copy,read];" "access '
 reject(lazy "wire w: int = x + 1; node read: Identity(w) writes y; Go -> [copy,read];" "access 'x'")
 equivalent(deadArm "wire w: int = false ? x : 1; node r: Identity(w) writes y; Go -> [copy,r];")
 equivalent(deadRHS [=[wire w: bool = true || (x > 1);
-    node r: "Binary Switch" with {pin Condition: bool = w;} Go -> [copy,r];]=])
+    node r: "Binary Switch" with {pin Condition: bool from w;} Go -> [copy,r];]=])
 reject(qualifiedWrite "graph g(inout dest: int = y) {in Start; export inout local dst: int; node a: Identity(dst) writes dest; Start -> a;}
     node b: Identity(1) writes g.dst; Go -> [g,b];" "access 'dst'")
 reject(qualifiedRead "graph g {in Start; export local dst: int; node a: Identity(3) writes dst; Start -> a;}
@@ -141,7 +141,7 @@ reject(postEmit "on Go as run {emit copy.in[0]; let q = x;}" "Pulse conflict.*ac
 reject(backEdge "on Go as run {for i in 0..2 {let q = x; emit copy.in[0];}}" "Pulse conflict")
 equivalent(oneTrip "on Go as run {for i in 0..1 {let q = x; emit copy.in[0];}}")
 equivalent(emptyLoop "on Go as run {for i in 0..0 {emit copy.in[0];} let q = x;}")
-equivalent(unselected "on Go as run {case (0) {1: {emit copy.in[0];} default: {}} let q = x;}")
+equivalent(unselected "on Go as run {case (0) {1 => {emit copy.in[0];} default => {}} let q = x;}")
 reject(coemit "on Go as run {emit copy.in[0]; emit peek.in[0];}" "Pulse conflict")
 reject(indirect "pulse p; p -> copy.in[0]; on Go as run {emit p; let q = x;}" "Pulse conflict")
 reject(join "on Go as run {if x == 2 {emit copy.in[0];} let q = x;}" "Pulse conflict")

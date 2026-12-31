@@ -484,7 +484,7 @@ static void protocol(bool rt)
 {
     nmf_program_t *p = analyze("refine Chapter=int[1..=10];variant Lesson {Text(Chapter);Done();}"
                                "script G {in lesson:Lesson; out caption:int; on lesson(let x){"
-                               "let n=match(x)=>{Text(i)=>i;Done()=>0;};emit caption(n);} }",
+                               "let n=match x {Text(i)=>i,Done()=>0};emit caption(n);} }",
                                NULL);
     fixture_t f = create(p, 0, rt);
     int32_t words[] = {0, 3};

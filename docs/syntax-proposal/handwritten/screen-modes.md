@@ -30,24 +30,24 @@ export block ScanModes(
     on scan {
         let driver = call Video.listDrivers(
             into: drivers, installed: write installedDriver,
-        ) else { return; };
-        write(settings[0].driver, driver) else {
+        ) else { return; }
+        store(settings[0].driver, driver) else {
             call Log.error(text: "TT List Driver ERROR");
             return;
-        };
+        }
 
         let mode = call Video.listModes(
             driver: driver, into: modes, installed: write installedMode,
         ) else {
             call Log.error(text: "TT List ScreenModes ERROR");
             return;
-        };
-        write(settings[0].mode, mode) else { return; };
-        call Filter.keepSupported(modes: modes) else { return; };
+        }
+        store(settings[0].mode, mode) else { return; }
+        call Filter.keepSupported(modes: modes) else { return; }
 
-        let active = read(settings[0].playerActive) else { return; };
+        let active = fetch(settings[0].playerActive) else { return; }
         if !active {
-            call Filter.chooseFirst(modes: modes, settings: settings) else { return; };
+            call Filter.chooseFirst(modes: modes, settings: settings) else { return; }
         }
         emit ready;
     }
@@ -114,8 +114,8 @@ import Rows as Rows;
 import Float32 as F;
 
 export action chooseFirst(object modes: Tables.Modes, object settings: Tables.Settings) rejects {
-    let first = read(modes[0].id) else { reject; };
-    write(settings[0].mode, first) else { reject; };
+    let first = fetch(modes[0].id) else { reject; }
+    store(settings[0].mode, first) else { reject; }
 }
 
 export action keepSupported(object modes: Tables.Modes) rejects {
@@ -123,11 +123,11 @@ export action keepSupported(object modes: Tables.Modes) rejects {
     let count = call Rows.count(table: modes);
 
     for i in 0..count {
-        let width  = read(modes[i].width)  else { reject; };
-        let height = read(modes[i].height) else { reject; };
+        let width  = fetch(modes[i].width)  else { reject; }
+        let height = fetch(modes[i].height) else { reject; }
         let ratio = F.divide(F.fromInt(width), F.fromInt(height));
         if ratio < 1.333 || ratio > 1.3334 {
-            write(modes[i, excluded], true) else { reject; };
+            store(modes[i, excluded], true) else { reject; }
         }
     }
 
@@ -166,8 +166,8 @@ wire aOutput: float = O.Convert(widthOutput);
 
 node miniCalculator: "Mini Calculator" with {
     pin Operator: CK_BINARYOPERATOR = "/";
-    pin a: float = aOutput;
-    pin b: float = bOutput;
+    pin a: float from aOutput;
+    pin b: float from bOutput;
     pout x: float = 1.3333334 as xOutput;
 }
 ```
@@ -180,8 +180,8 @@ wire widthAsFloat: float = O.Convert(widthOutput);
 
 node computeAspect: "Mini Calculator" with {
     pin Operator: CK_BINARYOPERATOR = "/";
-    pin a: float = widthAsFloat;
-    pin b: float = heightAsFloat;
+    pin a: float from widthAsFloat;
+    pin b: float from heightAsFloat;
     pout x: float = 1.3333334 as aspectRatio;
 }
 
@@ -197,10 +197,10 @@ iteratorScreenModes."Loop Out" -> computeAspect;
 
 ```nmf
 operation heightAsFloat: O.Convert(int) -> float with {
-    pin[0] = heightOutput;
+    pin[0] from heightOutput;
 }
 operation widthAsFloat: O.Convert(int) -> float with {
-    pin[0] = widthOutput;
+    pin[0] from widthOutput;
 }
 ```
 

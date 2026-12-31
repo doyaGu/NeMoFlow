@@ -650,26 +650,26 @@ class ListenerSchedule(unittest.TestCase):
         from behavior_graphs import Graphs
         from document_listeners import listener_routes
         source = """
-            object owner: Group { scripts: [&root] }
-            object root: Behavior { behavior: { nodes: [&key, &other], links: [&press, &release, &stop, &arm] } }
+            object owner: Group { scripts: [&root]; }
+            object root: Behavior { behavior: { nodes: [&key, &other], links: [&press, &release, &stop, &arm] }; }
             object key: Behavior { id: 9282; behavior: {
                 prototype: guid"1af2274b-6b8c1524", flags: 0x8208, pouts: [&state],
-                inputs: [&on, &off], outputs: [&down, &up] } }
+                inputs: [&on, &off], outputs: [&down, &up] }; }
             object other: Behavior { behavior: {
-                prototype: guid"1af2274b-6b8c1524", outputs: [&otherDown, &otherUp] } }
-            object on: BehaviorIO { flags: 1 }
-            object off: BehaviorIO { flags: 1 }
-            object down: BehaviorIO { flags: 2 }
-            object up: BehaviorIO { flags: 2 }
-            object state: ParameterOut { parameter: { value: false } }
+                prototype: guid"1af2274b-6b8c1524", outputs: [&otherDown, &otherUp] }; }
+            object on: BehaviorIO { flags: 1; }
+            object off: BehaviorIO { flags: 1; }
+            object down: BehaviorIO { flags: 2; }
+            object up: BehaviorIO { flags: 2; }
+            object state: ParameterOut { parameter: { value: false }; }
             object press: BehaviorLink { id: 9298; connection: {
-                from: &down, to: &action, current_delay: 0, initial_delay: 0 } }
+                from: &down, to: &action, current_delay: 0, initial_delay: 0 }; }
             object release: BehaviorLink { id: 9299; connection: {
-                from: &up, to: &off, current_delay: 0, initial_delay: 0 } }
+                from: &up, to: &off, current_delay: 0, initial_delay: 0 }; }
             object stop: BehaviorLink { id: 9300; connection: {
-                from: &down, to: &off, current_delay: 0, initial_delay: 0 } }
+                from: &down, to: &off, current_delay: 0, initial_delay: 0 }; }
             object arm: BehaviorLink { id: 9304; connection: {
-                from: &otherUp, to: &on, current_delay: 0, initial_delay: 0 } }
+                from: &otherUp, to: &on, current_delay: 0, initial_delay: 0 }; }
         """
         self.assertEqual(listener_routes(Graphs(source), (9299,))[0].shutdown, (9300,))
         for old, new in (('value: false', 'value: true'), ('0x8208', '0x8209'),

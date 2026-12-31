@@ -469,7 +469,7 @@ reject-type-saver-zero	open	E_FLOW_STATIC	not-driven	reject	The attribute 'saved
 reject-type-standard-renamed	open	E_FLOW_STATIC	not-driven	reject	Types 'int' and 'Integer' have the same guid but differ in their names
 reject-type-struct-count	open	E_FLOW_STATIC	not-driven	reject	A value of type 'Floor' is its 5 members
 reject-type-struct-member-twice	open	E_FLOW_STATIC	not-driven	reject	Member 'A' is declared twice
-reject-type-struct-member	open	E_FLOW_STATIC	not-driven	reject	Member 'Floor Geometry' of 'Floor' is an unnamed value of type 'Geometry'
+reject-type-struct-member	open	E_FLOW_STATIC	not-driven	reject	Member 'Floor Geometry' of 'Floor' is a value of type 'Geometry'
 reject-type-struct-plain	open	E_FLOW_STATIC	not-driven	reject	A value of type 'Floor' is written 'Floor(...)' with its 5 members
 reject-type-target-value	open	E_FLOW_STATIC	not-driven	reject	A target refers to an object; 'str' is a value type
 reject-type-zero-guid	open	E_FLOW_STATIC	not-driven	reject	The attribute 'guid' cannot be zero
