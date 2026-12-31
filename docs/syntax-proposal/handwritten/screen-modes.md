@@ -268,6 +268,12 @@ removeRowIfScreenModes."Not Found" -> removeRowIfScreenModes4;
 
 **需要后端证明的地方。** [当前 libnmo 枚举实现](../../../../libnmo/src/bb/terratools/interface_manager/manager.c#L539)会清空并重建列，驱动不匹配甚至可能在修改表后返回失败。因此两个接口都有结构效果，成功后重新验证表视图，拒绝也使旧列证据失效。[计算器](../../../../libnmo/src/bb/virtools/logics/calculator.c#L177)和[阈值节点](../../../../libnmo/src/bb/virtools/logics/calculator.c#L390)决定数值语义。两个比较都为假时走中间出口。
 
+**待办　`Log.error` 与 `TT_Debug` 不等价。** 原件的两个错误出口接 `TT_Debug`。[当前 libnmo 的实现](../../../../libnmo/src/bb/terratools/toolbox/system.c#L12)只在调试模式打开后才动作，届时发出一次效果事件，不写控制台行；调试模式关闭时不产生任何输出，输入保持激活。[`Log.error` 的宿主实现](../../../adapters/libnmo/resource_host.inc#L94)无条件向控制台写一行。
+
+2026-12-31 在 NeMoFlow 54cf556、libnmo 275722d5 上对照过一次。设置表没有行时，原件和改写版都在首次驱动写入未命中处停止，三张表和两个安装值相同，改写版的控制台多出一行 `TT List Driver ERROR`，原件没有。普通执行和 VM 执行结果一致。输入保持激活这一点只读了代码，没有单独观察。
+
+因此页首两处 `call Log.error(…)` 不能算作原日志节点的保形替换。迁移这两条路径之前先定下一种做法：给日志库增加只在调试模式下动作的接口并证明其效果与 `TT_Debug` 相同，或者保留原节点。库和编译器目前都没有为此改动。
+
 ## 保形迁移　哪些路径还要保留节点
 
 这是[原有改表路径](../../../../BallanceSource/game/base/boot/screenModes.nmf#L137)的具名摘录。`append`、`scan`、`clearMarked`、`dropFlag`、`checkWidth` 分别指原来的插列、迭代、按标记删行、删列和下界检查节点。这里的 `scan` 是迭代器的局部名，和作者版入口分属两份程序。
