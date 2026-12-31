@@ -442,6 +442,7 @@ nmf_status_t nmf_audit_elaborated_tree(const nmf_sources_t *sources, const nmf_a
             propagation_t p = {0};
             propagation(&p, g);
             dispatches(&p, g, g->bindings, g->count);
+            attach_graph_node_effects(g);
             audit_graph_activations(&p, g, sources, audit);
             audit_graph_pouts(&p, g, g, sources, audit);
         }

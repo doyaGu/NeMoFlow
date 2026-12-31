@@ -1790,6 +1790,41 @@ script Main {
         self.build(prog)
         self.expect_locals('Main', d0=11, d1=22, d2=33)
 
+    def test_host_effect_isolation_compile(self):
+        ok_prog = '''object world: Level {}
+object btnA: Entity2D { name: "BtnA"; }
+object btnB: Entity2D { name: "BtnB"; }
+script Main for &world {
+    in go;
+    local targetA: CKBeObject = &btnA;
+    local hierFalse: bool = false;
+    node showA: Show with {
+        target Target: CKBeObject = targetA;
+        pin Hierarchy: bool = hierFalse;
+    }
+    graph sub(object b: Entity2D = &btnB) {
+        in show;
+        node showB: Show with { target Target: CKBeObject = b; }
+        show -> showB.In;
+    }
+    go -> [showA.In, sub.show];
+}'''
+        self.build(ok_prog)
+
+        mutated_prog = '''object world: Level {}
+object btnA: Entity2D { name: "BtnA"; }
+object btnB: Entity2D { name: "BtnB"; }
+script Main for &world {
+    in init; in go;
+    local targetA: CKBeObject = &btnA;
+    node mutate: Identity(&btnB) writes targetA;
+    node showA: Show with { target Target: CKBeObject = targetA; }
+    node showB: Show with { target Target: CKBeObject = &btnB; }
+    init -> mutate.In;
+    go -> [showA.In, showB.In];
+}'''
+        self.build(mutated_prog, 'Pulse conflict')
+
 
 if __name__ == '__main__':
     unittest.main()

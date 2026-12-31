@@ -42,6 +42,7 @@ typedef struct nmf_host_effect {
     bool on_target;        /* Scoped to the block's `target` slot when fixed. */
     const char *pin;       /* Scoped to this `pin` slot when fixed; mutually exclusive with on_target. */
     const char *hierarchy; /* Bool `pin` that escalates object scope to the whole domain unless false. */
+    bool hierarchy_false_default; /* True when an un-overridden hierarchy pin defaults to false. */
 } nmf_host_effect_t;
 
 typedef struct nmf_block_effect_spec {

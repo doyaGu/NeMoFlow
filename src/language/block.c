@@ -828,6 +828,17 @@ static bool host_effect_rules(declaring_t *d, nmf_block_t *block)
                     }
                     seen_hierarchy = true;
                     eff.hierarchy = v->as.text.data;
+                    for (size_t s = 0; s < root->as.block.items.count; s++) {
+                        const nmf_ast_item_t *p = root->as.block.items.data[s];
+                        bool hdef = true;
+                        if (p->kind == NMF_ITEM_PORT && !p->as.port.pulse &&
+                            p->as.port.lane == NMF_PORT_IN &&
+                            nmf_text_equal(p->as.port.name.text, v->as.text) &&
+                            p->as.port.value && nmf_static_bool(p->as.port.value, &hdef) && !hdef) {
+                            eff.hierarchy_false_default = true;
+                            break;
+                        }
+                    }
                 } else {
                     fail(d, v->span, "Unknown field '%.*s' in host effect",
                          (int)field->key.size, field->key.data);

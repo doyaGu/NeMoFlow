@@ -437,27 +437,157 @@ static const char *format_ref_label(nmf_static_t *st, nmf_effect_domain_t domain
     return buf;
 }
 
-static binding_t *find_node_port(binding_t *node_binding, bool want_target, const char *pin_name)
+static const nmf_ast_expr_t *resolve_node_port_expr(binding_t *node_binding, bool want_target,
+                                                     const char *pin_name, bool *out_omitted)
 {
+    if (out_omitted)
+        *out_omitted = false;
+    binding_t *found_slot = NULL;
+    for (binding_t *op = node_binding->ports; op; op = op->ports) {
+        const nmf_ast_expr_t *sel = op->selector;
+        if (!sel || sel->kind != NMF_EXPR_PATH || sel->as.path.count != 1 ||
+            sel->as.path.postfix->kind != NMF_POSTFIX_PORT)
+            return NULL;
+        nmf_text_t lane = sel->as.path.postfix->as.port.lane.text;
+        const nmf_ast_expr_t *idx = sel->as.path.postfix->as.port.index;
+        if (want_target) {
+            if (nmf_text_is(lane, "target")) {
+                if (found_slot)
+                    return NULL;
+                found_slot = op;
+            }
+        } else if (pin_name && nmf_text_is(lane, "pin")) {
+            nmf_text_t sname = {0};
+            if (!nmf_static_string(idx, &sname))
+                return NULL;
+            if (nmf_text_is(sname, pin_name)) {
+                if (found_slot)
+                    return NULL;
+                found_slot = op;
+            }
+        }
+    }
     graph_t *child = node_binding->child;
-    if (!child)
-        return NULL;
-    for (size_t i = 0; i < child->count; i++) {
+    for (size_t i = 0; child && i < child->count; i++) {
         binding_t *slot = &child->bindings[i];
         const nmf_ast_item_t *p = slot->item;
         if (p->kind != NMF_ITEM_PORT || p->as.port.pulse)
             continue;
-        if (want_target && p->as.port.lane == NMF_PORT_TARGET)
-            return slot;
-        if (!want_target && pin_name && p->as.port.lane == NMF_PORT_IN && port_named(p, pin_name))
-            return slot;
+        if (want_target && p->as.port.lane == NMF_PORT_TARGET) {
+            if (found_slot || p->as.port.absent || p->as.port.disabled)
+                return NULL;
+            found_slot = slot;
+        } else if (!want_target && pin_name && p->as.port.lane == NMF_PORT_IN) {
+            if (p->as.port.override_index)
+                return NULL;
+            if (port_named(p, pin_name)) {
+                if (found_slot || p->as.port.absent || p->as.port.disabled)
+                    return NULL;
+                found_slot = slot;
+            }
+        }
+    }
+    if (found_slot) {
+        binding_t *cur = found_slot;
+        for (unsigned hop = 0; cur && hop < 16; hop++) {
+            if (cur->item == node_binding->item) {
+                if (!cur->reads || cur->reads->next)
+                    return NULL;
+                cur = cur->reads->slot;
+                continue;
+            }
+            const nmf_ast_item_t *it = cur->item;
+            if (it->kind == NMF_ITEM_PORT && !it->as.port.pulse &&
+                (it->as.port.lane == NMF_PORT_IN || it->as.port.lane == NMF_PORT_TARGET)) {
+                if (it->as.port.absent || it->as.port.disabled || cur->exposed_by)
+                    return NULL;
+                if (!cur->reads && !cur->incoming) {
+                    if (!cur->scope->native && !cur->scope->around)
+                        return NULL;
+                    if (!it->as.port.value && cur == found_slot &&
+                        node_binding->item->as.node.with_values &&
+                        !it->as.port.overridden && !it->as.port.given)
+                        break;
+                    return it->as.port.value;
+                }
+                if (cur->reads && !cur->reads->next) {
+                    cur = cur->reads->slot;
+                    continue;
+                }
+                return NULL;
+            }
+            if (it->kind == NMF_ITEM_PORT && !it->as.port.pulse &&
+                (it->as.port.lane == NMF_PORT_LOCAL || it->as.port.lane == NMF_PORT_SETTING)) {
+                if (cur->scope->overlay || cur->scope->partial || it->exported || it->writable ||
+                    it->anchor_id || cur->exposed_by || cur->incoming || cur->written || cur->reads)
+                    return NULL;
+                return it->as.port.value;
+            }
+            if (it->kind == NMF_ITEM_REG) {
+                if (cur->scope->overlay || cur->scope->partial || it->exported || it->writable ||
+                    it->anchor_id || cur->incoming || cur->written || cur->reads)
+                    return NULL;
+                return it->as.variable.value;
+            }
+            return NULL;
+        }
+        if (!node_binding->item->as.node.with_values)
+            return NULL;
+    }
+    const nmf_ast_item_t *v = node_binding->item;
+    for (size_t i = 0; i < v->as.node.without.count; i++) {
+        const nmf_ast_item_t *w = v->as.node.without.data[i];
+        if (w->kind != NMF_ITEM_PORT || w->as.port.pulse)
+            continue;
+        if (want_target && w->as.port.lane == NMF_PORT_TARGET)
+            return NULL;
+        if (!want_target && pin_name && w->as.port.lane == NMF_PORT_IN &&
+            (w->as.port.override_index || port_named(w, pin_name)))
+            return NULL;
+    }
+    if (!v->as.node.exact) {
+        if (out_omitted)
+            *out_omitted = true;
+        const nmf_ast_items_t *ports = v->as.node.declared_ports;
+        if (!ports && v->as.node.declared_block && v->as.node.declared_block->declaration)
+            ports = &v->as.node.declared_block->declaration->root->as.block.items;
+        for (size_t i = 0; ports && i < ports->count; i++) {
+            const nmf_ast_item_t *p = ports->data[i];
+            if (p->kind != NMF_ITEM_PORT || p->as.port.pulse)
+                continue;
+            if (want_target && p->as.port.lane == NMF_PORT_TARGET)
+                return (p->as.port.absent || p->as.port.disabled) ? NULL : p->as.port.value;
+            if (!want_target && pin_name && p->as.port.lane == NMF_PORT_IN && port_named(p, pin_name))
+                return (p->as.port.absent || p->as.port.disabled) ? NULL : p->as.port.value;
+        }
     }
     return NULL;
 }
 
+static bool static_bool_or_bytes(const nmf_ast_expr_t *e, bool *out)
+{
+    if (nmf_static_bool(e, out))
+        return true;
+    if (e && e->kind == NMF_EXPR_VALUE && e->as.value && e->as.value->kind == NMF_VALUE_BYTES &&
+        e->as.value->as.text.size == 8) {
+        bool any_nonzero = false;
+        for (size_t i = 0; i < 8; i++) {
+            char c = e->as.value->as.text.data[i];
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
+                return false;
+            if (c != '0')
+                any_nonzero = true;
+        }
+        *out = any_nonzero;
+        return true;
+    }
+    return false;
+}
+
 /* Isolate a host effect to a single assembled document object only when the
- * slot is statically bound to a fixed `&ref` with no incoming data link, and
- * any hierarchy pin is statically `false` with no incoming data link. */
+ * slot resolves statically (directly or via unwritten private locals / graph
+ * input pins) to a fixed `&ref`, and any hierarchy pin resolves statically
+ * (including via an un-overridden default) to `false`. */
 static void resolve_effect_scope(binding_t *b, const nmf_host_effect_t *eff,
                                  nmf_text_t *object, const char **label)
 {
@@ -466,16 +596,19 @@ static void resolve_effect_scope(binding_t *b, const nmf_host_effect_t *eff,
     if (!eff->on_target && !eff->pin)
         return;
     if (eff->hierarchy) {
-        binding_t *h = find_node_port(b, false, eff->hierarchy);
+        bool omitted = false;
+        const nmf_ast_expr_t *hexpr = resolve_node_port_expr(b, false, eff->hierarchy, &omitted);
         bool hier = true;
-        if (!h || h->reads || !h->item->as.port.value ||
-            !nmf_static_bool(h->item->as.port.value, &hier) || hier)
+        if (hexpr) {
+            if (!static_bool_or_bytes(hexpr, &hier) || hier)
+                return;
+        } else if (!omitted || !eff->hierarchy_false_default) {
             return;
+        }
     }
-    binding_t *t = find_node_port(b, eff->on_target, eff->pin);
-    if (!t || t->reads || !t->item->as.port.value)
+    const nmf_ast_expr_t *val = resolve_node_port_expr(b, eff->on_target, eff->pin, NULL);
+    if (!val)
         return;
-    const nmf_ast_expr_t *val = t->item->as.port.value;
     if (val->kind == NMF_EXPR_VALUE && val->as.value->kind == NMF_VALUE_REF &&
         !val->as.value->port && val->as.value->as.text.size) {
         *object = val->as.value->as.text;
@@ -549,8 +682,12 @@ static void propagation(propagation_t *p, graph_t *g)
         endpoint_t a = resolve(g, from), z = resolve(g, to);
         if (v->as.connect.remote_from)
             depends(g->st, z.slot, qualified_data(g, from), v);
-        else if (v->as.connect.remote_to && a.slot)
-            arc(&a.slot->publishes, qualified_data(g, to), v);
+        else if (v->as.connect.remote_to && a.slot) {
+            binding_t *dst = qualified_data(g, to);
+            if (dst)
+                dst->written = true;
+            arc(&a.slot->publishes, dst, v);
+        }
         else if (a.kind == SEND || a.kind == RELAY) {
             binding_t *target = activation(g, to);
             if (delayed(v)) {
@@ -560,12 +697,23 @@ static void propagation(propagation_t *p, graph_t *g)
                 continue;
             }
             subscribe(p, g, from, target, v);
-        } else if (a.kind == POUT && a.slot && (z.kind == POUT || z.kind == LOCAL))
+        } else if (a.kind == POUT && a.slot && (z.kind == POUT || z.kind == LOCAL)) {
+            if (z.slot)
+                z.slot->written = true;
             arc(&a.slot->publishes, z.slot, v);
+        }
     }
-    for (size_t i = 0; i < g->count && !g->st->failed; i++)
-        if (g->bindings[i].item->kind == NMF_ITEM_NODE)
-            attach_node_effects(&g->bindings[i]);
+}
+
+static void attach_graph_node_effects(graph_t *g)
+{
+    for (size_t i = 0; i < g->count && !g->st->failed; i++) {
+        binding_t *b = &g->bindings[i];
+        if (b->item->kind == NMF_ITEM_GRAPH && b->child)
+            attach_graph_node_effects(b->child);
+        else if (b->item->kind == NMF_ITEM_NODE)
+            attach_node_effects(b);
+    }
 }
 
 /* Synchronous statements finish in order. An emit schedules work; its
@@ -593,6 +741,8 @@ static void observe(propagation_t *p, binding_t *h, access_t *pending, binding_t
 {
     if (!slot)
         return;
+    if (write)
+        slot->written = true;
     arc(write ? &h->publishes : &h->reads, slot, h->item);
     check_access(p, h, pending, slot, write, at);
 }
@@ -657,10 +807,18 @@ static void read_value(propagation_t *p, binding_t *h, access_t *pending, const 
         for (size_t i = 0; i < e->as.path.count; i++) {
             nmf_ast_postfix_t *step = &e->as.path.postfix[i];
             if (step->kind == NMF_POSTFIX_CALL)
-                for (size_t j = 0; j < step->as.call.count; j++)
+                for (size_t j = 0; j < step->as.call.count; j++) {
+                    const nmf_ast_argument_t *arg = &step->as.call.items[j];
+                    if (arg->value && arg->value->mode >= NMF_ARG_WRITE &&
+                        arg->value->kind == NMF_EXPR_PATH) {
+                        binding_t *w = lookup(h->scope, arg->value);
+                        if (w)
+                            w->written = true;
+                    }
                     /* A bare string argument to an operation is a literal. */
-                    if (step->as.call.items[j].value->kind != NMF_EXPR_VALUE)
-                        read_value(p, h, pending, step->as.call.items[j].value);
+                    if (arg->value && arg->value->kind != NMF_EXPR_VALUE)
+                        read_value(p, h, pending, arg->value);
+                }
             if (step->kind == NMF_POSTFIX_INDEX)
                 read_value(p, h, pending, step->as.index);
         }
@@ -940,6 +1098,7 @@ static void check_pulse_effects(graph_t *g)
     /* Populate all subscriber summaries first. An earlier emit may
      * reach a handler or a sibling declared later in another graph. */
     dispatches(&p, g, g->bindings, g->count);
+    attach_graph_node_effects(g);
     p.checking = true;
     dispatches(&p, g, g->bindings, g->count);
     g->st->pending_settlement = g->st->verify_native_order;

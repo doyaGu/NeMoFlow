@@ -629,7 +629,9 @@ const char *nmf_invalid_port_literal(const nmf_ast_item_t *port)
             return "float storage requires a number or numeric string";
         return isfinite((float)number) ? NULL : "float storage must be finite binary32";
     case NMF_WRITTEN_NONE:
-        return kind == NMF_VALUE_NONE ? NULL : "object storage requires none or an object reference";
+        return kind == NMF_VALUE_NONE || kind == NMF_VALUE_REF
+                   ? NULL
+                   : "object storage requires none or an object reference";
     default:
         return NULL;
     }

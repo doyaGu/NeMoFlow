@@ -644,6 +644,79 @@ script Main for &lvl {
         self.assertEqual(by_key[('inout', 'SyncProbe.onlyWrittenInstalled')], 'NARROW_WRITE')
         self.assertEqual(by_key[('inout', 'SyncProbe.onlyReadKey')], 'NARROW_READ')
 
+    def test_host_effect_isolation_via_default_hierarchy_and_immutable_locals(self):
+        original = Path(__file__).resolve().parents[1] / 'library'
+        # 1. Omitted `pin Hierarchy: bool = false` default on Show/Hide + unwritten private locals + graph pins commute
+        self.entry.write_text('''import Visuals as Vis;
+import types as T;
+object btnA: Entity2D { name: "BtnA"; }
+object btnB: Entity2D { name: "BtnB"; }
+object lvl: Level { name: "Level"; }
+script Main for &lvl {
+    in go;
+    local targetA: T."Behavioral Object" = &btnA;
+    local hierFalse: bool = false;
+    node showA: Vis.Show with {
+        target Target = targetA;
+        pin Hierarchy: bool = hierFalse;
+    }
+    graph sub(object b: Entity2D = &btnB) {
+        in show;
+        node showB: Vis.Show with {
+            target Target = b;
+        }
+        show -> showB.In;
+    }
+    go -> [showA.In, sub.show];
+    activation go: showA.In < sub.show;
+}''')
+        out1 = self.invoke('audit', '--library', original, self.entry)
+        self.assertIn('\tCOMMUTATIVE\t', out1)
+        self.assertNotIn('\tREQUIRED\t', out1)
+
+        # 2. Mutating `targetA` via a pout publication invalidates static isolation -> REQUIRED
+        self.entry.write_text('''import Visuals as Vis;
+import Logics as Log;
+import types as T;
+object btnA: Entity2D { name: "BtnA"; }
+object btnB: Entity2D { name: "BtnB"; }
+object lvl: Level { name: "Level"; }
+script Main for &lvl {
+    in init;
+    in go;
+    local targetA: T."Behavioral Object" = &btnA;
+    node mutate: Log.Identity {
+        in In;
+        out Out;
+        pin "pIn 0": T."Behavioral Object" = &btnB;
+        pout "pOut 0": T."Behavioral Object" writes targetA;
+    }
+    node showA: Vis.Show with { target Target = targetA; }
+    node showB: Vis.Show with { target Target = &btnB; }
+    init -> mutate.In;
+    go -> [showA.In, showB.In];
+    activation go: showA.In < showB.In;
+}''')
+        out2 = self.invoke('audit', '--library', original, self.entry)
+        self.assertIn('\tREQUIRED\t', out2)
+        self.assertIn('visibility', out2)
+
+        # 3. `Set Position` defaults `pin Hierarchy: bool = true`, so omitting Hierarchy stays REQUIRED
+        self.entry.write_text('''import _3DTransfo as Trans;
+object entA: Entity3D { name: "EntA"; }
+object entB: Entity3D { name: "EntB"; }
+object lvl: Level { name: "Level"; }
+script Main for &lvl {
+    in go;
+    node moveA: Trans."Set Position" with { target Target = &entA; }
+    node moveB: Trans."Set Position" with { target Target = &entB; }
+    go -> [moveA.In, moveB.In];
+    activation go: moveA.In < moveB.In;
+}''')
+        out3 = self.invoke('audit', '--library', original, self.entry)
+        self.assertIn('\tREQUIRED\t', out3)
+        self.assertIn('transform', out3)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -58,6 +58,7 @@ struct binding {
     const char *work_chain;
     const struct shared_slot *shared;
     bool complete[2];
+    bool written;
     binding_t *ports;
     const nmf_ast_expr_t *selector;
     graph_t *exposed_by;
