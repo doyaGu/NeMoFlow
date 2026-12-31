@@ -109,8 +109,8 @@ nmf_status_t nmf_unit_format(const char *file, char **text, size_t *size, nmf_di
 static const char *relative(const char *root, const char *file)
 {
     size_t n = strlen(root);
-    if (n == 1 && *root == '/')
-        return file + 1;
+    if (n && root[n - 1] == '/') /* "/", or a drive's "C:/" */
+        return !strncmp(root, file, n) ? file + n : NULL;
     return !strncmp(root, file, n) && file[n] == '/' ? file + n + 1 : NULL;
 }
 
@@ -357,6 +357,16 @@ static nmf_status_t load(loader_t *l, const char *entry)
     return status;
 }
 
+/* Of a path the user gave. Imports always use '/'. */
+static bool separator(char c)
+{
+#ifdef _WIN32
+    if (c == '\\')
+        return true;
+#endif
+    return c == '/';
+}
+
 nmf_status_t nmf_units_load(const char *entry, const char *root, const char *const *libraries,
                             size_t count, nmf_units_t **out, nmf_diagnostic_t *error)
 {
@@ -369,18 +379,19 @@ nmf_status_t nmf_units_load(const char *entry, const char *root, const char *con
     for (size_t i = 0; i < count; ++i)
         if (!libraries[i])
             return NMF_INVALID_ARGUMENT;
+    /* The folder with its separator, so that a root stays one. */
+    size_t folder = strlen(entry);
+    while (folder && !separator(entry[folder - 1]))
+        --folder;
     char dir[NMF_PATH_CAPACITY], base[NMF_PATH_CAPACITY], path[NMF_PATH_CAPACITY];
-    strcpy(dir, entry);
-    char *slash = strrchr(dir, '/');
-    if (slash)
-        *slash = 0;
-    if (!nmf_path_canonical(slash ? (*dir ? dir : "/") : ".", path) || !nmf_path_canonical(root ? root : path, base))
+    snprintf(dir, sizeof dir, "%.*s", (int)folder, entry);
+    if (!nmf_path_canonical(folder ? dir : ".", path) || !nmf_path_canonical(root ? root : path, base))
         return nmf_core_error(error, NMF_SOURCE_UNAVAILABLE, "E_FLOW_IMPORT: invalid root or entry directory");
     const char *parent = !strcmp(base, path) ? "" : relative(base, path);
     if (!parent)
         return nmf_core_error(error, NMF_INVALID_SOURCE, "E_FLOW_IMPORT: entry outside project root");
     char name[NMF_PATH_CAPACITY];
-    if (snprintf(name, sizeof name, "%s%s%s", parent, *parent ? "/" : "", slash ? slash + 1 : entry)
+    if (snprintf(name, sizeof name, "%s%s%s", parent, *parent ? "/" : "", entry + folder)
         >= (int)sizeof name)
         return NMF_INVALID_ARGUMENT;
     nmf_units_t *g = calloc(1, sizeof(*g));

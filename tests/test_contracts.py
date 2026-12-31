@@ -216,7 +216,7 @@ emit done
     scratch = directory / "engine"
     scratch.mkdir()
     listing = directory / "run.list"
-    listing.write_text("".join(str(p) + "\n" for p in runs))
+    listing.write_text("".join(p.as_posix() + "\n" for p in runs))
     required = directory / "required"
     required.write_text("count\nnamed\n")
     invoke(interpreter, "check", listing)
