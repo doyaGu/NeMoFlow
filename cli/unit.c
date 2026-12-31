@@ -4,6 +4,7 @@
 #include "nmf/libnmo.h"
 #endif
 #include "nmf/export.h"
+#include "output.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,6 +54,7 @@ static void describe(const nmf_units_t *g)
 
 int main(int argc, char **argv)
 {
+    plain_output();
     if (argc == 2 && !strcmp(argv[1], "--revision")) {
         puts(NMF_LANGUAGE_REVISION);
         return 0;

@@ -1,4 +1,5 @@
 #include "command.h"
+#include "output.h"
 #include "nmf/library.h"
 #include "nmf/syntax.h"
 #include "object/nmo_context.h"
@@ -86,6 +87,7 @@ static void usage(FILE *out)
 
 int main(int argc, char **argv)
 {
+    plain_output();
     if (argc == 2 && !strcmp(argv[1], "--revision")) {
         puts(NMF_LANGUAGE_REVISION);
         return 0;

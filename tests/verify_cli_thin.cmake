@@ -9,13 +9,14 @@ foreach(source IN LISTS sources)
     foreach(line IN LISTS includes)
         if(line MATCHES "\"([^\"]+)\"")
             set(header "${CMAKE_MATCH_1}")
-            if(header STREQUAL "command.h" OR
+            if(header STREQUAL "command.h" OR header STREQUAL "output.h" OR
                header MATCHES "^nmf/[a-z_]+\\.h$" OR
                (source MATCHES "/main\\.c$" AND header STREQUAL "object/nmo_context.h"))
                 continue()
             endif()
             message(FATAL_ERROR "Forbidden CLI include in ${source}: ${header}")
-        elseif(NOT line MATCHES "<(${c17_headers})\\.h>")
+        elseif(NOT line MATCHES "<(${c17_headers})\\.h>" AND
+               NOT (source MATCHES "/output\\.h$" AND line MATCHES "<(fcntl|io)\\.h>"))
             message(FATAL_ERROR "Non-standard CLI include in ${source}: ${line}")
         endif()
     endforeach()
