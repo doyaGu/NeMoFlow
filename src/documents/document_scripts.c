@@ -7303,6 +7303,14 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_sourc
             return false;
         l->scripts[l->script_count++] = add;
     }
+    if (l->script_count)
+        for (size_t u = 0; u < sources->count; u++) {
+            const nmf_ast_t *unit = sources->units[u].tree;
+            for (size_t i = 0; unit && i < unit->root_count; i++)
+                if (unit->roots[i]->kind == NMF_ROOT_BLOCK &&
+                    !encode_records(l, unit->roots[i]->as.block.items))
+                    return false;
+        }
     /* An empty scripts section fixes its position among the host's other
      * native sections. Its contents come exclusively from script ... on. */
     size_t hosted = 0, scripts = 0;

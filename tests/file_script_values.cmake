@@ -156,6 +156,66 @@ if(differs)
     message(FATAL_ERROR "Numbered Collection objects did not rebuild the same file")
 endif()
 
+# A record a block states is saved as the record a graph of the script
+# states, whether the block stands in the script's file or in a module the
+# file imports.
+set(placed_document [=[
+document { format: 9; engine: 318906370; mode: 0; max_id: 1; product: 0; build: 0;
+           compression: [0,0,0,0]; managers: []; plugins: []; files: []; }
+object host: Group { id: 1; name: "Host"; members: []; }
+]=])
+set(placed_items [=[
+    in begin;
+    out done;
+    local curve: "2D Curve" = {
+        keys: [
+            {flags: 0x10000001, point: [0, 0], tcb: [0, 0, 0], ease: [0, 0],
+             tangents: [0.25, 0.5, 0.25, 0.5]},
+            {flags: 0x10000003, point: [1, 1], tcb: [0, 0, 0], ease: [0, 0],
+             tangents: [0.25, 0.5, 0.25, 0.5]}
+        ],
+        interpolation: 0
+    };
+    local held: Collection = {objects: []};
+    node progress: "Bezier Progression" with {
+        pin "Progression Curve": "2D Curve" from curve;
+    }
+    node each: "Collection Iterator" with {
+        pin Collection: Collection from held;
+    }
+    begin -> progress.in[0];
+    progress.out[0] -> each.in[0];
+    each.out[0] -> done;
+]=])
+set(placed_script [=[
+script S for &host {
+    in Start;
+    in Stop;
+    out Done;
+    lifecycle(start: Start, stop: Stop);
+    @RAMP@
+    Start -> ramp.in[0];
+    ramp.out[0] -> Done;
+}
+]=])
+string(REPLACE "@RAMP@" "graph ramp {${placed_items}}" in_graph "${placed_script}")
+string(REPLACE "@RAMP@" "node ramp: Ramp;" in_file "${placed_script}")
+string(REPLACE "@RAMP@" "node ramp: Shapes.Ramp;" in_module "${placed_script}")
+file(WRITE "${SCRATCH}/placed-graph.nmf" "${placed_document}${in_graph}")
+file(WRITE "${SCRATCH}/placed-file.nmf" "${placed_document}block Ramp {${placed_items}}\n${in_file}")
+file(WRITE "${SCRATCH}/placed-shapes.nmf" "export block Ramp {${placed_items}}\n")
+file(WRITE "${SCRATCH}/placed-module.nmf"
+    "import \"./placed-shapes.nmf\" as Shapes;\n${placed_document}${in_module}")
+run_cli(0 "" compile --new "${SCRATCH}/placed-graph.nmf" -o "${SCRATCH}/placed-graph.nmo")
+foreach(place IN ITEMS file module)
+    run_cli(0 "" compile --new "${SCRATCH}/placed-${place}.nmf" -o "${SCRATCH}/placed-${place}.nmo")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E compare_files
+        "${SCRATCH}/placed-graph.nmo" "${SCRATCH}/placed-${place}.nmo" RESULT_VARIABLE differs)
+    if(differs)
+        message(FATAL_ERROR "A block's records in the ${place} did not build the graph's file")
+    endif()
+endforeach()
+
 # An output may take a type derived from its block's, not an unrelated one;
 # a path names a slot the graph or node has.
 function(refused name from to message)
