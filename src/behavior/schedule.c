@@ -59,7 +59,7 @@ static unsigned bucket(const nmf_behavior_t *b, const nmf_reaction_t *r)
 static nmf_event_dispatch_t event(const nmf_behavior_t *b, size_t reaction, unsigned lane)
 {
     return (nmf_event_dispatch_t){.reaction = reaction,
-                                  .input = lane < JOIN ? (unsigned)__builtin_ctz(b->reactions[reaction].inputs) : 0};
+                                  .input = lane < JOIN ? nmf_first_input(b->reactions[reaction].inputs) : 0};
 }
 
 static unsigned stage(const nmf_behavior_t *b, size_t id)

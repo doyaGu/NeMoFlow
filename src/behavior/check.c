@@ -2173,7 +2173,7 @@ static void check_state(checker_t *c, unsigned owner)
         } else
             pulses |= reaction.inputs;
         if (!c->failed && v->event && reaction.inputs)
-            c->inputs.items[__builtin_ctz(reaction.inputs)].event = v->event;
+            c->inputs.items[nmf_first_input(reaction.inputs)].event = v->event;
         reaction.body = block(c, v->as.handler.body, false);
         PUSH(c, c->reactions, reaction);
     }
@@ -2498,7 +2498,7 @@ static void module_handler(checker_t *c, const nmf_ast_item_t *v)
     if (composed)
         composite(c, &reaction, event);
     if (!c->failed && v->event && reaction.inputs)
-        c->inputs.items[__builtin_ctz(reaction.inputs)].event = v->event;
+        c->inputs.items[nmf_first_input(reaction.inputs)].event = v->event;
     c->b->uses.frame_handler |= reaction.trigger == NMF_TRIGGER_FRAME;
     c->stopping = reaction.trigger == NMF_TRIGGER_STOP;
     reaction.body = block(c, v->as.handler.body, false);

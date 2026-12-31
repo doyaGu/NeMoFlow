@@ -866,7 +866,7 @@ static bool bind_parameters(elaboration_t *e, dependency_frame_t *child, const n
         if (!bind_dependency(e, child, d, actual, site))
             return false;
         unsigned contract = definition->info.compatible_declared
-            ? definition->info.compatible_declared->info.object_class
+            ? (unsigned)definition->info.compatible_declared->info.object_class
             : (unsigned)definition->info.compatible_class_id;
         if (definition->info.identity && (d->kind != NMF_DEP_HOST ||
             contract != child->entries->value.class_id)) {

@@ -258,6 +258,15 @@ typedef struct nmf_reaction {
     nmf_actions_t body;
 } nmf_reaction_t;
 
+/* The index of the lowest bit of `inputs`, or 0 when none is set. */
+static inline unsigned nmf_first_input(uint32_t inputs)
+{
+    unsigned i = 0;
+    for (inputs &= 0u - inputs; inputs > 1; inputs >>= 1)
+        i++;
+    return i;
+}
+
 typedef struct nmf_machine {
     nmf_text_t name;
     unsigned initial; /* A state's index plus one. */

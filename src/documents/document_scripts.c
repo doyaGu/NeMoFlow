@@ -7361,7 +7361,10 @@ bool nmf_indexed_restore_scripts(nmf_static_t *st, nmf_ast_t *a, const nmf_sourc
                 !nmf_text_equal(s->as.script.owner_symbol.text, r->name.text))
                 continue;
             const nmf_ast_attribute_t *state = nmf_ast_attribute(s, "behavior_state");
-            if (s->attribute_count > (state != NULL) + l->declared + (nmf_ast_attribute(s, "persist") != NULL))
+            size_t known = l->declared;
+            known += state != NULL;
+            known += nmf_ast_attribute(s, "persist") != NULL;
+            if (s->attribute_count > known)
                 return reject(l, s->span, "unexpected script attributes");
             const val *id = restore(l, s->name.text, s->as.script.items, NULL, true,
                                     state ? state->value : NULL, s->span);

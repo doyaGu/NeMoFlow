@@ -56,7 +56,7 @@ static nmf_status_t admit_events(const nmf_behavior_t *b, nmf_diagnostic_t *repo
             continue;
         total += n;
         safe &= r->trigger == NMF_TRIGGER_PULSE && !(r->inputs & b->valued) && r->inputs &&
-                !b->inputs[__builtin_ctz(r->inputs)].node.size;
+                !b->inputs[nmf_first_input(r->inputs)].node.size;
     }
     for (size_t j = 0; j < b->output_count; j++) {
         const nmf_pulse_t *o = b->outputs + j;
