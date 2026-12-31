@@ -58,12 +58,12 @@ static bool single_arrow(const nmf_ast_item_t *item, nmf_ast_item_t *edge)
         item->as.flow.source->kind == NMF_EXPR_LIST ||
         item->as.flow.path.steps[0]->kind == NMF_EXPR_LIST)
         return false;
-    *edge = (nmf_ast_item_t){.kind = NMF_ITEM_CONNECT, .span = item->span};
-    edge->as.connect.from = item->as.flow.source;
-    edge->as.connect.to = item->as.flow.path.steps[0];
-    edge->as.connect.name = item->as.flow.name;
-    edge->as.connect.visits = item->as.flow.visits ? (int16_t)item->as.flow.visits->as.unsigned_integer : 0;
-    edge->as.connect.loops = item->as.flow.loops;
+    /* Name the union's member. Otherwise only its first one is initialized,
+     * and MSVC leaves the padding there, which connect reads, unset. */
+    *edge = (nmf_ast_item_t){.kind = NMF_ITEM_CONNECT, .span = item->span, .as.connect = {
+        .from = item->as.flow.source, .to = item->as.flow.path.steps[0], .name = item->as.flow.name,
+        .visits = item->as.flow.visits ? (int16_t)item->as.flow.visits->as.unsigned_integer : 0,
+        .loops = item->as.flow.loops}};
     return true;
 }
 static bool connection(const nmf_ast_item_t *v, const char *from, const char *fp, const char *fl,

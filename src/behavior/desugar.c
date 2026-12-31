@@ -232,10 +232,8 @@ static int into(builder_t *d, const nmf_value_t *v, unsigned dst, int next)
         return entry;
     }
     case NMF_FORM_POSITION: {
-        nmf_step_t s = {.op = NMF_STEP_INVOKE, .span = v->span, .next = next};
-        s.as.invoke.kind = NMF_INVOKE_POSITION;
-        s.as.invoke.target = v->index;
-        s.as.invoke.dst = dst;
+        nmf_step_t s = {.op = NMF_STEP_INVOKE, .span = v->span, .next = next,
+                        .as.invoke = {.kind = NMF_INVOKE_POSITION, .target = v->index, .dst = dst}};
         return add(d, s);
     }
     case NMF_FORM_UNARY:
@@ -257,10 +255,8 @@ static int into(builder_t *d, const nmf_value_t *v, unsigned dst, int next)
         unsigned code = new_cells(d, NMF_TYPE_INT);
         unsigned payload = new_cells(d, NMF_TYPE_INT);
         int done = capture(d, v->span, NMF_COMPUTE_COPY, dst, cell(payload, NMF_TYPE_INT), none, next);
-        nmf_step_t step = {.op = NMF_STEP_INVOKE, .span = v->span, .next = done};
-        step.as.invoke.kind = NMF_INVOKE_READ;
-        step.as.invoke.target = v->index;
-        step.as.invoke.dst = code;
+        nmf_step_t step = {.op = NMF_STEP_INVOKE, .span = v->span, .next = done,
+                           .as.invoke = {.kind = NMF_INVOKE_READ, .target = v->index, .dst = code}};
         a = step.as.invoke.a = cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT);
         b = step.as.invoke.token = cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT);
         int right = into(d, v->b, b.index, add(d, step));
@@ -422,10 +418,9 @@ static int fix(builder_t *d, const nmf_value_t *v, nmf_operand_t where, int next
 static int array(builder_t *d, const nmf_action_t *a, int next)
 {
     const nmf_value_t *row = a->as.array.row, *value = a->as.array.value;
-    nmf_step_t s = {.op = NMF_STEP_INVOKE, .span = a->span, .next = next};
-    s.as.invoke.kind = value ? NMF_INVOKE_WRITE : NMF_INVOKE_READ;
-    s.as.invoke.target = a->as.array.column;
-    s.as.invoke.dst = a->as.array.slot;
+    nmf_step_t s = {.op = NMF_STEP_INVOKE, .span = a->span, .next = next,
+                    .as.invoke = {.kind = value ? NMF_INVOKE_WRITE : NMF_INVOKE_READ,
+                                  .target = a->as.array.column, .dst = a->as.array.slot}};
     s.as.invoke.a = bound(d, row);
     if (a->as.array.token)
         s.as.invoke.token = bound(d, a->as.array.token);
@@ -453,9 +448,8 @@ static int sample_bound(builder_t *d, const nmf_value_t *v, nmf_operand_t where,
 
 static int call(builder_t *d, const nmf_action_t *a, int next)
 {
-    nmf_step_t step = {.op = NMF_STEP_INVOKE, .span = a->span, .next = next};
-    step.as.invoke.kind = NMF_INVOKE_CALL;
-    step.as.invoke.target = a->as.call.instance;
+    nmf_step_t step = {.op = NMF_STEP_INVOKE, .span = a->span, .next = next,
+                       .as.invoke = {.kind = NMF_INVOKE_CALL, .target = a->as.call.instance}};
     if (a->as.call.vector) {
         step.as.invoke.a = place(d, a->as.call.vector);
         step.as.invoke.entity = a->as.call.entity;

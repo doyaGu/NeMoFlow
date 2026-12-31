@@ -3289,9 +3289,8 @@ static const nmf_ast_item_t *own_bindings(elaboration_t *e, nmf_static_scope_t *
         return bare;
     }
     if (v->kind == NMF_ITEM_EXPOSE && v->as.expose.binding) {
-        nmf_ast_item_t slot = {.kind = NMF_ITEM_PORT, .span = v->span};
-        slot.as.port.lane = v->as.expose.output ? NMF_PORT_OUT : NMF_PORT_IN;
-        slot.as.port.name = v->as.expose.name;
+        nmf_ast_item_t slot = {.kind = NMF_ITEM_PORT, .span = v->span, .as.port = {
+            .lane = v->as.expose.output ? NMF_PORT_OUT : NMF_PORT_IN, .name = v->as.expose.name}};
         bind_data(e, env, syms, links, here, &slot, v->as.expose.binding);
         nmf_ast_item_t *bare = clone(e, v);
         if (bare)
