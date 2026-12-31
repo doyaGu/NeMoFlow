@@ -24,8 +24,9 @@ original files, maps and patches that produced it.
 
 ## Build NeMoFlow
 
-The CLI, library API and BallanceSource share the
-[NeMoFlow 0.4 language](docs/syntax-proposal/handwritten/README.md).
+The CLI and library API implement revision 0.5 of the
+[NeMoFlow language](docs/syntax-proposal/handwritten/README.md). A source tree
+such as BallanceSource builds only with tools of the revision it names.
 Run `nemoflow --revision` and `nemoflow-unit --revision` to check both tools.
 Use bare arrows for pulses, named arguments for data and `on` for handlers.
 See the [module rules](docs/syntax-proposal/modules/README.md) for imports and ownership.
@@ -1263,7 +1264,7 @@ export schema Current for DataArray {
 export action score(read current: Current) -> int rejects {
     let count = call R.count(table: current);
     if count == 0 { reject; }
-    let points = read(current[0].points) else { reject; };
+    let points = fetch(current[0].points) else { reject; }
     return points;
 }
 
@@ -1274,7 +1275,7 @@ script Demo {
     pout total: int = 0;
 
     on go {
-        let points = call score(current: current) else { return; };
+        let points = call score(current: current) else { return; }
         total = points;
     }
 }

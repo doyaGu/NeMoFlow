@@ -1,6 +1,6 @@
 # NeMoFlow 高层行为与资源契约 0.4
 
-**0.4 是现行源码语法。** 组件装配和事件处理遵守本文及下列三篇规范。文件与对象身份见[模块规则](../modules/README.md)，类型判定见[类型系统 0.5](../../NemoFlow-Type-System-and-Static-Semantics.md)。示例中的库和工程模块由项目显式提供。
+**本文描述现行源码语法，工具链的语言修订号是 0.5。** 组件装配和事件处理遵守本文及下列三篇规范。文件与对象身份见[模块规则](../modules/README.md)，类型判定见[类型系统 0.5](../../NemoFlow-Type-System-and-Static-Semantics.md)。示例中的库和工程模块由项目显式提供。
 
 本文规定同步动作、资源契约和验收条件。[控制流](control-flow.md)规定连接及无值脉冲的执行规则，[数据依赖](data-dependencies.md)规定绑定与发布，[组件模型](components.md)规定权限、值、带值交付和静态接口。四篇共同构成冻结规范。[术语](CONTEXT.md)和工程对照用于解释和验收。示例省略的声明不能推导出隐式依赖。改变文法、可接受程序、权限、观察轨迹或重建承诺时，须先修订相应规则和反例，再按新版本实施。
 
@@ -46,7 +46,7 @@ screenModes.ready -> loadDatabase;
 ## 2　行为与资源的基础能力
 
 1. **表视图 `schema` 与绑定 `view`**。为现有 DataArray 声明名义视图，给物理列一个静态可检查的名字。列选择只产生位置描述，读取与修改由使用点决定。
-2. **同步动作 `action` 与结果绑定**。允许命名一段可在一次派发中完成的操作。`call`、`read`、`write` 共享同一条结果处理规则。纯表达式、发脉冲和等待仍有各自的语义。
+2. **同步动作 `action` 与结果绑定**。允许命名一段可在一次派发中完成的操作。`call`、`fetch`、`store` 共享同一条结果处理规则。纯表达式、发脉冲和等待仍有各自的语义。
 
 控制流的语法收敛与这两项能力正交，单独使用裸箭头或匿名处理器不要求声明资源或动作。组件继续用 `block`、`bundle`、`node` 和 `inline`。请求描述、消息、扫描表、键盘、按钮、传感器都由有类型的库与宿主契约提供。暂不增加页面、关卡、剧情、任务、协程、隐式服务注入或另一套组件声明语法。
 
@@ -108,11 +108,11 @@ storeLevel.Found -> loadLevel;
 
 ```nmf
 export action rememberMode(object settings: S.Settings, mode: int) rejects {
-    write(settings[0].mode, mode) else { reject; };
+    store(settings[0].mode, mode) else { reject; }
 }
 
 export action firstMode(object modes: S.Modes) -> int rejects {
-    let id = read(modes[0].id) else { reject; };
+    let id = fetch(modes[0].id) else { reject; }
     return id;
 }
 ```
@@ -121,23 +121,23 @@ export action firstMode(object modes: S.Modes) -> int rejects {
 |---|---|
 | `call A(...);` | 缺省返回类型为无值。正常完成后继续。不能忽略已声明的拒绝 |
 | `let x = call A(...);` | 绑定完整结果。不可拒绝的有值动作得到 T，可拒绝动作得到 Result。不能把 call 嵌套到表达式里 |
-| `let x = call A(...) else { return; };` | 在处理器里显式终止这条失败路径，x 不进入 else |
-| `call A(...) else { reject; };` | 只在声明了 rejects 的动作内向调用方传递拒绝 |
+| `let x = call A(...) else { return; }` | 在处理器里显式终止这条失败路径，x 不进入 else |
+| `call A(...) else { reject; }` | 只在声明了 rejects 的动作内向调用方传递拒绝 |
 | `return v;` | 在返回值动作中，每条正常路径须有同型返回值 |
 
-**只用一种结果模型。** [现有数组语料](../../../tests/scenarios/array-results.nmf#L17)已能用 `let saved = write(...);` 和 `if let Err(reason) = saved` 区分未命中。[类型系统 §7.5](../../NemoFlow-Type-System-and-Static-Semantics.md#L726)已经把这类返回建模为 Result。保留这种写法，需要错误详情时仍然使用它。新提议只为经常出现的提前退出加一个短写。
+**只用一种结果模型。** [现有数组语料](../../../tests/scenarios/array-results.nmf#L17)已能用 `let saved = store(...);` 和 `if let Err(reason) = saved` 区分未命中。[类型系统 §7.5](../../NemoFlow-Type-System-and-Static-Semantics.md#L726)已经把这类返回建模为 Result。保留这种写法，需要错误详情时仍然使用它。新提议只为经常出现的提前退出加一个短写。
 
 ```nmf
 // 要求本次读取成功，失败时离开处理器
-let id = read(modes[0].id) else { return; };
-write(settings[0].mode, id) else { return; };
+let id = fetch(modes[0].id) else { return; }
+store(settings[0].mode, id) else { return; }
 ```
 
 上面的读取等同于下面的控制流，成功路径上只使用这次读取的值。
 
 ```nmf
-if let Ok(id) = read(modes[0].id) {
-    write(settings[0].mode, id) else { return; };
+if let Ok(id) = fetch(modes[0].id) {
+    store(settings[0].mode, id) else { return; }
 } else {
     return;
 }
@@ -170,11 +170,13 @@ param          = IDENT, ":", value_type | field_dep | write_param | "host", IDEN
                | "bundle", IDENT, ":", bundle_ref ;
 cell_address  += place_path, "[", expr, "]", ".", IDENT
                | place_path, "[", expr, ",", IDENT, "]" ;
-operation_rhs  = "call", action_ref, named_args | existing_read | existing_write ;
+cell_fetch     = "fetch", "(", cell_address, ")" ;
+cell_store     = "store", "(", cell_address, ",", expr, ")" ;
+operation_rhs  = "call", action_ref, named_args | cell_fetch | cell_store ;
 if_let_rhs    += "call", action_ref, named_args ;
 guard          = "else", terminating_block ;
-stmt          += "let", binding, "=", operation_rhs, [ guard ], ";"
-               | ( "call", action_ref, named_args | existing_write ), [ guard ], ";" ;
+stmt          += "let", binding, "=", operation_rhs, ( ";" | guard )
+               | ( "call", action_ref, named_args | cell_store ), ( ";" | guard ) ;
 action_stmt   += "return", [ expr ], ";" | "reject", ";"
                | place_path, "=", expr, ";" ;
 ```
@@ -182,7 +184,7 @@ action_stmt   += "return", [ expr ], ";" | "reject", ";"
 - `+=` 表示并入已有分支，重合前缀只解析一次。`call` 的被调者先按作用域和种类解析为实例或动作，实例仍适用原协议。动作引用和视图类型都是单名或直接导入限定名。`named_args` 对零参动作写 `()`。动作使用普通具名参数，签名不重载，最多一个宿主。值参数在调用时采样，积木的普通配置参数仍在实例化时求值。字段角色里的 `object` 和 `read` 也允许引用 §4 的视图类型，`inout` 不授予更换表身份的能力。
 - `write_param` 及 `position_arg` 见[槽绑定文法](data-dependencies.md)。具名动作调用也以 `label: write dst` 或 `label: inout dst` 显式转交位置。转交不采样、不触发发布。项目动作只能在被授权的操作上使用该位置，不能以动作绕过处理器写回限制。目标动作须列明实际写入方式、时机、次数、目的顺序、重入与失败，不得在返回后保留授权。`call Video.listModes(..., installed: write installedMode)` 只授予其更新目的的权限。结构输出的装配另写 `writes`。
 - 动作体允许值绑定、条件、选择、已证有界的循环、上述同步操作、[同步借用位置的普通赋值](components.md)和返回。所有正常出口须满足结果类型。无值动作允许正常落尾。有值动作的 `return` 必须带值。`reject` 限 `rejects` 动作。每次调用的最大成本计入调用者，包含原生循环、临时存储和失败路径。目标不能证明上界就拒绝该动作化方案。
-- `existing_read`、`existing_write` 的单元操作数扩充为上述 `cell_address`，原有按名宿主数组路径保留。第一个下标是按 int 检查的行表达式，第二个下标只解析为受限列句柄的局部名。逗号属于单元选择，不能用于一般表达式索引。`if_let_rhs` 是现有 `if let pattern = …` 的右部，新增的 call 必须返回 Result。`else` 在该位置仍属于 if。
+- `cell_fetch`、`cell_store` 是原有的单元读写；它们的单元操作数扩充为上述 `cell_address`，原有按名宿主数组路径保留。第一个下标是按 int 检查的行表达式，第二个下标只解析为受限列句柄的局部名。逗号属于单元选择，不能用于一般表达式索引。`if_let_rhs` 是现有 `if let pattern = …` 的右部，新增的 call 必须返回 Result。`else` 在该位置仍属于 if。
 - 角色形参和字段名称均取非保留 IDENT。调用标签对应同名公开形参，无隐式改名。即使调用处的词法允许 `target:`、`column:`，也不能凭此创建同名普通依赖。示例一律写 `anchor`、`field`。`message("…")`、`key("…")`、`attribute(…)` 仍依赖已确定的结构槽期望类型，库通过静态名称或合法的键配置建立槽。普通动作实参不因同名函数自动获得原生字面量构造权。事件订阅的 `message` 保持原义。
 - `if let` 与 `let r = …;` 均在原有控制动作位置接收完整 Result。对 `call` 扩展相同的 `if let` 入口。`else` 短写只跟表中的语句顶层动作，不能截获 Fault。失败块在每条可达路径都必须离开本次处理器或动作，禁止落回、仅 `emit`、依靠死循环或跳往另一个状态冒充终止。
 
@@ -191,7 +193,7 @@ action_stmt   += "return", [ expr ], ";" | "reject", ";"
 | Unit | 允许无值调用 | 不建立 Unit 绑定 | 无拒绝出口，拒绝短写 |
 | 普通值 T | 要求绑定，显式 `let _` 可丢弃 | 得 T | 拒绝短写 |
 | 受限列句柄 | 拒绝 | 只许已证创建操作绑定新鲜名字，禁止 `_` 和一般值传递 | 不作普通 Result 载荷，拒绝短写 |
-| Result<Unit,E> | 缺处理则报错 | 得完整结果，成功只能匹配 `Ok(_)` | 作为语句使用，拒绝 `let x = write(…) else …` |
+| Result<Unit,E> | 缺处理则报错 | 得完整结果，成功只能匹配 `Ok(_)` | 作为语句使用，拒绝 `let x = store(…) else …` |
 | Result<T,E> | 缺处理则报错 | 得完整结果 | `let x`、记录解构或 `let _` 接收成功载荷 |
 
 `let` 解构、`match` 表达式与语句均见[记录和匹配](components.md)。所有 Result 均允许 `let _ = …;` 显式丢弃，保留失败与效果轨迹。具名结果必须按[现行使用规则](../../../src/behavior/check.c#L1534)匹配，不能再传入值参数、持久化或用作条件。单一拒绝的 `Err(_)` 可匹配，若绑定原因则其类型为只有一种原因的 Rejected，不伪装成 ArrayError。引擎错误没有 Err 分支。
@@ -200,14 +202,14 @@ action_stmt   += "return", [ expr ], ";" | "reject", ";"
 
 ### 3.4 读写顺序和原生证据
 
-`write(a[i].f, e)` 固定执行以下步骤。`read` 省去求右值一步。
+`store(a[i].f, e)` 固定执行以下步骤。`fetch` 省去求右值一步。
 
 1. 按词法顺序取得表引用、行及显式列实参，各一次。保留身份和观察到的代次。固定对象没有额外的读槽动作。取得引用本身失败立即停止。此处不测行存在性。
 2. 完整求值并捕获右值一次。之后在实际访问点重验身份、视图、权限和列句柄。引用槽期间改指不改变本次快照，旧对象被删除或旧列已失效即 Fault，不能改查新对象。
 3. 合法列上的行未命中返回 `Err(NotFound)`。否则依表示读取或复制，依原生目的序展开发布链，核对实际数据和所有已发生的效果。复制、协议或发布故障保留失败前缀，不能归入未命中。只有成功才交付新值。禁止用遗留输出充当本次值。
 4. 进入对应后继。`else` 仅处理契约内可恢复的负结果。结构操作可能先产生效果再拒绝，不能按输入快照恢复结构或权限。
 
-例如行号为 −1、除数为零时，`write(a[i].f, n / d)` 必须先报算术故障，见[冻结轨迹](../../../tests/scenarios/array-results.trace#L38)和[解释器](../../../src/behavior/evaluate.c#L118)。[原生 Set Cell](../../../../libnmo/src/engine/kernel/graph/array_ports.c#L168)会先验单元才按需拉取数据。正向降级必须实现高级采样顺序，反向提升须证明提前求值不增读、不产生新故障和效果，否则保留原节点。
+例如行号为 −1、除数为零时，`store(a[i].f, n / d)` 必须先报算术故障，见[冻结轨迹](../../../tests/scenarios/array-results.trace#L38)和[解释器](../../../src/behavior/evaluate.c#L118)。[原生 Set Cell](../../../../libnmo/src/engine/kernel/graph/array_ports.c#L168)会先验单元才按需拉取数据。正向降级必须实现高级采样顺序，反向提升须证明提前求值不增读、不产生新故障和效果，否则保留原节点。
 
 **目标证据按一次调用记录。** 输入快照、原生返回码、激活的出口及次序、结构差异、实际复制、参数传递发布、故障前缀和后续活动分别核对。每条可能路径给出正常、拒绝、故障或仍有活动的判定。仅 `BR_OK`、`Found` 或 `Out` 均不足以证明成功。材料不全就不能选用该高层实现。
 
@@ -350,7 +352,7 @@ export inline block SendOne(
 ) {
     export node send: "Send Message" with {
         pin Message: Message = message(notice);
-        pin Dest: CKBeObject = recipient;
+        pin Dest: CKBeObject from recipient;
         without target;
     }
 }

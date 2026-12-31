@@ -2112,8 +2112,8 @@ value_args   := "<" value_list ">" ;
 value_type   := type_ref [ value_args ] ;
 op_call      := [ IDENT "." ] decl_name "::<" value_list ">" arguments ;
 construct    := "make" value_type "::" IDENT "(" [ expr { "," expr } [ "," ] ] ")" ;
-match_expr   := "match" "(" expr ")" "=>" "{" arm { arm } "}" ;
-arm          := IDENT "(" [ binding { "," binding } [ "," ] ] ")" "=>" expr ";" ;
+match_expr   := "match" expr "{" arm { "," arm } [ "," ] "}" ;
+arm          := IDENT "(" [ binding { "," binding } [ "," ] ] ")" "=>" expr ;
 refine_decl  := "refine" IDENT "=" "int" "[" signed_int "..=" signed_int "]" ";" ;
 signed_int   := [ "-" ] INT ;
 ```
@@ -2124,18 +2124,18 @@ refine PercentCount = int[0..=100];
 
 operation ReadOr {
     (x: Maybe<int>, fallback: int) -> int =
-        match (x) => { Empty() => fallback; Some(v) => v; };
+        match x { Empty() => fallback, Some(v) => v };
 }
 operation Clamp {
     (x: int) -> PercentCount = x < 0 ? 0 : (x > 100 ? 100 : x);
 }
 ```
 
-**词法与提交点。** 四个新词都是上下文关键字，引号名、限定名中的同名成员和其他位置仍按原规则解析。`::<` 优先于 `::`，再读单个冒号。`=>` 为连续记号。只在类型实参的闭合位置逐个消费 `>`。若词法记号 `>=` 横跨类型末尾和赋值，如 `let a: Maybe<int>=v;`，则将原半开字节跨度 `[b,b+2)` 分为 `>` 的 `[b,b+1)` 与 `=` 的 `[b+1,b+2)`。两者共用原记号序号，记下子偏移，前置注释只跟 `>`，后续注释仍跟下一个原记号。试读失败同时恢复记号、子偏移和注释位置。格式化可写为 `> =`，重读保持 AST、注释次序和诊断所指字符。逻辑拆分不改变原词法序号。原位格式化时须维持 §10.8 中所有插入坐标。若重新分词改变了坐标，必须用[新输出重建记号映射](../src/language/printer.c#L1695)和侧车摘要，或使用完整内联源码，不能复用旧映射。嵌套 `>>=` 依次闭合两层后读 `=`，表达式中的 `>=` 始终是比较。复合记号内不许插入空白或注释。
+**词法与提交点。** `match` 是保留字，作名字时加引号。`variant`、`refine`、`make` 是上下文关键字，引号名、限定名中的同名成员和其他位置仍按原规则解析。`::<` 优先于 `::`，再读单个冒号。`=>` 为连续记号。只在类型实参的闭合位置逐个消费 `>`。若词法记号 `>=` 横跨类型末尾和赋值，如 `let a: Maybe<int>=v;`，则将原半开字节跨度 `[b,b+2)` 分为 `>` 的 `[b,b+1)` 与 `=` 的 `[b+1,b+2)`。两者共用原记号序号，记下子偏移，前置注释只跟 `>`，后续注释仍跟下一个原记号。试读失败同时恢复记号、子偏移和注释位置。格式化可写为 `> =`，重读保持 AST、注释次序和诊断所指字符。逻辑拆分不改变原词法序号。原位格式化时须维持 §10.8 中所有插入坐标。若重新分词改变了坐标，必须用[新输出重建记号映射](../src/language/printer.c#L1695)和侧车摘要，或使用完整内联源码，不能复用旧映射。嵌套 `>>=` 依次闭合两层后读 `=`，表达式中的 `>=` 始终是比较。复合记号内不许插入空白或注释。
 
 1. `variant` 和 `refine` 只在顶层声明起点识别。两者不接收 `@[...]`，进入类型名空间并遵守 D1。类型形参不可遮蔽已有绑定。构造子在所属类型内唯一。
 2. 只在允许源码运算的值表达式 `primary` 起点，看到裸 `make` 后，按类型语法试读一个完整的 `value_type` 和紧随的 `::`。两者齐备才提交，之后缺构造子、括号或实参时就地报错。否则恢复到 `make`，走普通名字分支，不查询符号表。`for i in 0..make step 1 { ... }` 使用变量，`make(x)` 使用原运算。`make Maybe::Some(3)`、`make Lib.Maybe<Lib.Inner>::Some(3)` 语法上均有唯一边界，类型实参数量与载荷另查。后缀从构造右括号后开始，`make Maybe.Some(3)` 不属于构造语法。
-3. 裸 `match` 后的平衡括号紧随 `=>` 才提交到匹配表达式，不能回退为同名调用。`if match(x) { emit Done; }` 保持原解析。在 `if` 条件、`if let` 右侧、`case` 判别式和行为 `for` 的 `range` 三个表达式（起点、终点、`step`）中，`match` 处在头部未被括号隔开的层级时，须将整个匹配式加括号。例如 `for i in 0..(match (x) => { Empty() => 0; Some(n) => n; }) { ... }`。这条规则不向静态 `generate` 开放匹配。普通 `case`、`if let` 和内建 Result 的错误协议不变。打印器保留消歧所需的括号和引号。
+3. `match` 后直接写判别式，再写 `{`；判别式是记录字面量时加括号。表达式臂以逗号分隔，允许尾逗号。在 `if` 条件、`if let` 右侧、`case` 判别式和行为 `for` 的 `range` 三个表达式（起点、终点、`step`）中，`match` 处在头部未被括号隔开的层级时，须将整个匹配式加括号。例如 `for i in 0..(match x { Empty() => 0, Some(n) => n }) { ... }`。这条规则不向静态 `generate` 开放匹配。普通 `case`、`if let` 和内建 Result 的错误协议不变。打印器保留消歧所需的括号和引号。
 
 #### D7.3 名义身份与使用边界
 

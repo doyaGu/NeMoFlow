@@ -56,13 +56,13 @@ export record Reading<T> {
 }
 
 export action readFirstMode(object modes: Tables.Modes) -> Reading<int> rejects {
-    let id = read(modes[0].id) else { reject; };
+    let id = fetch(modes[0].id) else { reject; }
     return make Reading<int>(value: id, row: 0);
 }
 ```
 
 ```nmf
-let { value: modeId, row } = call Display.readFirstMode(modes: modes) else { return; };
+let { value: modeId, row } = call Display.readFirstMode(modes: modes) else { return; }
 ```
 
 `Tables` 和 `Display` 是各自模块的直接导入。记录也是纯运算返回值、局部值、变体载荷和合格事件载荷。`record` 是不可变的一次快照，`bundle` 是不分配运行值的依赖表，`schema` 描述实际资源的部分布局。三者没有隐式转换。
@@ -79,14 +79,15 @@ postfix         += ".", IDENT ;
 value_binding    = binding | unpack ;
 unpack           = "{", part, { ",", part }, [ "," ], "}" ;
 part             = IDENT, [ ":", binding ] ;
-stmt            += "let", unpack, "=", ( expr | operation_rhs, [ guard ] ), ";" ;
-match_stmt       = "match", "(", expr, ")", "{", stmt_arm, { stmt_arm }, "}" ;
+stmt            += "let", unpack, "=", ( expr, ";" | operation_rhs, ( ";" | guard ) ) ;
+match_stmt       = "match", head, "{", stmt_arm, { stmt_arm }, "}" ;
+match_expr       = "match", head, "{", expr_arm, { ",", expr_arm }, [ "," ], "}" ;
 stmt_arm         = ctor_pattern, "=>", block ;
 ctor_pattern     = IDENT, "(", [ value_binding, { ",", value_binding }, [ "," ] ], ")" ;
-expr_arm         = ctor_pattern, "=>", expr, ";" ;
+expr_arm         = ctor_pattern, "=>", expr ;
 ```
 
-1. 基础文法见[类型系统 D7](../../NemoFlow-Type-System-and-Static-Semantics.md#L2108)。`match_stmt` 在处理器及动作语句头加入 `stmt`，`expr_arm` 替换原表达式臂。`operation_rhs` 沿用总览。`value_type` 支持名义记录及其闭合实例。`record` 在定义头引入声明。`record` 和 `interface` 服从普通模块的 `export` 及直接导入规则。定义头占用模块中的类型名，形参、局部值和构造子不能凭同名参与该查找。`make` 后试读完整类型，遇 `::` 走原变体构造，遇左括号及首个 `IDENT :` 才提交到记录构造。禁止空记录。一个 `:` 与 `::` 严格区分。`for i in 0..make step (n)` 仍按原规则解析。限定模块名、类型参数嵌套、`>=` 拆分和跨度沿用 D7。
+1. 基础文法见[类型系统 D7](../../NemoFlow-Type-System-and-Static-Semantics.md#L2108)。`match_stmt` 在处理器及动作语句头加入 `stmt`，`match_expr` 和 `expr_arm` 替换原表达式形式。`head` 是主语表达式，在第一个不在括号内的 `{` 处结束，不加括号；记录字面量或另一个 `match` 作主语时要加括号。`match` 是保留字，`make` 仍按上下文识别。`operation_rhs` 沿用总览。`value_type` 支持名义记录及其闭合实例。`record` 在定义头引入声明。`record` 和 `interface` 服从普通模块的 `export` 及直接导入规则。定义头占用模块中的类型名，形参、局部值和构造子不能凭同名参与该查找。`make` 后试读完整类型，遇 `::` 走原变体构造，遇左括号及首个 `IDENT :` 才提交到记录构造。禁止空记录。一个 `:` 与 `::` 严格区分。`for i in 0..make step (n)` 仍按原规则解析。限定模块名、类型参数嵌套、`>=` 拆分和跨度沿用 D7。
 2. `x.f` 与已有路径共用前缀。按首段声明类别解析，遇到值时只查其记录字段，不能借点号访问对象内部或回退到同名模块。`make` 字段恰好覆盖一次，按源码顺序逐个求值并捕获，表示按声明序。字段投影不重读原位置。解构只求右值一次，只做一层不可失败的字段绑定。字段须写全，`{ value: v, row: _ }` 明示忽略。重复字段、未知字段、重复绑定及遮蔽拒绝，`_` 可重复。需要继续拆分就另写 `let`。失败时不建立部分绑定，已发生的效果保留。
 3. 名义身份为模块声明和具体实参。禁止同名字段、无限大小的记录与变体递归、隐藏的存储位置、列借用、动作、组件实例、分组或完整 Result 字段。引用字段只保存合法的引用值和身份代次，不复制对象、不授予修改权。普通 `value_type` 不包括仅能在宿主槽使用的原生字节表示。禁止按形状指派、字段协变和直接写回字段。
 4. 构造给出完整具体类型或模板中的刚性参数。按字段检查 `CaptureValue`、只读适配、精化引入及目标表示。泛型纯运算可从 `Reading<int>` 与 `Reading<T>` 的同一名义头分解等式，不从字段名、路径范围事实或目标槽猜类型。先决定唯一候选，再证明所有精化。`record` 和 `variant` 均不自动满足可比较、可原生存储或可跨帧传递。沿用 0.5 的积木类型实参和物理槽限制。载荷可在组件中直接写成 `Reading<T>`，其中 T 仍须是合格的积木实参。禁止把记录偷偷摊平成一串公开引脚。普通动作不因返回泛型记录而发生动态特化。
@@ -96,9 +97,9 @@ expr_arm         = ctor_pattern, "=>", expr, ";" ;
 
 ```nmf
 let result = call Display.readFirstMode(modes: modes);
-match (result) {
+match result {
     Ok({value: modeId, row: _}) => {
-        write(settings[0].mode, modeId) else { return; };
+        store(settings[0].mode, modeId) else { return; }
     }
     Err(_) => { return; }
 }
@@ -112,7 +113,7 @@ variant Destination {
 }
 ```
 
-`match (x) => { … }` 仍为表达式，`match (x) { … }` 只在语句头成立。选择由平衡括号后的记号确定。判别式为普通值或已绑定的结果，带效果的调用先显式 `let`。每个直接构造子一臂，禁止默认兜底、重复、遗漏和错误字段数量。`Result` 使用 `Ok`、`Err` 两臂，Unit 成功臂写 `Ok(_)`。用户不能伪造宿主 Result。`if let` 继续提供已有的受限结果检查。`match` 的穷尽检查不靠数值区间删臂，不增设默认模式。每次匹配只观察一次判别值及命中载荷，完整结果仍不可当任意字段、参数、返回值或事件传走。表达式臂按 D7 合流，语句臂沿正常、早退、拒绝和故障出口分别合并事实。只执行命中臂，坏判别码走表示故障。
+语句和表达式都写 `match x { … }`：出现在语句头的是语句，臂以块结束、不写分隔符；出现在表达式位置的是表达式，臂写 `P => e`、以逗号分隔并允许尾逗号。判别式为普通值或已绑定的结果，带效果的调用先显式 `let`。每个直接构造子一臂，禁止默认兜底、重复、遗漏和错误字段数量。`Result` 使用 `Ok`、`Err` 两臂，Unit 成功臂写 `Ok(_)`。用户不能伪造宿主 Result。`if let` 继续提供已有的受限结果检查。`match` 的穷尽检查不靠数值区间删臂，不增设默认模式。每次匹配只观察一次判别值及命中载荷，完整结果仍不可当任意字段、参数、返回值或事件传走。表达式臂按 D7 合流，语句臂沿正常、早退、拒绝和故障出口分别合并事实。只执行命中臂，坏判别码走表示故障。
 
 **类型接入点。** `value_type` 增补到动作的按值形参与成功结果、记录字段、解构对象和逻辑脉冲载荷。结构槽仍使用原生类型。记录构造字段、事件发射值、动作返回边界在期望类型固定后才可使用类型系统 D3 的单步只读适配与 D7 的引入证明，必须在类型化树留下转换和捕获位置。子字段和变体构造载荷遵循同一规则。`record` 本身按名义精确匹配。`match` 和解构绑定按已经确定的字段类型，不做逆向精化。禁止根据分支中已有的区间事实切换泛型实现。普通表达式右侧不能跟 `else`，只有直接产生 Result 的操作可带失败块。`let { … } = r;` 只能拆记录，不能隔着 Result 直接解构成功值。
 

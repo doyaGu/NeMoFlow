@@ -11,9 +11,9 @@
 ```nmf
 pout "Installed Driver": int as installedDriverOutput writes installedDriver;
 
-pin Value: int = installedDriverOutput;
+pin Value: int from installedDriverOutput;
 
-pin "Driver ID": int = installedDriverOutput;
+pin "Driver ID": int from installedDriverOutput;
 pin "Return: Modes": CKDataArray = modes;
 pout "Installed Mode": int as installedModeOutput writes installedMode;
 ```
@@ -30,7 +30,7 @@ export action scanDrivers(object drivers: Tables.Drivers, write installed: int)
     -> Enumeration rejects
 {
     let id = call Video.listDrivers(into: drivers, installed: write installed)
-        else { reject; };
+        else { reject; }
     let count = call Rows.count(table: drivers);
     return make Enumeration(installedId: id, count: count);
 }
@@ -40,14 +40,14 @@ export action scanDrivers(object drivers: Tables.Drivers, write installed: int)
 on scan {
     let { installedId: driver, count } = call Display.scanDrivers(
         drivers: drivers, installed: write installedDriver,
-    ) else { return; };
+    ) else { return; }
 
     if count == 0 { return; }
-    write(settings[0].driver, driver) else { return; };
+    store(settings[0].driver, driver) else { return; }
     let mode = call Video.listModes(
         driver: driver, into: modes, installed: write installedMode,
-    ) else { return; };
-    write(settings[0].mode, mode) else { return; };
+    ) else { return; }
+    store(settings[0].mode, mode) else { return; }
     emit enumerated;
 }
 ```
@@ -104,9 +104,9 @@ on click.send {
 
 ```nmf
 on list.picked(let choice) {
-    match (choice) {
+    match choice {
         Level(number) => {
-            write(menuInit.current[0].number, number) else { return; };
+            store(menuInit.current[0].number, number) else { return; }
             emit loadLevel;
         }
         Bonus() => { emit enterBonusZone; }
@@ -265,7 +265,7 @@ getIcon.Found -> computeOffset -> closeGap;
 ```nmf
 link startLesson = instructions.shown -> runLesson.demonstrate { current_delay: 1, initial_delay: 1, loops: true };
 
-pin lessonNumber: int = tutorialId;
+pin lessonNumber: int from tutorialId;
 ```
 
 原有意图是交接后按实际用到的章节位置读取。保形版为 `instructions.shown -> runLesson.demonstrate delay visits(1) loops;`，`runLesson` 仍从 `read chapter: int` 获取当前位置。不要提前冻结。
@@ -278,8 +278,8 @@ out shown: Book.Lesson;
 
 on nextText {
     let page = chapter;
-    let text = call captionFor(captions: captions, cursor: page) else { return; };
-    call Text.draw(surface: surface, text: text) else { return; };
+    let text = call captionFor(captions: captions, cursor: page) else { return; }
+    call Text.draw(surface: surface, text: text) else { return; }
     emit shown(make Book.Lesson(number: page));
 }
 ```

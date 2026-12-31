@@ -65,7 +65,7 @@ nested_graph   = "graph", name, [ "(", graph_binding, { ",", graph_binding }, [ 
 graph_args     = "with", "(", component_arg, { ",", component_arg }, [ "," ], ")" ;
 operation_item = "operation", decl_name, ":", operation_ref, function_signature,
                  ( ";" | "with", "{", op_binding, { op_binding }, "}" ) ;
-op_binding     = "pin", "[", static_selector, "]", "=", input_source, ";"
+op_binding     = "pin", "[", static_selector, "]", "from", input_source, ";"
                | "pout", "[", static_selector, "]", publication, ";" ;
 ```
 
@@ -73,7 +73,7 @@ op_binding     = "pin", "[", static_selector, "]", "=", input_source, ";"
 
 **发布与引号。** 具名装配中的 `writes` 仅在冒号后接一个完整目的或至少两个目的的列表时引导发布。`x: writes` 与 `x: writes[0]` 按普通标识符及已有选择器语法处理，缺发布标记的输出实参报错。`writes "Root local"` 查同图带引号的位置，`writes &"Root local"` 则按参数对象身份查找。单段引号作为普通值仍是字符串，来源歧义处使用 `from`。
 
-**来源与角色。** `write` 在角色位置和冒号后的完整位置标记中按上下文识别。`write(a[i].f, v)` 仍是写单元，`write dst` 只授权，`writes dst` 只声明输出发布。`inout` 和 `write` 的独立位置实参必须显式标记，分组构造同样检查。图绑定和公开转交已在左侧标明角色。图槽、原生节点参数槽与组件具名输入可用 `from` 显式消歧，具名实参为 `label: from data_path`，原生槽为 `pin Name: T from data_path;`。显式运算的 `pin[n] = input_source` 本就只接来源，不受此扩展影响。
+**来源与角色。** `write` 在角色位置和冒号后的完整位置标记中按上下文识别。写单元是 `store(a[i].f, v)`，`write dst` 只授权，`writes dst` 只声明输出发布。`inout` 和 `write` 的独立位置实参必须显式标记，分组构造同样检查。图绑定和公开转交已在左侧标明角色。图槽和原生节点参数槽的实时来源写 `pin Name: T from data_path;`，`=` 只给初值或固定身份，`object` 角色形参写 `=` 或 `from` 都可以；`= data_path` 是错误。组件具名输入可用 `label: from data_path` 显式消歧。显式运算的绑定只接来源，写 `pin[n] from input_source`。
 
 **与模块文法合并。** 未加 `+=` 的同名产生式替换原式。`existing_dependency` 和 `field_dep` 保持模块 0.2 原范围。`block_param` 经 `dependency` 接纳 `write`。`destination` 与原有实参、分组字段共享路径或引号前缀，先构造一个有来源范围的语法项，再由唯一的形参角色决定它能否用作发布目的。禁止把同一个引号原子在值语境重试为位置。
 
@@ -87,8 +87,8 @@ op_binding     = "pin", "[", static_selector, "]", "=", input_source, ";"
 | 具名组件 | `node stage: Stage(value: amount, result: writes sink);` | 标签查组件，来源和目的查调用者 |
 | 原地子图 | `graph First with (Input: Tap) { pin Input: int; }` | 可选 `graph_args` 紧跟原依赖绑定表之后、图体之前。只绑定公开物理口，右侧查直接父图。原 `graph G(read x: int = y)` 继续传位置 |
 | 暴露 | `expose First.pin[0] as pin Public from bus;`、`expose First.pout[0] as pout Result writes sink;` | 在原公开名后、分号前按方向加可选子句，查本层，沿公开链找到同一个实际槽 |
-| 原生节点 | `with { pin Value: int = amount; }` | 保留目录槽、`with`、紧凑输入和 `writes`。槽初值与实时路径按结构槽原规则区分 |
-| 独立原生运算 | 完整签名后的 `with { pin[0] = x; pout[0] writes y; }` | 运算声明所在图。`operation_ref` 与 `function_signature` 沿用图项原生操作及输入、结果类型。按真实槽在完整签名上绑定 |
+| 原生节点 | `with { pin Value: int from amount; }` | 保留目录槽、`with`、紧凑输入和 `writes`。槽初值写 `= 值`，实时路径写 `from 来源` |
+| 独立原生运算 | 完整签名后的 `with { pin[0] from x; pout[0] writes y; }` | 运算声明所在图。`operation_ref` 与 `function_signature` 沿用图项原生操作及输入、结果类型。按真实槽在完整签名上绑定 |
 
 - **输入唯一。** 先归一 `expose`、编号、名称、`with` 和公开实参。每个真实输入最多一个显式提供者。目录或声明的可替换默认仅在无提供者时生效，接实时来源后不保留备用实参。声明的 `from` 是已接来源。实例指定的值与显式来源不能并存，即使相等也拒绝。原生节点 `with` 的显式键值移到实例后，必须删掉内部指定。目标槽的固定绑定不可当作可覆盖默认。保留原合法未接槽、缺省、可空和闲置运算，只有契约要求必接或实际消费要求有效来源时才拒绝未接。`from` 不能接一般表达式，普通派生值先声明 `wire`。
 - **按角色验权。** 可读参数、转接输入、真实输出及许可的参数身份按原生输入协议检查类型、表示、来源和许可的派生关系。目标另验对象类、可空性、目标能力，禁止以 `wire` 供给。`target` 不能反作数据源。`read/inout` 要求真实位置、名义视图和逐跳权限交集。`wire` 不提供存储。`inline` 不增加真实端口。按最终消费者追到每一跳，不能把经两层 pin 转接的未授权原生惰性读当作安全存储。
@@ -127,13 +127,13 @@ script StoredFeedback {
     expose Relay.pin["Forward"] as pin Feed;
 
     operation accumulate: O.Addition(int, int) -> int with {
-        pin[0] = Total;
-        pin[1] = Increment;
+        pin[0] from Total;
+        pin[1] from Increment;
         pout[0] writes Total;
     }
     operation publishSnapshot: O.Addition(int, int) -> int with {
-        pin[0] = Feed;
-        pin[1] = Increment;
+        pin[0] from Feed;
+        pin[1] from Increment;
         pout[0] writes Snapshot;
     }
 }
@@ -257,9 +257,9 @@ wire choice: int = accepted ? candidate : fallback;
 wire testOutput: str = O."Get Name"(activeBall);
 wire keyValueOutput: str = O."Get Name"(activeBall);
 
-pin Test: string = testOutput;
+pin Test: string from testOutput;
 
-add pin "Key Value": string = keyValueOutput;
+add pin "Key Value": string from keyValueOutput;
 
 flow getKeyRowPhysicalizeGameBallArray.Found -> switchOnParameterBallPaper;
 flow getMeshname -> getKeyRowPhysicalizeGameBallArray;
@@ -286,8 +286,8 @@ getMeshname -> lookupMaterial;
 
 | 使用点 | 原来的输入 | 新的槽绑定 |
 |---|---|---|
-| [chooseShape](../../../../BallanceSource/game/3D%20Entities/Gameplay/scripts.nmf#L863) | `testOutput` | `pin Test: string = nameForShape;`。按原顺序比较 Ball_Paper、Ball_Stone、Ball_Wood |
-| [lookupMaterial](../../../../BallanceSource/game/3D%20Entities/Gameplay/scripts.nmf#L894) | `physicalizeGameBallArray`、`keyValueOutput` | `target Target: CKDataArray = materials;` 与 `add pin "Key Value": string = nameForLookup;`。保留六项物理参数发布 |
+| [chooseShape](../../../../BallanceSource/game/3D%20Entities/Gameplay/scripts.nmf#L863) | `testOutput` | `pin Test: string from nameForShape;`。按原顺序比较 Ball_Paper、Ball_Stone、Ball_Wood |
+| [lookupMaterial](../../../../BallanceSource/game/3D%20Entities/Gameplay/scripts.nmf#L894) | `physicalizeGameBallArray`、`keyValueOutput` | `target Target: CKDataArray from materials;` 与 `add pin "Key Value": string from nameForLookup;`。保留六项物理参数发布 |
 | [getMeshname](../../../../BallanceSource/game/3D%20Entities/Gameplay/scripts.nmf#L889) | `meshOutput` | 仍由原 Op 取网格名并发布。不能代替上面任一球名 |
 
 声明先后与读取先后相反。先执行[查表](../../../../libnmo/src/bb/virtools/logics/array.c#L229)，通过目标和键列检查后，符合条件的[字符串输入](../../../../libnmo/src/engine/kernel/graph/array_ports.c#L145)才[请求一次数据](../../../../libnmo/src/engine/kernel/graph/block_util.h#L107)。命中后先按原列和目的序写行，再由 Found 请求选择节点。[选择节点](../../../../libnmo/src/bb/virtools/logics/streaming.c#L56)执行时才请求测试值一次。两个输出即使恰好相同，也没有共同采样的承诺。`str` 与 string 按登记的原生槽 GUID 和编码核对，不按文本相似推断。
@@ -309,8 +309,8 @@ getMeshname -> lookupMaterial;
 
 ```nmf
 node lookupMaterial: "Get Key Row" with {
-    target Target: CKDataArray = materials;
-    add pin "Key Value": string = nameForLookup;
+    target Target: CKDataArray from materials;
+    add pin "Key Value": string from nameForLookup;
     add pout Ballname: string = "";
     add pout Friction: float writes friction;
     add pout Elasticity: float writes elasticity;
