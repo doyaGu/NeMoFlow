@@ -3,7 +3,6 @@
  * No recursive expansion of imports or textual substitution is involved. */
 #include "unit_link.h"
 #include "audit.h"
-#include "host_modules.h"
 #include "static.h"
 #include "../model/set.h"
 #include "../model/parameter_types.h"
@@ -826,13 +825,6 @@ static bool expression(const expr_t *expr, void *user)
     if (!e->as.path.count || e->as.path.postfix->kind != NMF_POSTFIX_MEMBER)
         return bad(l, first, "expected a public name after module");
     name_t n = e->as.path.postfix->as.member;
-    const nmf_source_unit_t *provider = &l->files->units[u];
-    if (provider->library && nmf_host_module(provider->path)) {
-        if (e->as.path.count != 2 || e->as.path.postfix[1].kind != NMF_POSTFIX_CALL)
-            return bad(l, n, "expected a host operation invocation");
-        e->host_module = provider->path;
-        return false;
-    }
     if (!lookup(l, u, n.text, ANY) && lookup(l, u, n.text, IDENTITY))
         return bad(l, n, "object identity requires '&' before");
     const root_t *r = member(l, u, n, ANY, true);
@@ -1065,6 +1057,8 @@ static void check_root(linker_t *l, root_t *r)
                 type(l, r->as.aggregate.fields[i].type, TYPE, public);
             break;
         case NMF_ROOT_TYPE:
+            if (nmf_ast_attribute(r, "host_type") && !l->files->units[l->unit].library)
+                bad(l, r->name, "host contract declaration requires a library module");
             for (size_t i = 0; i < r->as.type.member_count; ++i) {
                 type(l, r->as.type.members[i].type, TYPE, public);
                 fields(l, r->as.type.members[i].value, public);
@@ -1075,6 +1069,8 @@ static void check_root(linker_t *l, root_t *r)
                 function(l, r->as.operation.functions[i], public);
             break;
         case NMF_ROOT_OPERATION_DEFINITION:
+            if (r->as.operation_definition.external && !l->files->units[l->unit].library)
+                bad(l, r->name, "host contract declaration requires a library module");
             for (size_t i = 0; i < r->as.operation_definition.count; ++i) {
                 nmf_ast_overload_t o = r->as.operation_definition.overloads[i];
                 type(l, o.result, TYPE, public);
@@ -1086,6 +1082,8 @@ static void check_root(linker_t *l, root_t *r)
             }
             break;
         case NMF_ROOT_ACTION:
+            if (r->as.block.external && !l->files->units[l->unit].library)
+                bad(l, r->name, "host contract declaration requires a library module");
             type(l, r->as.block.result, TYPE, public);
             for (size_t i = 0; i < r->as.block.parameter_count; ++i) {
                 nmf_ast_parameter_t p = r->as.block.parameters[i];

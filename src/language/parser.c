@@ -3019,7 +3019,8 @@ static const nmf_ast_value_t *attribute(const nmf_ast_root_t *root, const char *
  * type's declaration writes what the host's type is (§3.10.13). */
 enum {
     ON_SCRIPT = 1, ON_BLOCK = 2, ON_TYPE = 4, ON_OPERATION = 8, ON_OBJECT = 16, ON_DOCUMENT = 32,
-    ON_NODE = 64, ON_GRAPH = 128, ON_OVERLAY = 256, ON_PORT = 512
+    ON_NODE = 64, ON_GRAPH = 128, ON_OVERLAY = 256, ON_PORT = 512,
+    ON_ACTION = 1024, ON_HOST_OP = 2048
 };
 static const struct {
     const char *name;
@@ -3035,6 +3036,8 @@ static const struct {
     {"editor", ON_BLOCK, false},           {"host_effects", ON_BLOCK, false},
     {"cancel_inputs", ON_BLOCK, false},    {"size", ON_TYPE, false},
     {"derives", ON_TYPE, true},            {"class", ON_TYPE, false},
+    {"host_type", ON_TYPE, false},
+    {"host_action", ON_ACTION, false},     {"host_operation", ON_HOST_OP, false},
     {"section", 0, false},                 {"format", 0, false},
     {"saved_by", ON_TYPE, false},          {"variable_size", ON_TYPE, false},
     {"no_endian_conversion", ON_TYPE, false}, {"components", ON_TYPE, false},
@@ -4203,10 +4206,27 @@ static bool type_declaration(parser_t *p, nmf_ast_root_t *root)
         fail_at(p, other->name.span, "A type cannot have the attribute '%s'", other->name.text.data);
         return false;
     }
+    const nmf_ast_value_t *host_type = attribute(root, "host_type");
+    if (host_type) {
+        if (host_type->kind != NMF_VALUE_STRING || !host_type->as.text.size || has_nul(host_type->as.text)) {
+            fail_at(p, host_type->span, "host_type must be a nonempty string without NUL");
+            return false;
+        }
+        if (root->attribute_count > 1) {
+            fail_at(p, root->attributes[0].name.span,
+                    "A host_type declaration takes no native type attributes");
+            return false;
+        }
+        p->extensions = true;
+    }
     root->kind = NMF_ROOT_TYPE;
     if (!structural_name(p, &root->name))
         return false;
     if (take(p, '=')) {
+        if (host_type) {
+            fail(p, "A host_type declaration has no enum, flags or struct body");
+            return false;
+        }
         nmf_type_body_t body = word(p, "enum")    ? NMF_TYPE_BODY_ENUM
                                : word(p, "flags")  ? NMF_TYPE_BODY_FLAGS
                                : word(p, "struct") ? NMF_TYPE_BODY_STRUCT
@@ -4335,6 +4355,95 @@ static bool operation_definition(parser_t *p, nmf_ast_root_t *root)
     return !p->failed;
 }
 
+/* @[host_operation: "..."] extern operation Name { (p: Type, ...) -> Type; ... } */
+static bool host_operation_declaration(parser_t *p, nmf_ast_root_t *root)
+{
+    const nmf_ast_attribute_t *other = foreign(root, ON_HOST_OP);
+    if (other) {
+        fail_at(p, other->name.span, "A host operation cannot have the attribute '%s'",
+                other->name.text.data);
+        return false;
+    }
+    const nmf_ast_value_t *ho = attribute(root, "host_operation");
+    if (!ho || ho->kind != NMF_VALUE_STRING || !ho->as.text.size || has_nul(ho->as.text)) {
+        fail_at(p, ho ? ho->span : root->span,
+                "host_operation must be a nonempty string without NUL");
+        return false;
+    }
+    p->extensions = true;
+    root->kind = NMF_ROOT_OPERATION_DEFINITION;
+    root->as.operation_definition.external = true;
+    if (!structural_name(p, &root->name) || !need(p, '{'))
+        return false;
+    if (p->lex.kind == '}') {
+        fail(p, "A host operation needs at least one signature");
+        return false;
+    }
+    struct {
+        nmf_ast_overload_t *items;
+        size_t count, capacity;
+    } overloads = {0};
+    while (!p->failed && p->lex.kind != '}') {
+        size_t begin = p->lex.span.begin;
+        struct {
+            nmf_ast_formal_t *items;
+            size_t count, capacity;
+        } parameters = {0};
+        if (!need(p, '('))
+            break;
+        while (!p->failed && p->lex.kind != ')') {
+            nmf_ast_formal_t parameter = {0};
+            if (!identifier(p, &parameter.name) || !need(p, ':') ||
+                !value_type(p, &parameter.type))
+                break;
+            PUSH(p, parameters, parameter);
+            if (!take(p, ','))
+                break;
+        }
+        nmf_ast_overload_t overload = {.parameters = parameters.items,
+                                       .parameter_count = parameters.count};
+        if (!need(p, ')') || !arrow(p) || !value_type(p, &overload.result) || !need(p, ';'))
+            break;
+        overload.span = span_from(p, begin);
+        PUSH(p, overloads, overload);
+    }
+    need(p, '}');
+    root->as.operation_definition.overloads = overloads.items;
+    root->as.operation_definition.count = overloads.count;
+    return !p->failed;
+}
+
+/* @[host_action: "..."] extern action Name(...) -> Type rejects; */
+static bool extern_action_declaration(parser_t *p, nmf_ast_root_t *root)
+{
+    const nmf_ast_attribute_t *other = foreign(root, ON_ACTION);
+    if (other) {
+        fail_at(p, other->name.span, "An extern action cannot have the attribute '%s'",
+                other->name.text.data);
+        return false;
+    }
+    const nmf_ast_value_t *ha = attribute(root, "host_action");
+    if (!ha) {
+        fail(p, "An extern action requires @[host_action: \"...\"]");
+        return false;
+    }
+    if (ha->kind != NMF_VALUE_STRING || !ha->as.text.size || has_nul(ha->as.text)) {
+        fail_at(p, ha->span, "host_action must be a nonempty string without NUL");
+        return false;
+    }
+    p->extensions = true;
+    root->kind = NMF_ROOT_ACTION;
+    root->as.block.external = true;
+    if (!identifier(p, &root->name))
+        return false;
+    parameters(p, root);
+    if (at_arrow(p) && arrow(p))
+        value_type(p, &root->as.block.result);
+    root->as.block.rejects = word(p, "rejects");
+    need(p, ';');
+    return !p->failed;
+}
+
 /* A declaration inside a graph: attributes, then block, extern block,
  * extern type or extern operation. */
 #include "contracts_parse.inc"
@@ -4382,7 +4491,10 @@ static bool root(parser_t *p, nmf_ast_root_t *out)
         if (word(p, "type"))
             return type_declaration(p, out);
         if (word(p, "operation"))
-            return operation_declaration(p, out);
+            return attribute(out, "host_operation") ? host_operation_declaration(p, out)
+                                                    : operation_declaration(p, out);
+        if (word(p, "action"))
+            return extern_action_declaration(p, out);
         if (annotated)
             fail_at(p, span_from(p, start), "An extern declaration cannot have attributes");
         out->kind = NMF_ROOT_EXTERN;

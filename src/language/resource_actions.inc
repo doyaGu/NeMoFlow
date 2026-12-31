@@ -1,21 +1,183 @@
-/* Host operations are resolved through a library import. An ordinary
- * module (even one aliased to Rows) has no authority to mint a borrow. */
-static expr_t *named_actual(env_t *e, args_t args, const char *key, nmf_span_t site)
+/* Host operations are resolved through an explicit library contract module.
+ * An ordinary user module has no authority to declare @[host_action] or mint
+ * a column borrow. */
+
+typedef struct {
+    const char *name;
+    nmf_dep_kind_t role;
+    const char *type_name;
+    bool is_host_type;
+} host_param_spec_t;
+
+typedef struct {
+    const char *selector;
+    int op;
+    size_t param_count;
+    host_param_spec_t params[3];
+    const char *result_type;
+    bool result_is_host_type;
+    bool rejects;
+} host_action_spec_t;
+
+static const host_action_spec_t host_action_specs[] = {
+    {"rows.count.v1",
+     NMF_ROWS_COUNT,
+     1,
+     {{"table", NMF_DEP_NONE, "rows.table_view.v1", true}},
+     "int",
+     false,
+     false},
+    {"rows.append_flag.v1",
+     NMF_ROWS_APPEND_FLAG,
+     2,
+     {{"table", NMF_DEP_NONE, "rows.table_view.v1", true}, {"name", NMF_DEP_NONE, "str", false}},
+     "rows.column_handle.v1",
+     true,
+     false},
+    {"rows.drop.v1",
+     NMF_ROWS_DROP,
+     1,
+     {{"field", NMF_DEP_NONE, "rows.column_handle.v1", true}},
+     NULL,
+     false,
+     false},
+    {"rows.remove_equal.v1",
+     NMF_ROWS_EQUAL,
+     2,
+     {{"field", NMF_DEP_NONE, "rows.filter_field.v1", true},
+      {"value", NMF_DEP_NONE, "rows.filter_scalar.v1", true}},
+     NULL,
+     false,
+     false},
+    {"rows.remove_below.v1",
+     NMF_ROWS_BELOW,
+     2,
+     {{"field", NMF_DEP_NONE, "rows.filter_field.v1", true}, {"value", NMF_DEP_NONE, "int", false}},
+     NULL,
+     false,
+     false},
+    {"rows.remove_above.v1",
+     NMF_ROWS_ABOVE,
+     2,
+     {{"field", NMF_DEP_NONE, "rows.filter_field.v1", true}, {"value", NMF_DEP_NONE, "int", false}},
+     NULL,
+     false,
+     false},
+    {"rows.remove_unequal.v1",
+     NMF_ROWS_UNEQUAL,
+     2,
+     {{"field", NMF_DEP_NONE, "rows.filter_field.v1", true}, {"value", NMF_DEP_NONE, "int", false}},
+     NULL,
+     false,
+     false},
+    {"rows.text_at.v1",
+     NMF_ROWS_TEXT,
+     3,
+     {{"table", NMF_DEP_NONE, "rows.table_source.v1", true},
+      {"row", NMF_DEP_NONE, "int", false},
+      {"index", NMF_DEP_NONE, "int", false}},
+     "str",
+     false,
+     true},
+    {"video.list_drivers.v1",
+     NMF_VIDEO_DRIVERS,
+     2,
+     {{"into", NMF_DEP_NONE, "rows.table_view.v1", true}, {"installed", NMF_DEP_WRITE, "int", false}},
+     "int",
+     false,
+     true},
+    {"video.list_modes.v1",
+     NMF_VIDEO_MODES,
+     3,
+     {{"driver", NMF_DEP_NONE, "int", false},
+      {"into", NMF_DEP_NONE, "rows.table_view.v1", true},
+      {"installed", NMF_DEP_WRITE, "int", false}},
+     "int",
+     false,
+     true},
+    {"input.is_held.v1",
+     NMF_HOST_HELD,
+     1,
+     {{"binding", NMF_DEP_READ, "Keyboard Key", false}},
+     "bool",
+     false,
+     false},
+    {"log.error.v1",
+     NMF_HOST_LOG,
+     1,
+     {{"text", NMF_DEP_NONE, "str", false}},
+     NULL,
+     false,
+     false},
+    {"text.draw.v1",
+     NMF_HOST_TEXT,
+     2,
+     {{"surface", NMF_DEP_READ, "CK2dEntity", false}, {"text", NMF_DEP_NONE, "str", false}},
+     NULL,
+     false,
+     true},
+};
+
+static const host_action_spec_t *find_host_action_spec(const root_t *r)
 {
-    expr_t *found = NULL;
-    for (size_t i = 0; i < args.count; ++i) {
-        const expr_t *k = args.items[i].key;
-        if (!k || k->kind != NMF_EXPR_PATH || k->as.path.base || k->as.path.count)
-            error(e, site, "Host operations require named arguments", key);
-        if (is(k->as.path.name, key)) {
-            if (found)
-                error(e, k->span, "Duplicate host argument", key);
-            found = args.items[i].value;
-        }
+    const char *sel = host_attr(r, "host_action");
+    if (!sel)
+        return NULL;
+    for (size_t i = 0; i < sizeof(host_action_specs) / sizeof(*host_action_specs); ++i)
+        if (!strcmp(sel, host_action_specs[i].selector))
+            return &host_action_specs[i];
+    return NULL;
+}
+
+static bool matches_host_contract_type(const type_t *t, const char *expected, bool is_host_type)
+{
+    if (!t || !expected)
+        return false;
+    if (is_host_type) {
+        const char *ht = t->decl ? host_attr(t->decl->root, "host_type") : NULL;
+        return ht && !strcmp(ht, expected);
     }
-    if (!found || found->mode != (!strcmp(key, "installed") ? NMF_ARG_WRITE : NMF_ARG_VALUE))
-        error(e, site, "Missing host argument or wrong mode", key);
-    return found;
+    if (!strcmp(expected, "CK2dEntity"))
+        return is(t->name, "CK2dEntity") || is(t->name, "2D Entity");
+    return (!t->decl || t->decl->root->kind == NMF_ROOT_TYPE) && is(t->name, expected);
+}
+
+static void check_host_action_contract(def_t *d)
+{
+    const root_t *r = d->root;
+    env_t *e = d->env;
+    if (!e->c->src->units[e->unit].library)
+        error(e, r->span, "Host contract declaration requires a library module", r->name.text.data);
+    const host_action_spec_t *spec = find_host_action_spec(r);
+    if (!spec || r->parameters.count || r->as.block.parameter_count != spec->param_count ||
+        r->as.block.rejects != spec->rejects)
+        error(e, r->span, "Unknown or mismatched host action contract", r->name.text.data);
+    env_t scope = child(e);
+    scope.symbolic = true;
+    scope.allow_host_type = true;
+    if (!spec->result_type) {
+        if (r->as.block.result.name.text.size)
+            error(e, r->as.block.result.name.span, "Mismatched host action result type", r->name.text.data);
+    } else {
+        if (!r->as.block.result.name.text.size)
+            error(e, r->span, "Missing host action result type", r->name.text.data);
+        type_t *rt = resolve(&scope, r->as.block.result);
+        if (!matches_host_contract_type(rt, spec->result_type, spec->result_is_host_type))
+            error(e, r->as.block.result.name.span, "Mismatched host action result type", r->name.text.data);
+    }
+    for (size_t i = 0; i < r->as.block.parameter_count; ++i) {
+        nmf_ast_parameter_t p = r->as.block.parameters[i];
+        const host_param_spec_t *want = &spec->params[i];
+        if (find(&scope, p.name, false) || is(p.name, "_"))
+            error(&scope, p.name.span, "Duplicate or shadowed action parameter", p.name.text.data);
+        nmf_dep_kind_t role = p.dependency ? p.dependency->kind : NMF_DEP_NONE;
+        if (!is(p.name, want->name) || role != want->role || (p.dependency && p.dependency->schema))
+            error(&scope, p.name.span, "Mismatched host action parameter contract", p.name.text.data);
+        type_t *pt = p.dependency ? slot_type(&scope, p.dependency->type) : resolve(&scope, p.value_type);
+        if (!matches_host_contract_type(pt, want->type_name, want->is_host_type))
+            error(&scope, p.name.span, "Mismatched host action parameter type", p.name.text.data);
+        bind(&scope, p.name, term(pt, NULL), !p.dependency, false);
+    }
 }
 
 static binding_t *table_argument(env_t *e, expr_t *x)
@@ -109,56 +271,22 @@ static stmt_t *host_step(env_t *e, binding_t *table, const nmf_field_decl_t *fie
     return step;
 }
 
-static void resource_action(env_t *e, stmt_t *s, expr_t *x, name_t member, args_t args, continuation_t *k)
+static void host_action(env_t *e, def_t *d, stmt_t *s, expr_t *x, args_t args, expr_t **by_formal,
+                        continuation_t *k)
 {
     context_t *c = e->c;
-    const char *module = x->host_module;
-    int op = 0;
-    if (!strcmp(module, "Rows")) {
-        if (is(member, "textAt"))
-            op = NMF_ROWS_TEXT;
-        if (is(member, "count"))
-            op = NMF_ROWS_COUNT;
-        if (is(member, "appendFlag"))
-            op = NMF_ROWS_APPEND_FLAG;
-        if (is(member, "drop"))
-            op = NMF_ROWS_DROP;
-        if (is(member, "removeEqual"))
-            op = NMF_ROWS_EQUAL;
-        if (is(member, "removeBelow"))
-            op = NMF_ROWS_BELOW;
-        if (is(member, "removeAbove"))
-            op = NMF_ROWS_ABOVE;
-        if (is(member, "removeUnequal"))
-            op = NMF_ROWS_UNEQUAL;
-    } else if (!strcmp(module, "Video")) {
-        if (is(member, "listDrivers"))
-            op = NMF_VIDEO_DRIVERS;
-        if (is(member, "listModes"))
-            op = NMF_VIDEO_MODES;
-    }
-    if (!strcmp(module, "Input") && is(member, "isHeld"))
-        op = NMF_HOST_HELD;
-    if (!strcmp(module, "Log") && is(member, "error"))
-        op = NMF_HOST_LOG;
-    if (!strcmp(module, "Text") && is(member, "draw"))
-        op = NMF_HOST_TEXT;
-    if (!op || x->type_args)
-        error(e, member.span, "Unknown or unsupported host operation", member.text.data);
+    const host_action_spec_t *spec = find_host_action_spec(d->root);
+    int op = spec ? spec->op : 0;
+    if (!op)
+        error(e, x->span, "Unknown or unsupported host operation", d->root->name.text.data);
     bool video = op == NMF_VIDEO_DRIVERS || op == NMF_VIDEO_MODES;
     bool append = op == NMF_ROWS_APPEND_FLAG;
     bool filter = op >= NMF_ROWS_EQUAL && op <= NMF_ROWS_UNEQUAL;
     bool text = op == NMF_ROWS_TEXT;
     bool host = op >= NMF_HOST_LOG;
     bool held = op == NMF_HOST_HELD, draw = op == NMF_HOST_TEXT;
-    bool rejects = text || video || draw;
-    if (args.count != (text ? 3u : draw ? 2u : video ? 2u + (op == NMF_VIDEO_MODES) : append || filter ? 2u : 1u))
-        error(e, x->span, "Wrong host argument count", member.text.data);
-    expr_t *a = named_actual(e, args,
-                             held ? "binding" : host ? "text" : video ? "into"
-                             : filter || op == NMF_ROWS_DROP ? "field"
-                                                             : "table",
-                             x->span);
+    bool rejects = d->root->as.block.rejects;
+    expr_t *a = by_formal[op == NMF_VIDEO_MODES || draw ? 1 : 0];
     binding_t *table = NULL;
     const nmf_field_decl_t *field = NULL;
     nmf_text_t label = {0};
@@ -171,13 +299,17 @@ static void resource_action(env_t *e, stmt_t *s, expr_t *x, name_t member, args_
                 row = NULL;
         }
         if (held || draw) {
-            expr_t *address = held ? a : named_actual(e, args, "surface", x->span);
+            expr_t *address = by_formal[0];
             table = bare(e, address);
             if (!table)
                 table = position_member(e, address);
-            if (!table || !table->value.type || table->access == NMF_DEP_WRITE || table->stable ||
-                !is(table->value.type->name, held ? "Keyboard Key" : "CK2dEntity"))
-                error(e, address->span, "Expected a readable host binding", held ? "Keyboard Key" : "CK2dEntity");
+            bool valid_type = table && table->value.type &&
+                              (held ? is(table->value.type->name, "Keyboard Key")
+                                    : (is(table->value.type->name, "CK2dEntity") ||
+                                       is(table->value.type->name, "2D Entity")));
+            if (!valid_type || table->access == NMF_DEP_WRITE || table->stable)
+                error(e, address->span, "Expected a readable host binding",
+                      held ? "Keyboard Key" : "CK2dEntity");
         }
     } else if (filter || op == NMF_ROWS_DROP) {
         binding_t *h = bare(e, a);
@@ -193,7 +325,8 @@ static void resource_action(env_t *e, stmt_t *s, expr_t *x, name_t member, args_
             else
                 error(e, a->span, "Ordering requires an integer field", NULL);
         } else {
-            if (op == NMF_ROWS_DROP || a->kind != NMF_EXPR_PATH || a->as.path.count != (size_t)(1 + !!a->as.path.field) ||
+            if (op == NMF_ROWS_DROP || a->kind != NMF_EXPR_PATH ||
+                a->as.path.count != (size_t)(1 + !!a->as.path.field) ||
                 a->as.path.postfix[a->as.path.count - 1].kind != NMF_POSTFIX_MEMBER)
                 error(e, a->span, "Expected a column handle or declared field", NULL);
             expr_t base = *a;
@@ -209,7 +342,7 @@ static void resource_action(env_t *e, stmt_t *s, expr_t *x, name_t member, args_
         }
         if (filter) {
             bool flag = op == NMF_ROWS_FLAG_EQUAL;
-            term_t v = solve(e, named_actual(e, args, "value", x->span), flag ? c->boolean : c->integer);
+            term_t v = solve(e, by_formal[1], flag ? c->boolean : c->integer);
             row = flag ? branch(e, v.expr, term(c->integer, literal(c, 1, false, x->span)),
                                 term(c->integer, literal(c, 0, false, x->span)), x->span)
                              .expr
@@ -218,19 +351,19 @@ static void resource_action(env_t *e, stmt_t *s, expr_t *x, name_t member, args_
     } else {
         table = text ? text_provider(e, a) : table_argument(e, a);
         if (text) {
-            expr_t *r = named_actual(e, args, "row", x->span);
-            expr_t *i = named_actual(e, args, "index", x->span);
+            expr_t *r_arg = by_formal[1];
+            expr_t *i_arg = by_formal[2];
             for (size_t j = 0; j < args.count; ++j) {
                 expr_t *actual = args.items[j].value;
-                if (actual == r || actual == i) {
+                if (actual == r_arg || actual == i_arg) {
                     term_t v = solve(e, actual, c->integer);
                     if (!e->symbolic)
                         v = capture_value(e, v, actual->span);
-                    *(actual == r ? &row : &token) = v.expr;
+                    *(actual == r_arg ? &row : &token) = v.expr;
                 }
             }
         }
-        if (append && !nmf_static_string(named_actual(e, args, "name", x->span), &label))
+        if (append && !nmf_static_string(by_formal[1], &label))
             error(e, x->span, "Column name requires a static string", NULL);
         if (video) {
             for (size_t i = 0; i < table->schema->as.aggregate.count; ++i) {
@@ -241,8 +374,8 @@ static void resource_action(env_t *e, stmt_t *s, expr_t *x, name_t member, args_
                     error(e, a->span, "Incompatible video result layout", f.name.text.data);
             }
             if (op == NMF_VIDEO_MODES)
-                row = solve(e, named_actual(e, args, "driver", x->span), c->integer).expr;
-            expr_t *dst = named_actual(e, args, "installed", x->span);
+                row = solve(e, by_formal[0], c->integer).expr;
+            expr_t *dst = by_formal[op == NMF_VIDEO_MODES ? 2 : 1];
             publish = borrow(e, dst, c->integer, NMF_DEP_WRITE).expr;
         }
     }
@@ -253,7 +386,7 @@ static void resource_action(env_t *e, stmt_t *s, expr_t *x, name_t member, args_
                     consume_column(e, prior, x->span);
     if (!field && !host && table->schema)
         field = table->schema->as.aggregate.fields;
-    bool value = append || video || held || text || op == NMF_ROWS_COUNT;
+    bool value = d->root->as.block.result.name.text.size > 0;
     name_t result = value ? unique(c, "host", x->span) : word("_");
     stmt_t *step = host_step(e, table, field, op, label, row, token, result, x->span);
     term_t v = value ? term(c->integer, path(c, result)) : term(NULL, NULL);

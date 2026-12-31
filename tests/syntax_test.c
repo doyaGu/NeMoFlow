@@ -1290,6 +1290,14 @@ static void object_syntax(void)
         "bundle Bad { object walls[]: Entity3D; }",
         "action Bad(write outs[]: int) {}",
         "script S { @[layout: {Base with x: 1.0}] graph G {} }",
+        "extern action missingAttr(x: int);",
+        "@[host_action: \"\"] extern action emptyAttr(x: int);",
+        "@[host_action: \"log.error.v1\"] action hasBody(text: str) {}",
+        "@[host_action: \"log.error.v1\"] extern action hasBody(text: str) {}",
+        "@[host_type: \"rows.table_view.v1\", size: 4] extern type BadType;",
+        "@[host_type: \"rows.table_view.v1\"] extern type BadEnum = enum { A: 1 };",
+        "@[host_operation: \"float32.from_int.v1\"] extern operation EmptyOp {}",
+        "@[host_operation: \"\"] extern operation EmptySelector { (x: int) -> float; }",
     };
     for (size_t i = 0; i < sizeof(rejected) / sizeof(*rejected); ++i) {
         tree = NULL;
@@ -1319,6 +1327,24 @@ static void object_syntax(void)
     REQUIRE(strstr(fmt1, "{ Base with") && strstr(fmt1, "object walls[]: Entity3D") &&
             strstr(fmt1, "bundle parts[2]: Spec") && strstr(fmt1, "outs: [write a, write b]") &&
             strstr(fmt1, "add pin (\"convex \" + str(i + 1)): Mesh"));
+    REQUIRE(nmf_ast_format(fmt1, sz1, &fmt2, &sz2, NULL) == NMF_OK);
+    REQUIRE(sz1 == sz2 && !strcmp(fmt1, fmt2));
+    nmf_free(fmt1);
+    nmf_free(fmt2);
+
+    const char step3[] =
+        "@[host_type: \"rows.table_view.v1\"]\n"
+        "export extern type TableView;\n"
+        "@[host_operation: \"float32.from_int.v1\"]\n"
+        "export extern operation fromInt {\n"
+        "    (value: int) -> float;\n"
+        "}\n"
+        "@[host_action: \"video.list_drivers.v1\"]\n"
+        "export extern action listDrivers(into: TableView, write installed: int) -> int rejects;\n";
+    fmt1 = fmt2 = NULL;
+    sz1 = sz2 = 0;
+    REQUIRE(nmf_ast_format(step3, sizeof(step3) - 1, &fmt1, &sz1, NULL) == NMF_OK);
+    REQUIRE(sz1 == sizeof(step3) - 1 && !strcmp(fmt1, step3));
     REQUIRE(nmf_ast_format(fmt1, sz1, &fmt2, &sz2, NULL) == NMF_OK);
     REQUIRE(sz1 == sz2 && !strcmp(fmt1, fmt2));
     nmf_free(fmt1);

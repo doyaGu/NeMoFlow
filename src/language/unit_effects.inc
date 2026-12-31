@@ -662,7 +662,9 @@ static void summarize(linker_t *l, nmf_effects_t *out)
         const nmf_ast_t *t = l->files->units[u].tree;
         for (size_t j = 0; j < t->root_count && !l->status; ++j) {
             const root_t *r = t->roots[j];
-            if (!script(r) && r->kind != NMF_ROOT_ACTION && r->kind != NMF_ROOT_INTERFACE &&
+            if (!script(r) &&
+                (r->kind != NMF_ROOT_ACTION || r->as.block.external) &&
+                r->kind != NMF_ROOT_INTERFACE &&
                 (r->kind != NMF_ROOT_BLOCK || r->as.block.external))
                 continue;
             s.work = 0;

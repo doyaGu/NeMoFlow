@@ -1,0 +1,3 @@
+// NeMoFlow 0.4 host contract library: diagnostic logging.
+@[host_action: "log.error.v1"]
+export extern action error(text: str);

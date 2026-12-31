@@ -130,7 +130,7 @@ static void audit_root_definition(linker_t *l, size_t u, const root_t *r, const 
     const char *label = prefix ? nmf_audit_printf(audit, "%s.%s", prefix, raw_name) : raw_name;
     const nmf_source_t *origin = &l->files->units[u].tree->source;
     if ((r->kind == NMF_ROOT_BLOCK && !r->as.block.external && !r->as.block.implements.name.text.size) ||
-        r->kind == NMF_ROOT_ACTION) {
+        (r->kind == NMF_ROOT_ACTION && !r->as.block.external)) {
         if (has_inout_parameters(r->as.block.parameters, r->as.block.parameter_count)) {
             nmf_effects_t local = {0};
             summary_t s = {.link = l,

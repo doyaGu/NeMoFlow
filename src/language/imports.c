@@ -1,6 +1,5 @@
 /* Bounded read-only source graph. The caller provides source bytes. */
 #include "frontend.h"
-#include "host_modules.h"
 #include "unit_link.h"
 
 #include <stdlib.h>
@@ -90,9 +89,7 @@ static nmf_status_t read_library(nmf_sources_t *s, const nmf_libraries_t *librar
     unit->library = true;
     if (!(unit->path = nmf_text_copy(name)))
         return NMF_OUT_OF_MEMORY;
-    const char *text = nmf_host_module(name);
-    if (text)
-        return parse_unit(s, unit, (nmf_source_t){unit->path, text, strlen(text)}, r);
+    const char *text = NULL;
     size_t size = 0;
     nmf_status_t status = libraries && libraries->read
                               ? libraries->read(libraries->user, name, &text, &size)

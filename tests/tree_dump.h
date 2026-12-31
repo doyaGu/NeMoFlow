@@ -1065,7 +1065,8 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
                 put(t, entry, "default", expression(t, parameter->fallback));
             append(t, parameters, entry);
         }
-        put_kind(t, o, r->kind == NMF_ROOT_ACTION ? "action" : r->kind == NMF_ROOT_INTERFACE ? "interface" :
+        put_kind(t, o, r->kind == NMF_ROOT_ACTION ? (r->as.block.external ? "extern_action" : "action") :
+                r->kind == NMF_ROOT_INTERFACE ? "interface" :
                 r->as.block.external ? "extern_block" : "block");
         if (r->as.block.implements.name.text.data) {
             json_t *impl = object(t);
@@ -1076,7 +1077,8 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
             if (r->as.block.result.name.text.data)
                 put_type_ref(t, o, r->as.block.result);
             put(t, o, "rejects", checked(t, yyjson_mut_bool(t->doc, r->as.block.rejects)));
-            put(t, o, "body", block(t, r->as.block.body));
+            if (!r->as.block.external)
+                put(t, o, "body", block(t, r->as.block.body));
         }
         put(t, o, "attrs", attributes(t, r));
         put_name(t, o, "name", r->name);
@@ -1129,10 +1131,13 @@ static json_t *root(tree_t *t, const nmf_ast_root_t *r)
             put(t, f, "params", parameters);
             put_type_ref(t, result, overload->result);
             put(t, f, "result", result);
-            put(t, f, "body", expression(t, overload->body));
+            if (overload->body)
+                put(t, f, "body", expression(t, overload->body));
             append(t, overloads, f);
         }
-        put_kind(t, o, "operation_definition");
+        put_kind(t, o, r->as.operation_definition.external ? "extern_operation_definition" : "operation_definition");
+        if (r->attribute_count)
+            put(t, o, "attrs", attributes(t, r));
         put_name(t, o, "name", r->name);
         put(t, o, "overloads", overloads);
         break;

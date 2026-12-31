@@ -1,0 +1,27 @@
+// NeMoFlow 0.4 host contract library: checked DataArray row and column operations.
+@[host_type: "rows.table_view.v1"]
+export extern type TableView;
+@[host_type: "rows.table_source.v1"]
+export extern type TableSource;
+@[host_type: "rows.column_handle.v1"]
+export extern type ColumnHandle;
+@[host_type: "rows.filter_field.v1"]
+export extern type FilterField;
+@[host_type: "rows.filter_scalar.v1"]
+export extern type FilterValue;
+@[host_action: "rows.count.v1"]
+export extern action count(table: TableView) -> int;
+@[host_action: "rows.append_flag.v1"]
+export extern action appendFlag(table: TableView, name: str) -> ColumnHandle;
+@[host_action: "rows.drop.v1"]
+export extern action drop(field: ColumnHandle);
+@[host_action: "rows.remove_equal.v1"]
+export extern action removeEqual(field: FilterField, value: FilterValue);
+@[host_action: "rows.remove_below.v1"]
+export extern action removeBelow(field: FilterField, value: int);
+@[host_action: "rows.remove_above.v1"]
+export extern action removeAbove(field: FilterField, value: int);
+@[host_action: "rows.remove_unequal.v1"]
+export extern action removeUnequal(field: FilterField, value: int);
+@[host_action: "rows.text_at.v1"]
+export extern action textAt(table: TableSource, row: int, index: int) -> str rejects;

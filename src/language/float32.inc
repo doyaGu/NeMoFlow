@@ -38,12 +38,33 @@ static term_t float_instruction(env_t *e, int op, term_t a, term_t b, nmf_span_t
     return term(type, test);
 }
 
-static term_t float_call(env_t *e, expr_t *x, name_t name, args_t args)
+static void check_host_operation(def_t *d)
 {
-    bool convert = is(name, "fromInt");
-    if ((!convert && !is(name, "divide")) || x->type_args || args.count != (convert ? 1u : 2u) ||
-        args.items[0].key || (!convert && args.items[1].key))
-        error(e, x->span, "Expected Float32.fromInt(int) or Float32.divide(float, float)", NULL);
+    const root_t *r = d->root;
+    env_t *e = d->env;
+    if (!e->c->src->units[e->unit].library)
+        error(e, r->span, "Host contract declaration requires a library module", r->name.text.data);
+    const char *sel = host_attr(r, "host_operation");
+    bool convert = sel && !strcmp(sel, "float32.from_int.v1");
+    bool divide = sel && !strcmp(sel, "float32.divide.v1");
+    if ((!convert && !divide) || r->parameters.count || r->as.operation_definition.count != 1)
+        error(e, r->span, "Unknown or mismatched host operation contract", r->name.text.data);
+    const fn_t *f = &r->as.operation_definition.overloads[0];
+    type_t *real = simple(e, word("float"));
+    if (f->parameter_count != (convert ? 1u : 2u) || resolve(e, f->result) != real ||
+        resolve(e, f->parameters[0].type) != (convert ? e->c->integer : real) ||
+        (!convert && resolve(e, f->parameters[1].type) != real))
+        error(e, f->span, "Mismatched host operation signature", r->name.text.data);
+}
+
+static term_t host_operation_call(env_t *e, expr_t *x, def_t *d, args_t args)
+{
+    check_definition(d);
+    const char *sel = host_attr(d->root, "host_operation");
+    bool convert = sel && !strcmp(sel, "float32.from_int.v1");
+    if (x->type_args || args.count != (convert ? 1u : 2u) || args.items[0].key ||
+        (!convert && args.items[1].key))
+        mismatch(e, x->span, "Wrong arguments for host binary32 operation");
     type_t *real = simple(e, word("float"));
     term_t a = infer(e, args.items[0].value, convert ? e->c->integer : real), b = {0};
     if (!convert) {

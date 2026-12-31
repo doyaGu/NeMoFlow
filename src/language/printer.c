@@ -1785,7 +1785,7 @@ static void operation_declaration(out_t *b, const nmf_ast_root_t *r, unsigned de
 
 static void operation_definition(out_t *b, const nmf_ast_root_t *r)
 {
-    text(b, "operation ");
+    text(b, r->as.operation_definition.external ? "extern operation " : "operation ");
     name(b, r->name);
     type_params(b, &r->parameters);
     bounds(b, &r->parameters);
@@ -1804,8 +1804,10 @@ static void operation_definition(out_t *b, const nmf_ast_root_t *r)
         }
         text(b, ") -> ");
         type_reference(b, overload->result);
-        text(b, " = ");
-        expression(b, overload->body);
+        if (!r->as.operation_definition.external) {
+            text(b, " = ");
+            expression(b, overload->body);
+        }
         text(b, ";\n");
     }
     text(b, "}\n");
@@ -1846,7 +1848,8 @@ static void definition(out_t *b, const nmf_ast_root_t *r, unsigned depth)
     }
     if (r->flat)
         text(b, "inline ");
-    text(b, r->kind == NMF_ROOT_ACTION ? "action " : r->kind == NMF_ROOT_INTERFACE ? "interface " :
+    text(b, r->kind == NMF_ROOT_ACTION ? (r->as.block.external ? "extern action " : "action ") :
+            r->kind == NMF_ROOT_INTERFACE ? "interface " :
             r->as.block.external ? "extern block " : "block ");
     name(b, r->name);
     type_params(b, &r->parameters);
@@ -1880,7 +1883,10 @@ static void definition(out_t *b, const nmf_ast_root_t *r, unsigned depth)
         }
         if (r->as.block.rejects)
             text(b, " rejects");
-        block(b, r->as.block.body, depth + 1);
+        if (r->as.block.external)
+            text(b, ";\n");
+        else
+            block(b, r->as.block.body, depth + 1);
         return;
     }
     if (r->as.block.implements.name.text.data) {

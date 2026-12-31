@@ -147,7 +147,7 @@ struct env {
     size_t supplier_count;
     nmf_static_scope_t constants;
     binding_t *names;
-    bool unreachable, pure, symbolic;
+    bool unreachable, pure, symbolic, allow_host_type;
     struct invocation *action;
     unsigned action_loop;
     bool private_scope;
@@ -311,6 +311,14 @@ static size_t variable(const root_t *r, ref_t ref)
     return SIZE_MAX;
 }
 
+static void check_definition(def_t *);
+
+static const char *host_attr(const root_t *r, const char *key)
+{
+    const nmf_ast_attribute_t *a = r ? nmf_ast_attribute(r, key) : NULL;
+    return a && a->value && a->value->kind == NMF_VALUE_STRING ? a->value->as.text.data : NULL;
+}
+
 static void constraints(env_t *, def_t *, size_t, type_t **, nmf_span_t);
 
 static type_t *resolve(env_t *e, ref_t ref)
@@ -328,6 +336,13 @@ static type_t *resolve(env_t *e, ref_t ref)
     if (!d && !is(ref.name, "int") && !is(ref.name, "bool") && !is(ref.name, "time") &&
         !is(ref.name, "vec3") && !is(ref.name, "float") && !is(ref.name, "str"))
         error(e, ref.name.span, "Unknown value type", ref.name.text.data);
+    if (d && host_attr(d->root, "host_type")) {
+        check_definition(d);
+        if (!e->allow_host_type)
+            error(e, ref.name.span,
+                  "Host contract type is only valid in an extern action signature",
+                  ref.name.text.data);
+    }
     size_t n = ref.args ? ref.args->count : 0;
     if (n != (d ? d->root->parameters.count : 0))
         error(e, ref.name.span, "Wrong number of value type arguments", ref.name.text.data);
@@ -340,6 +355,16 @@ static type_t *resolve(env_t *e, ref_t ref)
 }
 
 static type_t *simple(env_t *e, name_t n) { return resolve(e, (ref_t){.name = n}); }
+
+/* Structural slots may use host catalog types. Their identity and layout
+ * are checked by the concrete graph elaborator, not the pure value grammar. */
+static type_t *slot_type(env_t *e, ref_t ref)
+{
+    if (ref.name.text.data && !ref.args && !ref.qualifier.text.data &&
+        (ref.name.quoted || !find(e, ref.name, true)) && !definition(e, ref, NMF_ROOT_TYPE))
+        return intern(e->c, ref.name, NULL, NULL);
+    return resolve(e, ref);
+}
 
 static name_t erased(type_t *t, nmf_span_t at)
 {
@@ -355,6 +380,7 @@ static env_t child(env_t *parent)
                    .parent = parent,
                    .constants.parent = &parent->constants,
                    .pure = parent->pure,
+                   .allow_host_type = parent->allow_host_type,
                    .action = parent->action,
                    .action_loop = parent->action_loop,
                    .private_scope = parent->private_scope,
@@ -488,7 +514,6 @@ static instance_t *instance(env_t *e, def_t *d, size_t overload, type_t **types,
     return i;
 }
 
-static void check_definition(def_t *);
 static const item_t *graph_item(env_t *, name_t);
 static term_t solve(env_t *, expr_t *, type_t *);
 static term_t infer(env_t *, expr_t *, type_t *);
@@ -555,7 +580,7 @@ static binding_t *position_member(env_t *e, expr_t *x)
     b->access = field->kind;
     b->schema = field->schema;
     type_t *type = field->schema ? NULL : table_role(field) ? intern(e->c, field->type.name, NULL, NULL)
-                                                            : resolve(e, field->type);
+                                                            : slot_type(e, field->type);
     b->value = term(type, source);
     if (field->schema && (!e->c->trial || e->c->trial->commit)) {
         b->next = group->projections;

@@ -185,9 +185,15 @@ static type_t *formal_type(env_t *e, nmf_ast_parameter_t p)
     return t;
 }
 
+static void check_host_action_contract(def_t *);
+
 static void check_action(def_t *d)
 {
     const root_t *r = d->root;
+    if (r->as.block.external) {
+        check_host_action_contract(d);
+        return;
+    }
     env_t scope = child(d->env);
     scope.symbolic = true;
     ref_t result = r->as.block.result;
@@ -236,10 +242,6 @@ static bool invoke_action(env_t *e, stmt_t *s, expr_t *x, continuation_t *k)
     args_t args;
     if (!nmf_operation_call_name(x, &name, &args))
         error(e, s->span, "Expected a named action", NULL);
-    if (x->host_module) {
-        resource_action(e, s, x, name.name, args, k);
-        return true;
-    }
     def_t *d = definition(e, name, NMF_ROOT_ACTION);
     if (!d) {
         if (s->action_call || s->guard || name.qualifier.text.size || e->action)
@@ -248,18 +250,19 @@ static bool invoke_action(env_t *e, stmt_t *s, expr_t *x, continuation_t *k)
     }
     if (!name.qualifier.text.size && graph_item(e, name.name))
         error(e, name.name.span, "Ambiguous action and instance, qualify the action", name.name.text.data);
+    if (x->type_args)
+        error(e, x->span, "Synchronous actions do not take type arguments", name.name.text.data);
     check_definition(d);
     context_t *c = e->c;
     const root_t *r = d->root;
     if (args.count != r->as.block.parameter_count)
         error(e, x->span, "Expected all named action arguments", NULL);
-    env_t body = child(d->env);
-    body.symbolic = e->symbolic;
-    invocation_t frame = {.def = d, .result = resolve(&body, r->as.block.result), .site = s, .caller = k};
-    body.action = &frame;
     bool *seen = NEW(c, bool, args.count);
+    expr_t **by_formal = r->as.block.external ? NEW(c, expr_t *, args.count) : NULL;
     for (size_t i = 0; i < args.count; ++i) {
         expr_t *key = args.items[i].key, *arg = args.items[i].value;
+        if (!key || key->kind != NMF_EXPR_PATH || key->as.path.base || key->as.path.count)
+            error(e, x->span, "Expected named action arguments", NULL);
         size_t j = 0;
         while (j < args.count && !same(key->as.path.name, r->as.block.parameters[j].name))
             j++;
@@ -270,6 +273,24 @@ static bool invoke_action(env_t *e, stmt_t *s, expr_t *x, continuation_t *k)
         nmf_dep_kind_t role = p.dependency ? p.dependency->kind : NMF_DEP_NONE;
         if (arg->mode != nmf_position_mode(role))
             error(e, arg->span, "Action argument requires exact parameter mode", p.name.text.data);
+        if (by_formal)
+            by_formal[j] = arg;
+    }
+    if (r->as.block.external) {
+        host_action(e, d, s, x, args, by_formal, k);
+        return true;
+    }
+    env_t body = child(d->env);
+    body.symbolic = e->symbolic;
+    invocation_t frame = {.def = d, .result = resolve(&body, r->as.block.result), .site = s, .caller = k};
+    body.action = &frame;
+    for (size_t i = 0; i < args.count; ++i) {
+        expr_t *key = args.items[i].key, *arg = args.items[i].value;
+        size_t j = 0;
+        while (j < args.count && !same(key->as.path.name, r->as.block.parameters[j].name))
+            j++;
+        nmf_ast_parameter_t p = r->as.block.parameters[j];
+        nmf_dep_kind_t role = p.dependency ? p.dependency->kind : NMF_DEP_NONE;
         type_t *t = formal_type(&body, p);
         if (table_role(p.dependency)) {
             binding_t *source = text_provider(e, arg);

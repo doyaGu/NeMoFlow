@@ -975,7 +975,7 @@ static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
     }
     if (actual->kind != expected->kind)
         return false;
-    if (expected->kind == NMF_ROOT_OPERATION_DEFINITION) {
+    if (expected->kind == NMF_ROOT_OPERATION_DEFINITION || expected->kind == NMF_ROOT_ACTION) {
         nmf_buffer_t a = {0}, b = {0};
         nmf_ast_write_root(&a, expected);
         nmf_ast_write_root(&b, actual);
@@ -983,7 +983,7 @@ static bool same_root(comparison_t *c, const nmf_ast_root_t *expected,
         free(a.data);
         free(b.data);
         if (!equal)
-            nmf_printf(&c->path, ".operation_definition");
+            nmf_printf(&c->path, expected->kind == NMF_ROOT_ACTION ? ".action" : ".operation_definition");
         return equal;
     }
     const nmf_ast_value_t *expected_bs_attr = expected->kind == NMF_ROOT_EXACT_SCRIPT

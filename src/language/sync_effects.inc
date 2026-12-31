@@ -180,8 +180,37 @@ static void sync_expr(sync_t *p, const expr_t *x)
                 event(p, nmf_text_is(x->as.path.name.text, "read") ? "load" : "store", field, x->span);
                 event(p, "result", "NotFound", x->span);
                 event(p, "postcondition", sync_source(p, x->span), x->span);
-            } else if (!x->value_expr)
-                unknown_sync(p, x->span);
+            } else if (!x->value_expr) {
+                const effect_scope_t *f = p->use.scope;
+                summary_t *s = f->summary;
+                type_t callee;
+                nmf_ast_arguments_t call_args;
+                const root_t *op_root = NULL;
+                if (j == x->as.path.count - 1 && nmf_operation_call_name(x, &callee, &call_args)) {
+                    size_t u = f->unit;
+                    if (callee.qualifier.text.size && !nmf_text_is(callee.qualifier.text, "file")) {
+                        u = SIZE_MAX;
+                        for (size_t m = 0; m < s->link->files->import_count; ++m) {
+                            const nmf_import_t *imp = &s->link->files->imports[m];
+                            if (imp->from == f->unit && nmf_text_is(callee.qualifier.text, imp->alias))
+                                u = imp->to;
+                        }
+                    }
+                    op_root = u == SIZE_MAX ? NULL : lookup(s->link, u, callee.name.text, OPERATION);
+                }
+                const nmf_ast_attribute_t *ho =
+                    op_root && op_root->kind == NMF_ROOT_OPERATION_DEFINITION &&
+                    op_root->as.operation_definition.external
+                        ? nmf_ast_attribute(op_root, "host_operation")
+                        : NULL;
+                if (ho && ho->value && ho->value->kind == NMF_VALUE_STRING) {
+                    const char *sel = ho->value->as.text.data;
+                    if (!strcmp(sel, "float32.divide.v1"))
+                        event(p, "may-fault", sync_source(p, x->span), x->span);
+                    event(p, "host-operation", sel, x->span);
+                } else
+                    unknown_sync(p, x->span);
+            }
         }
         break;
     }
@@ -244,9 +273,27 @@ static void sync_invoke(sync_t *p, const expr_t *x)
             if (key)
                 at.begin = key->span.begin;
             event(p, "argument", sync_source(p, at), at);
+        } else if (r->as.block.external) {
+            if (d->kind == NMF_DEP_OBJECT)
+                effect_access(&p->use, args.items[i].value, "borrow", false);
+            if (d->kind == NMF_DEP_READ || d->kind == NMF_DEP_INOUT)
+                effect_access(&p->use, args.items[i].value, "read", false);
+            if (d->kind == NMF_DEP_WRITE || d->kind == NMF_DEP_INOUT)
+                effect_access(&p->use, args.items[i].value, p->sampling ? "stage" : "assign", false);
         }
     }
     event(p, "call", r->name.text.data, x->span);
+    if (r->as.block.external) {
+        const nmf_ast_attribute_t *ha = nmf_ast_attribute(r, "host_action");
+        const char *sel = ha && ha->value && ha->value->kind == NMF_VALUE_STRING
+                              ? ha->value->as.text.data
+                              : r->name.text.data;
+        event(p, "host-action", sel, x->span);
+        if (r->as.block.rejects)
+            event(p, "result", "Rejected", x->span);
+        event(p, "resume", r->as.block.rejects ? "Result" : "success", x->span);
+        return;
+    }
     sync_t nested = *p;
     nested.locals = NULL;
     nested.use.scope = &frame;

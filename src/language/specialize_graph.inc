@@ -118,7 +118,6 @@ static type_t **rigid(def_t *d)
 
 static void check_action(def_t *);
 static struct event_bank *event_bank(env_t *, const item_t *, const item_t *, type_t *, nmf_span_t);
-static type_t *slot_type(env_t *, ref_t);
 
 #include "interfaces.inc"
 
@@ -187,7 +186,18 @@ static void check_definition(def_t *d)
                 validate_type(&scope, a->fields.items[j]);
         }
     }
+    if (r->kind == NMF_ROOT_TYPE && host_attr(r, "host_type")) {
+        if (!e->c->src->units[e->unit].library)
+            error(e, r->span, "Host contract declaration requires a library module", r->name.text.data);
+        const char *ht = host_attr(r, "host_type");
+        if (strcmp(ht, "rows.table_view.v1") && strcmp(ht, "rows.table_source.v1") &&
+            strcmp(ht, "rows.column_handle.v1") && strcmp(ht, "rows.filter_field.v1") &&
+            strcmp(ht, "rows.filter_scalar.v1"))
+            error(e, r->span, "Unknown host type contract", r->name.text.data);
+    }
     if (r->kind == NMF_ROOT_OPERATION_DEFINITION) {
+        if (r->as.operation_definition.external)
+            check_host_operation(d);
         size_t count = r->as.operation_definition.count;
         d->requirements = NEW(c, unsigned *, count);
         for (size_t i = 0; i < count; i++) {
@@ -221,11 +231,13 @@ static void check_definition(def_t *d)
             for (size_t j = 0; j < p.bound_count; j++)
                 types[variable(r, (ref_t){.name = p.bounds[j].variable})]->domain &=
                     capability(p.bounds[j].name);
-            const nmf_ast_search_t calls = {.expression = overloaded_call, .user = &scope};
-            if (p.count && nmf_ast_search_expr(&calls, f->body))
-                cover(d, f, types, 0);
-            else
-                solve(&scope, f->body, resolve(&scope, f->result));
+            if (!r->as.operation_definition.external) {
+                const nmf_ast_search_t calls = {.expression = overloaded_call, .user = &scope};
+                if (p.count && nmf_ast_search_expr(&calls, f->body))
+                    cover(d, f, types, 0);
+                else
+                    solve(&scope, f->body, resolve(&scope, f->result));
+            }
             d->requirements[i] = NEW(c, unsigned, p.count);
             for (size_t j = 0; j < p.count; j++)
                 d->requirements[i][j] = types[j]->domain;
@@ -234,16 +246,6 @@ static void check_definition(def_t *d)
     d->checking = false;
     d->checked = true;
     --c->depth;
-}
-
-/* Structural slots may use host catalog types. Their identity and layout
- * are checked by the concrete graph elaborator, not the pure value grammar. */
-static type_t *slot_type(env_t *e, ref_t ref)
-{
-    if (ref.name.text.data && !ref.args && !ref.qualifier.text.data &&
-        (ref.name.quoted || !find(e, ref.name, true)) && !definition(e, ref, NMF_ROOT_TYPE))
-        return intern(e->c, ref.name, NULL, NULL);
-    return resolve(e, ref);
 }
 
 static type_t *storage(env_t *e, ref_t *ref)
@@ -1339,7 +1341,7 @@ static root_t *transform(env_t *e, const root_t *root)
         schema_parameters(e, root, NULL);
     if (root->parameters.count || root->value_decl || root->kind == NMF_ROOT_RECORD || root->kind == NMF_ROOT_ACTION ||
         root->kind == NMF_ROOT_INTERFACE || root->kind == NMF_ROOT_SCHEMA ||
-        root->kind == NMF_ROOT_OPERATION_DEFINITION)
+        root->kind == NMF_ROOT_OPERATION_DEFINITION || host_attr(root, "host_type"))
         return NULL;
     root_t *r = COPY(e->c, root);
     switch (r->kind) {

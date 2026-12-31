@@ -730,14 +730,13 @@ static term_t expression(env_t *e, expr_t *x, type_t *want)
         ref_t name = {0};
         args_t args;
         if (nmf_operation_call_name(x, &name, &args)) {
-            if (x->host_module) {
-                if (!strcmp(x->host_module, "Float32"))
-                    return float_call(e, x, name.name, args);
-                mismatch(e, x->span, "A host action requires call");
-            }
             def_t *d = definition(e, name, NMF_ROOT_OPERATION_DEFINITION);
             if (d)
-                return call(e, x, d, args, want);
+                return d->root->as.operation_definition.external
+                           ? host_operation_call(e, x, d, args)
+                           : call(e, x, d, args, want);
+            if (!e->pure && definition(e, name, NMF_ROOT_ACTION))
+                mismatch(e, x->span, "A synchronous action requires call");
             if (!e->pure && !name.qualifier.text.data && !x->type_args &&
                 (is(name.name, "read") || is(name.name, "write")))
                 return array_call(e, x, args);

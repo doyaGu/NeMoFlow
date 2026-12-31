@@ -1,0 +1,3 @@
+// NeMoFlow 0.4 host contract library: keyboard state sampling.
+@[host_action: "input.is_held.v1"]
+export extern action isHeld(read binding: "Keyboard Key") -> bool;

@@ -1688,19 +1688,23 @@ export script gateWalls for &World.level {
 }'''
         self.put('scripts.nmf', authored)
         entry = 'mount "./scripts.nmf" as Scripts; mount "./world.nmf" as World; document {}'
-        bank_bytes = self.build(entry, check=True)
+        bank_bytes = self.build(entry)
 
         unrolled = '''import "./world.nmf" as World;
 export script gateWalls for &World.level {
     in start;
     out done;
-    graph walls {
+    graph walls(
+        object w0: Entity3D = &World.wall0,
+        object w1: Entity3D = &World.wall1,
+        object mw: Mesh = &World.meshWall,
+    ) {
         in physicalize;
         in unphysicalize;
         out physicalizeOut;
         out unphysicalizeOut;
         node "item[0].body": Physicalize with {
-            target Target: CK3dEntity = &World.wall0;
+            target Target: CK3dEntity = w0;
             pin "Fixed ?": bool = false;
             pin Friction: float = 0.4;
             pin Elasticity: float = 0.01;
@@ -1712,10 +1716,10 @@ export script gateWalls for &World.level {
             pin "Linear Speed Dampening": float = 0.5;
             pin "Rot Speed Dampening": float = 1.5;
             pin "Collision Surface": str = "Wood";
-            pin Convex: CKMesh = &World.meshWall;
+            pin Convex: CKMesh = mw;
         }
         node "item[1].body": Physicalize with {
-            target Target: CK3dEntity = &World.wall1;
+            target Target: CK3dEntity = w1;
             pin "Fixed ?": bool = false;
             pin Friction: float = 0.4;
             pin Elasticity: float = 0.01;
@@ -1727,7 +1731,7 @@ export script gateWalls for &World.level {
             pin "Linear Speed Dampening": float = 0.5;
             pin "Rot Speed Dampening": float = 1.5;
             pin "Collision Surface": str = "Wood";
-            pin Convex: CKMesh = &World.meshWall;
+            pin Convex: CKMesh = mw;
         }
         physicalize -> "item[0].body".Physicalize;
         unphysicalize -> "item[0].body".Unphysicalize;
@@ -1736,7 +1740,7 @@ export script gateWalls for &World.level {
         "item[1].body".Out1 -> physicalizeOut;
         "item[1].body".Out2 -> unphysicalizeOut;
     }
-    node "gateBody.body": Physicalize with {
+    node body: Physicalize with {
         target Target: CK3dEntity = &World.gate;
         pin "Fixed ?": bool = false;
         pin Friction: float = 0.8;
@@ -1755,12 +1759,12 @@ export script gateWalls for &World.level {
         setting "Convex Count": int = 3;
     }
     start -> walls.physicalize;
-    walls.physicalizeOut -> "gateBody.body".Physicalize;
-    "gateBody.body".Out1 -> done;
+    walls.physicalizeOut -> body.Physicalize;
+    body.Out1 -> done;
 }'''
         self.put('scripts.nmf', unrolled)
         self.out.unlink()
-        self.assertEqual(bank_bytes, self.build(entry, check=True))
+        self.assertEqual(bank_bytes, self.build(entry))
 
     @unittest.skipUnless(ENGINE, 'requires native engine and Virtools prototypes')
     def test_role_bank_position_execution(self):

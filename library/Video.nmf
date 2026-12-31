@@ -1,0 +1,6 @@
+// NeMoFlow 0.4 host contract library: display adapter and mode enumeration.
+import Rows as Rows;
+@[host_action: "video.list_drivers.v1"]
+export extern action listDrivers(into: Rows.TableView, write installed: int) -> int rejects;
+@[host_action: "video.list_modes.v1"]
+export extern action listModes(driver: int, into: Rows.TableView, write installed: int) -> int rejects;

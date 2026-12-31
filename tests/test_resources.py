@@ -444,6 +444,46 @@ script Receive for &grp {
             routes = invoke(engine, data, "--routes", out, mode)
             assert routes.splitlines() == [f"route 1 1 {n}" for n in (mask, 0, 0, mask)], (name, mode, routes)
 
+    # Declarative host contracts enforce library authority, reject host_type
+    # leakage into user declarations, and run under custom library names.
+    build("spoofHostAction",
+          '@[host_action: "log.error.v1"] extern action spoof(text: str); ' + fixed("call spoof(text:\"x\");"),
+          "requires a library module")
+    build("spoofHostOp",
+          '@[host_operation: "float32.from_int.v1"] extern operation spoof { (x: int) -> float; } ' +
+          fixed("let v = spoof(1);"),
+          "requires a library module")
+    build("leakHandleLocal", "import Rows as R; " + fixed("", items="local h: R.ColumnHandle;"),
+          "only valid in an extern action signature")
+    build("leakHandleAction", "import Rows as R; " + fixed("", "action take(h: R.ColumnHandle) {}"),
+          "only valid in an extern action signature")
+    build("leakHandleRecord", "import Rows as R; " + fixed("", "record Bad { h: R.ColumnHandle; }"),
+          "only valid in an extern action signature")
+    build("actionWithoutCall", "import Log as L; " + fixed('let x = L.error(text: "oops");'),
+          "requires call")
+
+    custom_lib = directory / "custom_lib"
+    custom_lib.mkdir()
+    base_lib = Path(__file__).resolve().parents[1] / "library"
+    (custom_lib / "Diagnostics.nmf").write_text(
+        '@[host_action: "log.error.v1"]\nexport extern action report(text: str);\n'
+    )
+    custom_prog = 'import Diagnostics as D; ' + fixed('call D.report(text: "custom-lib-ok");')
+    custom_nms = build("customHostLib", custom_prog, None, "--library", base_lib, "--library", custom_lib, *ext)
+    for mode in ("normal", "vm"):
+        log = invoke(engine, data, "--resources", custom_nms, mode)
+        assert log.splitlines() == ["log custom-lib-ok", "pass 0 9 0 0 0 0",
+                                    "log custom-lib-ok", "pass 1 9 0 0 0 0"], (mode, log)
+
+    (custom_lib / "BadContract.nmf").write_text(
+        '@[host_action: "log.error.v1"]\nexport extern action bad(count: int);\n'
+    )
+    bad_src = directory / "mismatchedHostContract.nmf"
+    bad_src.write_text('import BadContract as B; ' + fixed("call B.bad(count: 1);"))
+    bad_log = invoke(cli, "--library", base_lib, "--library", custom_lib, *ext,
+                     "compile", "--new", bad_src, "-o", bad_src.with_suffix(".nms"), success=False)
+    assert "Mismatched host action" in bad_log and "BadContract:" in bad_log, bad_log
+
 
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:

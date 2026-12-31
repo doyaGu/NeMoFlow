@@ -253,7 +253,6 @@ struct nmf_ast_expr {
     nmf_arg_mode_t mode; /* Only at argument and binding boundaries. */
     bool publishing; /* Resolved as a destination, never a read. */
     nmf_guid_t read_object_type; /* Nominal reference type, never a numeric ID. */
-    const char *host_module;
     int resource_operation;
     nmf_text_t resource_name;
     nmf_ast_expr_t *resource_token;
@@ -1104,6 +1103,7 @@ typedef struct nmf_ast_root {
         struct {
             nmf_ast_overload_t *overloads;
             size_t count;
+            bool external;
         } operation_definition;
     } as;
 } nmf_ast_root_t;
