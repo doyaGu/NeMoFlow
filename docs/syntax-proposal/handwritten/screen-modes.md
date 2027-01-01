@@ -126,9 +126,9 @@ export action chooseFirst(object modes: Tables.Modes, object settings: Tables.Se
 }
 
 export action keepSupported(object modes: Tables.Modes) rejects {
-    let excluded = call Rows.appendFlag(table: modes, name: "Not 4:3?");
     let count = call Rows.count(table: modes);
     if count > 2000 { reject; }
+    let excluded = call Rows.appendFlag(table: modes, name: "Not 4:3?");
 
     for i in 0..count {
         let width  = fetch(modes[i].width)  else { reject; }
@@ -278,9 +278,9 @@ removeRowIfScreenModes."Not Found" -> removeRowIfScreenModes4;
 
 **已定　两个错误出口保留原 `TT_Debug` 节点。** [当前 libnmo 的 `TT_Debug`](../../../../libnmo/src/bb/terratools/toolbox/system.c#L12)只在调试模式打开后才动作，[`Log.error` 的宿主实现](../../../adapters/libnmo/resource_host.inc#L94)无条件向控制台写一行，两者不等价。调试模式不是 libnmo 的公开接口，日志库没有办法给出等价的操作，所以页首不再调用 `Log.error`：块里声明两个内部脉冲和两个 `TT_Debug` 节点，处理器在错误出口 `emit driverFailed;` 或 `emit modesFailed;`，脉冲经普通的边接到节点的输入。处理器不能直接 `call` 这个节点，处理器里能调用的只有已验证原型的节点。库和编译器没有为此改动。
 
-2027-01-01 用本页自己的代码块在三张表的驱动上对照过原件（NeMoFlow 0872faf 加未提交的改动，libnmo 275722d5）：全新状态、玩家已激活、表里有旧行、设置表没有行四种情况，普通执行和 VM 执行共 8 次，逐帧输出都与原件的记录完全相同，之前多出的那行 `TT List Driver ERROR` 不再出现。引擎提供的驱动和模式总能枚举成功，模式枚举失败的出口没有被任何一种状态走到。
+2027-01-01 用本页自己的代码块在三张表的驱动上对照过原件（NeMoFlow 0872faf 加未提交的改动，libnmo 275722d5）：全新状态、玩家已激活、表里有旧行、设置表没有行四种情况，普通执行和 VM 执行共 8 次，逐帧输出都与原件的记录完全相同，之前多出的那行 `TT List Driver ERROR` 不再出现。引擎提供的驱动和模式总能枚举成功，这四种状态都走不到模式枚举失败的出口。为此另做了一对变体：原件把枚举模式的驱动号改成常数 1，本页把实参改成 `driver + 1`，libnmo 对 0 以外的驱动号返回失败。两种执行模式下，两者的逐帧输出完全相同，都停在模式错误出口，不发 ready。
 
-**已定　`keepSupported` 的行数上限取 2000，由文档保存的出队预算承担。** `Rows.count` 的结果没有范围，`for i in 0..count` 单独编不出来。页首在循环前写 `if count > 2000 { reject; }`，行数超出时整个动作拒绝。
+**已定　`keepSupported` 的行数上限取 2000，由文档保存的出队预算承担。** `Rows.count` 的结果没有范围，`for i in 0..count` 单独编不出来。页首在循环前写 `if count > 2000 { reject; }`，行数超出时整个动作拒绝。这个判断要写在追加标记列之前：拒绝不撤销已经做过的结构修改，先加列再判断的话，超出上限时标记列会留在表里。
 
 1. 区间要能证明至多 [8000 轮](../../../src/language/ast.h#L364)，`for i in 0..count` [直接被拒绝](../../../src/language/synchronous.inc#L497)。有两种写法给出这个证明：
    - 钳制：`for i in 0..(count > 2000 ? 2000 : count)`。[端点被自己的比较限住](../../../src/behavior/bounds.c#L96)，超出的行不处理。
@@ -294,13 +294,15 @@ removeRowIfScreenModes."Not Found" -> removeRowIfScreenModes4;
 | 文档保存的预算 | 通过的上限 | 被拒的上限 |
 |---|---|---|
 | 没有保存（默认 8000） | 219 行 | 220 行（需要 8037） |
-| 80000 | 2000 行、2200 行 | 2230 行（需要 80397） |
+| 80000 | 2219 行 | 2220 行（需要 80037） |
 
 本页取 2000，在 Ballance 的预算之内留有余量。不保存预算的文档要把上限降到 219 以下。
 
-过滤的结果另外在引擎上核对过：把同一个过滤动作（上限降到 210，用默认预算）放进测试宿主，对 8、23、24、30、100、200 行的表各跑两种执行模式，留下的行数依次是 3、9、10、12、35、69，都与按规则算出的一致。超过 200 行的表、行数超过上限时的拒绝没有在引擎上执行过。
+过滤的结果另外在引擎上核对过：把同一个过滤动作（上限降到 210，用默认预算）放进测试宿主，对 8、23、24、30、100、200 行的表各跑两种执行模式，留下的行数依次是 3、9、10、12、35、69，都与按规则算出的一致。
 
-核对时发现并修了 libnmo 的一处错误：表的一列改成参数列时，[为后面的行创建参数对象](../../../../libnmo/src/engine/kernel/object/array.c#L1222)可能移动存储，前面各行记下的指针随之失效，23 行以上的表上追加标记列会不定期崩溃。修正和回归测试在 libnmo 的工作区里，还没有提交，已安装的工具链仍是没有修的 libnmo。
+更长的表用三张表的驱动跑过本页的过滤动作本身，文档保存 80000 的预算，libnmo 带下面的修正：250、1000、2000 行的表各跑两种执行模式，留下 100、400、800 行，逐行与按规则算出的一致；2001 行时动作拒绝，不发 ready，表保持 2001 行 4 列。
+
+核对时发现并修了 libnmo 的一处错误：表的一列改成参数列时，[为后面的行创建参数对象](../../../../libnmo/src/engine/kernel/object/array.c#L1222)可能移动存储，前面各行记下的指针随之失效，23 行以上的表上追加标记列会不定期崩溃。修正和回归测试是 libnmo eb5e185d。用 275722d5 装出的工具链不带这个修正。
 
 重新打开含循环的编译结果时，工具会对回边报一条 `W_FLOW_ZERO_DELAY`。这是对任何已保存文件里未经证明的同帧环路的常规提示，原件里的循环同样会得到，不单独处理。
 
