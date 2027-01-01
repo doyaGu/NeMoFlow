@@ -123,6 +123,137 @@ static nmf_status_t dependencies(nmf_role_t *v, const nmf_ast_expr_t *value, nmf
     return NMF_OK;
 }
 
+/* A value inside a record may stand as an expression the parser left
+ * unfolded: a literal, or a list of them. */
+static const nmf_ast_value_t *folded(const nmf_ast_value_t *x)
+{
+    while (x && x->kind == NMF_VALUE_EXPRESSION && x->as.expression && x->as.expression->kind == NMF_EXPR_VALUE)
+        x = x->as.expression->as.value;
+    return x;
+}
+
+static bool listed(const nmf_ast_value_t *x, size_t *count)
+{
+    x = folded(x);
+    if (x && x->kind == NMF_VALUE_ARRAY)
+        *count = x->as.array.count;
+    else if (x && x->kind == NMF_VALUE_EXPRESSION && x->as.expression && x->as.expression->kind == NMF_EXPR_LIST)
+        *count = x->as.expression->as.list.count;
+    else
+        return false;
+    return true;
+}
+
+static const nmf_ast_value_t *item_at(const nmf_ast_value_t *x, size_t index)
+{
+    x = folded(x);
+    if (x->kind == NMF_VALUE_ARRAY)
+        return folded(x->as.array.items[index]);
+    const nmf_ast_expr_t *e = x->as.expression->as.list.items[index];
+    return e && e->kind == NMF_EXPR_VALUE ? folded(e->as.value) : NULL;
+}
+
+/* A number of a record, as the float the curve keeps. */
+static bool real_at(const nmf_ast_value_t *x, float *out)
+{
+    double n;
+    if (x && x->kind == NMF_VALUE_REAL)
+        n = x->as.real;
+    else if (x && x->kind == NMF_VALUE_UNSIGNED)
+        n = (double)x->as.unsigned_integer;
+    else if (x && x->kind == NMF_VALUE_SIGNED)
+        n = (double)x->as.signed_integer;
+    else
+        return false;
+    *out = (float)n;
+    return isfinite(*out);
+}
+
+static const nmf_ast_value_t *field_at(const nmf_ast_value_t *record, size_t index, const char *name)
+{
+    return index < record->as.record.count && nmf_text_is(record->as.record.fields[index].key, name)
+               ? folded(record->as.record.fields[index].value) : NULL;
+}
+
+/* A 2D Curve, {keys: [{flags, point, tcb, ease, tangents}, ...],
+ * interpolation}: the state chunk CK2 saves for the curve. Its one
+ * identifier holds the chunk of the curve itself, whose identifier 256
+ * counts the keys, leaves a word for the object each key once was, then
+ * gives the interpolation and twelve words a key. */
+static nmf_status_t curve(nmf_role_t *v, const nmf_ast_value_t *record, nmf_diagnostic_t *d)
+{
+    static const struct { const char *name; size_t count; } parts[] = {
+        {"point", 2}, {"tcb", 3}, {"ease", 2}, {"tangents", 4}};
+    const nmf_ast_value_t *keys = field_at(record, 0, "keys"), *mode = field_at(record, 1, "interpolation");
+    size_t n = 0;
+    if (record->as.record.count != 2 || !keys || !listed(keys, &n) || !mode ||
+        mode->kind != NMF_VALUE_UNSIGNED || mode->as.unsigned_integer > UINT32_MAX)
+        return NATIVE("a 2D Curve is {keys: [...], interpolation: N}");
+    if (n > (STORAGE_LIMIT / 4 - 18) / 13)
+        return NATIVE("a 2D Curve exceeds the storage limit");
+    const size_t inner = 4 + 13 * n, words = 2 + 3 + 7 + inner + 2 + 2;
+    uint32_t *w = calloc(words, sizeof(*w));
+    if (!w)
+        return NMF_OUT_OF_MEMORY;
+    size_t at = 0;
+    w[at++] = 0x04070e00u;           /* Version 7 of class 14, with a list of chunks. */
+    w[at++] = (uint32_t)(words - 4); /* Its data, up to that list. */
+    w[at++] = 14;                    /* The identifier, and no other after it. */
+    at++;
+    w[at++] = (uint32_t)(7 + inner + 2);
+    w[at++] = 14;
+    w[at++] = 0x0007000au;
+    w[at++] = (uint32_t)inner;
+    at++;                            /* No file. */
+    w[at++] = 2;                     /* A list of identifiers of two words; no chunks, no managers. */
+    at += 2;
+    w[at++] = 256;
+    at++;
+    w[at++] = (uint32_t)n;
+    at += n;
+    w[at++] = (uint32_t)mode->as.unsigned_integer;
+    for (size_t i = 0; i < n; i++) {
+        const nmf_ast_value_t *key = item_at(keys, i),
+                              *flags = key && key->kind == NMF_VALUE_RECORD ? field_at(key, 0, "flags") : NULL;
+        bool ok = flags && key->as.record.count == 5 && flags->kind == NMF_VALUE_UNSIGNED &&
+                  flags->as.unsigned_integer <= UINT32_MAX;
+        if (ok)
+            w[at++] = (uint32_t)flags->as.unsigned_integer;
+        for (size_t j = 0; ok && j < sizeof(parts) / sizeof(*parts); j++) {
+            const nmf_ast_value_t *part = field_at(key, 1 + j, parts[j].name);
+            size_t count = 0;
+            ok = part && listed(part, &count) && count == parts[j].count;
+            for (size_t k = 0; ok && k < parts[j].count; k++) {
+                float x;
+                ok = real_at(item_at(part, k), &x);
+                if (ok)
+                    memcpy(&w[at++], &x, sizeof(x));
+            }
+        }
+        if (!ok) {
+            free(w);
+            return NATIVE("a key of a 2D Curve is {flags: N, point: [x, y], tcb: [t, c, b], ease: [in, out], "
+                          "tangents: [a, b, c, d]}, its numbers finite binary32");
+        }
+    }
+    w[at++] = UINT32_MAX;            /* The key objects, a sequence at the second word. */
+    w[at++] = 2;
+    w[at++] = 1;                     /* One chunk, at the third word of the data. */
+    w[at++] = 2;
+    v->bytes = malloc(words * 4);
+    if (!v->bytes) {
+        free(w);
+        return NMF_OUT_OF_MEMORY;
+    }
+    for (size_t i = 0; i < words * 4; i++)
+        v->bytes[i] = (uint8_t)(w[i / 4] >> (8 * (i % 4)));
+    free(w);
+    v->byte_count = words * 4;
+    v->extended = true;
+    v->storage_mode = NMF_STORAGE_SUBCHUNK;
+    return NMF_OK;
+}
+
 /* The objects a Collection holds, by the numbers the document saves them
  * under: objects([N, ...]). The host keeps them as the list CK2 saves. */
 static nmf_status_t object_list(nmf_role_t *v, const nmf_ast_expr_t *value, nmf_diagnostic_t *d)
@@ -459,6 +590,8 @@ nmf_status_t nmf_value_encode(const nmf_catalog_t *c, nmf_role_t *v, const nmf_a
     v->storage_mode = 0;
     v->reference_file_id = v->copy_file_id = v->manager_index = 0;
     v->manager_guid = (nmf_guid_t){0, 0};
+    if (nmf_guid_equal(v->type, NMF_GUID_2D_CURVE) && nmf_literal_is(value, NMF_VALUE_RECORD))
+        return curve(v, value->as.value, d);
     bool handled = false;
     nmf_status_t status = stored(c, &t, v, value, def, &handled, d);
     if (status != NMF_OK || handled)

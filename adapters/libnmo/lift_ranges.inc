@@ -182,6 +182,7 @@ static bool range_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t port, 
     nmo_object_id_t at = port;
     nmo_object_id_t choice = 0; /* The first test read as a bound, and what preceded it. */
     size_t before = 0;
+    nmo_object_id_t second = 0; /* What follows the first sample, whole. */
     const nmo_parameterin_state_t *added = NULL;
     nmo_object_id_t tail = 0;
     /* A bound held to a limit also copies a value and tests it. Only the
@@ -214,6 +215,8 @@ static bool range_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t port, 
             }
             return count == 1 && empty_range(e, a, at, samples, stmt, next);
         }
+        if (!left)
+            second = following;
         samples[left] = sample;
         count = left + 1;
         at = following;
@@ -223,6 +226,12 @@ static bool range_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t port, 
     unsigned index, sampled;
     if (!tail || e->arm_depth >= 8 || !cell_index(e, range.cell, &index))
         return false;
+    /* Read such a let alone, and the range from what follows it: its copy
+     * and the range's would otherwise read as the two sides of a test. */
+    if (count && !choice && cell_index(e, samples[0].cell, &sampled) && sampled < index) {
+        *next = second;
+        return saved_let(p, a, &samples[0], stmt);
+    }
     const size_t saved = p->binding_count;
     bool ok = true;
     for (size_t i = 0; ok && i < count; i++)

@@ -36,6 +36,7 @@ enum { NMF_PLAIN_VALUE_LIMIT = 4096 };
 /* A type whose values are parameter types (nmf_original_names_types). */
 #define NMF_GUID_REGISTERED_PARAMETER NMF_GUID_C(0x34517df5, 0x045e4965)
 #define NMF_GUID_COLLECTION NMF_GUID_C(0x71df7142, 0xc437133a)
+#define NMF_GUID_2D_CURVE NMF_GUID_C(0x20ad345d, 0x1afb25b1)
 /* The type the first registered parameter type is: what a value of
  * Registered Parameter starts as (index 0). */
 #define NMF_GUID_NONE NMF_GUID_C(0x1cb10760, 0x419f50c5)

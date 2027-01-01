@@ -358,6 +358,19 @@ static bool interrupted_arm(const events_t *e, nmf_arena_t *a, update_sample_t s
     return false;
 }
 
+/* Name a sampled value and read its cell by that name from here on. */
+static bool saved_let(protocol_t *p, nmf_arena_t *a, const update_sample_t *sample, nmf_ast_stmt_t *stmt)
+{
+    char name[48];
+    snprintf(name, sizeof(name), "saved_%zu", p->serial + 1);
+    if (!bind_value(p, sample->cell, event_path(a, name)))
+        return false;
+    ++p->serial;
+    *stmt = (nmf_ast_stmt_t){ .kind = NMF_STMT_LET,
+                              .as.let = { .name = event_name(a, name), .value = sample->value } };
+    return !a->failed;
+}
+
 #include "lift_ranges.inc"
 static nmf_ast_expr_t *protocol_call(nmf_arena_t *, const char *, nmf_ast_argument_t *, size_t);
 #include "lift_statements.inc"
@@ -400,19 +413,6 @@ static bool lazy_time_test(const events_t *e, nmf_arena_t *a, nmo_object_id_t at
         return !a->failed;
     }
     return false;
-}
-
-/* Name a sampled value and read its cell by that name from here on. */
-static bool saved_let(protocol_t *p, nmf_arena_t *a, const update_sample_t *sample, nmf_ast_stmt_t *stmt)
-{
-    char name[48];
-    snprintf(name, sizeof(name), "saved_%zu", p->serial + 1);
-    if (!bind_value(p, sample->cell, event_path(a, name)))
-        return false;
-    ++p->serial;
-    *stmt = (nmf_ast_stmt_t){ .kind = NMF_STMT_LET,
-                              .as.let = { .name = event_name(a, name), .value = sample->value } };
-    return !a->failed;
 }
 
 static bool protocol_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t port, nmo_object_id_t exit,

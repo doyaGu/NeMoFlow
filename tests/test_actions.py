@@ -265,6 +265,19 @@ action pick(inout dst:int,x:int)->int rejects {
     build("rangeLeft", script("call scan(d:inout n,x:bound) else {emit missed;return;}", scan, "pin bound:int=5;"),
           scenario="expect emits done\nexpect reg n 13\ninput bound 150\nvisit 3 0 go\nexpect emits done\n"
           "expect reg n 11188\ninput bound 1000\nvisit 4 0 go\nexpect emits missed\nexpect reg n 22363")
+    # A loop that leaves its handler from inside, and an action that begins
+    # with a loop, are read back as the loops they were written as.
+    build("rangeFirst", script("call fill(d:inout n,x:bound) else {emit missed;return;}",
+          "action fill(inout d:int,x:int) rejects {for i in 0..8 {d=d+i;} if x>200 {reject;}}", "pin bound:int=5;"),
+          scenario="expect emits done\nexpect reg n 31")
+    for name, header in (("rangeLeft", " == 150 {\n"), ("rangeFirst", "for index_1 in 0 .. 8 {"),
+                         ("rejoin", "for index_1 in "), ("rejoinLong", "for index_1 in ")):
+        graph = directory / (name + ".nms")
+        invoke(cli, "decompile", graph, "--lift", "-o", graph.with_suffix(".lift.nmf"))
+        recovered = graph.with_suffix(".lift.nmf").read_text()
+        assert header in recovered and "$flow." not in recovered, (name, recovered)
+        invoke(cli, "compile", graph.with_suffix(".lift.nmf"), graph, "-o", graph.with_suffix(".again.nms"))
+        invoke(cli, "compare", graph, graph.with_suffix(".again.nms"))
     build("rangeResumed", script("let r=call scan(d:inout n,x:bound); match r {Ok(_)=>{} Err(_)=>{emit missed;return;}}",
           scan, "pin bound:int=5;"), "leaves its action early must be provably at most 64 iterations")
     build("conditional", script(f"if let Ok(p)={call} {{other=p.second;}}", change),

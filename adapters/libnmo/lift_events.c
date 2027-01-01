@@ -2469,6 +2469,59 @@ static bool verify_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate, nmf
     return false;
 }
 
+/* What follows an arm that ends its handler has two spellings: the
+ * statements after the branch, or its else arm. They are saved differently,
+ * and only a rebuild tells which one the source used. Respell every such
+ * branch of the block one way. */
+static bool spell_returns(nmf_arena_t *a, nmf_ast_block_t *block, bool after, bool *changed)
+{
+    for (size_t i = 0; i < block->count; i++) {
+        nmf_ast_stmt_t *s = block->items[i];
+        if (s->kind == NMF_STMT_FOR && !spell_returns(a, &s->as.loop.body, after, changed))
+            return false;
+        if (s->kind != NMF_STMT_IF)
+            continue;
+        nmf_ast_block_t *then = &s->as.branch.then, *rest = &s->as.branch.otherwise;
+        if (!spell_returns(a, then, after, changed) || !spell_returns(a, rest, after, changed))
+            return false;
+        if (!then->count || then->items[then->count - 1]->kind != NMF_STMT_RETURN)
+            continue;
+        if (after && s->as.branch.has_else && !rest->unbraced) {
+            nmf_ast_stmt_t **items = nmf_arena_alloc(a, (block->count + rest->count + 1) * sizeof(*items));
+            if (!items)
+                return false;
+            memcpy(items, block->items, (i + 1) * sizeof(*items));
+            if (rest->count)
+                memcpy(items + i + 1, rest->items, rest->count * sizeof(*items));
+            memcpy(items + i + 1 + rest->count, block->items + i + 1, (block->count - i - 1) * sizeof(*items));
+            block->items = items;
+            block->count += rest->count;
+            *rest = (nmf_ast_block_t){0};
+            s->as.branch.has_else = false;
+            *changed = true;
+        } else if (!after && !s->as.branch.has_else && i + 1 < block->count) {
+            *rest = (nmf_ast_block_t){.items = block->items + i + 1, .count = block->count - i - 1};
+            s->as.branch.has_else = true;
+            block->count = i + 1;
+            *changed = true;
+            return spell_returns(a, rest, after, changed);
+        }
+    }
+    return true;
+}
+
+static bool spell_items(nmf_arena_t *a, nmf_ast_items_t items, bool after, bool *changed)
+{
+    for (size_t i = 0; i < items.count; i++) {
+        nmf_ast_item_t *v = items.data[i];
+        if ((v->kind == NMF_ITEM_HANDLER && !spell_returns(a, &v->as.handler.body, after, changed)) ||
+            (v->kind == NMF_ITEM_FSM && !spell_items(a, v->as.fsm.items, after, changed)) ||
+            (v->kind == NMF_ITEM_STATE && !spell_items(a, v->as.graph.items, after, changed)))
+            return false;
+    }
+    return true;
+}
+
 #include "lift_ordinary.inc"
 
 static nmf_ast_item_t *typed_storage(struct graph_lift *, nmf_arena_t *, const event_storage_t *);
@@ -2564,12 +2617,32 @@ static nmo_status_t project_events(nmo_document_t *doc, const events_t *e, const
         .as.script = {.owner = &no_owner, .items = list}};
     nmf_libnmo_snapshot_t *original = NULL;
     nmo_status_t status = nmf_snapshot_native(doc, e->detached_ids, NULL, 0, &original);
+    const size_t plain = candidate.as.script.items.count;
     bool valid = status == NMO_OK && verify_candidate(doc, &candidate, life, libraries, original, e, arena);
     /* Even default dispatch order needs an explicit constraint when two
      * handlers can access the same storage in a batch. */
     if (status == NMO_OK && !valid && ((try_order && !e->frame_first) || e->orders.count)) {
         candidate.as.script.items.count += e->orders.count ? e->orders.count : 1;
         valid = verify_candidate(doc, &candidate, life, libraries, original, e, arena);
+    }
+    /* Only then respell the early returns, each way, with and without the
+     * order constraints: the readings above stay the first choice. */
+    const size_t ordered = candidate.as.script.items.count;
+    for (int after = 1; status == NMO_OK && !valid && after >= 0; after--) {
+        bool changed = false;
+        candidate.as.script.items.count = ordered;
+        if (!spell_items(arena, candidate.as.script.items, after, &changed)) {
+            status = NMO_ERR_NOMEM;
+            break;
+        }
+        if (!changed)
+            continue;
+        candidate.as.script.items.count = plain;
+        valid = verify_candidate(doc, &candidate, life, libraries, original, e, arena);
+        if (!valid && ordered != plain) {
+            candidate.as.script.items.count = ordered;
+            valid = verify_candidate(doc, &candidate, life, libraries, original, e, arena);
+        }
     }
     nmf_libnmo_snapshot_destroy(original);
     if (!valid)
