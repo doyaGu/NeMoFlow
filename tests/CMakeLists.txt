@@ -325,6 +325,13 @@ if(TARGET nmf_libnmo)
     target_compile_features(test_nmf_text_encoding PRIVATE c_std_17)
     add_test(NAME nmf_file_text_encoding COMMAND test_nmf_text_encoding)
 
+    add_executable(test_nmf_helper_blocks helper_blocks_test.c)
+    target_include_directories(test_nmf_helper_blocks PRIVATE "${NMF_SOURCE_ROOT}")
+    target_link_libraries(test_nmf_helper_blocks PRIVATE nmf::libnmo)
+    target_include_directories(test_nmf_helper_blocks PRIVATE "${NMF_YYJSON_DIR}/src")
+    target_compile_features(test_nmf_helper_blocks PRIVATE c_std_17)
+    add_test(NAME nmf_file_helper_blocks COMMAND test_nmf_helper_blocks "${libnmo_DATA_DIR}")
+
     add_executable(test_nmf_data_cycles data_cycles_test.c)
     target_include_directories(test_nmf_data_cycles PRIVATE "${NMF_SOURCE_ROOT}")
     target_link_libraries(test_nmf_data_cycles PRIVATE nmf::libnmo)

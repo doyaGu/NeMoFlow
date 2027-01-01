@@ -10,6 +10,99 @@ import Logics as L;
 import MP3Reader as M;
 import types as T;
 
+// NeMoFlow's own blocks, which a host has when its profile includes them.
+// They are declared here, and not exported, for the templates to name. The
+// build holds a host's prototype of each to its own statement of the block;
+// a test holds these declarations to the same prototypes.
+@[guid: guid"4e4d4603-43414c01", version: 65536]
+extern block "NeMoFlow Check Int v1" {
+    in In;
+    out Done;
+    pin actual: int;
+    pin expected: int = 0;
+}
+
+@[guid: guid"4e4d4603-43414c02", version: 65536]
+extern block "NeMoFlow Call Nop v1" {
+    in In;
+    out Done;
+    out Fault;
+    pin Instance: str;
+}
+
+@[guid: guid"4e4d4603-43414c03", version: 65536]
+extern block "NeMoFlow Call Check Int v1" {
+    in In;
+    out Done;
+    out Fault;
+    pin Instance: str;
+    pin actual: int;
+    pin expected: int;
+}
+
+@[guid: guid"4e4d4603-454e5401", version: 65536]
+extern block "NeMoFlow Bind Entity v1" {
+    in In;
+    out Done;
+    out Fault;
+    pin Entity: T."3D Entity";
+    pin Identity: int;
+    pin "Instance Low": int;
+    pin "Instance High": int;
+    pout Identity: int;
+    pout "Instance Low": int;
+    pout "Instance High": int;
+}
+
+@[guid: guid"4e4d4603-454e5402", version: 65536]
+extern block "NeMoFlow Read Position v1" {
+    in In;
+    out Done;
+    out Fault;
+    pin Entity: T."3D Entity";
+    pin Identity: int;
+    pin "Instance Low": int;
+    pin "Instance High": int;
+    pout Position: vec3;
+}
+
+@[guid: guid"4e4d4603-454e5403", version: 65536]
+extern block "NeMoFlow Call Translate v1" {
+    in In;
+    out Done;
+    out Fault;
+    pin Entity: T."3D Entity";
+    pin Identity: int;
+    pin "Instance Low": int;
+    pin "Instance High": int;
+    pin Instance: str;
+    pin Vector: vec3;
+}
+
+@[guid: guid"4e4d4603-454e5404", version: 65536]
+extern block "NeMoFlow Call Set Position v1" {
+    in In;
+    out Done;
+    out Fault;
+    pin Entity: T."3D Entity";
+    pin Identity: int;
+    pin "Instance Low": int;
+    pin "Instance High": int;
+    pin Instance: str;
+    pin Vector: vec3;
+}
+
+@[guid: guid"4e4d4603-454e5405", version: 65536]
+extern block "NeMoFlow Check Entity v1" {
+    in In;
+    out Done;
+    out Fault;
+    pin Entity: T."3D Entity";
+    pin Identity: int;
+    pin "Instance Low": int;
+    pin "Instance High": int;
+}
+
 inline block copy<V>(read from: V, write to: V, source go, sink next) {
     node identity: L.Identity(from) writes to;
     go -> identity.in[0];
