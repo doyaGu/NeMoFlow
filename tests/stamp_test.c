@@ -87,6 +87,40 @@ static nmf_pin_t match_by_hand(nmf_graph_t *g, nmf_pin_t value, const char *key,
     return nmf_pin(node, "in", 0);
 }
 
+static nmf_pin_t time_math_by_hand(nmf_graph_t *g, nmf_time_math_t operation, const char *a,
+                                   const char *b, const char *result, nmf_pin_t next)
+{
+    const char *node = nmf_graph_name(g, "time_math", 0);
+    nmf_ast_items_t *ports = nmf_graph_node(g, node, "Mini Calculator", "In", false);
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Out");
+    nmf_node_integer(g, ports, NMF_PORT_IN, "Operator", "Binary Operator", operation);
+    nmf_node_field(g, ports, NMF_PORT_IN, "a", "time");
+    nmf_node_field(g, ports, NMF_PORT_IN, "b", "time");
+    nmf_node_field(g, ports, NMF_PORT_OUT, "x", "time");
+    nmf_graph_link(g, nmf_named(a), nmf_pin(node, "pin", 1));
+    nmf_graph_link(g, nmf_named(b), nmf_pin(node, "pin", 2));
+    nmf_graph_link(g, nmf_pin(node, "pout", 0), nmf_named(result));
+    nmf_graph_link(g, nmf_pin(node, "out", 0), next);
+    return nmf_pin(node, "in", 0);
+}
+
+static nmf_pin_t time_test_by_hand(nmf_graph_t *g, nmf_time_test_t operation, const char *a,
+                                   const char *b, nmf_pin_t yes, nmf_pin_t no)
+{
+    const char *node = nmf_graph_name(g, "time_test", 0);
+    nmf_ast_items_t *ports = nmf_graph_node(g, node, "Test", "In", false);
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "True");
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "False");
+    nmf_node_integer(g, ports, NMF_PORT_IN, "Test", "Comparison Operator", operation);
+    nmf_node_field(g, ports, NMF_PORT_IN, "A", "time");
+    nmf_node_field(g, ports, NMF_PORT_IN, "B", "time");
+    nmf_graph_link(g, nmf_named(a), nmf_pin(node, "pin", 1));
+    nmf_graph_link(g, nmf_named(b), nmf_pin(node, "pin", 2));
+    nmf_graph_link(g, nmf_pin(node, "out", 0), yes);
+    nmf_graph_link(g, nmf_pin(node, "out", 1), no);
+    return nmf_pin(node, "in", 0);
+}
+
 /* ---- One graph built both ways ----------------------------------------- */
 
 static bool same_pin(nmf_pin_t a, nmf_pin_t b)
@@ -132,6 +166,21 @@ static bool build(nmf_graph_t *g, bool by_hand, nmf_pin_t *entries, size_t *coun
                                       : nmf_block_match(g, value, "key", yes, no);
     }
     entries[(*count)++] = by_hand ? relay_by_hand(g, "$flow.join") : nmf_block_relay(g, "$flow.join");
+    /* Every operator of the blocks on times, with and without what follows. */
+    for (int operation = NMF_TIME_ADD; operation <= NMF_TIME_MULTIPLY; operation++)
+        for (unsigned form = 0; form < 2; form++) {
+            nmf_pin_t next = form ? end : after;
+            entries[(*count)++] =
+                by_hand ? time_math_by_hand(g, (nmf_time_math_t)operation, "a", "b", "sum", next)
+                        : nmf_block_time_math(g, (nmf_time_math_t)operation, "a", "b", "sum", next);
+        }
+    for (int operation = NMF_TIME_EQUAL; operation <= NMF_TIME_AT_LEAST; operation++)
+        for (unsigned form = 0; form < 2; form++) {
+            nmf_pin_t yes = form ? end : after, no = form ? nmf_pin("other", "in", 1) : end;
+            entries[(*count)++] =
+                by_hand ? time_test_by_hand(g, (nmf_time_test_t)operation, "a", "b", yes, no)
+                        : nmf_block_time_test(g, (nmf_time_test_t)operation, "a", "b", yes, no);
+        }
     return !g->failed;
 }
 
@@ -149,7 +198,7 @@ static char *printed(nmf_ast_items_t items)
     return nmf_ast_print(&tree, &text, &size) == NMF_OK ? text : NULL;
 }
 
-enum { BLOCKS = 8 * 4 + 4 + 4 * 2 + 1 };
+enum { BLOCKS = 8 * 4 + 4 + 4 * 2 + 1 + 3 * 2 + 6 * 2 };
 
 static void test_stamped(const nmf_templates_t *templates)
 {
@@ -170,7 +219,9 @@ static void test_stamped(const nmf_templates_t *templates)
     CHECK(expected && strstr(expected, "\"$flow.store.2.") && strstr(expected, "Identity") &&
           strstr(expected, "\"Binary Switch\"") && strstr(expected, "\"Basic Object\"") &&
           strstr(expected, "\"Switch On Parameter\"") && strstr(expected, "\"Float epsilon\"") &&
-          strstr(expected, "\"$flow.join\"") && strstr(expected, "\"$flow.emit.0."));
+          strstr(expected, "\"$flow.join\"") && strstr(expected, "\"$flow.emit.0.") &&
+          strstr(expected, "\"Mini Calculator\"") && strstr(expected, "\"Binary Operator\" = 3") &&
+          strstr(expected, "\"Comparison Operator\" = 6"));
     if (expected && made && strcmp(expected, made))
         fprintf(stderr, "--- by hand\n%s--- stamped\n%s", expected, made);
     nmf_free(expected);
@@ -194,10 +245,25 @@ static void test_bodies(const nmf_templates_t *templates)
     static const nmf_template_t untyped[] = {NMF_TEMPLATE_FORK, NMF_TEMPLATE_RELAY,
                                              NMF_TEMPLATE_MATCH};
     for (size_t i = 0; i < sizeof(untyped) / sizeof(*untyped); i++) {
-        const nmf_open_body_t *body = nmf_templates_body(templates, untyped[i], NMF_TYPE_INVALID);
+        const nmf_open_body_t *body = nmf_templates_body(templates, untyped[i], 0);
         CHECK(body && body != branch && nmf_open_body_nodes(body) == 1 &&
               nmf_open_body_entries(body) == 1);
     }
+    /* A block on times has one shape for each operator and none for others. */
+    const nmf_open_body_t *seen[9] = {0};
+    size_t operators = 0;
+    for (int operation = NMF_TIME_ADD; operation <= NMF_TIME_MULTIPLY; operation++)
+        seen[operators++] = nmf_templates_body(templates, NMF_TEMPLATE_TIME_MATH, operation);
+    for (int operation = NMF_TIME_EQUAL; operation <= NMF_TIME_AT_LEAST; operation++)
+        seen[operators++] = nmf_templates_body(templates, NMF_TEMPLATE_TIME_TEST, operation);
+    for (size_t i = 0; i < operators; i++) {
+        CHECK(seen[i] && nmf_open_body_nodes(seen[i]) == 1 && nmf_open_body_entries(seen[i]) == 1);
+        for (size_t j = 0; j < i; j++)
+            CHECK(seen[i] != seen[j]);
+    }
+    CHECK(!nmf_templates_body(templates, NMF_TEMPLATE_TIME_MATH, 0) &&
+          !nmf_templates_body(templates, NMF_TEMPLATE_TIME_MATH, 4) &&
+          !nmf_templates_body(templates, NMF_TEMPLATE_TIME_TEST, 7));
     /* A copy is made of the type a value is kept as, never of these. */
     CHECK(!nmf_templates_body(templates, NMF_TEMPLATE_COPY, NMF_TYPE_ARRAY_ERROR) &&
           !nmf_templates_body(templates, NMF_TEMPLATE_COPY, NMF_TYPE_INVALID));
@@ -284,6 +350,14 @@ static void test_refusals(void)
             "        setting \"Float epsilon\": float = 0.5;",
             "'match_int' has a node that holds a value other than a whole number");
     refused("    nop.out[0] -> also;", "", "'fork_nop' has a parameter that no link uses");
+    /* A shape is the operator it writes, whatever its script is called. */
+    refused("time_math(operator: 2,", "time_math(operator: 3,",
+            "'time_math_subtract' does not write the number of the operator");
+    refused("time_test(operator: 6,", "time_test(operator: 9,",
+            "'time_test_at_least' does not write the number of the operator");
+    refused("        pin Operator: T.\"Binary Operator\" = operator;",
+            "        pin Operator: T.\"Binary Operator\" = operator + 1;",
+            "'time_math_add' does not write the number of the operator");
     refused("    node switch: L.\"Binary Switch\"(condition);",
             "    node switch: L.\"Binary Switch\"(condition);\n    node spare: L.Nop;",
             "'branch_bool' does not have the number of nodes expected");

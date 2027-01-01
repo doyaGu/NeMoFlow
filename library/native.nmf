@@ -1,7 +1,8 @@
 // NeMoFlow 0.5 native synthesis library: the shapes lowering builds behavior
 // graphs from. Each template says one shape. Each script below expands one
 // template among stand-ins named after its parameters: a local for a data
-// position, an input for a `source`, an output for a `sink`. Lowering reads
+// position, an input for a `source`, an output for a `sink`. A number a
+// template takes has no stand-in: its script writes it. Lowering reads
 // the expanded scripts; none of them is built into a file. It names each
 // node when it puts the shape into a graph, so the names here are only for
 // the links of a template to say which node they mean.
@@ -64,6 +65,40 @@ inline block integer_match(read value: int, read key: int, source go, sink yes, 
     go -> switch.in[0];
     switch.out[0] -> no;
     switch.out[1] -> yes;
+}
+
+// Mini Calculator on two times. The operator is the number the block's
+// Binary Operator gives it: 1 adds, 2 subtracts, 3 multiplies.
+inline block time_math(operator: int, read a: time, read b: time, write result: time,
+                       source go, sink next) {
+    node calc: L."Mini Calculator" {
+        in In;
+        out Out;
+        pin Operator: T."Binary Operator" = operator;
+        pin a: time from a;
+        pin b: time from b;
+        pout x: time writes result;
+    }
+    go -> calc.in[0];
+    calc.out[0] -> next;
+}
+
+// Test on two times. The operator is the number the block's Comparison
+// Operator gives it: 1 equal, 2 not equal, 3 less, 4 at most, 5 greater,
+// 6 at least.
+inline block time_test(operator: int, read a: time, read b: time,
+                       source go, sink yes, sink no) {
+    node test: L.Test {
+        in In;
+        out True;
+        out False;
+        pin Test: T."Comparison Operator" = operator;
+        pin A: time from a;
+        pin B: time from b;
+    }
+    go -> test.in[0];
+    test.out[0] -> yes;
+    test.out[1] -> no;
 }
 
 script copy_int {
@@ -133,4 +168,85 @@ script match_int {
     local value: int;
     local key: int;
     inline it: integer_match(value: value, key: key, go: go, yes: yes, no: no);
+}
+
+script time_math_add {
+    in go;
+    out next;
+    local a: time;
+    local b: time;
+    local result: time;
+    inline it: time_math(operator: 1, a: a, b: b, result: write result, go: go, next: next);
+}
+
+script time_math_subtract {
+    in go;
+    out next;
+    local a: time;
+    local b: time;
+    local result: time;
+    inline it: time_math(operator: 2, a: a, b: b, result: write result, go: go, next: next);
+}
+
+script time_math_multiply {
+    in go;
+    out next;
+    local a: time;
+    local b: time;
+    local result: time;
+    inline it: time_math(operator: 3, a: a, b: b, result: write result, go: go, next: next);
+}
+
+script time_test_equal {
+    in go;
+    out yes;
+    out no;
+    local a: time;
+    local b: time;
+    inline it: time_test(operator: 1, a: a, b: b, go: go, yes: yes, no: no);
+}
+
+script time_test_not_equal {
+    in go;
+    out yes;
+    out no;
+    local a: time;
+    local b: time;
+    inline it: time_test(operator: 2, a: a, b: b, go: go, yes: yes, no: no);
+}
+
+script time_test_less {
+    in go;
+    out yes;
+    out no;
+    local a: time;
+    local b: time;
+    inline it: time_test(operator: 3, a: a, b: b, go: go, yes: yes, no: no);
+}
+
+script time_test_at_most {
+    in go;
+    out yes;
+    out no;
+    local a: time;
+    local b: time;
+    inline it: time_test(operator: 4, a: a, b: b, go: go, yes: yes, no: no);
+}
+
+script time_test_greater {
+    in go;
+    out yes;
+    out no;
+    local a: time;
+    local b: time;
+    inline it: time_test(operator: 5, a: a, b: b, go: go, yes: yes, no: no);
+}
+
+script time_test_at_least {
+    in go;
+    out yes;
+    out no;
+    local a: time;
+    local b: time;
+    inline it: time_test(operator: 6, a: a, b: b, go: go, yes: yes, no: no);
 }

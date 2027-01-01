@@ -381,8 +381,7 @@ nmf_pin_t nmf_block_branch_pin(nmf_graph_t *g, const char *node, nmf_pin_t condi
     nmf_pin_t entry = {0};
     nmf_graph_stamp(g,
                     &(nmf_stamp_t){
-                        .body = nmf_templates_body(g->templates, NMF_TEMPLATE_BRANCH,
-                                                   NMF_TYPE_BOOL),
+                        .body = nmf_templates_body(g->templates, NMF_TEMPLATE_BRANCH, 0),
                         .actuals = (nmf_pin_t[]){condition, {0}, yes, no},
                         .names = &(nmf_stamp_name_t){.given = node},
                         .first = first},
@@ -398,7 +397,7 @@ nmf_pin_t nmf_block_fork(nmf_graph_t *g, const char *kind, unsigned slot, nmf_pi
     nmf_pin_t entry = {0};
     nmf_graph_stamp(g,
                     &(nmf_stamp_t){
-                        .body = nmf_templates_body(g->templates, NMF_TEMPLATE_FORK, NMF_TYPE_INVALID),
+                        .body = nmf_templates_body(g->templates, NMF_TEMPLATE_FORK, 0),
                         .actuals = (nmf_pin_t[]){{0}, next, also},
                         .names = &(nmf_stamp_name_t){.kind = kind, .slot = slot}},
                     &entry);
@@ -421,7 +420,7 @@ nmf_pin_t nmf_block_relay(nmf_graph_t *g, const char *node)
     nmf_pin_t entry = {0};
     nmf_graph_stamp(g,
                     &(nmf_stamp_t){
-                        .body = nmf_templates_body(g->templates, NMF_TEMPLATE_RELAY, NMF_TYPE_INVALID),
+                        .body = nmf_templates_body(g->templates, NMF_TEMPLATE_RELAY, 0),
                         .actuals = (nmf_pin_t[]){{0}},
                         .names = &(nmf_stamp_name_t){.given = node}},
                     &entry);
@@ -449,7 +448,7 @@ nmf_pin_t nmf_block_match(nmf_graph_t *g, nmf_pin_t value, const char *key, nmf_
     nmf_pin_t entry = {0};
     nmf_graph_stamp(g,
                     &(nmf_stamp_t){
-                        .body = nmf_templates_body(g->templates, NMF_TEMPLATE_MATCH, NMF_TYPE_INVALID),
+                        .body = nmf_templates_body(g->templates, NMF_TEMPLATE_MATCH, 0),
                         .actuals = (nmf_pin_t[]){value, nmf_named(key), {0}, yes, no},
                         .names = &(nmf_stamp_name_t){.kind = "integer_match"}},
                     &entry);
@@ -461,18 +460,15 @@ nmf_pin_t nmf_block_time_math(nmf_graph_t *g, nmf_time_math_t operation, const c
 {
     if (g->failed)
         return (nmf_pin_t){0};
-    const char *node = nmf_graph_name(g, "time_math", 0);
-    nmf_ast_items_t *ports = nmf_graph_node(g, node, "Mini Calculator", "In", false);
-    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Out");
-    nmf_node_integer(g, ports, NMF_PORT_IN, "Operator", "Binary Operator", operation);
-    nmf_node_field(g, ports, NMF_PORT_IN, "a", "time");
-    nmf_node_field(g, ports, NMF_PORT_IN, "b", "time");
-    nmf_node_field(g, ports, NMF_PORT_OUT, "x", "time");
-    nmf_graph_link(g, nmf_named(a), nmf_pin(node, "pin", 1));
-    nmf_graph_link(g, nmf_named(b), nmf_pin(node, "pin", 2));
-    nmf_graph_link(g, nmf_pin(node, "pout", 0), nmf_named(result));
-    nmf_graph_link(g, nmf_pin(node, "out", 0), next);
-    return nmf_pin(node, "in", 0);
+    nmf_pin_t entry = {0};
+    nmf_graph_stamp(g,
+                    &(nmf_stamp_t){
+                        .body = nmf_templates_body(g->templates, NMF_TEMPLATE_TIME_MATH, operation),
+                        .actuals = (nmf_pin_t[]){nmf_named(a), nmf_named(b), nmf_named(result), {0},
+                                                 next},
+                        .names = &(nmf_stamp_name_t){.kind = "time_math"}},
+                    &entry);
+    return entry;
 }
 
 nmf_pin_t nmf_block_time_test(nmf_graph_t *g, nmf_time_test_t operation, const char *a,
@@ -480,16 +476,12 @@ nmf_pin_t nmf_block_time_test(nmf_graph_t *g, nmf_time_test_t operation, const c
 {
     if (g->failed)
         return (nmf_pin_t){0};
-    const char *node = nmf_graph_name(g, "time_test", 0);
-    nmf_ast_items_t *ports = nmf_graph_node(g, node, "Test", "In", false);
-    nmf_node_pulse(g, ports, NMF_PORT_OUT, "True");
-    nmf_node_pulse(g, ports, NMF_PORT_OUT, "False");
-    nmf_node_integer(g, ports, NMF_PORT_IN, "Test", "Comparison Operator", operation);
-    nmf_node_field(g, ports, NMF_PORT_IN, "A", "time");
-    nmf_node_field(g, ports, NMF_PORT_IN, "B", "time");
-    nmf_graph_link(g, nmf_named(a), nmf_pin(node, "pin", 1));
-    nmf_graph_link(g, nmf_named(b), nmf_pin(node, "pin", 2));
-    nmf_graph_link(g, nmf_pin(node, "out", 0), yes);
-    nmf_graph_link(g, nmf_pin(node, "out", 1), no);
-    return nmf_pin(node, "in", 0);
+    nmf_pin_t entry = {0};
+    nmf_graph_stamp(g,
+                    &(nmf_stamp_t){
+                        .body = nmf_templates_body(g->templates, NMF_TEMPLATE_TIME_TEST, operation),
+                        .actuals = (nmf_pin_t[]){nmf_named(a), nmf_named(b), {0}, yes, no},
+                        .names = &(nmf_stamp_name_t){.kind = "time_test"}},
+                    &entry);
+    return entry;
 }

@@ -19,12 +19,18 @@ typedef struct formal {
 /* One shape: the script that expands it, and what the script has to hold. */
 typedef struct contract {
     nmf_template_t template;
-    nmf_type_t type; /* NMF_TYPE_INVALID for a template that takes none. */
+    int argument; /* The template's static argument, or NONE when it takes none. */
     const char *script;
     size_t nodes;
     const formal_t *formals;
     size_t formal_count;
+    /* The input of the first node for which the script has to write the
+     * argument as a number, or NULL when the argument is not a number the
+     * shape holds. */
+    const char *holder;
 } contract_t;
+
+enum { NONE = -1 };
 
 #define FORMALS(list) list, sizeof(list) / sizeof(*(list))
 
@@ -37,16 +43,35 @@ static const formal_t relay_formals[] = {{"go", SOURCE}};
 static const formal_t match_formals[] = {
     {"value", READ}, {"key", READ}, {"go", SOURCE}, {"yes", SINK}, {"no", SINK}};
 
+static const formal_t time_math_formals[] = {
+    {"a", READ}, {"b", READ}, {"result", WRITE}, {"go", SOURCE}, {"next", SINK}};
+static const formal_t time_test_formals[] = {
+    {"a", READ}, {"b", READ}, {"go", SOURCE}, {"yes", SINK}, {"no", SINK}};
+
+#define TIME_MATH(operation, script) \
+    {NMF_TEMPLATE_TIME_MATH, operation, script, 1, FORMALS(time_math_formals), "Operator"}
+#define TIME_TEST(operation, script) \
+    {NMF_TEMPLATE_TIME_TEST, operation, script, 1, FORMALS(time_test_formals), "Test"}
+
 static const contract_t contracts[] = {
-    {NMF_TEMPLATE_COPY, NMF_TYPE_INT, "copy_int", 1, FORMALS(copy_formals)},
-    {NMF_TEMPLATE_COPY, NMF_TYPE_BOOL, "copy_bool", 1, FORMALS(copy_formals)},
-    {NMF_TEMPLATE_COPY, NMF_TYPE_TIME, "copy_time", 1, FORMALS(copy_formals)},
-    {NMF_TEMPLATE_COPY, NMF_TYPE_VEC3, "copy_vec3", 1, FORMALS(copy_formals)},
-    {NMF_TEMPLATE_COPY, NMF_TYPE_OBJECT, "copy_object", 1, FORMALS(copy_formals)},
-    {NMF_TEMPLATE_BRANCH, NMF_TYPE_INVALID, "branch_bool", 1, FORMALS(branch_formals)},
-    {NMF_TEMPLATE_FORK, NMF_TYPE_INVALID, "fork_nop", 1, FORMALS(fork_formals)},
-    {NMF_TEMPLATE_RELAY, NMF_TYPE_INVALID, "relay_nop", 1, FORMALS(relay_formals)},
-    {NMF_TEMPLATE_MATCH, NMF_TYPE_INVALID, "match_int", 1, FORMALS(match_formals)},
+    {NMF_TEMPLATE_COPY, NMF_TYPE_INT, "copy_int", 1, FORMALS(copy_formals), NULL},
+    {NMF_TEMPLATE_COPY, NMF_TYPE_BOOL, "copy_bool", 1, FORMALS(copy_formals), NULL},
+    {NMF_TEMPLATE_COPY, NMF_TYPE_TIME, "copy_time", 1, FORMALS(copy_formals), NULL},
+    {NMF_TEMPLATE_COPY, NMF_TYPE_VEC3, "copy_vec3", 1, FORMALS(copy_formals), NULL},
+    {NMF_TEMPLATE_COPY, NMF_TYPE_OBJECT, "copy_object", 1, FORMALS(copy_formals), NULL},
+    {NMF_TEMPLATE_BRANCH, NONE, "branch_bool", 1, FORMALS(branch_formals), NULL},
+    {NMF_TEMPLATE_FORK, NONE, "fork_nop", 1, FORMALS(fork_formals), NULL},
+    {NMF_TEMPLATE_RELAY, NONE, "relay_nop", 1, FORMALS(relay_formals), NULL},
+    {NMF_TEMPLATE_MATCH, NONE, "match_int", 1, FORMALS(match_formals), NULL},
+    TIME_MATH(NMF_TIME_ADD, "time_math_add"),
+    TIME_MATH(NMF_TIME_SUBTRACT, "time_math_subtract"),
+    TIME_MATH(NMF_TIME_MULTIPLY, "time_math_multiply"),
+    TIME_TEST(NMF_TIME_EQUAL, "time_test_equal"),
+    TIME_TEST(NMF_TIME_NOT_EQUAL, "time_test_not_equal"),
+    TIME_TEST(NMF_TIME_LESS, "time_test_less"),
+    TIME_TEST(NMF_TIME_AT_MOST, "time_test_at_most"),
+    TIME_TEST(NMF_TIME_GREATER, "time_test_greater"),
+    TIME_TEST(NMF_TIME_AT_LEAST, "time_test_at_least"),
 };
 enum { CONTRACTS = sizeof(contracts) / sizeof(*contracts) };
 
@@ -342,6 +367,23 @@ static bool read_values(reading_t *r, size_t at)
     return true;
 }
 
+/* The shape of one operator has to hold that operator: the script's name
+ * says which it is, and only the number it writes makes it so. */
+static bool holds_argument(reading_t *r)
+{
+    const contract_t *c = r->contract;
+    if (!c->holder)
+        return true;
+    const open_node_t *node = &r->body->nodes[0];
+    for (size_t i = 0; i < node->ports.count; i++) {
+        const nmf_ast_item_t *port = node->ports.data[i];
+        if (in_lane(port, lane_pin) && !strcmp(port->as.port.name.text.data, c->holder))
+            return (node->written[i] && node->numbers[i] == c->argument) ||
+                   refuse(r, "does not write the number of the operator it is the shape of");
+    }
+    return refuse(r, "has no input for the operator it is the shape of");
+}
+
 /* Whether one link is issued before another. */
 static bool before(const placed_t *a, const placed_t *b)
 {
@@ -442,6 +484,7 @@ static bool read_script(reading_t *r)
     }
     for (size_t node = 0; ok && node < body->node_count; node++)
         ok = read_values(r, node);
+    ok = ok && holds_argument(r);
     free(placed);
     free(entered);
     return ok;
@@ -514,11 +557,11 @@ void nmf_templates_destroy(nmf_templates_t *t)
 }
 
 const nmf_open_body_t *nmf_templates_body(const nmf_templates_t *t, nmf_template_t template,
-                                          nmf_type_t type)
+                                          int argument)
 {
     for (size_t i = 0; t && i < CONTRACTS; i++)
         if (contracts[i].template == template &&
-            (contracts[i].type == NMF_TYPE_INVALID || contracts[i].type == type))
+            (contracts[i].argument == NONE || contracts[i].argument == argument))
             return &t->bodies[i];
     return NULL;
 }

@@ -23,6 +23,8 @@ typedef enum nmf_template {
     NMF_TEMPLATE_FORK,   /* go, next, also */
     NMF_TEMPLATE_RELAY,  /* go */
     NMF_TEMPLATE_MATCH,  /* value, key, go, yes, no */
+    NMF_TEMPLATE_TIME_MATH, /* a, b, result, go, next */
+    NMF_TEMPLATE_TIME_TEST, /* a, b, go, yes, no */
     NMF_TEMPLATE_COUNT
 } nmf_template_t;
 
@@ -41,10 +43,11 @@ nmf_status_t nmf_templates_program(const nmf_libraries_t *libraries, nmf_program
 nmf_templates_t *nmf_templates_create(const nmf_ast_t *expanded, nmf_buffer_t *why);
 void nmf_templates_destroy(nmf_templates_t *);
 
-/* The shape of a template for values of `type`, which a template that takes
- * no type ignores. */
-const nmf_open_body_t *nmf_templates_body(const nmf_templates_t *, nmf_template_t,
-                                          nmf_type_t type);
+/* The shape of a template for its static argument: the nmf_type_t a copy is
+ * made of, the operator of a block on times as its enum numbers it. A
+ * template that takes none ignores it. NULL when the library has no shape
+ * for the argument. */
+const nmf_open_body_t *nmf_templates_body(const nmf_templates_t *, nmf_template_t, int argument);
 /* How many nodes a shape has, and how many of its parameters are a `source`. */
 size_t nmf_open_body_nodes(const nmf_open_body_t *);
 size_t nmf_open_body_entries(const nmf_open_body_t *);
