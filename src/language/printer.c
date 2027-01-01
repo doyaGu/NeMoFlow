@@ -550,7 +550,9 @@ static void type_name(out_t *b, nmf_ast_type_name_t type)
  * there, else the expression. */
 static void endpoint(out_t *b, const nmf_ast_expr_t *e, const nmf_ast_record_t *record)
 {
-    if (e->saved_anchor) {
+    /* A region's source names a position that is not a slot of the graph
+     * of the route from the region's root, as an anchored script does. */
+    if (e->saved_anchor || (b->physical_routes && e->kind == NMF_EXPR_PATH && e->as.path.rooted)) {
         text(b, "anchor(");
         expression(b, e);
         text(b, ")");

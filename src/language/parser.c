@@ -2170,6 +2170,21 @@ static void physical_route(parser_t *p, nmf_ast_item_t *item)
 {
     if (word(p, "data")) {
         saved_connection(p, item);
+        /* One end may be a position found from the region's root: the
+         * route reads it or writes it, and the other end is a slot here. */
+        nmf_ast_expr_t *from = item->as.connect.from, *to = item->as.connect.to;
+        if (p->failed || !from || !to)
+            return;
+        if (from->saved_anchor && to->saved_anchor) {
+            fail_at(p, to->span, "A saved data route has a slot of its graph at one end");
+            return;
+        }
+        nmf_ast_expr_t *position = from->saved_anchor ? from : to->saved_anchor ? to : NULL;
+        if (position) {
+            position->as.path.rooted = true;
+            item->as.connect.remote_from = position == from;
+            item->as.connect.remote_to = position == to;
+        }
         return;
     }
     if (!need_word(p, "pulse"))

@@ -48,6 +48,7 @@ typedef struct declaring {
     nmf_diagnostic_t *d;
     written_t at;
     bool bound; /* Physical bindings in an indexed document. */
+    bool region; /* The root is the one graph or node of a region. */
     pending_remote_t *remotes;
     size_t remote_count, remote_capacity;
 } declaring_t;
@@ -1832,7 +1833,11 @@ static nmf_status_t resolve_remotes(declaring_t *c)
         c->at = r->at;
         int found = -1;
         bool here = e->as.path.rooted;
-        if (complete && here)
+        /* A region's root is its graph, which a path from the root names first. */
+        if (complete && here && c->region)
+            found = n > 1 && eq(path[0], s->roles[s->root].name)
+                        ? nmf_structure_path(s, s->root, path + 1, n - 1) : -1;
+        else if (complete && here)
             found = nmf_structure_path(s, s->root, path, n);
         if (complete && r->owner >= 0 && !here && !e->as.path.script_site)
             for (int k = nmf_structure_named(s, r->owner, path[0]); k >= 0; k = nmf_structure_named_next(s, k))
@@ -1848,7 +1853,7 @@ static nmf_status_t resolve_remotes(declaring_t *c)
             status = fail(c, "the qualified path names no slot of that graph or node");
         else if (here && r->reads) {
             status = wire(c, r->owner, found, r->role);
-            if (status == NMF_OK && e->as.path.bound_slot)
+            if (status == NMF_OK && (e->as.path.bound_slot || c->region))
                 restore_wire_order(s, r->wire_position + inserted++);
         } else if (here) {
             const nmf_role_t *dst = &s->roles[found];
@@ -2015,6 +2020,7 @@ nmf_status_t nmf_structure_declare_region(nmf_structure_t *s, const nmf_objects_
                                           const nmf_ast_t *region, nmf_diagnostic_t *d)
 {
     declaring_t c = begun(s, objects, d);
+    c.region = true;
     s->standalone = false;
     /* Three references, the removal of the link, the graph and the two
      * connections that take the link's place. */

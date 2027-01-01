@@ -1933,7 +1933,7 @@ set(inline_data [=[
     }
 ]=])
 overlay(inline-data.nmf "${first}${inline_data}${first_wires}")
-foreach(case IN ITEMS pulses export)
+foreach(case IN ITEMS pulses export data)
     run(0 check inline-${case}.nmf base.nms --managed)
     managed(0 inline-${case}.nmf base.nms inline-${case}.nms MATCHES "region created")
     ledger(inline-${case}.nms bridge=active)
@@ -1941,9 +1941,16 @@ foreach(case IN ITEMS pulses export)
     same_file(inline-${case}.nms inline-${case}-again.nms)
 endforeach()
 
-# A region's source has no form yet for a position named by its path, with
-# or without an instance: the graph is refused, as it is for a nested graph's.
-run(2 check inline-data.nmf base.nms --managed MATCHES "E_FLOW_STRUCTURE: unbound/ambiguous data endpoint")
+# A position an instance is given is not a slot of the instance's node: the
+# region's source finds it from the region's root.
+file(READ "${SCRATCH}/inline-data.nms.flow-map.json" inline_map)
+foreach(stored IN ITEMS
+        [[physical data anchor\(bridge\.a\) -> \\"@move\.copy\\"\.pin\[\\"pIn 0\\"\];]]
+        [[physical data \\"@move\.copy\\"\.pout\[\\"pOut 0\\"\] -> anchor\(bridge\.b\);]])
+    if(NOT inline_map MATCHES "${stored}")
+        message(SEND_ERROR "The region's records lack ${stored}")
+    endif()
+endforeach()
 
 # An instance is known by its name, not by where it is written: text added
 # before it leaves the roles of its members, and so the file, as they were.
@@ -2003,3 +2010,47 @@ if(NOT inline_back MATCHES "node hop: Nop;" OR NOT inline_back MATCHES "node \"l
 endif()
 managed(0 inline-names.nmf inline-names.nms inline-names-again.nms MATCHES "region reused")
 same_file(inline-names.nms inline-names-again.nms)
+
+# ---- Positions outside the graph of a route ---------------------------------
+# A node reads and writes a slot of a nested graph, and a nested graph is given
+# slots of the region's graph: each route finds the position from the root.
+set(region_positions [=[
+    graph bridge {
+        in Activate; out Done;
+        local seen: int = 0; local given: int = 2; local taken: int = 0;
+        graph store { export inout local kept: int = 0; }
+        graph inner(read from: int = given, write to: int = taken) {
+            in In; out Out;
+            node pass: Identity(from) writes to;
+            In -> pass -> Out;
+        }
+        node set: Identity(1) writes store.kept;
+        node get: Identity(store.kept) writes seen;
+        Activate -> set -> get -> inner.in[0];
+        inner.out[0] -> Done;
+    }
+]=])
+overlay(region-positions.nmf "${first}${region_positions}${first_wires}")
+run(0 check region-positions.nmf base.nms --managed)
+managed(0 region-positions.nmf base.nms region-positions.nms MATCHES "region created")
+ledger(region-positions.nms bridge=active)
+file(READ "${SCRATCH}/region-positions.nms.flow-map.json" positions_map)
+foreach(stored IN ITEMS
+        [[physical data set\.pout\[\\"pOut 0\\"\] -> anchor\(bridge\.store\.kept\);]]
+        [[physical data anchor\(bridge\.store\.kept\) -> get\.pin\[\\"pIn 0\\"\];]]
+        [[physical data anchor\(bridge\.given\) -> pass\.pin\[\\"pIn 0\\"\];]]
+        [[physical data pass\.pout\[\\"pOut 0\\"\] -> anchor\(bridge\.taken\);]]
+        [[physical data get\.pout\[\\"pOut 0\\"\] -> seen;]])
+    if(NOT positions_map MATCHES "${stored}")
+        message(SEND_ERROR "The region's records lack ${stored}")
+    endif()
+endforeach()
+run(0 decompile region-positions.nms --view -o region-positions.view.txt)
+file(READ "${SCRATCH}/region-positions.view.txt" positions_view)
+foreach(line IN ITEMS "kept = 1" "seen = kept" "taken = 2")
+    if(NOT positions_view MATCHES "\n +${line}\n")
+        message(SEND_ERROR "The region does not say ${line}:\n${positions_view}")
+    endif()
+endforeach()
+managed(0 region-positions.nmf region-positions.nms region-positions-again.nms MATCHES "region reused")
+same_file(region-positions.nms region-positions-again.nms)

@@ -624,6 +624,42 @@ static void test_regions(void)
               strstr(m.host.log.data, " \"count\"\n") && !strstr(m.host.log.data, "@pass"));
         nmf_ast_destroy(region);
     }
+    /* A route reads or writes a position outside its graph by a path from
+     * the region's root, which the path names first. */
+#define POSITION_REGION(route)                                                                     \
+    "overlay Probe for script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "              \
+    "dst:graph=path(\"Target\");ref old:edge="                                                     \
+    "edge(src.out[0],dst.in[0],initial_delay:0,current_delay:0);delete old;graph bridge {in "      \
+    "Activate;out Done;local kept: int = 1;graph inner {pin given: int;physical data " route ";}"  \
+    "physical pulse Activate -> Done;}physical pulse src.out[0] -> bridge.in[0];"                  \
+    "physical pulse bridge.out[0] -> dst.in[0];}"
+    region = physical(POSITION_REGION("anchor(bridge.kept) -> given"));
+    CHECK(region != NULL);
+    if (region) {
+        CHECK(nmf_structure_declare_region(&m.s, &objects, region, &m.d) == NMF_OK);
+        CHECK(m.s.wire_count == 1 && !strcmp(m.s.roles[m.s.wires[0].from].name, "kept") &&
+              m.s.roles[m.s.wires[0].from].parent == m.s.root &&
+              !strcmp(m.s.roles[m.s.wires[0].to].name, "given"));
+        nmf_ast_destroy(region);
+    }
+    static const char *const lost[] = {POSITION_REGION("anchor(other.kept) -> given"),
+                                       POSITION_REGION("anchor(bridge.lost) -> given"),
+                                       POSITION_REGION("anchor(bridge.inner.kept) -> given")};
+    for (size_t i = 0; i < sizeof(lost) / sizeof(*lost); i++) {
+        region = physical(lost[i]);
+        CHECK(region && nmf_structure_declare_region(&m.s, &objects, region, &m.d) ==
+                            NMF_INVALID_SOURCE &&
+              strstr(detail(&m.d), "the qualified path names no slot of that graph or node"));
+        nmf_ast_destroy(region);
+    }
+    /* Without the form the same words are a slot of the route's own graph. */
+    region = physical(POSITION_REGION("bridge.kept -> given"));
+    CHECK(region && nmf_structure_declare_region(&m.s, &objects, region, &m.d) ==
+                        NMF_INVALID_SOURCE &&
+          strstr(detail(&m.d), "unbound/ambiguous data endpoint"));
+    nmf_ast_destroy(region);
+    CHECK(!physical(POSITION_REGION("anchor(bridge.kept) -> anchor(bridge.kept)")));
+#undef POSITION_REGION
     /* A message is addressed to the one saved object of the name written. */
     static const char listening[] =
         "overlay Probe for script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "
