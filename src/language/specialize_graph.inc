@@ -699,7 +699,7 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
         charge(e, s->span);
         continuation_t rest = {.scope = e, .rest = {input.items + i + 1, input.count - i - 1, false},
                                .next = tail};
-        bool split = e->action && !e->action_loop;
+        bool split = e->action && !e->action_loop && !e->joined;
         if (s->kind == NMF_STMT_CALL || s->action_call) {
             expr_t *x = s->kind == NMF_STMT_CALL ? s->as.call :
                         s->kind == NMF_STMT_LET ? s->as.let.value : s->as.if_let.value;
@@ -722,6 +722,8 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
             if (rest.rest.count)
                 error(e, rest.rest.items[0]->span, "Unreachable after action exit", NULL);
             finish_action(e, s->payload, s->kind == NMF_STMT_REJECT, s->span);
+            if (e->action_loop || e->joined)
+                e->unreachable = true;
             goto complete;
         }
         switch (s->kind) {
@@ -832,7 +834,13 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
             no.unreachable |= bottom(value.range);
             narrow(&yes, cond, true);
             narrow(&no, cond, false);
-            if (split) {
+            bool rejoin = split && e->action->terminal && !returns(s->as.branch.then) &&
+                          !returns(s->as.branch.otherwise);
+            if (rejoin) {
+                yes.joined++;
+                no.joined++;
+            }
+            if (split && !rejoin) {
                 /* Resume in the narrowed parent, without branch-local bindings. */
                 continuation_t pass = rest, fail = rest;
                 pass.scope = &yes;
@@ -972,7 +980,7 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
             bind(&loop, s->as.loop.name, index, true, false);
             if (e->action) {
                 int64_t count = action_trips(e, s, a.range, b.range, step);
-                if (escapes) {
+                if (escapes && !(e->action->terminal && !returns(s->as.loop.body))) {
                     expand_loop(e, s, &rest, &loop, a, b, step, index, (size_t)count);
                     goto complete;
                 }
@@ -1054,7 +1062,7 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
     }
     if (tail)
         splice(e, resume(tail));
-    else if (e->action && !e->action_loop)
+    else if (e->action && !e->action_loop && !e->joined)
         finish_action(e, NULL, false, e->action->def->root->name.span);
 complete:
     --c->expansion_depth;

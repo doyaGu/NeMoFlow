@@ -126,6 +126,44 @@ action seek(inout dst:int,x:int)->int {
     build("unhandled", script("call fails(dst:write n,x:n) else {emit missed;return;}",
           "action fails(write dst:int,x:int) rejects {dst=x+1; dst=x/(x-x);}"),
           scenario="expect fault yes\nexpect emits\nexpect reg n 4")
+    # A rejection that ends the handler never resumes a caller, so such a call
+    # rejoins after its branches and keeps its loops. What follows a branch is
+    # lowered once; the same action bound to a Result still takes every path.
+    sweep = """
+action sweep(inout dst:int,limit:int) rejects {
+    for i in 0..COUNT {
+        if i>=limit {reject;}
+        if limit>i+6||limit<i+2 {dst=dst+i+1;}
+    }
+    dst=dst+100;
+}"""
+    guarded = script("call sweep(dst:inout n,limit:bound) else {emit missed;return;}", sweep,
+                     "pin bound:int=9;")
+    outcome = ("expect emits done\nexpect reg n 109\ninput bound 2\nvisit 3 0 go\n"
+               "expect emits missed\nexpect fault no\nexpect reg n 111")
+    short = build("rejoin", guarded.replace("COUNT", "4"), scenario=outcome)
+    long = build("rejoinLong", guarded.replace("COUNT", "8"), scenario=outcome)
+    assert long.stat().st_size < 2 * short.stat().st_size, (short.stat().st_size, long.stat().st_size)
+    build("rejoinBound", script("let r=call sweep(dst:inout n,limit:bound);"
+          "match r {Ok(_)=>{} Err(_)=>{emit missed;return;}}", sweep, "pin bound:int=9;")
+          .replace("COUNT", "4"), scenario=outcome)
+    build("rejoinNested", script("call walk(dst:inout n,first:bound) else {emit missed;return;}", """
+action step(inout dst:int,x:int) rejects {
+    if x>5 {if x>8 {reject;} dst=dst+1;}
+    dst=dst+2;
+}
+action walk(inout dst:int,first:int) rejects {
+    for i in 0..3 {call step(dst:inout dst,x:first+i) else {reject;}}
+    dst=dst+50;
+}""", "pin bound:int=6;"), scenario="expect emits done\nexpect reg n 62\ninput bound 7\n"
+          "visit 3 0 go\nexpect emits missed\nexpect fault no\nexpect reg n 68")
+    build("rejoinReturn", script("let v=call pick(dst:inout n,x:other) else {emit missed;return;} other=v;", """
+action pick(inout dst:int,x:int)->int rejects {
+    if x>100 {reject;}
+    if x>5 {dst=dst+1;return 1;}
+    dst=dst+2;
+    return 2;
+}"""), scenario="expect emits done\nexpect reg n 4\nexpect reg other 1")
     build("conditional", script(f"if let Ok(p)={call} {{other=p.second;}}", change),
           scenario="expect reg other 7")
     build("variant", script("let q=make M::A(n); match q {B()=>{other=1/0;} A(x)=>{other=x;}}",

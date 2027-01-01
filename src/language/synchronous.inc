@@ -17,7 +17,21 @@ typedef struct invocation {
     stmt_t *site;
     continuation_t *caller;
     bool success, rejection;
+    /* Every rejection ends the enclosing handler, so it never resumes a caller. */
+    bool terminal;
 } invocation_t;
+
+static bool action_return(const stmt_t *s, void *unused)
+{
+    (void)unused;
+    return s->kind == NMF_STMT_RETURN;
+}
+
+static bool returns(body_t b)
+{
+    const nmf_ast_search_t q = {.statement = action_return};
+    return nmf_ast_search_block(&q, b);
+}
 
 static body_t sequence(env_t *, body_t, bool, continuation_t *);
 
@@ -148,7 +162,7 @@ static void finish_action(env_t *e, expr_t *payload, bool failed, nmf_span_t at)
 {
     invocation_t *f = e->action;
     bool rejects = f->def->root->as.block.rejects;
-    if (e->action_loop)
+    if ((e->action_loop || e->joined) && !(failed && f->terminal))
         error(e, at, "Cannot escape an action through a loop back edge", NULL);
     if (failed && !rejects)
         error(e, at, "reject requires a rejects signature", NULL);
@@ -283,6 +297,8 @@ static bool invoke_action(env_t *e, stmt_t *s, expr_t *x, continuation_t *k)
     env_t body = child(d->env);
     body.symbolic = e->symbolic;
     invocation_t frame = {.def = d, .result = resolve(&body, r->as.block.result), .site = s, .caller = k};
+    frame.terminal = !e->symbolic && (!r->as.block.rejects ||
+                     (s->guard && (!e->action || (e->action->terminal && !returns(*s->guard)))));
     body.action = &frame;
     for (size_t i = 0; i < args.count; ++i) {
         expr_t *key = args.items[i].key, *arg = args.items[i].value;

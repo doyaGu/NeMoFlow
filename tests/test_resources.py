@@ -248,6 +248,26 @@ script Demo for &lvl {
         call R.removeEqual(field:h,value:true);
         call R.drop(field:h);""").replace("[[9]]", "[[9],[12]]"),
         ["pass 0 12 1 4 3 0", "pass 1 12 0 1 0 1"])
+    # The same scan as an action called with a guard and written in the handler:
+    # a branch around a checked store rejoins in both, with the same accesses.
+    scan = """let h=call R.appendFlag(table:TABLE,name:"excluded");
+        for i in 0..2 {
+            let p=fetch(TABLE[i].points) else {LEAVE;}
+            if p<10 {store(TABLE[i,h],true) else {LEAVE;}}
+        }
+        call R.removeEqual(field:h,value:true);
+        call R.drop(field:h);"""
+    called = "import Rows as R; " + fixed("call mark(t:data) else {return;}",
+        "action mark(object t:Table) rejects {" + scan.replace("TABLE", "t").replace("LEAVE", "reject") + "}")
+    inline = rows(scan.replace("TABLE", "data").replace("LEAVE", "return"))
+    for key, source in (("markCalled", called), ("markInline", inline)):
+        execute(key, source.replace("[[9]]", "[[9],[12]]"), ["pass 0 12 3 4 3 0", "pass 1 12 0 1 0 1"])
+    build("branchDrop", "import Rows as R; " + fixed("call A(t:data) else {return;}", """
+action A(object t:Table) rejects {
+    let h=call R.appendFlag(table:t,name:"excluded");
+    if true {call R.drop(field:h);}
+    store(t[0,h],true) else {reject;}
+}"""), "live column handle", *ext)
     execute("filter", rows("call R.removeBelow(field:data.points,value:10);").replace("[[9]]", "[[9],[12]]"),
             ["pass 0 12 1 1 0 0", "pass 1 12 0 1 0 1"])
     video = "import Video as V; " + fixed("""

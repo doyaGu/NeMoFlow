@@ -150,6 +150,8 @@ struct env {
     bool unreachable, pure, symbolic, allow_host_type;
     struct invocation *action;
     unsigned action_loop;
+    /* Inside a branch that rejoins its action: no split, no exit but a terminating rejection. */
+    unsigned joined;
     bool private_scope;
     nmf_ast_block_t *prefix;
     size_t *prefix_capacity;
@@ -383,6 +385,7 @@ static env_t child(env_t *parent)
                    .allow_host_type = parent->allow_host_type,
                    .action = parent->action,
                    .action_loop = parent->action_loop,
+                   .joined = parent->joined,
                    .private_scope = parent->private_scope,
                    .symbolic = parent->symbolic,
                    .prefix = parent->prefix,
