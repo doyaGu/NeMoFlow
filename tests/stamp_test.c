@@ -121,6 +121,19 @@ static nmf_pin_t time_test_by_hand(nmf_graph_t *g, nmf_time_test_t operation, co
     return nmf_pin(node, "in", 0);
 }
 
+static void counter_by_hand(nmf_graph_t *g, const char *counter, const char *count)
+{
+    nmf_ast_items_t *ports = nmf_graph_node(g, counter, "Counter", "In", false);
+    nmf_node_pulse(g, ports, NMF_PORT_IN, "Loop In");
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Out");
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Loop Out");
+    nmf_node_field(g, ports, NMF_PORT_IN, "Count", "int");
+    nmf_graph_link(g, nmf_named(count), nmf_pin(counter, "pin", 0));
+    nmf_node_integer(g, ports, NMF_PORT_IN, "Start Index", "int", 1);
+    nmf_node_integer(g, ports, NMF_PORT_IN, "Step", "int", 1);
+    nmf_node_integer(g, ports, NMF_PORT_OUT, "Value", "int", 0);
+}
+
 /* ---- One graph built both ways ----------------------------------------- */
 
 static bool same_pin(nmf_pin_t a, nmf_pin_t b)
@@ -166,6 +179,10 @@ static bool build(nmf_graph_t *g, bool by_hand, nmf_pin_t *entries, size_t *coun
                                       : nmf_block_match(g, value, "key", yes, no);
     }
     entries[(*count)++] = by_hand ? relay_by_hand(g, "$flow.join") : nmf_block_relay(g, "$flow.join");
+    if (by_hand)
+        counter_by_hand(g, "$flow.turns", "limit");
+    else
+        nmf_block_counter(g, "$flow.turns", "limit");
     /* Every operator of the blocks on times, with and without what follows. */
     for (int operation = NMF_TIME_ADD; operation <= NMF_TIME_MULTIPLY; operation++)
         for (unsigned form = 0; form < 2; form++) {
@@ -221,7 +238,8 @@ static void test_stamped(const nmf_templates_t *templates)
           strstr(expected, "\"Switch On Parameter\"") && strstr(expected, "\"Float epsilon\"") &&
           strstr(expected, "\"$flow.join\"") && strstr(expected, "\"$flow.emit.0.") &&
           strstr(expected, "\"Mini Calculator\"") && strstr(expected, "\"Binary Operator\" = 3") &&
-          strstr(expected, "\"Comparison Operator\" = 6"));
+          strstr(expected, "\"Comparison Operator\" = 6") && strstr(expected, "\"$flow.turns\"") &&
+          strstr(expected, "\"Start Index\": int = 1") && strstr(expected, "Value: int = 0"));
     if (expected && made && strcmp(expected, made))
         fprintf(stderr, "--- by hand\n%s--- stamped\n%s", expected, made);
     nmf_free(expected);
@@ -249,6 +267,9 @@ static void test_bodies(const nmf_templates_t *templates)
         CHECK(body && body != branch && nmf_open_body_nodes(body) == 1 &&
               nmf_open_body_entries(body) == 1);
     }
+    /* The counter stands in no path: it has a node and no entry. */
+    const nmf_open_body_t *counter = nmf_templates_body(templates, NMF_TEMPLATE_COUNTER, 0);
+    CHECK(counter && nmf_open_body_nodes(counter) == 1 && nmf_open_body_entries(counter) == 0);
     /* A block on times has one shape for each operator and none for others. */
     const nmf_open_body_t *seen[9] = {0};
     size_t operators = 0;
@@ -350,6 +371,8 @@ static void test_refusals(void)
             "        setting \"Float epsilon\": float = 0.5;",
             "'match_int' has a node that holds a value other than a whole number");
     refused("    nop.out[0] -> also;", "", "'fork_nop' has a parameter that no link uses");
+    refused("        pin Count: int from count;", "        pin Count: int;",
+            "'counter_int' has a parameter that no link uses");
     /* A shape is the operator it writes, whatever its script is called. */
     refused("time_math(operator: 2,", "time_math(operator: 3,",
             "'time_math_subtract' does not write the number of the operator");

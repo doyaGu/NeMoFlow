@@ -106,7 +106,7 @@ nmf_pin_t nmf_block_relay(nmf_graph_t *, const char *node);
 nmf_pin_t nmf_block_match(nmf_graph_t *, nmf_pin_t value, const char *key, nmf_pin_t yes,
                             nmf_pin_t no);
 
-/* Counter v2, from one to count inclusive. */
+/* Counter v2, from one to count inclusive; the caller links its pulses. */
 void nmf_block_counter(nmf_graph_t *g, const char *counter, const char *count);
 
 typedef enum nmf_time_math { NMF_TIME_ADD = 1, NMF_TIME_SUBTRACT = 2, NMF_TIME_MULTIPLY = 3 } nmf_time_math_t;

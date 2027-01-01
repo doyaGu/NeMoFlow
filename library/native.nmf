@@ -101,6 +101,21 @@ inline block time_test(operator: int, read a: time, read b: time,
     test.out[1] -> no;
 }
 
+// A Counter that counts from one to what `count` holds. It stands in no
+// path of its own: whoever stamps it links its pulses.
+inline block counter(read count: int) {
+    node counter: L.Counter {
+        in In;
+        in "Loop In";
+        out Out;
+        out "Loop Out";
+        pin Count: int from count;
+        pin "Start Index": int = 1;
+        pin Step: int = 1;
+        pout Value: int = 0;
+    }
+}
+
 script copy_int {
     in go;
     out next;
@@ -249,4 +264,9 @@ script time_test_at_least {
     local a: time;
     local b: time;
     inline it: time_test(operator: 6, a: a, b: b, go: go, yes: yes, no: no);
+}
+
+script counter_int {
+    local count: int;
+    inline it: counter(count: count);
 }

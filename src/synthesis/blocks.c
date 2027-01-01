@@ -429,15 +429,12 @@ nmf_pin_t nmf_block_relay(nmf_graph_t *g, const char *node)
 
 void nmf_block_counter(nmf_graph_t *g, const char *counter, const char *count)
 {
-    nmf_ast_items_t *ports = nmf_graph_node(g, counter, "Counter", "In", false);
-    nmf_node_pulse(g, ports, NMF_PORT_IN, "Loop In");
-    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Out");
-    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Loop Out");
-    nmf_node_field(g, ports, NMF_PORT_IN, "Count", "int");
-    nmf_graph_link(g, nmf_named(count), nmf_pin(counter, "pin", 0));
-    nmf_node_integer(g, ports, NMF_PORT_IN, "Start Index", "int", 1);
-    nmf_node_integer(g, ports, NMF_PORT_IN, "Step", "int", 1);
-    nmf_node_integer(g, ports, NMF_PORT_OUT, "Value", "int", 0);
+    nmf_graph_stamp(g,
+                    &(nmf_stamp_t){
+                        .body = nmf_templates_body(g->templates, NMF_TEMPLATE_COUNTER, 0),
+                        .actuals = (nmf_pin_t[]){nmf_named(count)},
+                        .names = &(nmf_stamp_name_t){.given = counter}},
+                    NULL);
 }
 
 nmf_pin_t nmf_block_match(nmf_graph_t *g, nmf_pin_t value, const char *key, nmf_pin_t yes,

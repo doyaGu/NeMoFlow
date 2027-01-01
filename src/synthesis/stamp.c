@@ -43,6 +43,7 @@ static const formal_t relay_formals[] = {{"go", SOURCE}};
 static const formal_t match_formals[] = {
     {"value", READ}, {"key", READ}, {"go", SOURCE}, {"yes", SINK}, {"no", SINK}};
 
+static const formal_t counter_formals[] = {{"count", READ}};
 static const formal_t time_math_formals[] = {
     {"a", READ}, {"b", READ}, {"result", WRITE}, {"go", SOURCE}, {"next", SINK}};
 static const formal_t time_test_formals[] = {
@@ -72,6 +73,7 @@ static const contract_t contracts[] = {
     TIME_TEST(NMF_TIME_AT_MOST, "time_test_at_most"),
     TIME_TEST(NMF_TIME_GREATER, "time_test_greater"),
     TIME_TEST(NMF_TIME_AT_LEAST, "time_test_at_least"),
+    {NMF_TEMPLATE_COUNTER, NONE, "counter_int", 1, FORMALS(counter_formals), NULL},
 };
 enum { CONTRACTS = sizeof(contracts) / sizeof(*contracts) };
 
@@ -329,8 +331,9 @@ static bool fed(const nmf_open_body_t *body, size_t node, unsigned slot)
 
 /* What each port of a node holds. An input a link feeds holds at most the
  * value its block gives it, which the link replaces and no file keeps. Any
- * other value has to be a whole number the template writes for an input or
- * a setting: that is the one kind of value a shape is declared with. */
+ * other value has to be a whole number the template writes for an input,
+ * an output or a setting: that is the one kind of value a shape is declared
+ * with. */
 static bool read_values(reading_t *r, size_t at)
 {
     open_node_t *node = &r->body->nodes[at];
@@ -348,10 +351,11 @@ static bool read_values(reading_t *r, size_t at)
                 return refuse(r, "has a node whose input holds a value and is fed");
             continue;
         }
-        if (!pin && port->as.port.lane != NMF_PORT_SETTING)
-            return refuse(r, "has a node whose output holds a value");
+        if (port->as.port.pulse)
+            return refuse(r, "has a node whose pulse holds a value");
         if (!port->as.port.given)
-            return refuse(r, "has a node whose input holds a value and is not fed");
+            return refuse(r, pin ? "has a node whose input holds a value and is not fed"
+                                 : "has a node that holds a value its template does not write");
         const nmf_ast_value_t *number = value->kind == NMF_EXPR_VALUE ? value->as.value : NULL;
         bool whole = number && ((number->kind == NMF_VALUE_UNSIGNED &&
                                  number->as.unsigned_integer <= INT32_MAX) ||

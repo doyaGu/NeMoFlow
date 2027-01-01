@@ -25,6 +25,7 @@ typedef enum nmf_template {
     NMF_TEMPLATE_MATCH,  /* value, key, go, yes, no */
     NMF_TEMPLATE_TIME_MATH, /* a, b, result, go, next */
     NMF_TEMPLATE_TIME_TEST, /* a, b, go, yes, no */
+    NMF_TEMPLATE_COUNTER,   /* count */
     NMF_TEMPLATE_COUNT
 } nmf_template_t;
 
@@ -73,11 +74,12 @@ typedef struct nmf_stamp {
 
 /* Add the shape to the graph. Its nodes are declared in the template's
  * order, each named and then numbered; a whole number the template writes
- * for an input or a setting is the slot's value. Their links follow, node
+ * for an input, an output or a setting is the slot's value. Their links follow, node
  * by node: data inputs, data outputs, pulse outputs, each in slot order,
  * and the links of one slot first to the shape's own nodes, then to its
  * parameters in the order declared. `entries` receives the pin each
- * `source` parameter leads to, in the order declared. */
+ * `source` parameter leads to, in the order declared, and may be NULL for a
+ * shape that has none. */
 void nmf_graph_stamp(nmf_graph_t *, const nmf_stamp_t *, nmf_pin_t *entries);
 
 #endif
