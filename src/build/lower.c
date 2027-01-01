@@ -572,7 +572,12 @@ static nmf_status_t lowered(nmf_prototypes_t *prototypes, const nmf_objects_t *o
                           "Keep Active signature%s",
                           said(why));
 
-    if (!nmf_native_scalar_graph(b, targets, &bindings, arena, out))
+    const struct nmf_templates *templates = nmf_build_library_templates(prototypes, why);
+    if (!templates)
+        return nmf_core_error(report, NMF_UNSUPPORTED,
+                              "E_FLOW_CAPABILITY: native graphs require the shapes of the native "
+                              "library: %s", said(why));
+    if (!nmf_native_scalar_graph(b, targets, &bindings, templates, arena, out))
         return NMF_OUT_OF_MEMORY;
     return bind(prototypes, *out, report);
 }

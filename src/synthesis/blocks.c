@@ -1,5 +1,6 @@
 /* The declarations of a native graph and the blocks it is made of. */
 #include "blocks.h"
+#include "stamp.h"
 #include "../model/parameter_types.h"
 
 #include <stdarg.h>
@@ -153,8 +154,15 @@ static nmf_ast_item_t *port(nmf_graph_t *g, nmf_ast_items_t *list, nmf_port_kind
     item->as.port.pulse = true;
     return item;
 }
+/* What a value of a type is kept as: a word for all but these. */
+static nmf_type_t stored_as(nmf_type_t t)
+{
+    return t == NMF_TYPE_TIME || t == NMF_TYPE_BOOL || t == NMF_TYPE_VEC3 || t == NMF_TYPE_OBJECT
+               ? t : NMF_TYPE_INT;
+}
 static const char *type_name(nmf_type_t t)
 {
+    t = stored_as(t);
     return t == NMF_TYPE_TIME ? "time" : t == NMF_TYPE_BOOL ? "bool" :
            t == NMF_TYPE_VEC3 ? "vec3" : t == NMF_TYPE_OBJECT ? "Basic Object" : "int";
 }
@@ -348,15 +356,15 @@ nmf_pin_t nmf_block_copy(nmf_graph_t *g, nmf_type_t t, nmf_pin_t from, nmf_pin_t
 {
     if (g->failed)
         return (nmf_pin_t){0};
-    const char *node = nmf_graph_name(g, kind, slot);
-    nmf_ast_items_t *ports = nmf_graph_node(g, node, "Identity", "In", first);
-    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Out");
-    nmf_node_field(g, ports, NMF_PORT_IN, "pIn 0", type_name(t));
-    nmf_node_field(g, ports, NMF_PORT_OUT, "pOut 0", type_name(t));
-    nmf_graph_link(g, from, nmf_pin(node, "pin", 0));
-    nmf_graph_link(g, nmf_pin(node, "pout", 0), to);
-    nmf_graph_link(g, nmf_pin(node, "out", 0), next);
-    return nmf_pin(node, "in", 0);
+    nmf_pin_t entry = {0};
+    nmf_graph_stamp(g,
+                    &(nmf_stamp_t){
+                        .body = nmf_templates_body(g->templates, NMF_TEMPLATE_COPY, stored_as(t)),
+                        .actuals = (nmf_pin_t[]){from, to, {0}, next},
+                        .names = &(nmf_stamp_name_t){.kind = kind, .slot = slot},
+                        .first = first},
+                    &entry);
+    return entry;
 }
 
 nmf_pin_t nmf_block_branch(nmf_graph_t *g, const char *node, const char *condition,
@@ -370,14 +378,16 @@ nmf_pin_t nmf_block_branch_pin(nmf_graph_t *g, const char *node, nmf_pin_t condi
 {
     if (g->failed)
         return (nmf_pin_t){0};
-    nmf_ast_items_t *ports = nmf_graph_node(g, node, "Binary Switch", "In", first);
-    nmf_node_pulse(g, ports, NMF_PORT_OUT, "True");
-    nmf_node_pulse(g, ports, NMF_PORT_OUT, "False");
-    nmf_node_field(g, ports, NMF_PORT_IN, "Condition", "bool");
-    nmf_graph_link(g, condition, nmf_pin(node, "pin", 0));
-    nmf_graph_link(g, nmf_pin(node, "out", 0), yes);
-    nmf_graph_link(g, nmf_pin(node, "out", 1), no);
-    return nmf_pin(node, "in", 0);
+    nmf_pin_t entry = {0};
+    nmf_graph_stamp(g,
+                    &(nmf_stamp_t){
+                        .body = nmf_templates_body(g->templates, NMF_TEMPLATE_BRANCH,
+                                                   NMF_TYPE_BOOL),
+                        .actuals = (nmf_pin_t[]){condition, {0}, yes, no},
+                        .names = &(nmf_stamp_name_t){.given = node},
+                        .first = first},
+                    &entry);
+    return entry;
 }
 
 nmf_pin_t nmf_block_fork(nmf_graph_t *g, const char *kind, unsigned slot, nmf_pin_t next,

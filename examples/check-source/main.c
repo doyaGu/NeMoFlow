@@ -63,7 +63,7 @@ static nmf_status_t run(const nmf_behavior_t *behavior, const nmf_steps_t *steps
     return status;
 }
 
-static nmf_status_t inspect(const nmf_behavior_t *behavior)
+static nmf_status_t inspect(const nmf_behavior_t *behavior, const nmf_libraries_t *libraries)
 {
     nmf_behavior_info_t info;
     nmf_behavior_describe(behavior, &info);
@@ -92,7 +92,8 @@ static nmf_status_t inspect(const nmf_behavior_t *behavior)
     if (status == NMF_OK && needs.supported) {
         char *graph = NULL;
         size_t size = 0;
-        status = nmf_native_graph(behavior, NULL, &graph, &size, NULL);
+        /* Its blocks have the shapes the library named "native" gives them. */
+        status = nmf_native_graph(behavior, NULL, libraries, &graph, &size, NULL);
         if (status == NMF_OK)
             printf("  native graph, %zu bytes of source\n", size);
         nmf_free(graph);
@@ -129,18 +130,19 @@ int main(int argc, char **argv)
     nmf_status_t status = nmf_program_analyze(
         &source, 1, nmf_library_path_libraries(libraries), &program, &diagnostic);
     free(text);
-    nmf_library_path_destroy(libraries);
     if (status != NMF_OK) {
         fprintf(stderr, "%s: %s\n", diagnostic.path ? diagnostic.path : argv[1],
                 diagnostic.detail ? diagnostic.detail : nmf_status_name(status));
         nmf_diagnostic_release(&diagnostic);
+        nmf_library_path_destroy(libraries);
         return EXIT_FAILURE;
     }
 
     printf("%s: checked behaviors: %zu\n", argv[1], nmf_program_behavior_count(program));
     for (size_t i = 0; status == NMF_OK && i < nmf_program_behavior_count(program); i++)
-        status = inspect(nmf_program_behavior(program, i));
+        status = inspect(nmf_program_behavior(program, i), nmf_library_path_libraries(libraries));
     nmf_program_destroy(program);
+    nmf_library_path_destroy(libraries);
     if (status != NMF_OK)
         fprintf(stderr, "%s: %s\n", argv[1], nmf_status_name(status));
     return status == NMF_OK ? EXIT_SUCCESS : EXIT_FAILURE;

@@ -5,9 +5,10 @@
 
 #include "nmf/block.h"
 
-/* The synthesis libraries: the libraries that declare the blocks NeMoFlow
- * builds graphs from, Logics and MP3Reader, with the types they and the
- * standard declaration declare, which it writes their ports with. A cache of
+/* The synthesis libraries: the native library, which says the shapes
+ * NeMoFlow builds graphs from, and the libraries it imports, which declare
+ * the blocks of those graphs, Logics and MP3Reader, with the types they and
+ * the standard declaration declare, which it writes their ports with. A cache of
  * prototypes reads them from its libraries on first use and keeps what of
  * them the host was found to have; releasing the cache releases them. Each
  * call that can find nothing says why in `why`, which may be NULL. */
@@ -29,6 +30,10 @@ const nmf_prototype_t *nmf_build_library_agree_block(nmf_prototypes_t *, const c
  * (nmf_contract_type), asked of the host once per type. */
 bool nmf_build_library_agree_type(nmf_prototypes_t *, const nmf_extern_type_t *,
                                   nmf_buffer_t *why);
+/* The shapes of the native library (../synthesis/stamp.h), checked once;
+ * NULL when it is not what stamping expects. */
+struct nmf_templates;
+const struct nmf_templates *nmf_build_library_templates(nmf_prototypes_t *, nmf_buffer_t *why);
 /* For the cache that read them. */
 void nmf_build_library_release(nmf_build_library_t *);
 

@@ -1,0 +1,512 @@
+/* The shapes of the native library and how one is put into a graph (stamp.h). */
+#include "stamp.h"
+
+#include "../language/ast.h"
+#include "../model/arena.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+/* ---- What stamping expects of the library ------------------------------ */
+
+typedef enum role { READ, WRITE, SOURCE, SINK } role_t;
+
+typedef struct formal {
+    const char *name;
+    role_t role;
+} formal_t;
+
+/* One shape: the script that expands it, and what the script has to hold. */
+typedef struct contract {
+    nmf_template_t template;
+    nmf_type_t type; /* NMF_TYPE_INVALID for a template that takes none. */
+    const char *script;
+    size_t nodes;
+    const formal_t *formals;
+    size_t formal_count;
+} contract_t;
+
+#define FORMALS(list) list, sizeof(list) / sizeof(*(list))
+
+static const formal_t copy_formals[] = {
+    {"from", READ}, {"to", WRITE}, {"go", SOURCE}, {"next", SINK}};
+static const formal_t branch_formals[] = {
+    {"condition", READ}, {"go", SOURCE}, {"yes", SINK}, {"no", SINK}};
+
+static const contract_t contracts[] = {
+    {NMF_TEMPLATE_COPY, NMF_TYPE_INT, "copy_int", 1, FORMALS(copy_formals)},
+    {NMF_TEMPLATE_COPY, NMF_TYPE_BOOL, "copy_bool", 1, FORMALS(copy_formals)},
+    {NMF_TEMPLATE_COPY, NMF_TYPE_TIME, "copy_time", 1, FORMALS(copy_formals)},
+    {NMF_TEMPLATE_COPY, NMF_TYPE_VEC3, "copy_vec3", 1, FORMALS(copy_formals)},
+    {NMF_TEMPLATE_COPY, NMF_TYPE_OBJECT, "copy_object", 1, FORMALS(copy_formals)},
+    {NMF_TEMPLATE_BRANCH, NMF_TYPE_INVALID, "branch_bool", 1, FORMALS(branch_formals)},
+};
+enum { CONTRACTS = sizeof(contracts) / sizeof(*contracts) };
+
+/* ---- A shape ----------------------------------------------------------- */
+
+/* One end of a link: a parameter, or a pin of one of the shape's nodes. */
+typedef struct open_end {
+    int parameter; /* Its place among the template's, or -1 for a pin. */
+    size_t node;
+    const char *lane; /* in, out, pin or pout */
+    unsigned slot;
+} open_end_t;
+
+typedef struct open_link {
+    open_end_t from, to;
+} open_link_t;
+
+typedef struct open_node {
+    const char *prototype;
+    nmf_ast_items_t ports; /* As the library's block declares them. */
+} open_node_t;
+
+struct nmf_open_body {
+    open_node_t *nodes;
+    size_t node_count;
+    open_link_t *links; /* In the order they are issued. */
+    size_t link_count;
+    open_end_t *entries; /* Per `source` parameter. */
+    size_t entry_count;
+};
+
+struct nmf_templates {
+    nmf_arena_t arena;
+    nmf_open_body_t bodies[CONTRACTS];
+};
+
+static const char *const lane_in = "in", *const lane_out = "out", *const lane_pin = "pin",
+                         *const lane_pout = "pout";
+
+/* Whether a port of a node is in the lane an endpoint names. */
+static bool in_lane(const nmf_ast_item_t *port, const char *lane)
+{
+    bool in = port->as.port.lane == NMF_PORT_IN, out = port->as.port.lane == NMF_PORT_OUT;
+    bool pulse = port->as.port.pulse;
+    return lane == lane_in ? in && pulse : lane == lane_out ? out && pulse
+           : lane == lane_pin ? in && !pulse : out && !pulse;
+}
+static size_t lane_size(const open_node_t *node, const char *lane)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < node->ports.count; i++)
+        count += in_lane(node->ports.data[i], lane);
+    return count;
+}
+
+/* ---- Reading a script -------------------------------------------------- */
+
+typedef struct reading {
+    const contract_t *contract;
+    nmf_arena_t *arena;
+    nmf_buffer_t *why;
+    nmf_ast_items_t items;
+    const nmf_ast_item_t **nodes; /* The script's nodes, as the shape's are numbered. */
+    nmf_open_body_t *body;
+    bool failed; /* Memory ran out. */
+} reading_t;
+
+static bool refuse(reading_t *r, const char *reason)
+{
+    if (r->why)
+        nmf_printf(r->why, "the native library's script '%s' %s", r->contract->script, reason);
+    return false;
+}
+
+static const nmf_ast_item_t *stand_in(const reading_t *r, const formal_t *formal)
+{
+    for (size_t i = 0; i < r->items.count; i++) {
+        const nmf_ast_item_t *v = r->items.data[i];
+        if (v->kind == NMF_ITEM_PORT && !strcmp(v->as.port.name.text.data, formal->name))
+            return v;
+    }
+    return NULL;
+}
+
+static bool stands_for(const nmf_ast_item_t *v, role_t role)
+{
+    switch (role) {
+    case READ:
+    case WRITE:
+        return v->as.port.lane == NMF_PORT_LOCAL && !v->as.port.pulse;
+    case SOURCE:
+        return v->as.port.lane == NMF_PORT_IN && v->as.port.pulse;
+    case SINK:
+        return v->as.port.lane == NMF_PORT_OUT && v->as.port.pulse;
+    }
+    return false;
+}
+
+/* The end an endpoint names: a stand-in by its name alone, or a pin of a
+ * node by its lane and its slot, which is a number or the slot's name. */
+static bool read_end(reading_t *r, const nmf_ast_expr_t *x, open_end_t *out)
+{
+    if (!x || x->kind != NMF_EXPR_PATH || x->as.path.base)
+        return refuse(r, "has a link whose end is not a name or a pin");
+    const char *name = x->as.path.name.text.data;
+    if (!x->as.path.count) {
+        for (size_t i = 0; i < r->contract->formal_count; i++)
+            if (!strcmp(r->contract->formals[i].name, name)) {
+                *out = (open_end_t){.parameter = (int)i};
+                return true;
+            }
+        return refuse(r, "has a link to something that is not one of its parameters");
+    }
+    const nmf_ast_postfix_t *step = &x->as.path.postfix[0];
+    if (x->as.path.count != 1 || step->kind != NMF_POSTFIX_PORT)
+        return refuse(r, "has a link whose end is not a name or a pin");
+    size_t node = 0;
+    while (node < r->body->node_count && strcmp(r->nodes[node]->as.node.name.text.data, name))
+        node++;
+    if (node == r->body->node_count)
+        return refuse(r, "has a link to a pin of something that is not one of its nodes");
+    const char *written = step->as.port.lane.text.data;
+    const char *lane = !strcmp(written, lane_in) ? lane_in : !strcmp(written, lane_out) ? lane_out
+                       : !strcmp(written, lane_pin) ? lane_pin
+                       : !strcmp(written, lane_pout) ? lane_pout : NULL;
+    const nmf_ast_expr_t *index = step->as.port.index;
+    if (!lane || !index || index->kind != NMF_EXPR_VALUE)
+        return refuse(r, "has a link to a pin in a lane stamping does not know");
+    const open_node_t *shape = &r->body->nodes[node];
+    const nmf_ast_value_t *at = index->as.value;
+    size_t slot = 0, size = lane_size(shape, lane);
+    if (at->kind == NMF_VALUE_UNSIGNED) {
+        slot = at->as.unsigned_integer < size ? (size_t)at->as.unsigned_integer : size;
+    } else if (at->kind == NMF_VALUE_STRING) {
+        bool found = false;
+        for (size_t i = 0; i < shape->ports.count && !found; i++) {
+            const nmf_ast_item_t *port = shape->ports.data[i];
+            if (!in_lane(port, lane))
+                continue;
+            found = !strcmp(port->as.port.name.text.data, at->as.text.data);
+            slot += !found;
+        }
+    } else
+        slot = size;
+    if (slot >= size)
+        return refuse(r, "has a link to a slot its node does not have");
+    *out = (open_end_t){.parameter = -1, .node = node, .lane = lane, .slot = (unsigned)slot};
+    return true;
+}
+
+static role_t role_of(const reading_t *r, const open_end_t *end)
+{
+    return r->contract->formals[end->parameter].role;
+}
+
+/* Where a link is issued: with the node it is a data input of, or with the
+ * node it leaves. */
+typedef enum pass { DATA_IN, DATA_OUT, PULSE_OUT, PASSES } pass_t;
+
+typedef struct placed {
+    open_link_t link;
+    pass_t pass;
+    size_t node;
+    unsigned slot;
+} placed_t;
+
+/* One link of the script as an entry of the shape or as a link to issue. */
+static bool read_link(reading_t *r, const nmf_ast_item_t *v, placed_t *links, size_t *count,
+                      bool *entered)
+{
+    open_end_t from, to;
+    if (v->as.connect.name.text.size || v->as.connect.delays || v->as.connect.loops)
+        return refuse(r, "has a link with a name, a delay or a loop mark");
+    if (!read_end(r, v->as.connect.from, &from) || !read_end(r, v->as.connect.to, &to))
+        return false;
+    bool from_pin = from.parameter < 0, to_pin = to.parameter < 0;
+    if (v->as.connect.pulse) {
+        if (!from_pin) {
+            /* A source leads to one input: the shape's entry. */
+            size_t entry = 0;
+            if (role_of(r, &from) != SOURCE || !to_pin || to.lane != lane_in)
+                return refuse(r, "has a pulse link that does not start at a source or a node");
+            for (int i = 0; i < from.parameter; i++)
+                entry += r->contract->formals[i].role == SOURCE;
+            if (entered[entry])
+                return refuse(r, "has a source that leads to more than one input");
+            entered[entry] = true;
+            r->body->entries[entry] = to;
+            return true;
+        }
+        if (from.lane != lane_out || (to_pin ? to.lane != lane_in : role_of(r, &to) != SINK))
+            return refuse(r, "has a pulse link that does not end at a sink or a node");
+        links[(*count)++] = (placed_t){{from, to}, PULSE_OUT, from.node, from.slot};
+        return true;
+    }
+    if (from_pin ? from.lane != lane_pout : role_of(r, &from) != READ)
+        return refuse(r, "has a data link that does not read a data position or an output");
+    if (to_pin) {
+        if (to.lane != lane_pin)
+            return refuse(r, "has a data link that does not feed an input");
+        links[(*count)++] = (placed_t){{from, to}, DATA_IN, to.node, to.slot};
+        return true;
+    }
+    if (role_of(r, &to) != WRITE || !from_pin)
+        return refuse(r, "has a data link that does not write a data position from an output");
+    links[(*count)++] = (placed_t){{from, to}, DATA_OUT, from.node, from.slot};
+    return true;
+}
+
+/* A node as stamping declares one: its prototype by name and its ports in
+ * the order written, a pulse input first. Nothing a port holds besides its
+ * name and type is kept, so a port may hold nothing else a file would save:
+ * a value the library's block gives an input is only what a link replaces. */
+static bool read_node(reading_t *r, const nmf_ast_item_t *v, open_node_t *out)
+{
+    const nmf_ast_type_name_t type = v->as.node.type;
+    nmf_ast_items_t ports = v->as.node.body;
+    if (!type.count || !v->as.node.exact || v->as.node.without.count)
+        return refuse(r, "has a node that is not written with its exact ports");
+    if (!ports.count || ports.data[0]->kind != NMF_ITEM_PORT || !ports.data[0]->as.port.pulse ||
+        ports.data[0]->as.port.lane != NMF_PORT_IN)
+        return refuse(r, "has a node whose first port is not a pulse input");
+    for (size_t i = 0; i < ports.count; i++) {
+        const nmf_ast_item_t *port = ports.data[i];
+        if (port->kind != NMF_ITEM_PORT ||
+            (port->as.port.lane != NMF_PORT_IN && port->as.port.lane != NMF_PORT_OUT))
+            return refuse(r, "has a node with something other than inputs and outputs");
+        if (port->as.port.given || port->as.port.destination || port->as.port.label.text.size ||
+            (!port->as.port.pulse && !port->as.port.type.name.text.size))
+            return refuse(r, "has a node whose port holds more than a name and a type");
+    }
+    *out = (open_node_t){type.segments[type.count - 1].text.data, ports};
+    return true;
+}
+
+/* An input that holds its block's value has to be fed: the value is not kept. */
+static bool fed(const nmf_open_body_t *body, size_t node, unsigned slot)
+{
+    for (size_t i = 0; i < body->link_count; i++) {
+        const open_end_t *to = &body->links[i].to;
+        if (to->parameter < 0 && to->node == node && to->lane == lane_pin && to->slot == slot)
+            return true;
+    }
+    return false;
+}
+
+static void *reserve(reading_t *r, size_t count, size_t size)
+{
+    void *memory = nmf_arena_alloc(r->arena, (count ? count : 1) * size);
+    if (memory)
+        memset(memory, 0, (count ? count : 1) * size);
+    else
+        r->failed = true;
+    return memory;
+}
+
+static bool read_script(reading_t *r)
+{
+    const contract_t *c = r->contract;
+    nmf_open_body_t *body = r->body;
+    size_t stand_ins = 0, nodes = 0, links = 0, sources = 0;
+    for (size_t i = 0; i < r->items.count; i++) {
+        const nmf_ast_item_t *v = r->items.data[i];
+        if (v->kind == NMF_ITEM_PORT)
+            stand_ins++;
+        else if (v->kind == NMF_ITEM_NODE)
+            nodes++;
+        else if (v->kind == NMF_ITEM_CONNECT)
+            links++;
+        else
+            return refuse(r, "holds more than stand-ins, nodes and links");
+    }
+    for (size_t i = 0; i < c->formal_count; i++) {
+        const nmf_ast_item_t *v = stand_in(r, &c->formals[i]);
+        if (!v || !stands_for(v, c->formals[i].role))
+            return refuse(r, "lacks the stand-in of a parameter");
+        sources += c->formals[i].role == SOURCE;
+    }
+    if (stand_ins != c->formal_count)
+        return refuse(r, "declares more than the stand-ins of its parameters");
+    if (nodes != c->nodes)
+        return refuse(r, "does not have the number of nodes expected");
+
+    body->nodes = reserve(r, nodes, sizeof(*body->nodes));
+    body->links = reserve(r, links, sizeof(*body->links));
+    body->entries = reserve(r, sources, sizeof(*body->entries));
+    r->nodes = reserve(r, nodes, sizeof(*r->nodes));
+    placed_t *placed = calloc(links ? links : 1, sizeof(*placed));
+    bool *entered = calloc(sources ? sources : 1, sizeof(*entered));
+    bool ok = !r->failed && placed && entered;
+    r->failed |= !placed || !entered;
+    for (size_t i = 0; ok && i < r->items.count; i++) {
+        const nmf_ast_item_t *v = r->items.data[i];
+        if (v->kind != NMF_ITEM_NODE)
+            continue;
+        r->nodes[body->node_count] = v;
+        ok = read_node(r, v, &body->nodes[body->node_count]);
+        body->node_count++;
+    }
+    size_t count = 0;
+    for (size_t i = 0; ok && i < r->items.count; i++)
+        if (r->items.data[i]->kind == NMF_ITEM_CONNECT)
+            ok = read_link(r, r->items.data[i], placed, &count, entered);
+    body->entry_count = sources;
+    /* A parameter no link uses would take what the caller gives and drop it. */
+    for (size_t i = 0, source = 0; ok && i < c->formal_count; i++) {
+        bool used = c->formals[i].role == SOURCE && entered[source++];
+        for (size_t k = 0; !used && k < count; k++)
+            used = placed[k].link.from.parameter == (int)i || placed[k].link.to.parameter == (int)i;
+        if (!used)
+            ok = refuse(r, "has a parameter that no link uses");
+    }
+    /* Node by node: data inputs, data outputs, pulse outputs, each in slot
+     * order, links of one slot in the order written. */
+    for (size_t node = 0; ok && node < body->node_count; node++)
+        for (pass_t pass = DATA_IN; pass < PASSES; pass++) {
+            const char *lane = pass == DATA_IN ? lane_pin : pass == DATA_OUT ? lane_pout : lane_out;
+            size_t slots = lane_size(&body->nodes[node], lane);
+            for (size_t slot = 0; slot < slots; slot++)
+                for (size_t i = 0; i < count; i++)
+                    if (placed[i].node == node && placed[i].pass == pass && placed[i].slot == slot)
+                        body->links[body->link_count++] = placed[i].link;
+        }
+    for (size_t node = 0; ok && node < body->node_count; node++) {
+        unsigned slot = 0;
+        for (size_t i = 0; ok && i < body->nodes[node].ports.count; i++) {
+            const nmf_ast_item_t *port = body->nodes[node].ports.data[i];
+            if (!in_lane(port, lane_pin) && port->as.port.value)
+                ok = refuse(r, "has a node whose output holds a value");
+            if (!in_lane(port, lane_pin))
+                continue;
+            if (port->as.port.value && !fed(body, node, slot))
+                ok = refuse(r, "has a node whose input holds a value and is not fed");
+            slot++;
+        }
+    }
+    free(placed);
+    free(entered);
+    return ok;
+}
+
+/* ---- The shapes of a library ------------------------------------------- */
+
+nmf_status_t nmf_templates_program(const nmf_libraries_t *libraries, nmf_program_t **out,
+                                   nmf_diagnostic_t *diagnostic)
+{
+    *out = NULL;
+    const char *text = NULL;
+    size_t size = 0;
+    nmf_status_t status = libraries && libraries->read
+                              ? libraries->read(libraries->user, NMF_LIBRARY_NATIVE, &text, &size)
+                              : NMF_SOURCE_UNAVAILABLE;
+    if (status != NMF_OK || !text)
+        return nmf_core_error(diagnostic, status != NMF_OK ? status : NMF_SOURCE_UNAVAILABLE,
+                              "E_FLOW_SOURCE: the libraries have no library '%s'",
+                              NMF_LIBRARY_NATIVE);
+    /* The text is the resolver's until it reads the next library, which
+     * analyzing this one asks of it. */
+    char *entry = malloc(size + 1);
+    if (!entry)
+        return nmf_core_error(diagnostic, NMF_OUT_OF_MEMORY, "E_FLOW_SOURCE: allocation failed");
+    memcpy(entry, text, size);
+    entry[size] = 0;
+    const nmf_source_t source = {NMF_LIBRARY_NATIVE ".nmf", entry, size};
+    status = nmf_program_analyze(&source, 1, libraries, out, diagnostic);
+    free(entry);
+    return status;
+}
+
+nmf_templates_t *nmf_templates_create(const nmf_ast_t *expanded, nmf_buffer_t *why)
+{
+    nmf_templates_t *t = expanded ? calloc(1, sizeof(*t)) : NULL;
+    if (!t)
+        return NULL;
+    for (size_t i = 0; i < CONTRACTS; i++) {
+        reading_t r = {.contract = &contracts[i], .arena = &t->arena, .why = why,
+                       .body = &t->bodies[i]};
+        const nmf_ast_root_t *script = NULL;
+        for (size_t j = 0; j < expanded->root_count && !script; j++) {
+            const nmf_ast_root_t *root = expanded->roots[j];
+            if (root->kind == NMF_ROOT_SCRIPT && root->name.text.data &&
+                !strcmp(root->name.text.data, contracts[i].script))
+                script = root;
+        }
+        bool ok = script != NULL;
+        if (!script && why)
+            nmf_printf(why, "the native library has no script '%s'", contracts[i].script);
+        if (ok) {
+            r.items = script->as.script.items;
+            ok = read_script(&r);
+        }
+        if (!ok) {
+            nmf_templates_destroy(t);
+            return NULL;
+        }
+    }
+    return t;
+}
+
+void nmf_templates_destroy(nmf_templates_t *t)
+{
+    if (!t)
+        return;
+    nmf_arena_release(&t->arena);
+    free(t);
+}
+
+const nmf_open_body_t *nmf_templates_body(const nmf_templates_t *t, nmf_template_t template,
+                                          nmf_type_t type)
+{
+    for (size_t i = 0; t && i < CONTRACTS; i++)
+        if (contracts[i].template == template &&
+            (contracts[i].type == NMF_TYPE_INVALID || contracts[i].type == type))
+            return &t->bodies[i];
+    return NULL;
+}
+
+size_t nmf_open_body_nodes(const nmf_open_body_t *body)
+{
+    return body ? body->node_count : 0;
+}
+
+size_t nmf_open_body_entries(const nmf_open_body_t *body)
+{
+    return body ? body->entry_count : 0;
+}
+
+/* ---- Stamping ---------------------------------------------------------- */
+
+static nmf_pin_t pin_of(const nmf_stamp_t *s, const char *const *names, const open_end_t *end)
+{
+    return end->parameter < 0 ? nmf_pin(names[end->node], end->lane, end->slot)
+                              : s->actuals[end->parameter];
+}
+
+void nmf_graph_stamp(nmf_graph_t *g, const nmf_stamp_t *s, nmf_pin_t *entries)
+{
+    const nmf_open_body_t *body = s->body;
+    const char **names = body && !g->failed
+                             ? nmf_arena_alloc(g->arena, (body->node_count ? body->node_count : 1) *
+                                                             sizeof(*names))
+                             : NULL;
+    if (!names) {
+        g->failed = true;
+        for (size_t i = 0; body && i < body->entry_count; i++)
+            entries[i] = (nmf_pin_t){0};
+        return;
+    }
+    for (size_t i = 0; i < body->node_count; i++) {
+        const open_node_t *node = &body->nodes[i];
+        const nmf_stamp_name_t *name = &s->names[i];
+        names[i] = name->given ? name->given : nmf_graph_name(g, name->kind, name->slot);
+        nmf_ast_items_t *ports = nmf_graph_node(g, names[i], node->prototype,
+                                                node->ports.data[0]->as.port.name.text.data,
+                                                s->first);
+        for (size_t k = 1; k < node->ports.count; k++) {
+            const nmf_ast_item_t *port = node->ports.data[k];
+            if (port->as.port.pulse)
+                nmf_node_pulse(g, ports, port->as.port.lane, port->as.port.name.text.data);
+            else
+                nmf_node_field(g, ports, port->as.port.lane, port->as.port.name.text.data,
+                               port->as.port.type.name.text.data);
+        }
+    }
+    for (size_t i = 0; i < body->link_count; i++)
+        nmf_graph_link(g, pin_of(s, names, &body->links[i].from),
+                       pin_of(s, names, &body->links[i].to));
+    for (size_t i = 0; i < body->entry_count; i++)
+        entries[i] = pin_of(s, names, &body->entries[i]);
+}

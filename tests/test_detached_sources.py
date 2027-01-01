@@ -21,6 +21,8 @@ def main():
 
     for path in sorted(inputs):
         name = path.relative_to(root).as_posix()
+        if name == "library/native.nmf":
+            continue  # Shapes for lowering to read: its scripts are never the scripts of a file.
         document = name in ("examples/document.nmf", "examples/native-document.nmf",
                             "tests/bound_handler.nmf")
         with tempfile.TemporaryDirectory() as tmp:

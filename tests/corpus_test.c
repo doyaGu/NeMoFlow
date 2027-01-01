@@ -16,6 +16,7 @@
 #include "../src/build/ports.h"
 #include "../src/build/script.h"
 #include "../src/synthesis/native.h"
+#include "../src/synthesis/stamp.h"
 #include "behaviors.h"
 #include "fake_host.h"
 #include "tree_dump.h"
@@ -373,6 +374,13 @@ static bool observe(const char *path, nmf_buffer_t *out, bool full)
             }
             /* The native graph of each behavior that has one. */
             nmf_printf(out, "[lower]\n");
+            nmf_program_t *native = NULL;
+            nmf_templates_t *templates =
+                nmf_templates_program(test_libraries(), &native, NULL) == NMF_OK
+                    ? nmf_templates_create(nmf_program_ast(native), NULL)
+                    : NULL;
+            if (!templates)
+                out->failed = true;
             for (size_t i = 0; i < set.count; i++) {
                 const nmf_behavior_t *b = set.items[i].model;
                 nmf_native_needs_t needs;
@@ -387,7 +395,8 @@ static bool observe(const char *path, nmf_buffer_t *out, bool full)
                 nmf_arena_t arena = {0};
                 nmf_ast_items_t declarations;
                 yyjson_mut_val *items =
-                    targets && graph && nmf_native_scalar_graph(b, targets, NULL, &arena, &declarations)
+                    targets && graph && templates &&
+                            nmf_native_scalar_graph(b, targets, NULL, templates, &arena, &declarations)
                         ? tree_dump_items(graph, declarations)
                         : NULL;
                 char *json = items ? yyjson_mut_val_write(items, 0, NULL) : NULL;
@@ -403,6 +412,8 @@ static bool observe(const char *path, nmf_buffer_t *out, bool full)
                 yyjson_mut_doc_free(graph);
                 free(targets);
             }
+            nmf_templates_destroy(templates);
+            nmf_program_destroy(native);
             /* What a host is asked to build for each behavior, at the level
              * the source asks for. */
             nmf_printf(out, "[build]\n");

@@ -34,10 +34,13 @@ nmf_status_t nmf_native_assess_bound(const nmf_behavior_t *, const nmf_native_bi
  * ports, then locals, nodes of catalog prototypes written with their exact
  * ports, and connections. `message_targets` gives, per subscription,
  * the saved object its messages are addressed to, or 0
- * for the owner. The declarations are allocated in `arena`; false when memory
+ * for the owner. `templates` are the shapes its blocks are stamped from
+ * (stamp.h). The declarations are allocated in `arena`; false when memory
  * runs out. */
+struct nmf_templates;
 bool nmf_native_scalar_graph(const nmf_behavior_t *, const uint32_t *message_targets,
                               const nmf_native_bindings_t *,
+                              const struct nmf_templates *templates,
                               nmf_arena_t *arena, nmf_ast_items_t *out);
 
 #endif

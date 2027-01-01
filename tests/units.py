@@ -299,7 +299,7 @@ export script Tick { export local visible: int = 0; local secret: int = 1; }''')
         contracts_in_repo = sorted(p.name for p in original.glob("*.nmf")
                                    if not p.read_bytes().startswith(marker))
         self.assertEqual(contracts_in_repo,
-                         ['Float32.nmf', 'Input.nmf', 'Log.nmf', 'Rows.nmf', 'Text.nmf', 'Video.nmf'])
+                         ['Float32.nmf', 'Input.nmf', 'Log.nmf', 'Rows.nmf', 'Text.nmf', 'Video.nmf', 'native.nmf'])
         self.invoke('generate', data, self.root)
         self.assertEqual(sorted(p.name for p in generated_in_repo),
                          sorted(p.name for p in self.root.glob("*.nmf")))

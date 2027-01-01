@@ -10,6 +10,7 @@
  * unions, messages, frames and edges, then run the timer phase. At its end
  * the batch releases the input latches and keeps the pump as needed. */
 #include "graph.h"
+#include "stamp.h"
 #include "nmf/block_ids.h"
 
 #include <stdlib.h>
@@ -1022,6 +1023,7 @@ static void declare_clock(nmf_native_t *n)
 
 bool nmf_native_scalar_graph(const nmf_behavior_t *b, const uint32_t *message_targets,
                               const nmf_native_bindings_t *bindings,
+                              const nmf_templates_t *templates,
                               nmf_arena_t *arena, nmf_ast_items_t *out)
 {
     nmf_native_needs_t needs;
@@ -1032,7 +1034,8 @@ bool nmf_native_scalar_graph(const nmf_behavior_t *b, const uint32_t *message_ta
         nmf_steps_destroy(steps);
         return false;
     }
-    nmf_native_t n = {.graph = {.arena = arena, .behavior = b}, .b = b, .steps = steps,
+    nmf_native_t n = {.graph = {.arena = arena, .behavior = b, .templates = templates},
+                      .b = b, .steps = steps,
                       .columns = bindings ? bindings->columns : NULL};
     nmf_graph_t *g = &n.graph;
     bool ok = prepare(&n);
@@ -1082,6 +1085,7 @@ bool nmf_native_scalar_graph(const nmf_behavior_t *b, const uint32_t *message_ta
 }
 
 nmf_status_t nmf_native_graph(const nmf_behavior_t *b, const uint32_t *message_targets,
+                              const nmf_libraries_t *libraries,
                               char **out, size_t *size, nmf_diagnostic_t *diagnostic)
 {
     nmf_diagnostic_release(diagnostic);
@@ -1098,6 +1102,21 @@ nmf_status_t nmf_native_graph(const nmf_behavior_t *b, const uint32_t *message_t
         return nmf_core_error(diagnostic, NMF_UNSUPPORTED,
                               "E_FLOW_CAPABILITY: behavior %s has no native graph",
                               b->name ? b->name : "");
+    nmf_program_t *library = NULL;
+    nmf_status_t read = nmf_templates_program(libraries, &library, diagnostic);
+    if (read != NMF_OK)
+        return read;
+    nmf_buffer_t why = {0};
+    nmf_templates_t *templates = nmf_templates_create(nmf_program_ast(library), &why);
+    if (!templates) {
+        nmf_status_t refused =
+            why.data ? nmf_core_error(diagnostic, NMF_UNSUPPORTED, "E_FLOW_CAPABILITY: %s", why.data)
+                     : nmf_core_error(diagnostic, NMF_OUT_OF_MEMORY,
+                                      "E_FLOW_NATIVE: allocation failed");
+        free(why.data);
+        nmf_program_destroy(library);
+        return refused;
+    }
     /* The public text API takes one owner override per scope. The build
      * layer resolves the exact declared recipient for each subscription. */
     uint32_t *owners = calloc(b->dispatch.subscription_count + 1, sizeof(*owners));
@@ -1108,7 +1127,7 @@ nmf_status_t nmf_native_graph(const nmf_behavior_t *b, const uint32_t *message_t
     nmf_ast_items_t items;
     nmf_status_t status = NMF_OUT_OF_MEMORY;
     if (owners &&
-        nmf_native_scalar_graph(b, owners, NULL,
+        nmf_native_scalar_graph(b, owners, NULL, templates,
                                 &tree.arena, &items)) {
         /* Printed as a script of its own on no owner. */
         const char *name = b->name ? b->name : "behavior";
@@ -1125,6 +1144,8 @@ nmf_status_t nmf_native_graph(const nmf_behavior_t *b, const uint32_t *message_t
     }
     nmf_arena_release(&tree.arena);
     free(owners);
+    nmf_templates_destroy(templates);
+    nmf_program_destroy(library);
     if (status != NMF_OK)
         return nmf_core_error(diagnostic, status, "E_FLOW_NATIVE: allocation failed");
     return NMF_OK;

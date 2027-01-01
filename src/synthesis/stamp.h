@@ -1,0 +1,74 @@
+#ifndef NMF_SYNTHESIS_STAMP_H
+#define NMF_SYNTHESIS_STAMP_H
+
+#include "blocks.h"
+
+#include "nmf/behavior.h"
+
+/* The shapes of a native graph as the native library declares them.
+ *
+ * The library is the entry of a program of its own. Beside its templates it
+ * holds one script per shape that expands a template among stand-ins named
+ * after the template's parameters: a local for a data position, an input for
+ * a `source`, an output for a `sink`. Expanded, such a script is the shape
+ * with its parameters left open. Stamping puts one into a graph under
+ * construction: it names and numbers the nodes the way the graph does and
+ * connects what the caller gives in place of the stand-ins. */
+
+#define NMF_LIBRARY_NATIVE "native" /* Its name among the libraries. */
+
+typedef enum nmf_template {
+    NMF_TEMPLATE_COPY,   /* from, to, go, next */
+    NMF_TEMPLATE_BRANCH, /* condition, go, yes, no */
+    NMF_TEMPLATE_COUNT
+} nmf_template_t;
+
+typedef struct nmf_templates nmf_templates_t;
+typedef struct nmf_open_body nmf_open_body_t;
+
+/* The native library, read from `libraries` and analyzed as a program. */
+nmf_status_t nmf_templates_program(const nmf_libraries_t *libraries, nmf_program_t **out,
+                                   nmf_diagnostic_t *diagnostic);
+
+/* The shapes of an expanded native library (nmf_program_ast), each checked
+ * once against what stamping expects of it. They borrow from `expanded`,
+ * which has to outlive them. NULL when a shape is missing or is not as
+ * expected, with the reason in `why`, which may be NULL, or when memory
+ * runs out. */
+nmf_templates_t *nmf_templates_create(const nmf_ast_t *expanded, nmf_buffer_t *why);
+void nmf_templates_destroy(nmf_templates_t *);
+
+/* The shape of a template for values of `type`, which a template that takes
+ * no type ignores. */
+const nmf_open_body_t *nmf_templates_body(const nmf_templates_t *, nmf_template_t,
+                                          nmf_type_t type);
+/* How many nodes a shape has, and how many of its parameters are a `source`. */
+size_t nmf_open_body_nodes(const nmf_open_body_t *);
+size_t nmf_open_body_entries(const nmf_open_body_t *);
+
+/* The name of one node: one the caller has already, or one made of a kind
+ * and a slot (nmf_graph_name) when the node is stamped. */
+typedef struct nmf_stamp_name {
+    const char *given;
+    const char *kind;
+    unsigned slot;
+} nmf_stamp_name_t;
+
+typedef struct nmf_stamp {
+    const nmf_open_body_t *body;
+    /* One per parameter, in the order the template declares them: the
+     * storage or pin a data position stands for, the pin that follows a
+     * `sink`, which may be the end of a path. A `source` has none; its
+     * place is not read. */
+    const nmf_pin_t *actuals;
+    const nmf_stamp_name_t *names; /* One per node, in the order declared. */
+    bool first;                    /* Its nodes run before the others (NMF_NODE_FIRST). */
+} nmf_stamp_t;
+
+/* Add the shape to the graph. Its nodes are declared in the template's
+ * order, each named and then numbered. Their links follow, node by node:
+ * data inputs, data outputs, pulse outputs, each in slot order. `entries`
+ * receives the pin each `source` parameter leads to, in the order declared. */
+void nmf_graph_stamp(nmf_graph_t *, const nmf_stamp_t *, nmf_pin_t *entries);
+
+#endif

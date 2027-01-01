@@ -159,6 +159,11 @@ target_link_libraries(test_nmf_public PRIVATE nmf::core)
 target_compile_features(test_nmf_public PRIVATE c_std_17)
 add_test(NAME nmf_core_public COMMAND test_nmf_public)
 
+add_executable(test_nmf_stamp stamp_test.c)
+target_link_libraries(test_nmf_stamp PRIVATE nmf::core)
+target_compile_features(test_nmf_stamp PRIVATE c_std_17)
+add_test(NAME nmf_core_stamp COMMAND test_nmf_stamp)
+
 find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
     find_program(NMF_LEAN lean DOC "Lean 4.19.0 for the synchronous core proofs")

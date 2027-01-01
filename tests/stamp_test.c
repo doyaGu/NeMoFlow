@@ -1,0 +1,268 @@
+/* The shapes of the native library: that each one loads, that a shape
+ * stamped into a graph is the declarations the block was once written as
+ * by hand, and that a library whose shapes are not as expected is refused
+ * with the reason. */
+#include "../src/language/ast.h"
+#include "../src/synthesis/stamp.h"
+#include "libraries.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int failures;
+#define CHECK(condition)                                                                         \
+    do {                                                                                         \
+        if (!(condition)) {                                                                      \
+            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #condition);                     \
+            failures++;                                                                          \
+        }                                                                                        \
+    } while (0)
+
+/* ---- The blocks as they were written by hand --------------------------- */
+
+static const char *type_name(nmf_type_t t)
+{
+    return t == NMF_TYPE_TIME ? "time" : t == NMF_TYPE_BOOL ? "bool" :
+           t == NMF_TYPE_VEC3 ? "vec3" : t == NMF_TYPE_OBJECT ? "Basic Object" : "int";
+}
+
+static nmf_pin_t copy_by_hand(nmf_graph_t *g, nmf_type_t t, nmf_pin_t from, nmf_pin_t to,
+                              const char *kind, unsigned slot, nmf_pin_t next, bool first)
+{
+    const char *node = nmf_graph_name(g, kind, slot);
+    nmf_ast_items_t *ports = nmf_graph_node(g, node, "Identity", "In", first);
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Out");
+    nmf_node_field(g, ports, NMF_PORT_IN, "pIn 0", type_name(t));
+    nmf_node_field(g, ports, NMF_PORT_OUT, "pOut 0", type_name(t));
+    nmf_graph_link(g, from, nmf_pin(node, "pin", 0));
+    nmf_graph_link(g, nmf_pin(node, "pout", 0), to);
+    nmf_graph_link(g, nmf_pin(node, "out", 0), next);
+    return nmf_pin(node, "in", 0);
+}
+
+static nmf_pin_t branch_by_hand(nmf_graph_t *g, const char *node, nmf_pin_t condition,
+                                nmf_pin_t yes, nmf_pin_t no, bool first)
+{
+    nmf_ast_items_t *ports = nmf_graph_node(g, node, "Binary Switch", "In", first);
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "True");
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "False");
+    nmf_node_field(g, ports, NMF_PORT_IN, "Condition", "bool");
+    nmf_graph_link(g, condition, nmf_pin(node, "pin", 0));
+    nmf_graph_link(g, nmf_pin(node, "out", 0), yes);
+    nmf_graph_link(g, nmf_pin(node, "out", 1), no);
+    return nmf_pin(node, "in", 0);
+}
+
+/* ---- One graph built both ways ----------------------------------------- */
+
+static bool same_pin(nmf_pin_t a, nmf_pin_t b)
+{
+    return a.name && b.name && !strcmp(a.name, b.name) && a.lane && b.lane &&
+           !strcmp(a.lane, b.lane) && a.slot == b.slot;
+}
+
+/* Every type a copy is made for, with and without what follows it, before
+ * the others and among them, then branches the same ways. The pins the
+ * blocks return have to be the same ones as well. */
+static bool build(nmf_graph_t *g, bool by_hand, nmf_pin_t *entries, size_t *count)
+{
+    static const nmf_type_t types[] = {NMF_TYPE_INT, NMF_TYPE_BOOL, NMF_TYPE_TIME, NMF_TYPE_VEC3,
+                                       NMF_TYPE_OBJECT, NMF_TYPE_ARRAY_ERROR,
+                                       NMF_TYPE_READ_RESULT, NMF_TYPE_WRITE_RESULT};
+    const nmf_pin_t end = {0}, after = nmf_pin("after", "in", 0), slot = nmf_pin("cell", "pout", 2);
+    *count = 0;
+    for (size_t i = 0; i < sizeof(types) / sizeof(*types); i++)
+        for (unsigned form = 0; form < 4; form++) {
+            nmf_pin_t from = form & 1 ? slot : nmf_named("a"), to = nmf_named("b");
+            nmf_pin_t next = form & 2 ? end : after;
+            entries[(*count)++] =
+                by_hand ? copy_by_hand(g, types[i], from, to, "store", (unsigned)i, next, form == 3)
+                        : nmf_block_copy(g, types[i], from, to, "store", (unsigned)i, next,
+                                         form == 3);
+        }
+    for (unsigned form = 0; form < 4; form++) {
+        const char *node = nmf_graph_name(g, "test", form);
+        nmf_pin_t condition = form & 1 ? slot : nmf_named("c");
+        nmf_pin_t yes = form & 2 ? end : after, no = form == 1 ? end : nmf_pin("other", "in", 1);
+        entries[(*count)++] =
+            by_hand ? branch_by_hand(g, node, condition, yes, no, form == 3)
+                    : nmf_block_branch_pin(g, node, condition, yes, no, form == 3);
+    }
+    return !g->failed;
+}
+
+/* The declarations as a script of an expanded program prints them. */
+static char *printed(nmf_ast_items_t items)
+{
+    nmf_ast_value_t none = {.kind = NMF_VALUE_UNSIGNED};
+    nmf_ast_root_t script = {.kind = NMF_ROOT_SCRIPT,
+                             .name = {.text = {"shapes", 6}},
+                             .as.script = {.owner = &none, .items = items}};
+    nmf_ast_root_t *roots[] = {&script};
+    nmf_ast_t tree = {.roots = roots, .root_count = 1};
+    char *text = NULL;
+    size_t size = 0;
+    return nmf_ast_print(&tree, &text, &size) == NMF_OK ? text : NULL;
+}
+
+enum { BLOCKS = 8 * 4 + 4 };
+
+static void test_stamped(const nmf_templates_t *templates)
+{
+    nmf_arena_t arena = {0};
+    nmf_graph_t hand = {.arena = &arena}, stamped = {.arena = &arena, .templates = templates};
+    nmf_pin_t hand_entries[BLOCKS], stamped_entries[BLOCKS];
+    size_t hand_count = 0, stamped_count = 0;
+    CHECK(build(&hand, true, hand_entries, &hand_count));
+    CHECK(build(&stamped, false, stamped_entries, &stamped_count));
+    CHECK(hand_count == BLOCKS && stamped_count == BLOCKS);
+    CHECK(hand.items.count == stamped.items.count && hand.serial == stamped.serial);
+    for (size_t i = 0; i < BLOCKS; i++)
+        CHECK(same_pin(hand_entries[i], stamped_entries[i]));
+    char *expected = printed(hand.items), *made = printed(stamped.items);
+    CHECK(expected && made && !strcmp(expected, made));
+    /* What is compared is not empty: a node of each prototype, numbered
+     * first where asked, and the link that an end of a path leaves out. */
+    CHECK(expected && strstr(expected, "\"$flow.store.2.") && strstr(expected, "Identity") &&
+          strstr(expected, "\"Binary Switch\"") && strstr(expected, "\"Basic Object\""));
+    if (expected && made && strcmp(expected, made))
+        fprintf(stderr, "--- by hand\n%s--- stamped\n%s", expected, made);
+    nmf_free(expected);
+    nmf_free(made);
+    nmf_arena_release(&arena);
+}
+
+static void test_bodies(const nmf_templates_t *templates)
+{
+    static const nmf_type_t stored[] = {NMF_TYPE_INT, NMF_TYPE_BOOL, NMF_TYPE_TIME, NMF_TYPE_VEC3,
+                                        NMF_TYPE_OBJECT};
+    for (size_t i = 0; i < sizeof(stored) / sizeof(*stored); i++) {
+        const nmf_open_body_t *copy = nmf_templates_body(templates, NMF_TEMPLATE_COPY, stored[i]);
+        CHECK(copy && nmf_open_body_nodes(copy) == 1 && nmf_open_body_entries(copy) == 1);
+        for (size_t j = 0; j < i; j++)
+            CHECK(copy != nmf_templates_body(templates, NMF_TEMPLATE_COPY, stored[j]));
+    }
+    const nmf_open_body_t *branch = nmf_templates_body(templates, NMF_TEMPLATE_BRANCH, NMF_TYPE_BOOL);
+    CHECK(branch && nmf_open_body_nodes(branch) == 1 && nmf_open_body_entries(branch) == 1);
+    CHECK(branch == nmf_templates_body(templates, NMF_TEMPLATE_BRANCH, NMF_TYPE_INT));
+    /* A copy is made of the type a value is kept as, never of these. */
+    CHECK(!nmf_templates_body(templates, NMF_TEMPLATE_COPY, NMF_TYPE_ARRAY_ERROR) &&
+          !nmf_templates_body(templates, NMF_TEMPLATE_COPY, NMF_TYPE_INVALID));
+}
+
+/* ---- A library that is not as expected --------------------------------- */
+
+/* The libraries with one piece of the native library's text replaced. */
+typedef struct damaged {
+    const char *from, *to;
+    char *text;
+} damaged_t;
+
+static nmf_status_t read_damaged(void *user, const char *name, const char **text, size_t *size)
+{
+    damaged_t *d = user;
+    const nmf_libraries_t *real = test_libraries();
+    nmf_status_t status = real->read(real->user, name, text, size);
+    if (status != NMF_OK || strcmp(name, NMF_LIBRARY_NATIVE))
+        return status;
+    const char *at = NULL;
+    for (size_t i = 0, n = strlen(d->from); !at && i + n <= *size; i++)
+        if (!memcmp(*text + i, d->from, n))
+            at = *text + i;
+    if (!at)
+        return NMF_INVALID_SOURCE;
+    size_t head = (size_t)(at - *text), from = strlen(d->from), to = strlen(d->to);
+    free(d->text);
+    d->text = malloc(*size - from + to + 1);
+    if (!d->text)
+        return NMF_OUT_OF_MEMORY;
+    memcpy(d->text, *text, head);
+    memcpy(d->text + head, d->to, to);
+    memcpy(d->text + head + to, at + from, *size - head - from);
+    *size = *size - from + to;
+    d->text[*size] = 0;
+    *text = d->text;
+    return NMF_OK;
+}
+
+static void refused(const char *from, const char *to, const char *reason)
+{
+    damaged_t damage = {.from = from, .to = to};
+    const nmf_libraries_t libraries = {&damage, read_damaged};
+    nmf_program_t *program = NULL;
+    nmf_diagnostic_t d = {0};
+    nmf_status_t status = nmf_templates_program(&libraries, &program, &d);
+    if (status != NMF_OK)
+        fprintf(stderr, "%s\n", d.detail ? d.detail : "");
+    CHECK(status == NMF_OK);
+    nmf_buffer_t why = {0};
+    nmf_templates_t *templates = program ? nmf_templates_create(nmf_program_ast(program), &why) : NULL;
+    CHECK(!templates);
+    if (!why.data || !strstr(why.data, reason))
+        fprintf(stderr, "expected '%s' in '%s'\n", reason, why.data ? why.data : "");
+    CHECK(why.data && strstr(why.data, reason));
+    nmf_templates_destroy(templates);
+    free(why.data);
+    nmf_program_destroy(program);
+    nmf_diagnostic_release(&d);
+    free(damage.text);
+}
+
+static nmf_status_t read_none(void *user, const char *name, const char **text, size_t *size)
+{
+    const nmf_libraries_t *real = test_libraries();
+    (void)user;
+    return strcmp(name, NMF_LIBRARY_NATIVE) ? real->read(real->user, name, text, size)
+                                            : NMF_SOURCE_UNAVAILABLE;
+}
+
+static void test_refusals(void)
+{
+    refused("script copy_time {", "script copy_times {", "has no script 'copy_time'");
+    refused("    local condition: bool;", "    local condition: bool;\n    local spare: int;",
+            "'branch_bool' declares more than the stand-ins");
+    refused("    out no;\n    local condition: bool;\n"
+            "    inline it: branch(condition: condition, go: go, yes: yes, no: no);",
+            "    out nothing;\n    local condition: bool;\n"
+            "    inline it: branch(condition: condition, go: go, yes: yes, no: nothing);",
+            "'branch_bool' lacks the stand-in");
+    refused("    switch.out[1] -> no;", "", "'branch_bool' has a parameter that no link uses");
+    refused("    node switch: L.\"Binary Switch\"(condition);",
+            "    node switch: L.\"Binary Switch\"(condition);\n    node spare: L.Nop;",
+            "'branch_bool' does not have the number of nodes expected");
+
+    const nmf_libraries_t none = {NULL, read_none};
+    nmf_program_t *program = NULL;
+    nmf_diagnostic_t d = {0};
+    CHECK(nmf_templates_program(&none, &program, &d) == NMF_SOURCE_UNAVAILABLE && !program &&
+          d.detail && strstr(d.detail, "no library 'native'"));
+    nmf_diagnostic_release(&d);
+}
+
+int main(void)
+{
+    nmf_program_t *program = NULL;
+    nmf_diagnostic_t d = {0};
+    nmf_status_t status = nmf_templates_program(test_libraries(), &program, &d);
+    if (status != NMF_OK)
+        fprintf(stderr, "%s\n", d.detail ? d.detail : nmf_status_name(status));
+    CHECK(status == NMF_OK);
+    nmf_buffer_t why = {0};
+    nmf_templates_t *templates = program ? nmf_templates_create(nmf_program_ast(program), &why) : NULL;
+    if (!templates)
+        fprintf(stderr, "%s\n", why.data ? why.data : "allocation failed");
+    CHECK(templates);
+    if (templates) {
+        test_bodies(templates);
+        test_stamped(templates);
+    }
+    nmf_templates_destroy(templates);
+    free(why.data);
+    nmf_program_destroy(program);
+    nmf_diagnostic_release(&d);
+    test_refusals();
+    if (failures)
+        fprintf(stderr, "%d failures\n", failures);
+    return failures ? EXIT_FAILURE : EXIT_SUCCESS;
+}

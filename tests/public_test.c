@@ -301,11 +301,11 @@ static void synthesis(void)
     char *text = NULL, *again = NULL;
     size_t size = 0, again_size = 0;
     nmf_diagnostic_t d = {0};
-    CHECK(nmf_native_graph(b, NULL, &text, &size, &d) == NMF_OK && size == strlen(text));
+    CHECK(nmf_native_graph(b, NULL, test_libraries(), &text, &size, &d) == NMF_OK && size == strlen(text));
     CHECK(text && strstr(text, "script Clock {\n") &&
           strstr(text, "\"$flow.fault\": bool = false;"));
     const uint32_t owners[1] = {0};
-    CHECK(nmf_native_graph(b, owners, &again, &again_size, &d) == NMF_OK);
+    CHECK(nmf_native_graph(b, owners, test_libraries(), &again, &again_size, &d) == NMF_OK);
     CHECK(again && again_size == size && !memcmp(again, text, size));
     nmf_free(text);
     nmf_free(again);
@@ -323,7 +323,7 @@ static void synthesis(void)
     b = nmf_program_behavior(program, 0);
     CHECK(nmf_native_assess(b, &needs) == NMF_OK && !needs.supported);
     text = NULL;
-    CHECK(nmf_native_graph(b, NULL, &text, &size, &d) == NMF_UNSUPPORTED && !text &&
+    CHECK(nmf_native_graph(b, NULL, test_libraries(), &text, &size, &d) == NMF_UNSUPPORTED && !text &&
           d.detail && strstr(d.detail, "Shaker"));
     nmf_diagnostic_release(&d);
     nmf_program_destroy(program);

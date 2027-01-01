@@ -59,8 +59,10 @@ nmf_status_t nmf_native_assess(const nmf_behavior_t *behavior, nmf_native_needs_
  * `message_targets` gives, for the module and then each state, the saved
  * object (by the number its document saved it under) that the scope's
  * messages are addressed to, or 0 for the owner; NULL for the owner
- * throughout. Release the text with nmf_free. */
+ * throughout. The shapes of its blocks are read from the library named
+ * "native" among `libraries`. Release the text with nmf_free. */
 nmf_status_t nmf_native_graph(const nmf_behavior_t *behavior, const uint32_t *message_targets,
+                              const nmf_libraries_t *libraries,
                               char **out, size_t *size, nmf_diagnostic_t *diagnostic);
 
 #ifdef __cplusplus

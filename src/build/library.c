@@ -3,6 +3,7 @@
 
 #include "contract.h"
 #include "contract_type.h"
+#include "../synthesis/stamp.h"
 #include "../model/set.h"
 
 #include <stdlib.h>
@@ -11,6 +12,9 @@
 struct nmf_build_library {
     nmf_program_t *program; /* NULL when they could not be read, */
     nmf_diagnostic_t read;  /* for this reason. */
+    nmf_templates_t *templates; /* NULL once `shaped` when they are not as expected, */
+    nmf_buffer_t shape;         /* for this reason. */
+    bool shaped;
     nmf_arena_t arena;      /* The tables and their entries. */
     nmf_set_t blocks, types; /* named_t by name */
     nmf_set_t agreed;        /* agreed_t by declaration */
@@ -46,14 +50,16 @@ static bool index_named(nmf_build_library_t *l, nmf_set_t *set, const char *name
     return nmf_set_add(set, nmf_hash_string(name), entry) != NULL;
 }
 
-/* The libraries, read as a program that imports them, and their names. */
+/* The libraries, read as the program of the native library, and the names
+ * of what they declare for a host to have: the native library's own
+ * templates are not among them. */
 static bool index_program(nmf_build_library_t *l)
 {
     const nmf_program_t *program = l->program;
     for (size_t i = 0; i < nmf_program_block_count(program); i++) {
         nmf_block_info_t info;
         nmf_block_describe(nmf_program_block(program, i), &info);
-        if (!index_named(l, &l->blocks, info.name, nmf_program_block(program, i)))
+        if (info.external && !index_named(l, &l->blocks, info.name, nmf_program_block(program, i)))
             return false;
     }
     for (size_t i = 0; i < nmf_program_type_count(program); i++) {
@@ -72,10 +78,7 @@ static nmf_build_library_t *library(nmf_prototypes_t *p, nmf_buffer_t *why)
         l->blocks = (nmf_set_t){.arena = &l->arena, .same = same_name};
         l->types = (nmf_set_t){.arena = &l->arena, .same = same_name};
         l->agreed = (nmf_set_t){.arena = &l->arena, .same = same_declared};
-        static const char text[] = "import Logics as L;\nimport MP3Reader as M;\n";
-        const nmf_source_t source = {"synthesis.nmf", text, sizeof(text) - 1};
-        l->read.status = nmf_program_analyze(&source, 1, p->libraries, &l->program,
-                                            why ? &l->read : NULL);
+        l->read.status = nmf_templates_program(p->libraries, &l->program, why ? &l->read : NULL);
         if (l->program && !index_program(l)) {
             nmf_program_destroy(l->program);
             l->program = NULL;
@@ -160,10 +163,26 @@ bool nmf_build_library_agree_type(nmf_prototypes_t *p, const nmf_extern_type_t *
     return same;
 }
 
+const nmf_templates_t *nmf_build_library_templates(nmf_prototypes_t *p, nmf_buffer_t *why)
+{
+    nmf_build_library_t *l = library(p, why);
+    if (!l)
+        return NULL;
+    if (!l->shaped) {
+        l->templates = nmf_templates_create(nmf_program_ast(l->program), &l->shape);
+        l->shaped = true;
+    }
+    if (!l->templates && why)
+        nmf_printf(why, "%s", l->shape.data ? l->shape.data : "allocation failed");
+    return l->templates;
+}
+
 void nmf_build_library_release(nmf_build_library_t *l)
 {
     if (!l)
         return;
+    nmf_templates_destroy(l->templates);
+    free(l->shape.data);
     nmf_program_destroy(l->program);
     nmf_diagnostic_release(&l->read);
     nmf_arena_release(&l->arena);

@@ -1,0 +1,79 @@
+// NeMoFlow 0.5 native synthesis library: the shapes lowering builds behavior
+// graphs from. Each template says one shape. Each script below expands one
+// template among stand-ins named after its parameters: a local for a data
+// position, an input for a `source`, an output for a `sink`. Lowering reads
+// the expanded scripts; none of them is built into a file. It names each
+// node when it puts the shape into a graph, so the names here are only for
+// the links of a template to say which node they mean.
+import Logics as L;
+import MP3Reader as M;
+import types as T;
+
+inline block copy<V>(read from: V, write to: V, source go, sink next) {
+    node identity: L.Identity(from) writes to;
+    go -> identity.in[0];
+    identity.out[0] -> next;
+}
+
+// An object reference is not a value type a template can be applied to.
+inline block copy_reference(read from: T."Basic Object", write to: T."Basic Object",
+                            source go, sink next) {
+    node identity: L.Identity(from) writes to;
+    go -> identity.in[0];
+    identity.out[0] -> next;
+}
+
+inline block branch(read condition: bool, source go, sink yes, sink no) {
+    node switch: L."Binary Switch"(condition);
+    go -> switch.in[0];
+    switch.out[0] -> yes;
+    switch.out[1] -> no;
+}
+
+script copy_int {
+    in go;
+    out next;
+    local from: int;
+    local to: int;
+    inline it: copy<int>(from: from, to: write to, go: go, next: next);
+}
+
+script copy_bool {
+    in go;
+    out next;
+    local from: bool;
+    local to: bool;
+    inline it: copy<bool>(from: from, to: write to, go: go, next: next);
+}
+
+script copy_time {
+    in go;
+    out next;
+    local from: time;
+    local to: time;
+    inline it: copy<time>(from: from, to: write to, go: go, next: next);
+}
+
+script copy_vec3 {
+    in go;
+    out next;
+    local from: vec3;
+    local to: vec3;
+    inline it: copy<vec3>(from: from, to: write to, go: go, next: next);
+}
+
+script copy_object {
+    in go;
+    out next;
+    local from: T."Basic Object";
+    local to: T."Basic Object";
+    inline it: copy_reference(from: from, to: write to, go: go, next: next);
+}
+
+script branch_bool {
+    in go;
+    out yes;
+    out no;
+    local condition: bool;
+    inline it: branch(condition: condition, go: go, yes: yes, no: no);
+}

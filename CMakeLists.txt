@@ -103,6 +103,7 @@ add_library(nmf_core_objects OBJECT
     src/synthesis/integer.c
     src/synthesis/timers.c
     src/synthesis/protocol.c
+    src/synthesis/stamp.c
     src/synthesis/needs.c
 )
 target_include_directories(nmf_core_objects PRIVATE
