@@ -1056,7 +1056,9 @@ Checked `int` arithmetic guards overflow and division by zero before pulling an
 unsafe native operation.
 Native handlers support bounded integer `for` ranges, including descending and
 inclusive ranges. Each entry samples the start, end, and step once, in order.
-The step needs a provable nonzero sign and each range at most 64 iterations.
+The step needs a provable nonzero sign and each range at most 8000 iterations.
+A bound read at run time needs a limit: a conditional on the endpoint itself,
+such as `0..(n > 200 ? 200 : n)`, or a guard on the `let` that the range names.
 Nested ranges and their bodies count against the generated graph's budget.
 Handlers can read linked `time` inputs such as `pin Delay: time = 6ms;`.
 Each read captures the current value once and faults on NaN or infinity.
