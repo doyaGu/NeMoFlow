@@ -478,7 +478,8 @@ static bool action_exit(const stmt_t *s, void *unused)
     return s->kind == NMF_STMT_REJECT || s->kind == NMF_STMT_RETURN;
 }
 
-static int64_t action_trips(env_t *e, stmt_t *s, interval_t a, interval_t b, interval_t step)
+/* `expanded`: this use of the loop becomes one continuation per trip. */
+static int64_t action_trips(env_t *e, stmt_t *s, interval_t a, interval_t b, interval_t step, bool expanded)
 {
     if (bottom(a) || bottom(b) || bottom(step))
         return 0;
@@ -487,8 +488,13 @@ static int64_t action_trips(env_t *e, stmt_t *s, interval_t a, interval_t b, int
     bool inc = s->as.loop.range.inclusive;
     int64_t n =
         step.lo > 0 ? nmf_range_count(a.lo, b.hi, step.lo, inc) : nmf_range_count(a.hi, b.lo, step.hi, inc);
-    if (n > NMF_LOOP_ITERATIONS)
-        error(e, s->span, "An action loop must be provably at most 64 iterations", NULL);
+    _Static_assert(NMF_LOOP_ITERATIONS == 8000 && NMF_EXPANDED_ITERATIONS == 64,
+                   "The messages below state the limits");
+    if (expanded && n > NMF_EXPANDED_ITERATIONS)
+        error(e, s->span, "An action loop that leaves its action early must be provably at most 64 iterations",
+              NULL);
+    else if (n > NMF_LOOP_ITERATIONS)
+        error(e, s->span, "An action loop must be provably at most 8000 iterations", NULL);
     return n;
 }
 
@@ -501,6 +507,29 @@ static expr_t *loop_expr(context_t *c, const char *op, expr_t *a, expr_t *b, nmf
     x->as.binary.left = a;
     x->as.binary.right = b;
     return x;
+}
+
+/* `name > limit ? limit : name`, or with `<` to hold it from below. Only a
+ * plain name, which costs nothing to read twice, and only a limit that says
+ * something about an int. A for index that no guard has narrowed keeps the
+ * interval the behavior check gives it. */
+static expr_t *hold_endpoint(env_t *e, expr_t *x, int64_t limit, bool above)
+{
+    context_t *c = e->c;
+    if (x->kind != NMF_EXPR_PATH || x->as.path.count || x->as.path.base ||
+        (above ? limit >= INT32_MAX : limit <= INT32_MIN))
+        return x;
+    const binding_t *named = find(e, x->as.path.name, false);
+    if (named && named->index)
+        return x;
+    expr_t *edge = literal(c, (int32_t)limit, false, x->span);
+    expr_t *held = NEW(c, expr_t, 1);
+    held->span = x->span;
+    held->kind = NMF_EXPR_CONDITIONAL;
+    held->as.conditional.condition = loop_expr(c, above ? ">" : "<", x, edge, x->span);
+    held->as.conditional.then = edge;
+    held->as.conditional.otherwise = x;
+    return held;
 }
 
 /* Keep ordinary loops compact. A loop that can finish an invocation has

@@ -203,6 +203,70 @@ action pick(inout dst:int,x:int)->int rejects {
     log = invoke(cli, "compile", "--new", over, "-o", over.with_suffix(".nms"), success=False)
     assert "E_FLOW_BUDGET: native graph Example needs a saved allowance of at least" in log, log
     assert not over.with_suffix(".nms").exists()
+    # The language holds a kept range to 8000 trips; below that the dequeue
+    # allowance decides. A bound read at run time needs a limit the check
+    # can see: a conditional that holds the value to one, written in the
+    # range or in a let before it.
+    long = ranged("rangeLong", "for i in 0..600 {n=n+i;}", scenario="expect emits done\nexpect reg n 179703")
+    assert long[0] == few[0] and many[1] < long[1] <= 8001, (few, many, long)
+    stepped = ("expect emits done\nexpect reg n 13\ninput bound 150\nvisit 3 0 go\nexpect reg n 11188\n"
+               "input bound 1000\nvisit 4 0 go\nexpect reg n 31088\ninput bound -3\nvisit 5 0 go\n"
+               "expect emits done\nexpect reg n 31088")
+    held = ranged("rangeHeld", "for i in 0..(bound>200 ? 200 : bound) {n=n+i;}", "pin bound:int=5;", stepped)
+    named = ranged("rangeNamed", "let m=bound<200 ? bound : 200; for i in 0..m {n=n+i;}", "pin bound:int=5;",
+                   stepped)
+    assert held[1] < long[1] and named[1] < long[1], (held, named, long)
+    ranged("rangeFloor", "for i in 200..(bound<190 ? 190 : bound) step -1 {n=n+1;}", "pin bound:int=5;",
+           "expect emits done\nexpect reg n 13\ninput bound 195\nvisit 3 0 go\nexpect reg n 18")
+    # A guard bounds a let, which cannot change after it, for a range that
+    # names it: inside the guarded block, or after a block that leaves.
+    quiet = stepped.replace("expect reg n 31088", "expect reg n 11188")
+    ranged("rangeWithin", "let m=bound; if m<=200 {for i in 0..m {n=n+i;}}", "pin bound:int=5;", quiet)
+    ranged("rangeAfter", "let m=bound; if m>200 {emit missed;return;} for i in 0..m {n=n+i;}", "pin bound:int=5;",
+           "expect emits done\nexpect reg n 13\ninput bound 150\nvisit 3 0 go\nexpect reg n 11188\n"
+           "input bound 1000\nvisit 4 0 go\nexpect emits missed\nexpect reg n 11188")
+    for name, source, header in (("rangeLong", "for i in 0..600", "for index_1 in 0 .. 600 {"),
+                                 ("rangeHeld", "bound>200", "for index_1 in 0 .. bound > 200 ? 200 : bound {"),
+                                 ("rangeNamed", "let m=", "let saved_1 = bound < 200 ? bound : 200;"),
+                                 ("rangeWithin", "if m<=200", "for index_1 in 0 .. saved_1 > 200 ? 200 : saved_1 {")):
+        graph = directory / (name + ".nms")
+        assert source in graph.with_suffix(".nmf").read_text()
+        invoke(cli, "decompile", graph, "--lift", "-o", graph.with_suffix(".lift.nmf"))
+        recovered = graph.with_suffix(".lift.nmf").read_text()
+        assert header in recovered and "$flow." not in recovered, (name, recovered)
+    for name, body, error in (
+        ("rangeLimit", "for i in 0..8001 {n=n+1;}", "at most 8000 iterations"),
+        ("rangeLoose", "for i in 0..(bound>200 ? bound : 200) {n=n+i;}", "at most 8000 iterations"),
+        ("rangeElsewhere", "for i in 0..(other>200 ? 200 : bound) {n=n+i;}", "at most 8000 iterations"),
+        ("rangeOpen", "for i in 0..bound {n=n+i;}", "at most 8000 iterations"),
+        ("rangeUnguarded", "let m=bound; if m<=200 {n=0;} for i in 0..m {n=n+i;}", "at most 8000 iterations"),
+        ("rangeWide", "let m=bound; if m<=9000 {for i in 0..m {n=n+i;}}", "at most 8000 iterations"),
+    ):
+        build(name, script(body, items="pin bound:int=5;"), error)
+    # 8000 trips pass the language's limit and then exceed the allowance.
+    most = directory / "rangeAllowance.nmf"
+    most.write_text(script("for i in 0..8000 {n=n+1;}"))
+    log = invoke(cli, "compile", "--new", most, "-o", most.with_suffix(".nms"), success=False)
+    assert "E_FLOW_BUDGET: native graph Example needs a saved allowance of at least" in log, log
+    # A bound that the path proves, by a refined type or a guard in an
+    # action, reaches the range held to that limit. Only a loop that the
+    # front end expands, one that can resume its caller after leaving early,
+    # keeps the 64 trips.
+    few_type = "refine Few=int[0..=200]; action few(x:int)->Few rejects {if x<0||x>200 {reject;} return x;}"
+    refused = ("expect emits done\nexpect reg n 13\ninput bound 150\nvisit 3 0 go\nexpect reg n 11188\n"
+               "input bound 1000\nvisit 4 0 go\nexpect emits missed\nexpect reg n 11188")
+    build("rangeRefined", script("let m=call few(x:bound) else {emit missed;return;} for i in 0..m {n=n+i;}",
+          few_type, "pin bound:int=5;"), scenario=refused)
+    build("rangeGuarded", script("call fill(d:inout n,x:bound);",
+          "action fill(inout d:int,x:int) {if x<=200 {for i in 0..x {d=d+i;}}}", "pin bound:int=5;"),
+          scenario="expect emits done\nexpect reg n 13\ninput bound 150\nvisit 3 0 go\nexpect reg n 11188\n"
+          "input bound 1000\nvisit 4 0 go\nexpect emits done\nexpect reg n 11188")
+    scan = "action scan(inout d:int,x:int) rejects {for i in 0..(x>200 ? 200 : x) {if i==150 {reject;} d=d+i;}}"
+    build("rangeLeft", script("call scan(d:inout n,x:bound) else {emit missed;return;}", scan, "pin bound:int=5;"),
+          scenario="expect emits done\nexpect reg n 13\ninput bound 150\nvisit 3 0 go\nexpect emits done\n"
+          "expect reg n 11188\ninput bound 1000\nvisit 4 0 go\nexpect emits missed\nexpect reg n 22363")
+    build("rangeResumed", script("let r=call scan(d:inout n,x:bound); match r {Ok(_)=>{} Err(_)=>{emit missed;return;}}",
+          scan, "pin bound:int=5;"), "leaves its action early must be provably at most 64 iterations")
     build("conditional", script(f"if let Ok(p)={call} {{other=p.second;}}", change),
           scenario="expect reg other 7")
     build("variant", script("let q=make M::A(n); match q {B()=>{other=1/0;} A(x)=>{other=x;}}",
@@ -211,7 +275,7 @@ action pick(inout dst:int,x:int)->int rejects {
         ("noReturn", "action A(x:int)->int{if x>0 {return x;}}", "", "Missing action return"),
         ("cell", "action A(){let x=fetch(Missing[0].Id) else {return;}}", "", "Unknown extern array"),
         ("update", "action A(write x:int){x=0;}", "update {call A(x:write n);}", "assignments and if"),
-        ("unbounded", "action A(x:int){for i in 0..x {return;}}", "", "at most 64"),
+        ("unbounded", "action A(x:int){for i in 0..x {return;}}", "", "at most 8000"),
         ("zeroStep", "action A(){for i in 0..1 step 0 {}}", "", "nonzero step"),
         ("cycleCall", "action A(){call B();} action B(){call A();}", "", "Recursive"),
         ("implicit", change, f"{call};", "Result binding"),

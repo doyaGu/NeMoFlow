@@ -83,6 +83,54 @@ nmf_remainder_status_t nmf_remainder_bounds(nmf_interval_t a, nmf_interval_t b,
     return NMF_REMAINDER_SAFE;
 }
 
+/* One read of an int that lives in a register, a local or a parameter. */
+static bool stored_int(const nmf_value_t *v)
+{
+    return v->type == NMF_TYPE_INT && !v->float_operation &&
+           (v->form == NMF_FORM_REGISTER || v->form == NMF_FORM_LOCAL || v->form == NMF_FORM_PARAMETER);
+}
+/* The interval of an arm of a conditional. Where the test orders the arm's
+ * own storage against something else, the arm is read only with that order
+ * (`taken`) or its opposite holding: `n > 200 ? 200 : n` is at most 200.
+ * Nothing runs between the test and the arm, so both read one value. */
+static nmf_interval_t arm_bounds(const nmf_value_t *test, const nmf_value_t *arm, bool taken)
+{
+    nmf_interval_t result = arm->bounds;
+    if (test->form != NMF_FORM_BINARY || test->op < NMF_OP_LT || test->op > NMF_OP_GE || !stored_int(arm) ||
+        test->a->type != NMF_TYPE_INT || test->b->type != NMF_TYPE_INT || test->a->float_operation ||
+        test->b->float_operation)
+        return result;
+    for (int side = 0; side < 2; ++side) {
+        const nmf_value_t *same = side ? test->b : test->a, *other = side ? test->a : test->b;
+        if (same->form != arm->form || same->index != arm->index || !stored_int(same))
+            continue;
+        /* Read the test as `arm REL other`, as it holds where the arm is read. */
+        nmf_operator_t order = test->op;
+        if (side)
+            order = order == NMF_OP_LT ? NMF_OP_GT : order == NMF_OP_LE ? NMF_OP_GE
+                    : order == NMF_OP_GT ? NMF_OP_LT : NMF_OP_LE;
+        if (!taken)
+            order = order == NMF_OP_LT ? NMF_OP_GE : order == NMF_OP_LE ? NMF_OP_GT
+                    : order == NMF_OP_GT ? NMF_OP_LE : NMF_OP_LT;
+        int64_t low = result.low, high = result.high;
+        const nmf_interval_t limit = other->bounds;
+        if (order == NMF_OP_LT && (int64_t)limit.high - 1 < high)
+            high = (int64_t)limit.high - 1;
+        if (order == NMF_OP_LE && limit.high < high)
+            high = limit.high;
+        if (order == NMF_OP_GT && (int64_t)limit.low + 1 > low)
+            low = (int64_t)limit.low + 1;
+        if (order == NMF_OP_GE && limit.low > low)
+            low = limit.low;
+        /* An arm that cannot be read keeps its interval. */
+        if (low <= high) {
+            result.low = (int32_t)low;
+            result.high = (int32_t)high;
+        }
+    }
+    return result;
+}
+
 /* The interval of a value whose operands already carry theirs. */
 nmf_interval_t nmf_value_bounds(const nmf_value_t *x)
 {
@@ -119,6 +167,10 @@ nmf_interval_t nmf_value_bounds(const nmf_value_t *x)
     }
     case NMF_FORM_SELECT: {
         nmf_interval_t a = x->a->bounds, b = x->b->bounds, c = x->c->bounds;
+        if (x->type == NMF_TYPE_INT) {
+            b = arm_bounds(x->a, x->b, true);
+            c = arm_bounds(x->a, x->c, false);
+        }
         if (a.low == a.high) {
             nmf_interval_t chosen = a.low ? b : c;
             chosen.constant &= a.constant;
@@ -158,8 +210,9 @@ const char *nmf_loop_bounds(const nmf_value_t *first, const nmf_value_t *last,
     bool up = step.low > 0;
     int64_t trips = up ? nmf_range_count(start.low, end.high, step.low, inclusive)
                        : nmf_range_count(start.high, end.low, step.high, inclusive);
+    _Static_assert(NMF_LOOP_ITERATIONS == 8000, "The message below states the limit");
     if (trips > NMF_LOOP_ITERATIONS)
-        return "The range of a for loop must be provably at most 64 iterations";
+        return "The range of a for loop must be provably at most 8000 iterations";
     *iterations = (unsigned)trips;
     /* A fixed start and stride determine the residue class. The last
      * reachable index can be strictly inside even an inclusive endpoint. */

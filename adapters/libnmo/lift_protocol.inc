@@ -402,6 +402,19 @@ static bool lazy_time_test(const events_t *e, nmf_arena_t *a, nmo_object_id_t at
     return false;
 }
 
+/* Name a sampled value and read its cell by that name from here on. */
+static bool saved_let(protocol_t *p, nmf_arena_t *a, const update_sample_t *sample, nmf_ast_stmt_t *stmt)
+{
+    char name[48];
+    snprintf(name, sizeof(name), "saved_%zu", p->serial + 1);
+    if (!bind_value(p, sample->cell, event_path(a, name)))
+        return false;
+    ++p->serial;
+    *stmt = (nmf_ast_stmt_t){ .kind = NMF_STMT_LET,
+                              .as.let = { .name = event_name(a, name), .value = sample->value } };
+    return !a->failed;
+}
+
 static bool protocol_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t port, nmo_object_id_t exit,
                           nmf_ast_stmt_t *stmt, nmo_object_id_t *next)
 {
@@ -441,6 +454,22 @@ static bool protocol_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t por
         return stmt->as.branch.condition != NULL;
     }
     protocol_t *p = e->protocol;
+    if (role_name(n, "$flow.capture.") && role_name(node_at(e, route(e, n, 0)), "$flow.test.")) {
+        /* A value chosen by a test of an int that it sampled first, such as
+         * one held to a limit: both arms write the one cell. The sample is
+         * part of the conditional, which would read as a branch otherwise. */
+        update_sample_t tested = {0}, chosen = {0};
+        size_t none = 0;
+        nmo_object_id_t test, end;
+        if (integer_sample(e, a, port, NULL, &none, &tested, &test) && bind_value(p, tested.cell, tested.value)) {
+            const bool value = protocol_value(e, a, test, &chosen, &end, 0) && private_cell(e, chosen.cell);
+            --p->binding_count;
+            if (value && saved_let(p, a, &chosen, stmt)) {
+                *next = end;
+                return true;
+            }
+        }
+    }
     if (role_name(n, "$flow.capture.") && protocol_pin(e, n, 0) &&
         (scalar_type(protocol_pin(e, n, 0)->type_guid) == NMF_TYPE_INT ||
          protocol_binding(p, nmo_parameterin_source_id(protocol_pin(e, n, 0)))) &&
@@ -498,14 +527,8 @@ static bool protocol_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t por
             break;
     }
     p->binding_count = saved;
-    char name[48];
-    snprintf(name, sizeof(name), "saved_%zu", ++p->serial);
-    if (!bind_value(p, first.cell, event_path(a, name)))
-        return false;
-    *stmt = (nmf_ast_stmt_t){ .kind = NMF_STMT_LET,
-                              .as.let = { .name = event_name(a, name), .value = first.value } };
     *next = after;
-    return true;
+    return saved_let(p, a, &first, stmt);
 }
 
 static nmf_ast_item_t *protocol_item(events_t *e, nmf_arena_t *a, size_t owner, nmf_item_kind_t kind)

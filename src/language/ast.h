@@ -356,7 +356,12 @@ typedef struct nmf_dependencies {
     size_t count;
 } nmf_dependencies_t;
 
-enum { NMF_LOOP_ITERATIONS = 64 };
+/* The most trips one entry to a for range may be proven to make. A range is
+ * kept as one body, so the count bounds run time and not program size; a
+ * target charges the trips to its own budget. The front end still expands,
+ * trip by trip, a range in an action whose body can leave that action, and
+ * holds such a range to the smaller count. */
+enum { NMF_LOOP_ITERATIONS = 8000, NMF_EXPANDED_ITERATIONS = 64 };
 
 /* Monotone int32 ranges. Select the extreme endpoints and smallest
  * absolute stride for an upper bound. All differences fit in int64. */

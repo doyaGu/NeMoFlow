@@ -1539,6 +1539,12 @@ static nmf_ast_stmt_t *statement(parser_t *p, unsigned depth)
         identifier(p, &s.as.loop.name);
         need_word(p, "in");
         s.as.loop.range = range(p);
+        /* What bounds a named endpoint may be a fact of the path that
+         * reaches the range, which specialization alone follows. */
+        for (int end = 0; end < 2 && !p->failed; ++end) {
+            const nmf_ast_expr_t *x = end ? s.as.loop.range.end : s.as.loop.range.start;
+            p->extensions |= x && x->kind == NMF_EXPR_PATH && !x->as.path.count && !x->as.path.base;
+        }
         s.as.loop.body = block(p, depth + 1);
     } else if (word(p, "emit")) {
         s.kind = NMF_STMT_EMIT;

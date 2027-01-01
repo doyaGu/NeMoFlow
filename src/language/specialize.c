@@ -81,6 +81,7 @@ struct binding {
     size_t bank_count;
     const root_t *schema;
     nmf_dependencies_t fields;
+    bool index; /* A for index: the behavior check derives the same interval. */
 };
 struct definition {
     const root_t *root;

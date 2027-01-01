@@ -168,28 +168,56 @@ static bool empty_range(const events_t *e, nmf_arena_t *a, nmo_object_id_t at, c
     return zero && !a->failed;
 }
 
+/* The start, end and step, each with the int a test of it sampled first. */
+enum { RANGE_SAMPLES = 6 };
+
 static bool range_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t port, nmo_object_id_t exit,
                        nmf_ast_stmt_t *stmt, nmo_object_id_t *next)
 {
     protocol_t *p = e->protocol;
     /* Bounds that are not fixed are sampled before the first copy. */
-    update_sample_t samples[4];
+    update_sample_t samples[RANGE_SAMPLES];
     size_t count = 0;
     saved_range_t range;
     nmo_object_id_t at = port;
-    while (!range_head(e, at, &range)) {
+    nmo_object_id_t choice = 0; /* The first test read as a bound, and what preceded it. */
+    size_t before = 0;
+    const nmo_parameterin_state_t *added = NULL;
+    nmo_object_id_t tail = 0;
+    /* A bound held to a limit also copies a value and tests it. Only the
+     * add that closes the loop tells the range's own test from that one. */
+    while (!range_head(e, at, &range) || !(tail = range_tail(e, &range, &added))) {
         update_sample_t sample = {0};
         size_t left = count;
-        nmo_object_id_t following;
-        if (count == 3 || !integer_sample(e, a, at, samples, &left, &sample, &following) ||
-            !following || following == at)
+        nmo_object_id_t following = 0;
+        bool read = count < RANGE_SAMPLES && integer_sample(e, a, at, samples, &left, &sample, &following);
+        if (!read && count < RANGE_SAMPLES && role_name(node_at(e, at), "$flow.test.")) {
+            /* A bound chosen by a test, such as one held to a limit: both
+             * arms write the one cell. It may read the samples before it. */
+            const size_t saved = p->binding_count;
+            bool bound = true;
+            for (size_t i = 0; bound && i < count; i++)
+                bound = bind_value(p, samples[i].cell, samples[i].value);
+            left = count;
+            read = bound && protocol_value(e, a, at, &sample, &following, 0) && private_cell(e, sample.cell);
+            p->binding_count = saved;
+            if (read && !choice) {
+                choice = at;
+                before = count;
+            }
+        }
+        if (!read || !following || following == at) {
+            /* No range follows: the test may have chosen the step of an empty one. */
+            if (choice) {
+                at = choice;
+                count = before;
+            }
             return count == 1 && empty_range(e, a, at, samples, stmt, next);
+        }
         samples[left] = sample;
         count = left + 1;
         at = following;
     }
-    const nmo_parameterin_state_t *added;
-    const nmo_object_id_t tail = range_tail(e, &range, &added);
     /* A sampled bound is a temporary, numbered after every local. An earlier
      * cell is a let the loop happens to follow. */
     unsigned index, sampled;

@@ -480,7 +480,7 @@ static void checks_types_and_bounds(void)
             "}", NMF_INVALID_SOURCE, "E_FLOW_RTL");
     rejects("script Invalid {\n"
             " in Work; out Done;\n"
-            " on Work as work { for i in 0..1000 { emit Done; } }\n"
+            " on Work as work { for i in 0..9000 { emit Done; } }\n"
             "}", NMF_INVALID_SOURCE, "range");
 }
 

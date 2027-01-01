@@ -225,12 +225,36 @@ static void ranges(void)
         CHECK(!nmf_loop_bounds(&first, &last, &step, v[3], &trips, &index));
         CHECK(trips == 51 && index.low == v[4] && index.high == v[5]);
     }
+    /* A value held to a limit by a test on itself is bounded by that test,
+     * whichever way it is written; a test on anything else proves nothing. */
+    const nmf_interval_t any = {INT32_MIN, INT32_MAX, false};
+    nmf_value_t count = {.form = NMF_FORM_REGISTER, .type = NMF_TYPE_INT, .index = 1, .bounds = any};
+    nmf_value_t other = {.form = NMF_FORM_REGISTER, .type = NMF_TYPE_INT, .index = 2, .bounds = any};
+    nmf_value_t limit = {.form = NMF_FORM_LITERAL, .type = NMF_TYPE_INT, .bounds = {200, 200, true}};
+    const struct { nmf_operator_t op; nmf_value_t *left, *right, *yes, *no; int32_t low, high; } held[] = {
+        {NMF_OP_GT, &count, &limit, &limit, &count, INT32_MIN, 200},
+        {NMF_OP_LT, &limit, &count, &limit, &count, INT32_MIN, 200},
+        {NMF_OP_LE, &count, &limit, &count, &limit, INT32_MIN, 200},
+        {NMF_OP_GE, &count, &limit, &limit, &count, INT32_MIN, 200},
+        {NMF_OP_LT, &count, &limit, &limit, &count, 200, INT32_MAX},
+        {NMF_OP_GT, &count, &limit, &count, &limit, 200, INT32_MAX},
+        {NMF_OP_GT, &other, &limit, &limit, &count, INT32_MIN, INT32_MAX},
+    };
+    for (size_t i = 0; i < sizeof(held) / sizeof(*held); ++i) {
+        nmf_value_t test = {.form = NMF_FORM_BINARY, .type = NMF_TYPE_BOOL, .op = held[i].op,
+                            .a = held[i].left, .b = held[i].right, .bounds = {0, 1, false}};
+        nmf_value_t chosen = {.form = NMF_FORM_SELECT, .type = NMF_TYPE_INT, .a = &test,
+                              .b = held[i].yes, .c = held[i].no};
+        const nmf_interval_t proven = nmf_value_bounds(&chosen);
+        CHECK(proven.low == held[i].low && proven.high == held[i].high && !proven.constant);
+    }
     nmf_value_t a = {.bounds = {INT32_MIN, INT32_MIN, true}}, b = {.bounds = {-1, -1, true}};
     nmf_value_t overflow = {.form = NMF_FORM_BINARY, .type = NMF_TYPE_INT,
                             .op = NMF_OP_MOD, .a = &a, .b = &b};
     CHECK(!nmf_value_bounds(&overflow).constant);
 }
 
+/* The handler is refused for `why`, or accepted when there is no reason. */
 static void reject(const char *body, const char *why)
 {
     char text[512];
@@ -238,12 +262,19 @@ static void reject(const char *body, const char *why)
     nmf_source_t file = {"range.nmf", text, strlen(text)};
     nmf_program_t *p = NULL;
     nmf_diagnostic_t d = {0};
-    CHECK(nmf_program_analyze(&file, 1, test_libraries(), &p, &d) == NMF_INVALID_SOURCE);
-    if (!d.detail || !strstr(d.detail, why))
-        fprintf(stderr, "%s\n", d.detail);
-    CHECK(d.detail && strstr(d.detail, why) && d.line == 1);
+    const nmf_status_t status = nmf_program_analyze(&file, 1, test_libraries(), &p, &d);
+    if (why ? !d.detail || !strstr(d.detail, why) : status != NMF_OK)
+        fprintf(stderr, "%s\n%s\n", body, d.detail);
+    if (why)
+        CHECK(status == NMF_INVALID_SOURCE && d.detail && strstr(d.detail, why) && d.line == 1);
+    else
+        CHECK(status == NMF_OK);
     nmf_diagnostic_release(&d);
     nmf_program_destroy(p);
+}
+static void accept(const char *body)
+{
+    reject(body, NULL);
 }
 
 int main(void)
@@ -255,9 +286,23 @@ int main(void)
     run("extern array A=object(\"Data\"){column X:int;}script S{" PORTS
         "out Done;on Go as put{if let Ok(_) = store(A[1].X,42){emit Done;}}}", NULL, rows);
     ranges();
-    reject("for i in 0..=100 {}", "64 iterations");
+    accept("for i in 0..=100 {}");
+    accept("for i in 0..8000 {}");
+    reject("for i in 0..=8000 {}", "8000 iterations");
     reject("for i in 0..1 step 0 {}", "provably positive");
-    reject("for i in 0..n {}", "64 iterations");
+    reject("for i in 0..n {}", "8000 iterations");
+    accept("for i in 0..(n>200 ? 200 : n) {}");
+    accept("let m=200<n ? 200 : n;for i in 0..m {}");
+    accept("for i in 200..(n<0 ? 0 : n) step -1 {}");
+    reject("for i in 0..(n>200 ? n : 200) {}", "8000 iterations");
+    reject("for i in 0..(n>9000 ? 9000 : n) {}", "8000 iterations");
+    /* A guard bounds a name that cannot change after it. */
+    accept("let m=n;if m<=200 {for i in 0..m {}}");
+    accept("let m=n;if m>200 {return;} for i in 0..m {}");
+    accept("let m=n;if m>=10&&m<=200 {for i in m..210 {}}");
+    reject("let m=n;for i in 0..m {}", "8000 iterations");
+    reject("let m=n;if m<=9000 {for i in 0..m {}}", "8000 iterations");
+    reject("let m=n;if m<=200 {} for i in 0..m {}", "8000 iterations");
     reject("for i in 0..0 {let bad:bool=42;}", "bool");
 #define BODY "export block B(k:int) {" PORTS "out Nested;out Outer;out Early;out Late;" \
     "fsm Mode(initial:A){state A{on frame as stateTick{emit Nested;after early(0);}" \

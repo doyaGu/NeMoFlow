@@ -968,6 +968,13 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
             }
             r->start = a.expr;
             r->end = b.expr;
+            /* The behavior check bounds the trips from intervals that carry no
+             * fact of this path. Hold a named endpoint to what is proven here. */
+            if (!e->symbolic && !bottom(a.range) && !bottom(b.range) && (step.lo > 0 || step.hi < 0)) {
+                const bool up = step.lo > 0;
+                r->start = hold_endpoint(e, r->start, up ? a.range.lo : a.range.hi, !up);
+                r->end = hold_endpoint(e, r->end, up ? b.range.hi : b.range.lo, up);
+            }
             term_t index = term(c->integer, NULL);
             if (step.lo > 0)
                 index.range = bounds(a.range.lo, b.range.hi - !r->inclusive);
@@ -978,9 +985,12 @@ static body_t sequence(env_t *outer, body_t input, bool project, continuation_t 
             loop.unreachable |= bottom(index.range);
             local_name(e, s->as.loop.name);
             bind(&loop, s->as.loop.name, index, true, false);
+            loop.names->index = true;
             if (e->action) {
-                int64_t count = action_trips(e, s, a.range, b.range, step);
-                if (escapes && !(e->action->terminal && !returns(s->as.loop.body))) {
+                const bool expanded = escapes && !(e->action->terminal && !returns(s->as.loop.body));
+                /* Checking the definition expands nothing: each call decides. */
+                int64_t count = action_trips(e, s, a.range, b.range, step, expanded && !e->symbolic);
+                if (expanded) {
                     expand_loop(e, s, &rest, &loop, a, b, step, index, (size_t)count);
                     goto complete;
                 }

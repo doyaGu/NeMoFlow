@@ -45,7 +45,7 @@ def main(cli, driver, data, library, work, rename):
 in Start; in Stop; lifecycle(start: Start, stop: Stop);
 on Work as work { score = false; }""", "Register 'score' is int but the value is bool"),
         ("range", """in Work; out Done;
-on Work as work { for i in 0..1000 { emit Done; } }""", "at most 64 iterations"),
+on Work as work { for i in 0..9000 { emit Done; } }""", "at most 8000 iterations"),
     ):
         path = work / f"scratch-017-{case}.nmf"
         path.write_text(header + body + "\n}\n")

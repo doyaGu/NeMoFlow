@@ -1092,6 +1092,27 @@ static void selection(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s)
         a->as.select.fallback = block(c, s->as.select.fallback, false);
 }
 
+/* Specialization holds a range endpoint it has bounded by a fact of the path,
+ * a guard or a refined type, to that limit: `n > 200 ? 200 : n`. These
+ * intervals do not carry such facts and read the limit off the conditional.
+ * Where they bound the endpoint by themselves the conditional changes
+ * nothing, and the endpoint is read directly. */
+static nmf_value_t *unheld(nmf_value_t *v)
+{
+    if (v->form != NMF_FORM_SELECT || v->type != NMF_TYPE_INT || v->a->form != NMF_FORM_BINARY ||
+        (v->a->op != NMF_OP_GT && v->a->op != NMF_OP_LT))
+        return v;
+    const nmf_value_t *read = v->a->a, *limit = v->a->b;
+    nmf_value_t *kept = v->c;
+    if (limit->form != NMF_FORM_LITERAL || v->b->form != NMF_FORM_LITERAL || limit->type != NMF_TYPE_INT ||
+        v->b->type != NMF_TYPE_INT || limit->words[0] != v->b->words[0] || kept->type != NMF_TYPE_INT ||
+        read->form != kept->form || read->index != kept->index ||
+        (kept->form != NMF_FORM_REGISTER && kept->form != NMF_FORM_LOCAL && kept->form != NMF_FORM_PARAMETER))
+        return v;
+    const int32_t edge = (int32_t)limit->words[0];
+    return (v->a->op == NMF_OP_GT ? kept->bounds.high <= edge : kept->bounds.low >= edge) ? kept : v;
+}
+
 static void iteration(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s)
 {
     c->b->uses.extended = true;
@@ -1117,6 +1138,8 @@ static void iteration(checker_t *c, nmf_action_t *a, const nmf_ast_stmt_t *s)
         fail(c, s->span, "The start, end and step of a for loop are int");
         return;
     }
+    start = unheld(start);
+    end = unheld(end);
     nmf_interval_t bounds;
     const char *problem = nmf_loop_bounds(start, end, step, s->as.loop.range.inclusive,
                                            &a->as.loop.iterations, &bounds);
