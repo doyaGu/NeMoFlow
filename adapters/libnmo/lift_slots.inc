@@ -103,6 +103,7 @@ static bool locate_slot(nmf_ast_items_t printed, const nmf_steps_t *steps, unsig
 typedef struct {
     size_t owner, at;
     bool local;
+    bool temporary; /* The first slot after the gap is not a lexical binding. */
 } slot_site_t;
 
 static bool slot_sites(nmf_ast_items_t input, nmf_ast_items_t printed, const slot_plan_t *plan,
@@ -126,6 +127,7 @@ static bool slot_sites(nmf_ast_items_t input, nmf_ast_items_t printed, const slo
         /* A gap before the first live temporary can be the last lexical
          * binding. Temporary allocations run backwards within each body. */
         s->local = plan->gaps[i].lower <= b->local_slots;
+        s->temporary = plan->gaps[i].cell >= b->local_slots;
     }
     nmf_steps_destroy(steps);
     nmf_behavior_destroy(b);

@@ -1493,8 +1493,10 @@ static int add_link(declaring_t *c, int parent, int from, int to, const nmf_ast_
         c->s->roles[at].initial_delay = link_delay(delays, "initial_delay");
         c->s->roles[at].loops = nmf_ast_record_field(delays, "loops") != NULL;
     }
-    if (at >= 0 && v->as.connect.loops)
+    if (at >= 0 && v->as.connect.loops) {
         c->s->roles[at].loops = true;
+        c->s->roles[at].loop_trips = v->as.connect.trips;
+    }
     return at;
 }
 

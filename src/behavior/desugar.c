@@ -7,15 +7,6 @@
 #include <limits.h>
 #include <string.h>
 
-/* Nested ranges can otherwise expand exponentially before graph budgeting. */
-enum { MAX_NATIVE_LOOP_STEPS = 65536 };
-
-typedef struct loop_index {
-    const struct loop_index *outer;
-    unsigned slot;
-    nmf_operand_t operand;
-} loop_index_t;
-
 typedef struct builder {
     nmf_arena_t *arena;
     const nmf_behavior_t *b;
@@ -23,8 +14,7 @@ typedef struct builder {
     nmf_step_binding_t **bindings;
     size_t count, capacity, cells;
     unsigned required_cell; /* An argument's destination plus one, or zero. */
-    const loop_index_t *index;
-    bool native, expansion_limit;
+    bool native;
     /* Where `return` goes: the end of the routine, or what follows an enter
      * block. */
     int exit;
@@ -39,10 +29,6 @@ typedef struct builder {
 
 static int add(builder_t *d, nmf_step_t step)
 {
-    if (d->expansion_limit || (d->index && d->count >= MAX_NATIVE_LOOP_STEPS)) {
-        d->expansion_limit = true;
-        return NMF_STEP_FAULT;
-    }
     if (d->count == d->capacity) {
         size_t capacity = d->capacity ? d->capacity * 2 : 64;
         nmf_step_t *steps = nmf_arena_alloc(d->arena, capacity * sizeof(*steps));
@@ -86,12 +72,8 @@ static bool atom(const nmf_value_t *v)
            (v->form == NMF_FORM_PARAMETER && v->type != NMF_TYPE_TIME);
 }
 /* The operand that reads a leaf where it lives. */
-static nmf_operand_t leaf(const builder_t *d, const nmf_value_t *v)
+static nmf_operand_t leaf(const nmf_value_t *v)
 {
-    if (v->form == NMF_FORM_LOCAL)
-        for (const loop_index_t *i = d->index; i; i = i->outer)
-            if (i->slot == v->index)
-                return i->operand;
     nmf_operand_t o = {.type = v->type, .index = v->index};
     if (v->form == NMF_FORM_LITERAL) {
         o.kind = NMF_OPERAND_LITERAL;
@@ -105,7 +87,7 @@ static nmf_operand_t leaf(const builder_t *d, const nmf_value_t *v)
 /* Where a value will be found once it is evaluated. */
 static nmf_operand_t place(builder_t *d, const nmf_value_t *v)
 {
-    return atom(v) ? leaf(d, v) : cell(new_cells(d, v->type), v->type);
+    return atom(v) ? leaf(v) : cell(new_cells(d, v->type), v->type);
 }
 
 static int capture(builder_t *d, nmf_span_t span, nmf_compute_t compute, unsigned dst,
@@ -197,10 +179,10 @@ static int integer_into(builder_t *d, const nmf_value_t *v, unsigned dst, int ne
 {
     bool take_a = v->a->form != NMF_FORM_LITERAL;
     bool take_b = v->b && v->b->form != NMF_FORM_LITERAL;
-    nmf_operand_t a = take_a ? cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT) : leaf(d, v->a);
+    nmf_operand_t a = take_a ? cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT) : leaf(v->a);
     nmf_operand_t b = {0};
     if (v->b)
-        b = take_b ? cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT) : leaf(d, v->b);
+        b = take_b ? cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT) : leaf(v->b);
     int step = capture(d, v->span, computation(v->op), dst, a, b, next);
     if (take_b)
         step = into(d, v->b, b.index, step);
@@ -218,7 +200,7 @@ static int into(builder_t *d, const nmf_value_t *v, unsigned dst, int next)
     case NMF_FORM_REGISTER:
     case NMF_FORM_LOCAL:
     case NMF_FORM_PARAMETER:
-        return capture(d, v->span, NMF_COMPUTE_COPY, dst, leaf(d, v), none, next);
+        return capture(d, v->span, NMF_COMPUTE_COPY, dst, leaf(v), none, next);
     case NMF_FORM_INLINE: {
         const nmf_inline_t *call = v->inlined;
         int entry = into(d, call->body, dst, next);
@@ -371,7 +353,6 @@ static int update(builder_t *d, const nmf_action_t *a, int next)
     d->count = inner.count;
     d->capacity = inner.capacity;
     d->cells = inner.cells;
-    d->expansion_limit = inner.expansion_limit;
     for (size_t slot = slots; slot; slot--)
         if (used[slot - 1])
             entry = capture(d, a->span, NMF_COMPUTE_COPY, order[slot - 1], number(0),
@@ -408,7 +389,7 @@ static bool fixed(const nmf_value_t *v)
 }
 static nmf_operand_t bound(builder_t *d, const nmf_value_t *v)
 {
-    return fixed(v) ? leaf(d, v) : cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT);
+    return fixed(v) ? leaf(v) : cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT);
 }
 static int fix(builder_t *d, const nmf_value_t *v, nmf_operand_t where, int next)
 {
@@ -488,37 +469,35 @@ static int call(builder_t *d, const nmf_action_t *a, int next)
     return entry;
 }
 
-/* Each possible trip has its own index cell, so later trips cannot overwrite
- * an earlier index and literal indices can be folded into their bodies. */
+/* A native loop keeps one body. The index lives in the loop's own slot, and
+ * the step that moves it leads back to the bound test: the one successor in
+ * the form with a higher number than its step. A monotone step past int32
+ * also passes every representable endpoint, so an add that would overflow
+ * finishes the range. The back edge carries the proven trip count, which is
+ * what bounds the dequeues of the graph built from these steps. */
 static int native_loop(builder_t *d, const nmf_action_t *a, int next)
 {
-    const unsigned count = a->as.loop.iterations;
+    const nmf_operand_t none = {0};
+    const unsigned slot = a->as.loop.slot, trips = a->as.loop.iterations;
     const nmf_operand_t start = bound(d, a->as.loop.start);
     const nmf_operand_t end = bound(d, a->as.loop.end);
     const nmf_operand_t step = bound(d, a->as.loop.step);
+    const nmf_operand_t index = cell(slot, NMF_TYPE_INT);
     const bool ascending = a->as.loop.step->bounds.low > 0;
     const nmf_compute_t within = ascending ? (a->as.loop.inclusive ? NMF_COMPUTE_LE : NMF_COMPUTE_LT)
                                            : (a->as.loop.inclusive ? NMF_COMPUTE_GE : NMF_COMPUTE_GT);
-    nmf_operand_t index[NMF_LOOP_ITERATIONS] = {start};
-    for (unsigned i = 1; i < count; i++)
-        index[i] = cell(new_cells(d, NMF_TYPE_INT), NMF_TYPE_INT);
-
-    loop_index_t binding = {.outer = d->index, .slot = a->as.loop.slot};
-    d->index = &binding;
     int entry = next;
-    for (unsigned i = count; i && !d->expansion_limit && !d->arena->failed; i--) {
-        binding.operand = index[i - 1];
-        const int body = block(d, a->as.loop.body, entry);
-        entry = compare(d, a->span, within, binding.operand, end, body, next);
-        if (i > 1) {
-            entry = capture(d, a->span, NMF_COMPUTE_ADD, binding.operand.index, index[i - 2], step, entry);
-            /* A monotone step past int32 also passes every representable
-             * endpoint. Finish the range without evaluating an overflowing add. */
-            if (entry >= 0)
-                d->steps[entry].fail = next;
+    if (trips) {
+        const int advance = capture(d, a->span, NMF_COMPUTE_ADD, slot, index, step, NMF_STEP_FAULT);
+        const int body = block(d, a->as.loop.body, advance);
+        const int head = compare(d, a->span, within, index, end, body, next);
+        if (advance >= 0 && head >= 0) {
+            d->steps[advance].fail = next;
+            d->steps[advance].next = head;
+            d->steps[advance].trips = d->steps[head].trips = trips;
         }
+        entry = capture(d, a->span, NMF_COMPUTE_COPY, slot, start, none, head);
     }
-    d->index = binding.outer;
     entry = sample_bound(d, a->as.loop.step, step, entry);
     entry = sample_bound(d, a->as.loop.end, end, entry);
     return sample_bound(d, a->as.loop.start, start, entry);
@@ -671,12 +650,12 @@ static int block(builder_t *d, nmf_actions_t actions, int next)
      * outgoing step edge contributes one point. A branch ends the run;
      * its arms belong to their own blocks. */
     size_t start = d->cells, points = 0;
-    const bool track = d->native && !d->index && !d->pending;
-    for (size_t i = actions.count; i && !d->expansion_limit && !d->arena->failed; i--) {
+    const bool track = d->native && !d->pending;
+    for (size_t i = actions.count; i && !d->arena->failed; i--) {
         const nmf_action_t *s = actions.items[i - 1];
         size_t first = d->count;
         next = action(d, s, next);
-        if (!track || d->expansion_limit || d->arena->failed)
+        if (!track || d->arena->failed)
             continue;
         const bool writes = s->kind == NMF_ACTION_ASSIGN || s->kind == NMF_ACTION_LET;
         if (writes) {
@@ -843,10 +822,9 @@ static nmf_status_t build_steps(const nmf_behavior_t *b, nmf_steps_t **out, bool
             steps->start = add(&d, s);
         }
     }
-    if (arena.failed || d.expansion_limit) {
-        const nmf_status_t status = arena.failed ? NMF_OUT_OF_MEMORY : NMF_UNSUPPORTED;
+    if (arena.failed) {
         nmf_arena_release(&arena);
-        return status;
+        return NMF_OUT_OF_MEMORY;
     }
     steps->items = d.steps;
     steps->count = d.count;

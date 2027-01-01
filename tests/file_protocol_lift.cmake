@@ -181,7 +181,12 @@ foreach(scenario IN LISTS cases)
         list(APPEND patterns "let flag = true" "if flag && x" "count = 5" "w = flag"
                              "let any_match = false [|][|] y" "let combined = x [|][|] y")
     elseif(case STREQUAL "for-loops")
-        list(APPEND patterns "let first_index = 3" "let stride = -1" "in first_index .* step stride")
+        # Each range is one statement again, with its sampled bound in the
+        # header. A folded step is named, and a range that made no trip is
+        # kept for the slot of its index.
+        list(APPEND patterns "let stride = -1" "in 3 [.][.]= 1 step stride" "in 0 [.][.] fuel % 4 [+] 2"
+                             "in index_[0-9]+ [.][.]= index_[0-9]+ [+] 1" "for unused_1 in 0 [.][.] 0"
+                             "in 0 [.][.] 0 step 1 / Divisor == 0 [?] 1 : 2")
     elseif(case STREQUAL "static-behavior-values")
         list(APPEND patterns "pout Label: str = \"Audit\"" "message\\(\"Audit\"\\)")
     elseif(case STREQUAL "update-order")
@@ -290,7 +295,7 @@ foreach(example IN ITEMS step-patterns for-loops source-operations)
         string(REPLACE "3..=1 step step" "6..=2 step step" changed "${changed}")
         string(REPLACE "let step = -1" "let step = -2" changed "${changed}")
         string(REPLACE "fuel" "stride" changed "${changed}")
-        set(patterns "let first_index = 6;let stride_1 = -2;step stride_1")
+        set(patterns "let stride_1 = -2;in 6 [.][.]= 2 step stride_1")
         set(trace "visit 2 0 Loop\nvisit 3 0 Span\n")
     else()
         string(REPLACE "right, 5" "right, 17" changed "${changed}")

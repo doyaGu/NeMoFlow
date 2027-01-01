@@ -126,7 +126,8 @@ nmf_pin_t nmf_native_int_math(nmf_graph_t *, nmf_compute_t, nmf_pin_t a, nmf_pin
 /* Whether a step has a block pattern. */
 bool nmf_native_step(const nmf_behavior_t *, const nmf_step_t *);
 /* Mark the steps some routine runs. False when one of them has no block
- * pattern or is part of a loop. `stack` has room for every step. */
+ * pattern or leads to a later step without closing a bounded loop. `stack`
+ * has room for every step. */
 bool nmf_native_reach(const nmf_steps_t *, bool *reachable, int *stack);
 
 /* Where a routine goes when it is over. */

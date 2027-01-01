@@ -1,6 +1,7 @@
 """Source contracts through the public compiler and both runtime paths."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import json
 import sys
 
 from test_contracts import invoke
@@ -164,6 +165,44 @@ action pick(inout dst:int,x:int)->int rejects {
     dst=dst+2;
     return 2;
 }"""), scenario="expect emits done\nexpect reg n 4\nexpect reg other 1")
+    # A range keeps one body and leads back to its bound test, so the graph
+    # has the same size whatever the trip count. The trips are paid for in
+    # dequeues: the proven bound counts the body once per trip, nested ranges
+    # multiply, and a bound over the saved allowance is refused.
+    def ranged(name, body, items="", scenario=None):
+        graph = build(name, script(body, items=items), scenario=scenario)
+        report = json.loads(invoke(cli, "--format", "json", "compile", "--dry-run", "--new",
+                                   graph.with_suffix(".nmf")))
+        budget = report["schedule"]["private_budget"]
+        assert budget["checked"] and budget["proven"], (name, budget)
+        return report["objects"], budget["max_dequeues_per_graph"]
+
+    few = ranged("rangeFew", "for i in 0..4 {n=n+i;}", scenario="expect emits done\nexpect reg n 9")
+    many = ranged("rangeMany", "for i in 0..64 {n=n+i;}", scenario="expect emits done\nexpect reg n 2019")
+    assert few[0] == many[0], (few, many)
+    assert many[1] > few[1] and (many[1] - few[1]) % 60 == 0 and many[1] > 64, (few, many)
+    guard = ranged("rangeGuard", "for i in 0..64 {if i<bound {n=n+i;}}", "pin bound:int=5;",
+                   "expect emits done\nexpect reg n 13\ninput bound 40\nvisit 3 0 go\nexpect reg n 793")
+    leave = ranged("rangeLeave", "for i in 0..64 {if i>=bound {emit missed;return;} n=n+i;}",
+                   "pin bound:int=5;", "expect emits missed\nexpect reg n 13")
+    assert guard[1] > 64 and leave[1] > 64, (guard, leave)
+    ranged("rangeFault", "for i in 0..8 {other=other/(3-i); n=n+1;}",
+           scenario="expect fault yes\nexpect emits\nexpect reg n 6")
+    ranged("rangeDown", "for i in 6..=2 step -2 {n=n*10+i;}", scenario="expect emits done\nexpect reg n 3642")
+    ranged("rangeSampled", "for i in other%4..(other%4+bound%5) {n=n+i;}", "pin bound:int=3;",
+           "expect emits done\nexpect reg n 9")
+    inner = ranged("rangeInner", "for i in 0..8 {n=n+1;}")
+    outer = ranged("rangeNested", "for i in 0..8 {for j in 0..8 {n=n+i*j;}}",
+                   scenario="expect emits done\nexpect reg n 787")
+    assert outer[1] > 8 * inner[1] // 2, (inner, outer)
+    full = ranged("rangeFull", "for i in 0..24 {for j in 0..24 {n=n+1;}}",
+                  scenario="expect emits done\nexpect reg n 579")
+    assert 7000 < full[1] <= 8001, full
+    over = directory / "rangeOver.nmf"
+    over.write_text(script("for i in 0..25 {for j in 0..24 {n=n+1;}}"))
+    log = invoke(cli, "compile", "--new", over, "-o", over.with_suffix(".nms"), success=False)
+    assert "E_FLOW_BUDGET: native graph Example needs a saved allowance of at least" in log, log
+    assert not over.with_suffix(".nms").exists()
     build("conditional", script(f"if let Ok(p)={call} {{other=p.second;}}", change),
           scenario="expect reg other 7")
     build("variant", script("let q=make M::A(n); match q {B()=>{other=1/0;} A(x)=>{other=x;}}",

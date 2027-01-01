@@ -4,6 +4,7 @@
 
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 enum { CHILD, INPUT, OUTPUT, EDGE, PIN, POUT, TARGET, LANE_COUNT };
 
@@ -323,6 +324,68 @@ static nmf_status_t budget_error(const nmf_structure_t *s, int graph, uint64_t r
     return status;
 }
 
+static uint64_t times_bounded(uint64_t a, uint64_t b)
+{
+    return b && a > UINT64_MAX / b ? UINT64_MAX : a * b;
+}
+
+static int linked_child(const nmf_role_t *roles, int graph, int port)
+{
+    const int node = port >= 0 ? roles[port].parent : -1;
+    return node >= 0 && node != graph && roles[node].parent == graph ? node : -1;
+}
+
+/* How often each child of `graph` can run in one visit. A lowered loop's back
+ * edge is taken at most `loop_trips` times per entry to the loop, so the
+ * loop's members run at most once more than that per entry: the bound test,
+ * and whatever reaches the edge's source without passing the test. A nested
+ * loop is entered once per run of the loop around it, so the counts multiply. */
+static bool loop_times(const nmf_structure_t *s, int graph, uint64_t **out)
+{
+    const nmf_role_t *roles = s->roles;
+    uint64_t *times = NULL;
+    unsigned char *member = NULL;
+    bool ok = true;
+    for (int i = roles[graph].first_child; i >= 0 && ok; i = roles[i].next_sibling) {
+        const nmf_role_t *edge = &roles[i];
+        if (edge->kind != NMF_ROLE_LINK || !edge->loop_trips)
+            continue;
+        const int head = linked_child(roles, graph, edge->to), tail = linked_child(roles, graph, edge->from);
+        if (!times) {
+            times = malloc(s->count * sizeof(*times));
+            member = malloc(s->count);
+            for (size_t k = 0; times && k < s->count; k++)
+                times[k] = 1;
+        }
+        ok = times && member && head >= 0 && tail >= 0;
+        if (!ok)
+            break;
+        memset(member, 0, s->count);
+        member[head] = member[tail] = 1;
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (int k = roles[graph].first_child; k >= 0; k = roles[k].next_sibling) {
+                if (roles[k].kind != NMF_ROLE_LINK)
+                    continue;
+                const int from = linked_child(roles, graph, roles[k].from);
+                const int to = linked_child(roles, graph, roles[k].to);
+                if (from >= 0 && to >= 0 && to != head && member[to] && !member[from])
+                    member[from] = changed = true;
+            }
+        }
+        for (size_t k = 0; k < s->count; k++)
+            if (member[k])
+                times[k] = times_bounded(times[k], (uint64_t)edge->loop_trips + 1);
+    }
+    free(member);
+    if (!ok) {
+        free(times);
+        times = NULL;
+    }
+    *out = times;
+    return ok;
+}
+
 bool nmf_structure_native_budget(const nmf_structure_t *structure, nmf_schedule_report_t *budget,
                                  nmf_native_budget_violation_t *violation)
 {
@@ -333,24 +396,30 @@ bool nmf_structure_native_budget(const nmf_structure_t *structure, nmf_schedule_
             continue;
         budget->private_budget_checked = true;
 
-        /* Ordinary nodes run at most once per batch. Operations are pulled
-         * by consumers. A pump may fire and receive Reset, and a message
-         * wait can receive Stop followed by In on restart. */
-        size_t dequeues = 0;
-        for (int i = graph->first_child; i >= 0; i = roles[i].next_sibling) {
+        /* Outside a loop a node runs at most once per batch. Operations are
+         * pulled by consumers. A pump may fire and receive Reset, and a
+         * message wait can receive Stop followed by In on restart. */
+        uint64_t *times = NULL;
+        const bool counted = loop_times(structure, (int)g, &times);
+        uint64_t dequeues = counted ? 0 : UINT64_MAX;
+        for (int i = graph->first_child; i >= 0 && counted; i = roles[i].next_sibling) {
             const nmf_role_t *child = &roles[i];
             if (child->kind != NMF_ROLE_NATIVE && child->kind != NMF_ROLE_NOP)
                 continue;
-            ++dequeues;
+            uint64_t runs = 1;
             if (child->prototype &&
                 (nmf_guid_equal(child->prototype->guid, NMF_BLOCK_KEEP_ACTIVE) ||
                  nmf_guid_equal(child->prototype->guid, NMF_BLOCK_WAIT_MESSAGE)))
-                ++dequeues;
+                ++runs;
+            runs = times_bounded(runs, times ? times[i] : 1);
+            dequeues = dequeues > UINT64_MAX - runs ? UINT64_MAX : dequeues + runs;
         }
+        free(times);
         /* A shared transition chain may execute again before dispatch ends. */
-        dequeues *= 1 + graph->transition_limit;
+        dequeues = times_bounded(dequeues, 1 + (uint64_t)graph->transition_limit);
         if (!budget->budget_known || dequeues > budget->allowed_dequeues) {
-            *violation = (nmf_native_budget_violation_t){graph->name, dequeues, g};
+            *violation = (nmf_native_budget_violation_t){
+                graph->name, dequeues > SIZE_MAX ? SIZE_MAX : (size_t)dequeues, g};
             return false;
         }
         budget->private_budget_proven = true;

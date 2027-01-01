@@ -84,6 +84,10 @@ typedef struct events {
     size_t storage_count;
     bool frame_first;
     bool trailing_literals;
+    /* Slots the candidate leaves empty are filled with ranges that make no
+     * trip. `slot_gaps` is set once a candidate left any. */
+    bool spare_ranges;
+    bool *slot_gaps;
     nmf_ast_item_t **states;
     size_t state_count;
     nmf_ast_items_t declarations, orders;
@@ -2264,10 +2268,16 @@ static bool capture_batch(nmo_document_t *doc, events_t *e, nmo_arena_t *scratch
 #include "lift_slots.inc"
 #include "lift_constants.inc"
 
+/* With an arena, a candidate whose private slots leave gaps is rewritten to
+ * fill them, in one of the two ways recover_bindings knows, and not compared.
+ * `gaps` chooses the way on entry and says on return whether there were any. */
 static bool build_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate,
                             const nmf_libraries_t *libraries, const events_t *e, nmf_arena_t *arena,
-                            nmf_libnmo_snapshot_t **out)
+                            bool *gaps, nmf_libnmo_snapshot_t **out)
 {
+    const bool spare_ranges = gaps && *gaps;
+    if (gaps)
+        *gaps = false;
     const protocol_t *p = e ? e->protocol : NULL;
     nmo_context_t *ctx = nmo_document_get_context(doc);
     nmo_document_t *scratch = nmo_document_create(ctx, NULL);
@@ -2336,8 +2346,10 @@ static bool build_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate,
             align_private_names(e->repo, objects, count, names);
         } else if (slots.count) {
             /* Rebuild the recovered source before accepting any binding. */
+            if (gaps)
+                *gaps = true;
             matched = recover_bindings(arena, text.data, original->as.script.items, candidate->as.script.items,
-                                       &slots, &original->as.script.items);
+                                       &slots, spare_ranges, &original->as.script.items);
             goto done;
         }
     }
@@ -2439,10 +2451,13 @@ static bool verify_candidate(nmo_document_t *doc, nmf_ast_root_t *candidate, nmf
     for (size_t i = 0; i < 2; i++) {
         nmf_libnmo_snapshot_t *fresh = NULL;
         nmf_ast_root_t trial = *candidate;
-        bool built = build_candidate(doc, &trial, libraries, e, arena, &fresh);
+        bool gaps = e->spare_ranges;
+        bool built = build_candidate(doc, &trial, libraries, e, arena, &gaps, &fresh);
+        if (gaps && e->slot_gaps)
+            *e->slot_gaps = true;
         if (built && !fresh)
-            built = build_candidate(doc, &trial, libraries, e, NULL, &fresh);
-        bool matched = built && records_match(original, fresh, count);
+            built = build_candidate(doc, &trial, libraries, e, NULL, NULL, &fresh);
+        const bool matched = built && records_match(original, fresh, count);
         if (matched)
             *candidate = trial;
         if (matched || !lifecycle)
@@ -2672,8 +2687,15 @@ nmo_status_t nmf_lift_events(nmo_document_t *doc, const nmo_script_model_t *mode
          * Accept a choice only after rebuilding the complete graph. */
         enum { PREFER_IF = 1, INLINE_TESTS = 2, TRAILING_LITERALS = 4, ALTERNATE_RELAYS = 8 };
         const unsigned choices = relays ? 2 * ALTERNATE_RELAYS : ALTERNATE_RELAYS;
-        for (unsigned flags = 0; flags <= choices && !out->count && status == NMO_OK && !arena->failed; ++flags) {
+        /* A slot no binding accounts for is filled with a range that makes no
+         * trip only after every reading has failed without one. */
+        bool slot_gaps = false;
+        for (unsigned round = 0; round <= 2 * choices + 1 && (round <= choices || slot_gaps) && !out->count &&
+                                 status == NMO_OK && !arena->failed; ++round) {
+            const unsigned flags = round % (choices + 1);
             events_t candidate = e;
+            candidate.spare_ranges = round > choices;
+            candidate.slot_gaps = &slot_gaps;
             /* Try a separate capture phase before the commit-only update
              * after direct expressions and inline operations. */
             candidate.staged = flags == choices;

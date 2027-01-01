@@ -33,8 +33,7 @@ typedef struct protocol {
     unsigned cell_order[EVENT_PORTS];
     int reaction[EVENT_PORTS];
     size_t firing[EVENT_PORTS];
-    unsigned high_cell, loop_count;
-    bool in_loop;
+    unsigned loop_count;
 } protocol_t;
 
 static nmf_ast_expr_t *protocol_binding(const protocol_t *p, nmo_object_id_t cell)
@@ -406,6 +405,10 @@ static bool lazy_time_test(const events_t *e, nmf_arena_t *a, nmo_object_id_t at
 static bool protocol_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t port, nmo_object_id_t exit,
                           nmf_ast_stmt_t *stmt, nmo_object_id_t *next)
 {
+    /* A range's sampled bounds belong to its header. Claim them before any
+     * reading that would bind each sample on its own. */
+    if (range_step(e, a, port, exit, stmt, next))
+        return true;
     if (e->staged && staged_step(e, a, port, stmt, next))
         return true;
     if (e->inline_tests && handler_step(e, a, port, exit, stmt, next))
@@ -421,8 +424,6 @@ static bool protocol_step(const events_t *e, nmf_arena_t *a, nmo_object_id_t por
     if (e->protocol->has_calls && call_step(e, a, port, stmt, next))
         return true;
     if (case_step(e, a, port, exit, stmt, next))
-        return true;
-    if (!e->protocol->in_loop && range_step(e, a, port, stmt, next))
         return true;
     if (timer_action(e, a, port, stmt, next))
         return true;
@@ -606,8 +607,6 @@ static bool routine_body(events_t *e, nmf_arena_t *a, size_t owner, nmo_object_i
         p->sampled_update = true;
     p->binding_count = saved;
     *out = body.body;
-    if (ok && !p->in_loop)
-        ok = restore_ranges(e, a, port, end, out);
     return ok;
 }
 

@@ -404,10 +404,23 @@ foreach(duration IN ITEMS 262144ms 262145ms 0.000000001ms -1ms)
         run_cli(2 "E_FLOW_CAPABILITY.*lattice" ${catalog} compile --dry-run --new "${SCRATCH}/duration.nmf")
     endif()
 endforeach()
-file(WRITE "${SCRATCH}/expansion.nmf"
-    "script S {in Start;in Stop;out Done;lifecycle(start:Start,stop:Stop);"
-    "on lifecycle.start as init{for i in 0..64{for j in 0..64{for k in 0..64{emit Done;}}}}}")
-run_cli(2 "E_FLOW_BUDGET.*65536 steps" ${catalog} compile --dry-run --new "${SCRATCH}/expansion.nmf")
+# A range keeps one body whatever its trip count, so nesting costs dequeues
+# and not graph size. The bound multiplies the trips of nested ranges.
+foreach(depth IN ITEMS 1 3)
+    set(ranges "emit Done;")
+    foreach(level RANGE 1 ${depth})
+        set(ranges "for i${level} in 0..64{${ranges}}")
+    endforeach()
+    file(WRITE "${SCRATCH}/ranges.nmf"
+        "script S {in Start;in Stop;out Done;lifecycle(start:Start,stop:Stop);"
+        "on lifecycle.start as init{${ranges}}}")
+    if(depth EQUAL 1)
+        run_cli(0 "" ${catalog} compile --dry-run --new "${SCRATCH}/ranges.nmf")
+    else()
+        run_cli(2 "E_FLOW_BUDGET: native graph S needs a saved allowance of at least [0-9]+ dequeues"
+                ${catalog} compile --dry-run --new "${SCRATCH}/ranges.nmf")
+    endif()
+endforeach()
 
 set(inbox ${catalog} --target nmo-ext --profile libnmo-message-v1)
 foreach(case IN ITEMS ordered-waits shared-waits)

@@ -69,6 +69,9 @@ typedef struct nmf_role {
     int parent, from, to;
     int16_t current_delay, initial_delay; /* Pulse links. */
     bool loops; /* A link that closes a loop on purpose. */
+    /* The back edge of a lowered loop: the most times one entry to the loop
+     * takes it. Zero for any other link. */
+    unsigned loop_trips;
     size_t order;
     nmf_build_site_t site;
     bool present;

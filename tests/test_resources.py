@@ -262,6 +262,25 @@ script Demo for &lvl {
     inline = rows(scan.replace("TABLE", "data").replace("LEAVE", "return"))
     for key, source in (("markCalled", called), ("markInline", inline)):
         execute(key, source.replace("[[9]]", "[[9],[12]]"), ["pass 0 12 3 4 3 0", "pass 1 12 0 1 0 1"])
+    # A range is one body that returns to its bound test, so a scan may be
+    # written for more rows than the table has and guarded by the count. The
+    # graph does not grow with the bound; rows past the count cost a test each.
+    guarded = rows("""let n=call R.count(table:data);
+        let h=call R.appendFlag(table:data,name:"excluded");
+        for i in 0..BOUND {
+            if i<n {
+                let p=fetch(data[i].points) else {return;}
+                if p<10 {store(data[i,h],true) else {return;}}
+            }
+        }
+        call R.removeEqual(field:h,value:true);
+        call R.drop(field:h);""").replace("[[9]]", "[[9],[12],[3],[30]]")
+    sizes = set()
+    for bound in (4, 48):
+        key = f"scan{bound}"
+        execute(key, guarded.replace("BOUND", str(bound)), ["pass 0 12 6 5 6 0", "pass 1 12 1 1 0 1"])
+        sizes.add((directory / (key + ".nms")).stat().st_size)
+    assert len(sizes) == 1, sizes
     build("branchDrop", "import Rows as R; " + fixed("call A(t:data) else {return;}", """
 action A(object t:Table) rejects {
     let h=call R.appendFlag(table:t,name:"excluded");

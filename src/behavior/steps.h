@@ -5,7 +5,8 @@
 #include "model.h"
 #include "nmf/effects.h"
 
-/* For hosts that synthesize acyclic bodies, expand the proven for ranges. */
+/* For hosts that synthesize blocks: a for range keeps one body and returns to
+ * its bound test over a back edge that carries the proven trip count. */
 nmf_status_t nmf_steps_build_native(const nmf_behavior_t *, nmf_steps_t **);
 
 /* The step form of a behavior (nmf/steps.h): its bodies as flat steps of nine operations
@@ -90,6 +91,9 @@ typedef struct nmf_step {
     int next;      /* After success. */
     int otherwise; /* TEST: when false. */
     int fail;      /* CAPTURE, INVOKE, SCHEDULE: when the step itself fails. */
+    /* Native form: set on the bound test of a loop and on the step that
+     * leads back to it. The most trips one entry to the loop makes. */
+    unsigned trips;
     union {
         struct {
             nmf_compute_t compute;

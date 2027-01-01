@@ -1,9 +1,10 @@
 /* The bodies of a behavior as blocks, one step of the step form at a time.
  *
  * A step becomes a small pattern of blocks that ends in the patterns of its
- * successors. Successors always have lower numbers than the step they follow,
- * so a routine is built in ascending order and every pattern finds what it
- * leads to already there. */
+ * successors. Successors have lower numbers than the step they follow, so a
+ * routine is built in ascending order and every pattern finds what it leads
+ * to already there. The exception is the step that closes a loop: it leads
+ * to a relay, which is linked to the loop's bound test once that is built. */
 #include "graph.h"
 #include "nmf/block_ids.h"
 
@@ -176,8 +177,9 @@ bool nmf_native_reach(const nmf_steps_t *steps, bool *reachable, int *stack)
         if (always_faults(s))
             continue;
         supported = supported && nmf_native_step(b, s);
-        /* A step that leads back to an earlier one is part of a loop. */
-        supported = supported && s->next < index && (s->op != NMF_STEP_TEST || s->otherwise < index);
+        /* Only the step that closes a bounded loop leads to a later one. */
+        supported = supported && (s->next < index || s->trips) &&
+                    (s->op != NMF_STEP_TEST || s->otherwise < index);
         ENTER(s->next);
         if (s->op == NMF_STEP_TEST)
             ENTER(s->otherwise);
@@ -315,6 +317,15 @@ typedef struct routine {
     nmf_exits_t exits;
     nmf_pin_t fault; /* Notes the error, then leaves; made when first needed. */
     bool has_fault;
+    /* Loop heads: steps a back edge reaches before they are built. Each has
+     * a relay that stands for it until then. */
+    int current;
+    struct loop_head {
+        int step;
+        unsigned trips;
+        const char *node;
+    } *heads;
+    size_t head_count;
 } routine_t;
 
 static nmf_pin_t fault(routine_t *r)
@@ -328,12 +339,38 @@ static nmf_pin_t fault(routine_t *r)
     return r->fault;
 }
 
+/* Steps are built after their successors, so the one successor that comes
+ * later, a loop's bound test, is entered through a relay. The relay is
+ * linked to the test once that exists. */
+static nmf_pin_t loop_head(routine_t *r, int step)
+{
+    nmf_native_t *n = r->n;
+    for (size_t i = 0; i < r->head_count; i++)
+        if (r->heads[i].step == step)
+            return nmf_pin(r->heads[i].node, "in", 0);
+    const unsigned trips = n->steps->items[r->current].trips;
+    struct loop_head *heads = nmf_arena_alloc(&n->arena, (r->head_count + 1) * sizeof(*heads));
+    if (!heads || !trips || n->steps->items[step].trips != trips) {
+        n->failed = true; /* Checked before building. */
+        return (nmf_pin_t){0};
+    }
+    if (r->head_count)
+        memcpy(heads, r->heads, r->head_count * sizeof(*heads));
+    const char *node = nmf_graph_name(&n->graph, "loop", 0);
+    heads[r->head_count] = (struct loop_head){step, trips, node};
+    r->heads = heads;
+    r->head_count++;
+    return nmf_block_relay(&n->graph, node);
+}
+
 static nmf_pin_t at(routine_t *r, int step)
 {
     if (step == NMF_STEP_END)
         return r->exits.end;
     if (step < 0)
         return fault(r);
+    if (step > r->current)
+        return loop_head(r, step);
     return r->n->built[step];
 }
 
@@ -757,8 +794,14 @@ nmf_pin_t nmf_native_routine(nmf_native_t *n, int entry, nmf_exits_t exits)
         return at(&r, entry);
     members(n, entry);
     for (int i = 0; i <= entry && !n->failed && !n->graph.failed; i++)
-        if (n->member[i] == n->routine)
+        if (n->member[i] == n->routine) {
+            r.current = i;
             n->built[i] = step(&r, &n->steps->items[i]);
+            for (size_t k = 0; k < r.head_count; k++)
+                if (r.heads[k].step == i)
+                    nmf_graph_loop_link(&n->graph, nmf_pin(r.heads[k].node, "out", 0), n->built[i],
+                                        r.heads[k].trips);
+        }
     return n->built[entry];
 }
 

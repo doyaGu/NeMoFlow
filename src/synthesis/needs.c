@@ -125,10 +125,6 @@ nmf_status_t nmf_native_assess_bound(const nmf_behavior_t *b, const nmf_native_b
     out->timed = (out->features & (NMF_NATIVE_TIMERS | NMF_NATIVE_FRAME)) != 0;
     nmf_steps_t *steps = NULL;
     nmf_status_t status = nmf_steps_build_native(b, &steps);
-    if (status == NMF_UNSUPPORTED) {
-        out->loop_budget_exceeded = true;
-        return NMF_OK;
-    }
     bool ok = status == NMF_OK;
     bool *reachable = ok ? malloc((steps->count + 1) * sizeof(*reachable)) : NULL;
     int *stack = ok ? malloc((steps->count + 1) * sizeof(*stack)) : NULL;

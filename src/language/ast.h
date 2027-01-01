@@ -757,6 +757,9 @@ struct nmf_ast_item {
             /* Explicit operations on one source's native activation queue. */
             enum { NMF_LINK, NMF_ENQUEUE, NMF_DISPATCH } delivery;
             bool loops; /* The link closes a loop on purpose: an emit's mark. */
+            /* A lowered loop's back edge: the most times one entry to the
+             * loop takes it. Zero for a loop the source marks itself. */
+            unsigned trips;
         } connect;
         struct {
             nmf_ast_expr_t *parameter;

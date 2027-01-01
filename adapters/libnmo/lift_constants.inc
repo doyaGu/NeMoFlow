@@ -42,7 +42,8 @@ static nmf_ast_expr_t *bind_literal(nmf_arena_t *a, const char *source, const ch
 }
 
 /* The next remaining loop bound fixes the end of the interval in which
- * constant bounds can have disappeared. Prefer the nearest preceding loop. */
+ * constant bounds can have disappeared. Prefer the loop at the gap, whose
+ * index is the first slot after it, then the nearest preceding loop. */
 static bool bind_range(nmf_arena_t *a, const char *text, nmf_ast_items_t input, slot_site_t site,
                        unsigned count, nmf_ast_items_t *out)
 {
@@ -53,7 +54,7 @@ static bool bind_range(nmf_arena_t *a, const char *text, nmf_ast_items_t input, 
         if (item->kind != NMF_ITEM_HANDLER)
             continue;
         nmf_ast_block_t body = item->as.handler.body;
-        for (size_t j = i == site.owner ? site.at : body.count; j-- > 0;) {
+        for (size_t j = i == site.owner ? site.at + 1 : body.count; j-- > 0;) {
             nmf_ast_stmt_t *s = body.items[j];
             if (s->kind == NMF_STMT_LET)
                 return false;
@@ -79,6 +80,60 @@ static bool bind_range(nmf_arena_t *a, const char *text, nmf_ast_items_t input, 
         }
     }
     return false;
+}
+
+/* A range that makes no trip takes a slot for its index and leaves nothing
+ * else. Put one per missing slot next to the statement at the gap: after it
+ * when the gap lies before the temporaries, so after every live local, and
+ * before it when the statement declares the first slot after the gap. */
+static bool bind_spare_ranges(nmf_arena_t *a, const char *text, nmf_ast_items_t input, slot_site_t site,
+                              unsigned count, nmf_ast_items_t *out)
+{
+    site.at += site.temporary;
+    nmf_ast_block_t *block = copy_handler(a, input, site.owner, site.at, count, out);
+    nmf_ast_expr_t *zero = scalar_value(a, (event_scalar_t){NMF_TYPE_INT, 0});
+    if (!block || !zero)
+        return false;
+    unsigned serial = 0;
+    for (unsigned n = 0; n < count; ++n) {
+        nmf_buffer_t name = {0};
+        do {
+            name.size = 0;
+            nmf_printf(&name, "unused_%u", ++serial);
+        } while (!name.failed && strstr(text, name.data));
+        nmf_ast_stmt_t *loop = nmf_arena_alloc(a, sizeof(*loop));
+        if (loop && !name.failed)
+            *loop = (nmf_ast_stmt_t){.kind = NMF_STMT_FOR, .as.loop = {.name = event_name(a, name.data),
+                .range = {.start = zero, .end = zero}}};
+        const bool failed = name.failed;
+        free(name.data);
+        if (!loop || failed)
+            return false;
+        block->items[site.at + n] = loop;
+    }
+    return !a->failed;
+}
+
+/* A range that makes no trip leaves only what samples its bounds. Read as a
+ * binding nothing uses, the sample takes the slot of the range's index. */
+static bool bind_empty_range(nmf_arena_t *a, const char *text, nmf_ast_items_t input, slot_site_t site,
+                             nmf_ast_items_t *out)
+{
+    nmf_ast_stmt_t *s = input.data[site.owner]->as.handler.body.items[site.at];
+    const nmf_text_t name = s->as.let.name.text;
+    size_t uses = 0;
+    for (const char *at = text; (at = strstr(at, name.data)); at += name.size)
+        uses += (at == text || (at[-1] != '_' && !nmf_ascii_alnum((unsigned char)at[-1]))) &&
+                at[name.size] != '_' && !nmf_ascii_alnum((unsigned char)at[name.size]);
+    nmf_ast_stmt_t *loop = uses == 1 ? nmf_arena_alloc(a, sizeof(*loop)) : NULL;
+    nmf_ast_block_t *block = loop ? copy_handler(a, input, site.owner, site.at, 0, out) : NULL;
+    if (!block)
+        return false;
+    nmf_ast_expr_t *zero = scalar_value(a, (event_scalar_t){NMF_TYPE_INT, 0});
+    *loop = (nmf_ast_stmt_t){.kind = NMF_STMT_FOR, .as.loop = {.name = s->as.let.name,
+        .range = {.start = zero, .end = zero, .step = s->as.let.value}}};
+    block->items[site.at] = loop;
+    return zero && !a->failed;
 }
 
 /* The call keeps every argument capture, including unused arguments. Name
@@ -200,26 +255,51 @@ static bool share_flag(nmf_arena_t *a, const char *text, nmf_ast_items_t *items,
 }
 
 static bool recover_bindings(nmf_arena_t *a, const char *text, nmf_ast_items_t input, nmf_ast_items_t printed,
-                             const slot_plan_t *plan, nmf_ast_items_t *out)
+                             const slot_plan_t *plan, bool spare_ranges, nmf_ast_items_t *out)
 {
     slot_site_t sites[MAX_FOLDED_BINDINGS];
+    size_t order[MAX_FOLDED_BINDINGS];
     if (!plan->count || !slot_sites(input, printed, plan, sites))
         return false;
-    if (plan->count == 1 && sites[0].local) {
-        unsigned n = plan->gaps[0].count;
-        if ((n == 1 && bind_argument(a, text, input, sites[0], out)) ||
-            bind_range(a, text, input, sites[0], n, out))
-            return true;
+    /* Every binding is inserted before the statement at its gap. Work from
+     * the last statement back so earlier positions stay valid, and inside a
+     * statement before in front of it. */
+    for (size_t i = 0; i < plan->count; ++i) {
+        size_t k = i;
+        for (; k; --k) {
+            const slot_site_t *x = &sites[order[k - 1]], *y = &sites[i];
+            if (x->owner > y->owner || (x->owner == y->owner && x->at > y->at) ||
+                (x->owner == y->owner && x->at == y->at && x->temporary >= y->temporary))
+                break;
+            order[k] = order[k - 1];
+        }
+        order[k] = i;
     }
     nmf_ast_items_t items = input;
     bool shared = false;
-    for (size_t i = 0; i < plan->count; ++i) {
-        slot_site_t site = sites[i];
-        nmf_ast_stmt_t *s = input.data[site.owner]->as.handler.body.items[site.at];
-        if (i == 0 && site.local && plan->gaps[i].count == 1 && s->kind == NMF_STMT_UPDATE)
+    for (size_t k = 0; k < plan->count; ++k) {
+        const size_t i = order[k];
+        const slot_site_t site = sites[i];
+        const unsigned n = plan->gaps[i].count;
+        nmf_ast_stmt_t *s = items.data[site.owner]->as.handler.body.items[site.at];
+        const bool range = site.local && s->kind == NMF_STMT_FOR;
+        if (range && site.temporary) {
+            if (!bind_spare_ranges(a, text, items, site, n, &items))
+                return false;
+        } else if (range && bind_range(a, text, items, site, n, &items)) {
+        } else if (site.local && n == 1 && s->kind == NMF_STMT_LET &&
+                   bind_empty_range(a, text, items, site, &items)) {
+        } else if (spare_ranges) {
+            if (!site.local || !bind_spare_ranges(a, text, items, site, n, &items))
+                return false;
+        } else if (plan->count == 1 && site.local &&
+                   ((n == 1 && bind_argument(a, text, items, site, &items)) ||
+                    bind_range(a, text, items, site, n, &items))) {
+        } else if (i == 0 && site.local && n == 1 && s->kind == NMF_STMT_UPDATE) {
             shared = true;
-        else if (!bind_result(a, text, &items, site.owner, s))
+        } else if (!bind_result(a, text, &items, site.owner, s)) {
             return false;
+        }
     }
     if (shared) {
         size_t i = 0;

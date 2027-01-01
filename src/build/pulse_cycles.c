@@ -374,8 +374,9 @@ nmf_status_t nmf_structure_handler_pulses(nmf_structure_t *s, int owner, const n
         return status;
     }
     uint32_t *inputs = calloc(steps->count ? steps->count : 1, sizeof(*inputs));
+    uint32_t *seen = calloc(steps->count ? steps->count : 1, sizeof(*seen));
     status = NMF_OUT_OF_MEMORY;
-    if (!inputs)
+    if (!inputs || !seen)
         goto done;
 
     for (size_t i = 0; i < b->reaction_count; i++) {
@@ -391,42 +392,53 @@ nmf_status_t nmf_structure_handler_pulses(nmf_structure_t *s, int owner, const n
             inputs[entry] |= mask;
     }
 
-    /* Native lowering checks that routine successors are earlier steps. */
-    for (size_t i = steps->count; i-- > 0;) {
-        const uint32_t mask = inputs[i];
-        if (!mask)
-            continue;
-        const nmf_step_t *step = &steps->items[i];
-        if (step->fail >= 0)
-            inputs[step->fail] |= mask;
-        if (step->op == NMF_STEP_CAPTURE && nmf_native_capture(step) == NMF_CAPTURE_FAILS)
-            continue;
-        if (step->op == NMF_STEP_EMIT) {
-            const int to = handler_port(s, owner, &b->outputs[step->as.output], false);
-            const nmf_build_site_t site = nmf_structure_site(s, b->source, step->span);
-            for (size_t pin = 0; pin < b->input_count; pin++) {
-                if (!(mask & (UINT32_C(1) << pin)))
-                    continue;
-                const int from = handler_port(s, owner, &b->inputs[pin], true);
-                if (from < 0 || to < 0) {
-                    status = nmf_core_error(d, NMF_INVALID_SOURCE,
-                                            "E_FLOW_STRUCTURE: a handler pulse is missing from its lowered graph");
-                    nmf_structure_locate(s, d, site);
-                    goto done;
+    /* Native lowering checks that a routine's successors are earlier steps,
+     * except across the back edge of a loop. One descending pass reaches
+     * everything else; repeat it while a back edge carries a new input. */
+    for (bool again = true; again;) {
+        again = false;
+        for (size_t i = steps->count; i-- > 0;) {
+            const uint32_t mask = inputs[i] & ~seen[i];
+            if (!mask)
+                continue;
+            seen[i] |= mask;
+            const nmf_step_t *step = &steps->items[i];
+            int successors[3] = {step->fail, -1, -1};
+            if (step->op != NMF_STEP_CAPTURE || nmf_native_capture(step) != NMF_CAPTURE_FAILS) {
+                successors[1] = step->next;
+                successors[2] = step->op == NMF_STEP_TEST ? step->otherwise : -1;
+                if (step->op == NMF_STEP_EMIT) {
+                    const int to = handler_port(s, owner, &b->outputs[step->as.output], false);
+                    const nmf_build_site_t site = nmf_structure_site(s, b->source, step->span);
+                    for (size_t pin = 0; pin < b->input_count; pin++) {
+                        if (!(mask & (UINT32_C(1) << pin)))
+                            continue;
+                        const int from = handler_port(s, owner, &b->inputs[pin], true);
+                        if (from < 0 || to < 0) {
+                            status = nmf_core_error(d, NMF_INVALID_SOURCE,
+                                                    "E_FLOW_STRUCTURE: a handler pulse is missing from its lowered graph");
+                            nmf_structure_locate(s, d, site);
+                            goto done;
+                        }
+                        if (!nmf_dependency_graph_add(&s->handler_pulses, from, to, site))
+                            goto done;
+                    }
                 }
-                if (!nmf_dependency_graph_add(&s->handler_pulses, from, to, site))
-                    goto done;
+            }
+            for (size_t k = 0; k < 3; k++) {
+                const int to = successors[k];
+                if (to < 0)
+                    continue;
+                inputs[to] |= mask;
+                again |= (size_t)to > i && (inputs[to] & ~seen[to]);
             }
         }
-        if (step->next >= 0)
-            inputs[step->next] |= mask;
-        if (step->op == NMF_STEP_TEST && step->otherwise >= 0)
-            inputs[step->otherwise] |= mask;
     }
     s->roles[owner].pulse_summary = true;
     status = NMF_OK;
 done:
     free(inputs);
+    free(seen);
     nmf_steps_destroy(steps);
     return status;
 }

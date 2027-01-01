@@ -1433,11 +1433,13 @@ managed(0 bounded-for.nmf base.nms bounded-for.nms --emit-patch bounded-for.patc
 ledger(bounded-for.nms bridge=active)
 run(0 apply-patch bounded-for.patch.json base.nms -o bounded-for-replayed.nms MATCHES "patch replay matched")
 same_file(bounded-for.nms bounded-for-replayed.nms)
-fixture_ids(unused base.nms --with-budget 20 "${SCRATCH}/bounded-for-fit.nms")
+# The range keeps one body, so the bound counts it once for each of the
+# four trips and once more for the test that ends the range.
+fixture_ids(unused base.nms --with-budget 61 "${SCRATCH}/bounded-for-fit.nms")
 managed(0 bounded-for.nmf bounded-for-fit.nms bounded-for-budget.nms)
-fixture_ids(unused base.nms --with-budget 19 "${SCRATCH}/bounded-for-low.nms")
+fixture_ids(unused base.nms --with-budget 60 "${SCRATCH}/bounded-for-low.nms")
 managed(2 bounded-for.nmf bounded-for-low.nms bounded-for-rejected.nms
-    MATCHES "E_FLOW_BUDGET.*toggle.*saved allowance of at least 21 dequeues")
+    MATCHES "E_FLOW_BUDGET.*toggle.*saved allowance of at least 62 dequeues")
 if(EXISTS "${SCRATCH}/bounded-for-rejected.nms" OR EXISTS "${SCRATCH}/bounded-for-rejected.nms.flow-map.json")
     message(FATAL_ERROR "An over-budget for loop published a managed artifact")
 endif()

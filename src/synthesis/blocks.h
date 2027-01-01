@@ -58,6 +58,9 @@ const char *nmf_graph_literal(nmf_graph_t *, nmf_type_t, int32_t value);
 const char *nmf_graph_wave(nmf_graph_t *, const char *resource, const char *name);
 void nmf_graph_borrow(nmf_graph_t *, const nmf_ast_expr_t *, nmf_pin_t);
 void nmf_graph_link(nmf_graph_t *, nmf_pin_t from, nmf_pin_t to);
+/* The back edge of a loop, taken at most `trips` times per entry to it. The
+ * cycle check leaves it out; the dequeue bound multiplies what it encloses. */
+void nmf_graph_loop_link(nmf_graph_t *, nmf_pin_t from, nmf_pin_t to, unsigned trips);
 /* A lazy operation. For a unary signature, pass None for input2 and an
  * empty right pin. Its result is pulled through the returned pin. */
 nmf_pin_t nmf_graph_operation(nmf_graph_t *, const char *operation, nmf_guid_t,

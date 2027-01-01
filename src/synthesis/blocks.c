@@ -392,6 +392,17 @@ nmf_pin_t nmf_block_fork(nmf_graph_t *g, const char *kind, unsigned slot, nmf_pi
     return nmf_pin(node, "in", 0);
 }
 
+void nmf_graph_loop_link(nmf_graph_t *g, nmf_pin_t from, nmf_pin_t to, unsigned trips)
+{
+    size_t before = g->items.count;
+    nmf_graph_link(g, from, to);
+    if (g->items.count > before) {
+        nmf_ast_item_t *link = g->items.data[g->items.count - 1];
+        link->as.connect.loops = true;
+        link->as.connect.trips = trips;
+    }
+}
+
 nmf_pin_t nmf_block_relay(nmf_graph_t *g, const char *node)
 {
     nmf_node_pulse(g, nmf_graph_node(g, node, "Nop", "In 0", false), NMF_PORT_OUT, "Out 0");
