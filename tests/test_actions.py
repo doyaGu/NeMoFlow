@@ -270,8 +270,24 @@ action pick(inout dst:int,x:int)->int rejects {
     build("rangeFirst", script("call fill(d:inout n,x:bound) else {emit missed;return;}",
           "action fill(inout d:int,x:int) rejects {for i in 0..8 {d=d+i;} if x>200 {reject;}}", "pin bound:int=5;"),
           scenario="expect emits done\nexpect reg n 31")
+    # So are an early exit under a second branch of the loop, a handler
+    # that leaves from a branch with only part of what follows as its else,
+    # and a value or a range end chosen by a test whose arm computes.
+    build("leaveNested", script("for i in 0..8 {if i>=2 {if n>=bound {emit missed;return;} n=n+1;} n=n+i;}",
+          items="pin bound:int=9;"),
+          scenario="expect emits done\nexpect reg n 37\ninput bound 5\nvisit 3 0 go\nexpect emits missed")
+    build("leaveElse", script("if n>=bound {emit missed;return;} else {n=n+1;} n=n+2;", items="pin bound:int=9;"),
+          scenario="expect emits done\nexpect reg n 6")
+    build("chosenEnd", script("for i in 0..(bound>2 ? 2 : bound%3) {n=n+i;}", items="pin bound:int=9;"),
+          scenario="expect emits done\nexpect reg n 4")
+    build("chosenLet", script("let m=bound>2 ? 2 : bound%3; n=n+m;", items="pin bound:int=9;"),
+          scenario="expect emits done\nexpect reg n 5")
     for name, header in (("rangeLeft", " == 150 {\n"), ("rangeFirst", "for index_1 in 0 .. 8 {"),
-                         ("rejoin", "for index_1 in "), ("rejoinLong", "for index_1 in ")):
+                         ("rejoin", "for index_1 in "), ("rejoinLong", "for index_1 in "),
+                         ("leaveNested", "return;\n                }\n                n = n + 1;"),
+                         ("leaveElse", "} else {\n            n = n + 1;\n        }\n        n = n + 2;"),
+                         ("chosenEnd", " .. bound > 2 ? 2 : bound % 3 {"),
+                         ("chosenLet", " = bound > 2 ? 2 : bound % 3;")):
         graph = directory / (name + ".nms")
         invoke(cli, "decompile", graph, "--lift", "-o", graph.with_suffix(".lift.nmf"))
         recovered = graph.with_suffix(".lift.nmf").read_text()

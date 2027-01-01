@@ -1679,6 +1679,44 @@ static bool capture_step(const events_t *e, nmf_arena_t *arena, nmo_object_id_t 
            capture_assignment(e, arena, object, publish, stmt) && step_target(e, body, 0, &next[0]);
 }
 
+/* Note the names a reading has bound so far, or forget those bound since. */
+static void protocol_mark(const events_t *, size_t *, bool);
+
+/* The statements of an arm that leaves its routine from inside an enclosing
+ * branch or loop: they lead to the routine's exit without a branch of their
+ * own. Several such arms share those nodes, so each is read for itself. */
+enum { LEAVING_STEPS = 8 };
+
+static bool leaving_arm(const events_t *e, nmf_arena_t *arena, nmo_object_id_t port, nmo_object_id_t exit,
+                        nmf_ast_block_t *arm)
+{
+    size_t mark[2];
+    protocol_mark(e, mark, false);
+    nmf_ast_stmt_t *steps[LEAVING_STEPS];
+    size_t count = 0;
+    while (port != e->routine_exit) {
+        nmf_ast_stmt_t *stmt = nmf_arena_alloc(arena, sizeof(*stmt));
+        nmo_object_id_t next[2] = {0};
+        bool orient = false;
+        if (count == LEAVING_STEPS || !stmt || !capture_step(e, arena, port, exit, stmt, next, &orient) ||
+            stmt->kind == NMF_STMT_IF || stmt->kind == NMF_STMT_FOR || next[1] || !next[0] || next[0] == port) {
+            protocol_mark(e, mark, true);
+            return false;
+        }
+        steps[count++] = stmt;
+        port = next[0];
+    }
+    nmf_ast_stmt_t **items = nmf_arena_alloc(arena, (count + 1) * sizeof(*items));
+    nmf_ast_stmt_t *leave = nmf_arena_alloc(arena, sizeof(*leave));
+    if (!items || !leave)
+        return false;
+    memcpy(items, steps, count * sizeof(*items));
+    leave->kind = NMF_STMT_RETURN;
+    items[count] = leave;
+    *arm = (nmf_ast_block_t){.items = items, .count = count + 1};
+    return true;
+}
+
 static bool capture_until(const events_t *e, nmf_arena_t *arena, nmo_object_id_t first,
                           nmo_object_id_t exit, saved_event_t *event)
 {
@@ -1721,6 +1759,12 @@ static bool capture_until(const events_t *e, nmf_arena_t *arena, nmo_object_id_t
             !flow.orient_comparison[i]) {
             if (!append_return(arena, &stmt->as.branch.then) ||
                 !index_port(&flow, next[1], &flow.nodes[i].next[0]))
+                return false;
+            continue;
+        }
+        if (stmt->kind == NMF_STMT_IF && e->arm_depth && next[1] != next[0] && !flow.orient_comparison[i] &&
+            leaving_arm(e, arena, next[0], exit, &stmt->as.branch.then)) {
+            if (!index_port(&flow, next[1], &flow.nodes[i].next[0]))
                 return false;
             continue;
         }
@@ -2265,6 +2309,18 @@ static bool capture_batch(nmo_document_t *doc, events_t *e, nmo_arena_t *scratch
 }
 
 #include "lift_protocol.inc"
+
+static void protocol_mark(const events_t *e, size_t *mark, bool rewind)
+{
+    protocol_t *p = e->protocol;
+    if (p && rewind) {
+        p->binding_count = mark[0];
+        p->serial = mark[1];
+    } else if (p) {
+        mark[0] = p->binding_count;
+        mark[1] = p->serial;
+    }
+}
 #include "lift_slots.inc"
 #include "lift_constants.inc"
 
@@ -2510,13 +2566,113 @@ static bool spell_returns(nmf_arena_t *a, nmf_ast_block_t *block, bool after, bo
     return true;
 }
 
-static bool spell_items(nmf_arena_t *a, nmf_ast_items_t items, bool after, bool *changed)
+/* A handler that ends in a branch may have left from its first arm, with
+ * only some of the other arm written as an else. Say the return, then move
+ * the else arm's last statement out to follow the branch, one at a time. */
+typedef enum { SPELL_CHOICE, SPELL_AFTER, SPELL_ELSE, SPELL_LEAVE, SPELL_MOVE } spelling_t;
+
+/* A value chosen by a test whose arms compute, such as `a > 2 ? 2 : a % 3`,
+ * is read as a branch with a let in each arm, both of the one cell, and the
+ * statements after it read one of the two names. Write the conditional. */
+static bool spell_choices(nmf_arena_t *a, nmf_ast_block_t *block, bool *changed)
+{
+    for (size_t i = 0; i < block->count; i++) {
+        nmf_ast_stmt_t *s = block->items[i];
+        if (s->kind == NMF_STMT_FOR && !spell_choices(a, &s->as.loop.body, changed))
+            return false;
+        if (s->kind != NMF_STMT_IF)
+            continue;
+        const nmf_ast_block_t then = s->as.branch.then, rest = s->as.branch.otherwise;
+        const bool paired = s->as.branch.has_else && !rest.unbraced && then.count == 1 && rest.count == 1;
+        if (paired && then.items[0]->kind == NMF_STMT_FOR && rest.items[0]->kind == NMF_STMT_FOR) {
+            /* The chosen value is the end of a range: each arm then reads
+             * the one loop, from the same start and by the same step. */
+            const nmf_ast_range_t yes = then.items[0]->as.loop.range, no = rest.items[0]->as.loop.range;
+            nmf_ast_expr_t *end = nmf_arena_alloc(a, sizeof(*end));
+            if (!end)
+                return false;
+            if (yes.inclusive == no.inclusive && nmf_ast_expr_equal(yes.start, no.start) && !yes.step == !no.step &&
+                (!yes.step || nmf_ast_expr_equal(yes.step, no.step))) {
+                *end = (nmf_ast_expr_t){.kind = NMF_EXPR_CONDITIONAL,
+                    .as.conditional = {s->as.branch.condition, yes.end, no.end}};
+                *s = *then.items[0];
+                s->as.loop.range.end = end;
+                *changed = true;
+                if (!spell_choices(a, &s->as.loop.body, changed))
+                    return false;
+                continue;
+            }
+        }
+        if (!paired || then.items[0]->kind != NMF_STMT_LET || rest.items[0]->kind != NMF_STMT_LET) {
+            if (!spell_choices(a, &s->as.branch.then, changed) || !spell_choices(a, &s->as.branch.otherwise, changed))
+                return false;
+            continue;
+        }
+        const nmf_ast_block_t tail = {.items = block->items + i + 1, .count = block->count - i - 1};
+        nmf_ast_name_t name = then.items[0]->as.let.name;
+        nmf_ast_search_t search = {.expression = reads_binding, .user = &name.text};
+        if (!nmf_ast_search_block(&search, tail)) {
+            name = rest.items[0]->as.let.name;
+            if (!nmf_ast_search_block(&search, tail))
+                continue;
+        }
+        nmf_ast_expr_t *value = nmf_arena_alloc(a, sizeof(*value));
+        if (!value)
+            return false;
+        *value = (nmf_ast_expr_t){.kind = NMF_EXPR_CONDITIONAL,
+            .as.conditional = {s->as.branch.condition, then.items[0]->as.let.value, rest.items[0]->as.let.value}};
+        *s = (nmf_ast_stmt_t){.kind = NMF_STMT_LET, .as.let = {.name = name, .value = value}};
+        *changed = true;
+    }
+    return true;
+}
+
+static bool spell_tail(nmf_arena_t *a, nmf_ast_block_t *body, spelling_t spelling, bool *changed)
+{
+    if (spelling == SPELL_LEAVE) {
+        nmf_ast_stmt_t *s = body->count ? body->items[body->count - 1] : NULL;
+        if (!s || s->kind != NMF_STMT_IF || !s->as.branch.has_else || s->as.branch.otherwise.unbraced)
+            return true;
+        const nmf_ast_block_t then = s->as.branch.then;
+        if (!then.count || then.items[then.count - 1]->kind == NMF_STMT_RETURN ||
+            then.items[then.count - 1]->kind == NMF_STMT_GOTO)
+            return true;
+        *changed = true;
+        return append_return(a, &s->as.branch.then);
+    }
+    for (size_t i = body->count; i-- > 0;) {
+        nmf_ast_stmt_t *s = body->items[i];
+        nmf_ast_block_t *then = &s->as.branch.then, *rest = &s->as.branch.otherwise;
+        if (s->kind != NMF_STMT_IF || !s->as.branch.has_else || rest->unbraced || !rest->count || !then->count ||
+            then->items[then->count - 1]->kind != NMF_STMT_RETURN)
+            continue;
+        nmf_ast_stmt_t **items = nmf_arena_alloc(a, (body->count + 1) * sizeof(*items));
+        if (!items)
+            return false;
+        memcpy(items, body->items, (i + 1) * sizeof(*items));
+        items[i + 1] = rest->items[--rest->count];
+        memcpy(items + i + 2, body->items + i + 1, (body->count - i - 1) * sizeof(*items));
+        body->items = items;
+        ++body->count;
+        s->as.branch.has_else = rest->count != 0;
+        *changed = true;
+        break;
+    }
+    return true;
+}
+
+static bool spell_items(nmf_arena_t *a, nmf_ast_items_t items, spelling_t spelling, bool *changed)
 {
     for (size_t i = 0; i < items.count; i++) {
         nmf_ast_item_t *v = items.data[i];
-        if ((v->kind == NMF_ITEM_HANDLER && !spell_returns(a, &v->as.handler.body, after, changed)) ||
-            (v->kind == NMF_ITEM_FSM && !spell_items(a, v->as.fsm.items, after, changed)) ||
-            (v->kind == NMF_ITEM_STATE && !spell_items(a, v->as.graph.items, after, changed)))
+        if (v->kind == NMF_ITEM_HANDLER &&
+            !(spelling == SPELL_CHOICE ? spell_choices(a, &v->as.handler.body, changed)
+              : spelling == SPELL_AFTER || spelling == SPELL_ELSE
+                  ? spell_returns(a, &v->as.handler.body, spelling == SPELL_AFTER, changed)
+                  : spell_tail(a, &v->as.handler.body, spelling, changed)))
+            return false;
+        if ((v->kind == NMF_ITEM_FSM && !spell_items(a, v->as.fsm.items, spelling, changed)) ||
+            (v->kind == NMF_ITEM_STATE && !spell_items(a, v->as.graph.items, spelling, changed)))
             return false;
     }
     return true;
@@ -2625,16 +2781,20 @@ static nmo_status_t project_events(nmo_document_t *doc, const events_t *e, const
         candidate.as.script.items.count += e->orders.count ? e->orders.count : 1;
         valid = verify_candidate(doc, &candidate, life, libraries, original, e, arena);
     }
-    /* Only then respell the early returns, each way, with and without the
-     * order constraints: the readings above stay the first choice. */
+    /* Only then respell chosen values and early returns, with and without
+     * the order constraints: the readings above stay the first choice. */
+    static const spelling_t spellings[] = {SPELL_CHOICE, SPELL_AFTER, SPELL_ELSE, SPELL_LEAVE, SPELL_MOVE,
+                                           SPELL_MOVE, SPELL_MOVE, SPELL_MOVE};
     const size_t ordered = candidate.as.script.items.count;
-    for (int after = 1; status == NMO_OK && !valid && after >= 0; after--) {
+    for (size_t i = 0; status == NMO_OK && !valid && i < sizeof(spellings) / sizeof(*spellings); i++) {
         bool changed = false;
         candidate.as.script.items.count = ordered;
-        if (!spell_items(arena, candidate.as.script.items, after, &changed)) {
+        if (!spell_items(arena, candidate.as.script.items, spellings[i], &changed)) {
             status = NMO_ERR_NOMEM;
             break;
         }
+        if (!changed && spellings[i] == SPELL_MOVE)
+            break;
         if (!changed)
             continue;
         candidate.as.script.items.count = plain;
