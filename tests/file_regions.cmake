@@ -1960,3 +1960,46 @@ unset(HEAD)
 managed(0 inline-moved.nmf inline-pulses.nms inline-moved.nms MATCHES "region reused")
 same_file(inline-pulses.nms inline-moved.nms)
 same_region_state(inline-pulses.nms inline-moved.nms)
+
+# The key names a member in the region's own records. The file saves it under
+# the name its block declares, as a script does; members of two instances
+# and of a generated one are told apart by their keys alone.
+set(HEAD [=[
+inline block Keep(source from, sink next, start: int) {
+    local count: int = start;
+    @[priority: 5] node hop: Nop { in In; out Out; }
+    from -> hop.in[0];
+    hop.out[0] -> next;
+}
+]=])
+set(inline_names [=[
+    graph bridge {
+        in Activate; out Done;
+        node mid: Nop { in In; out Out; }
+        inline a: Keep(from: Activate, next: mid.in[0], start: 3);
+        generate lane for i in 0..1 {
+            inline b: Keep(from: mid.out[0], next: Done, start: 4);
+        }
+    }
+]=])
+overlay(inline-names.nmf "${first}${inline_names}${first_wires}")
+unset(HEAD)
+managed(0 inline-names.nmf base.nms inline-names.nms MATCHES "region created")
+file(READ "${SCRATCH}/inline-names.nms.flow-map.json" inline_map)
+foreach(stored IN ITEMS
+        [[@\[raw_name: \\"count\\"\] local \\"@a\.count\\": int = 3;]]
+        [[@\[priority: 5, raw_name: \\"hop\\"\] node \\"@a\.hop\\": Nop]]
+        [[@\[priority: 5, raw_name: \\"lane\[0\]\.hop\\"\] node \\"lane\[0\]\.@b\.hop\\": Nop]]
+        "graph/node:6:@a\\.hop" "graph/node:14:lane\\[0\\]\\.@b\\.hop")
+    if(NOT inline_map MATCHES "${stored}")
+        message(SEND_ERROR "The region's records lack ${stored}")
+    endif()
+endforeach()
+run(0 decompile inline-names.nms -o inline-names.back.nmf)
+file(READ "${SCRATCH}/inline-names.back.nmf" inline_back)
+if(NOT inline_back MATCHES "node hop: Nop;" OR NOT inline_back MATCHES "node \"lane\\[0\\]\\.hop\": Nop;" OR
+   inline_back MATCHES "@a|@b")
+    message(SEND_ERROR "A region saves an inline member under its key:\n${inline_back}")
+endif()
+managed(0 inline-names.nmf inline-names.nms inline-names-again.nms MATCHES "region reused")
+same_file(inline-names.nms inline-names-again.nms)

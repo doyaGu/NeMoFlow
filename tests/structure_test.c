@@ -603,6 +603,27 @@ static void test_regions(void)
                         NMF_INVALID_SOURCE &&
           m.d.line == 1 && strstr(detail(&m.d), "cyclic parameter reference"));
     nmf_ast_destroy(region);
+    /* What an instance put into the graph is declared by its key there, and
+     * saved under the name its block declares. */
+    static const char instance[] =
+        "overlay Probe for script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "
+        "dst:graph=path(\"Target\");ref old:edge="
+        "edge(src.out[0],dst.in[0],initial_delay:0,current_delay:0);delete old;graph bridge {in "
+        "Activate;out Done;@[raw_name: \"count\"] local \"@pass.count\": int = 3;"
+        "@[priority: 5, raw_name: \"hop\"] node \"@pass.hop\":Nop {in Activate;out Done;}"
+        "physical pulse Activate -> \"@pass.hop\".in[0];"
+        "physical pulse \"@pass.hop\".out[0] -> Done;}"
+        "physical pulse src.out[0] -> bridge.in[0];physical pulse bridge.out[0] -> dst.in[0];}";
+    region = physical(instance);
+    CHECK(region != NULL);
+    if (region) {
+        CHECK(nmf_structure_declare_region(&m.s, &objects, region, &m.d) == NMF_OK);
+        const nmf_role_t *hop = role_of(&m.s, "graph/node:9:@pass.hop");
+        CHECK(hop && !strcmp(hop->name, "@pass.hop") && !strcmp(nmf_role_label(hop), "hop"));
+        CHECK(emit(&m, 500, &out) == NMF_OK && strstr(m.host.log.data, " \"hop\" priority=5\n") &&
+              strstr(m.host.log.data, " \"count\"\n") && !strstr(m.host.log.data, "@pass"));
+        nmf_ast_destroy(region);
+    }
     /* A message is addressed to the one saved object of the name written. */
     static const char listening[] =
         "overlay Probe for script(\"Script\") {ref src:node<Nop> =path(\"Source\");ref "

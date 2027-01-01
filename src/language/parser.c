@@ -2342,6 +2342,9 @@ static item_annotation_t item_annotation(const parser_t *p, nmf_span_t *span)
     if (nmf_lexer_is(&ahead, "in") || nmf_lexer_is(&ahead, "out") || nmf_lexer_is(&ahead, "pin") ||
         nmf_lexer_is(&ahead, "target"))
         return ANNOTATION_PORT;
+    /* A region's stored source gives a stored slot its saved name. */
+    if (p->tree->physical_routes && (nmf_lexer_is(&ahead, "local") || nmf_lexer_is(&ahead, "setting")))
+        return ANNOTATION_PORT;
     if (nmf_lexer_is(&ahead, "extern")) {
         nmf_lexer_next(&ahead);
         if (nmf_lexer_is(&ahead, "type") || nmf_lexer_is(&ahead, "operation"))
@@ -2700,6 +2703,9 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
         nmf_ast_item_t item = {0};
         nmf_port_kind_t lane;
         bool pulse, saved_active = false, disabled = false;
+        /* A region's stored source declares a member of an instance by its
+         * key and gives the name it is saved under beside it. */
+        nmf_ast_name_t saved_name = {0};
         if (p->lex.kind == '@') {
             nmf_span_t annotation;
             item_annotation_t kind = item_annotation(p, &annotation);
@@ -2714,7 +2720,9 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             if (kind == ANNOTATION_LINK || (kind == ANNOTATION_PORT && p->identified)) {
                 if (!identity_attribute(p, &item))
                     break;
-            } else if (kind == ANNOTATION_PORT && !port_attributes(p, &saved_active, &disabled, NULL, NULL))
+            } else if (kind == ANNOTATION_PORT &&
+                       !port_attributes(p, &saved_active, &disabled,
+                                        p->tree->physical_routes ? &saved_name : NULL, NULL))
                 break;
         }
         bool route = body == BODY_GRAPH && !p->node_slots && !p->external && route_head(p);
@@ -2964,6 +2972,7 @@ static nmf_ast_items_t items(parser_t *p, unsigned depth, body_kind_t body)
             item.span = span_from(p, begin);
             if (!saved_port(p, &item, saved_active, disabled))
                 break;
+            item.inline_name = saved_name.text.data;
         } else if (p->lex.kind == NMF_TOKEN_IDENTIFIER ||
                    p->lex.kind == NMF_TOKEN_STRING || p->lex.kind == '[') {
             nmf_lexer_t next = p->lex;
@@ -3057,7 +3066,7 @@ static const struct {
     {"saved_by", ON_TYPE, false},          {"variable_size", ON_TYPE, false},
     {"no_endian_conversion", ON_TYPE, false}, {"components", ON_TYPE, false},
     {"active", ON_BLOCK, false},           {"name", ON_BLOCK | ON_SCRIPT | ON_NODE | ON_GRAPH, false},
-    {"raw_name", ON_SCRIPT | ON_OBJECT | ON_PORT, false}, {"lift", ON_SCRIPT, false},
+    {"raw_name", ON_SCRIPT | ON_OBJECT | ON_PORT | ON_NODE, false}, {"lift", ON_SCRIPT, false},
     {"control_lift", ON_SCRIPT, false},
     {"behavior_state", ON_SCRIPT | ON_NODE | ON_GRAPH, false},
     {"priority", ON_NODE, false},
@@ -3304,6 +3313,18 @@ static bool item_attributes(parser_t *p, nmf_ast_item_t *item, bool node)
         fail_at(p, other->name.span, "Attribute '%s' is not allowed on a %s",
                 other->name.text.data, node ? "node" : "graph");
         return false;
+    }
+    const nmf_ast_value_t *raw_name = attribute(&annotation, "raw_name");
+    if (raw_name) {
+        if (!p->tree->physical_routes) {
+            fail_at(p, raw_name->span, "Attribute 'raw_name' is not allowed on a node");
+            return false;
+        }
+        if (raw_name->kind != NMF_VALUE_STRING || has_nul(raw_name->as.text)) {
+            fail_at(p, raw_name->span, "raw_name on a node must be a string without NUL");
+            return false;
+        }
+        item->inline_name = raw_name->as.text.data;
     }
     const nmf_ast_value_t *priority = attribute(&annotation, "priority"),
                           *layout = attribute(&annotation, "layout"),

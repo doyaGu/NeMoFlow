@@ -1316,6 +1316,12 @@ static void checks_review_regressions(void)
     " {instance:&Compute.n, symbol:&savedn, index:2, id:4, name:\"n\", settings:{flags:32776, version:65541}}]; }"
     accepts(BOUND_NODE(""));
     rejects(BOUND_NODE("@[raw_name:\"ghost\"] add in fake;"), NMF_INVALID_SOURCE, "with adds none");
+    /* A node or a stored slot of a graph is saved under the name it is
+     * declared by. Only the stored source of a region says otherwise. */
+    rejects("script S { in Go; @[raw_name: \"other\"] node relay: Nop { in In; out Out; } Go -> relay.in[0]; }",
+            NMF_INVALID_SOURCE, "Attribute 'raw_name' is not allowed on a node");
+    rejects("script S { in Go; @[raw_name: \"other\"] local kept: int = 1; }",
+            NMF_INVALID_SOURCE, "Attributes on items are not supported");
     rejects(BOUND_NODE("add pin fake: int;"), NMF_INVALID_SOURCE, "no pin");
     rejects(BOUND_NODE("add pout fake: int;"), NMF_INVALID_SOURCE, "no pin");
 #undef BOUND_NODE

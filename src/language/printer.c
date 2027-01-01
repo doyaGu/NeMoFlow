@@ -880,6 +880,8 @@ static void priority_attribute(out_t *b, nmf_ast_priority_t priority)
 
 static void attribute_group(out_t *, const nmf_ast_attribute_t *, size_t,
                              const nmf_ast_attribute_join_t *, unsigned);
+static void attribute_list(out_t *, const nmf_ast_attribute_t *, size_t,
+                            const nmf_ast_attribute_join_t *, unsigned);
 
 static bool source_anchor(out_t *b, const nmf_ast_record_t *record, unsigned depth)
 {
@@ -1058,10 +1060,24 @@ static void item(out_t *b, const nmf_ast_item_t *v, unsigned depth, const nmf_as
         if (record->saved_disabled)
             text(b, "@[disabled: true] ");
     }
-    if (v->annotations) {
-        const nmf_ast_item_attributes_t *a = v->annotations;
-        attribute_group(b, a->items, a->count, a->joins, depth + 1);
-        text(b, " ");
+    /* A region's source declares a member of an instance by its key. The name
+     * it is saved under is the one its block declares; read back, that name
+     * is among its attributes already. */
+    const nmf_ast_item_attributes_t *a = v->annotations;
+    const char *saved_name = b->physical_routes && (v->kind == NMF_ITEM_NODE || v->kind == NMF_ITEM_PORT)
+                                 ? v->inline_name : NULL;
+    for (size_t i = 0; saved_name && a && i < a->count; i++)
+        if (nmf_text_is(a->items[i].name.text, "raw_name"))
+            saved_name = NULL;
+    if (a || saved_name) {
+        text(b, "@[");
+        if (a)
+            attribute_list(b, a->items, a->count, a->joins, depth + 1);
+        if (saved_name) {
+            text(b, a && a->count ? ", raw_name: " : "raw_name: ");
+            nmf_literal_write_string(b->text, (nmf_text_t){saved_name, strlen(saved_name)});
+        }
+        text(b, "] ");
     }
     if (v->exported && v->kind != NMF_ITEM_PORT)
         text(b, "export ");
@@ -1722,8 +1738,16 @@ static void records(out_t *b, const nmf_ast_record_t *list, size_t count, unsign
 static void attribute_group(out_t *b, const nmf_ast_attribute_t *items, size_t count,
                              const nmf_ast_attribute_join_t *joins, unsigned depth)
 {
-    const nmf_ast_attribute_join_t *join = b->layout ? joins : NULL;
     text(b, "@[");
+    attribute_list(b, items, count, joins, depth);
+    text(b, "]");
+}
+
+/* What an attribute group holds between its brackets. */
+static void attribute_list(out_t *b, const nmf_ast_attribute_t *items, size_t count,
+                           const nmf_ast_attribute_join_t *joins, unsigned depth)
+{
+    const nmf_ast_attribute_join_t *join = b->layout ? joins : NULL;
     for (size_t i = 0; i < count; i++) {
         if (join && i == join->index) {
             nmf_trivia_omit(b->layout, join->close);
@@ -1739,7 +1763,6 @@ static void attribute_group(out_t *b, const nmf_ast_attribute_t *items, size_t c
         text(b, ": ");
         value(b, items[i].value, depth);
     }
-    text(b, "]");
 }
 
 static void attributes(out_t *b, const nmf_ast_root_t *root)
