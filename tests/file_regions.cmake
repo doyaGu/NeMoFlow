@@ -1890,3 +1890,73 @@ foreach(bad IN ITEMS "ref g: graph<Missing> = path(\"Target\");" "ref n: node = 
 endforeach()
 overlay(folded-path.nmf [=[ref g: graph = path({name: "Tar" + "get", occurrence: 1 - 1});]=])
 run(0 check folded-path.nmf base.nms --managed)
+
+# ---- Inline instances inside a region ---------------------------------------
+# A graph an overlay adds is an ordinary graph: what it instantiates in place
+# may take its pulses and may export a node.
+set(HEAD [=[
+inline block Hop(source from, sink next) {
+    node hop: Nop { in In; out Out; }
+    from -> hop.in[0];
+    hop.out[0] -> next;
+}
+inline block Exported(sink next) {
+    export node hop: Nop { in In; out Out; }
+    hop.out[0] -> next;
+}
+inline block Copy(read from: int, write to: int) {
+    node copy: Identity(from) writes to;
+}
+]=])
+set(inline_pulses [=[
+    graph bridge {
+        in Activate; out Done;
+        inline pass: Hop(from: Activate, next: Done);
+    }
+]=])
+overlay(inline-pulses.nmf "${first}${inline_pulses}${first_wires}")
+set(inline_export [=[
+    graph bridge {
+        in Activate; out Done;
+        inline pass: Exported(next: Done);
+        Activate -> pass.hop.in[0];
+    }
+]=])
+overlay(inline-export.nmf "${first}${inline_export}${first_wires}")
+set(inline_data [=[
+    graph bridge {
+        in Activate; out Done;
+        local a: int = 1; local b: int = 0;
+        node relay: Nop { in In; out Out; }
+        inline move: Copy(from: a, to: write b);
+        Activate -> relay.in[0]; relay.out[0] -> Done;
+    }
+]=])
+overlay(inline-data.nmf "${first}${inline_data}${first_wires}")
+foreach(case IN ITEMS pulses export)
+    run(0 check inline-${case}.nmf base.nms --managed)
+    managed(0 inline-${case}.nmf base.nms inline-${case}.nms MATCHES "region created")
+    ledger(inline-${case}.nms bridge=active)
+    managed(0 inline-${case}.nmf inline-${case}.nms inline-${case}-again.nms MATCHES "region reused")
+    same_file(inline-${case}.nms inline-${case}-again.nms)
+endforeach()
+
+# A region's source has no form yet for a position named by its path, with
+# or without an instance: the graph is refused, as it is for a nested graph's.
+run(2 check inline-data.nmf base.nms --managed MATCHES "E_FLOW_STRUCTURE: unbound/ambiguous data endpoint")
+
+# An instance is known by its name, not by where it is written: text added
+# before it leaves the roles of its members, and so the file, as they were.
+file(READ "${SCRATCH}/inline-pulses.nms.flow-map.json" inline_map)
+if(NOT inline_map MATCHES "graph/node:9:@pass\\.hop")
+    message(SEND_ERROR "An inline member's role is not keyed by its instance's name")
+endif()
+set(inline_head "${HEAD}")
+set(HEAD "// A line before the definitions.\n${inline_head}")
+string(REPLACE "        inline pass" "        // A line before the instance.\n        inline pass"
+    inline_moved "${inline_pulses}")
+overlay(inline-moved.nmf "${first}${inline_moved}${first_wires}")
+unset(HEAD)
+managed(0 inline-moved.nmf inline-pulses.nms inline-moved.nms MATCHES "region reused")
+same_file(inline-pulses.nms inline-moved.nms)
+same_region_state(inline-pulses.nms inline-moved.nms)

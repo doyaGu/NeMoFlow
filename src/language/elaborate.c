@@ -55,6 +55,7 @@ typedef struct elaboration {
     const nmf_sources_t *sources;
     const nmf_document_hooks_t *documents;
     struct dependency_frame *frame;
+    const nmf_ast_root_t *overlay; /* The edit layer being elaborated, if it is one. */
     unsigned projection_depth;
     bool binding_instances;
     const nmf_ast_t *document; /* Ordered instances, independent of lexical scopes. */
@@ -503,12 +504,14 @@ static void declare_symbol(elaboration_t *e, symbols_t *scope, const nmf_ast_ite
     }
     scope->items[scope->count++] = item;
 }
-/* A lexical instance gets a scope key within its owner. It never becomes
- * a native name, and a path must resolve its head before entering it. */
+/* A lexical instance gets a scope key within its owner, and a path must
+ * resolve its head before entering it. The key is made from the instance's
+ * name alone: a region's ledger keeps its roles by it, so it must not move
+ * with the text around the instance. */
 static nmf_ast_name_t inline_key(elaboration_t *e, const nmf_ast_item_t *item)
 {
     nmf_ast_name_t name = item->as.node.name;
-    name.text = formatted(e, "@%zu", name.span.begin);
+    name.text = formatted(e, "@%s", name.text.data);
     return name;
 }
 
@@ -2604,6 +2607,10 @@ static void expand_node(elaboration_t *e, nmf_static_scope_t *env, symbols_t *sy
             nmf_text_t path = symbols->prefix.size ? scoped(e, symbols->prefix, key).text : key.text;
             for (size_t i = 0; i < items.count; ++i) {
                 record_instance(e, items.data[i], v->as.node.name.text, path);
+                /* A node's export made it reachable through the instance,
+                 * which ends here: its graph has no exported nodes. */
+                if (items.data[i]->kind == NMF_ITEM_NODE)
+                    items.data[i]->exported = false;
                 append(e, output, items.data[i]);
             }
         }
@@ -4861,10 +4868,15 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
                 /* An overlay explicitly binds read-only saved references in
                  * its own environment. It is not a parent graph. */
                 nmf_static_scope_t *parent_scope = !overlay ? &e->globals[e->unit] : env;
-                dependency_frame_t child = {.parent = e->frame, .unit = e->unit,
+                /* A graph an overlay adds is an ordinary graph, so what it
+                 * instantiates can depend on its declarations. The edit
+                 * layer around it owns none: it stands in as the nameless
+                 * root that paths into the graph start from. */
+                dependency_frame_t *outer = e->frame, layer = {.unit = e->unit, .script = e->overlay};
+                dependency_frame_t child = {.parent = outer ? outer : e->overlay ? &layer : NULL, .unit = e->unit,
                     .name = scoped(e, prefix, v->as.graph.name), .items = v->as.graph.items};
-                if (e->frame) {
-                    child.script = e->frame->script;
+                if (child.parent) {
+                    child.script = child.parent->script;
                     child.scope = dependency_scope(e, &child);
                     if (!bind_graph(e, &child, v->as.graph.bindings) ||
                         !check_bank_lengths(e, &child, env, v->span))
@@ -4873,7 +4885,7 @@ static void expand_items(elaboration_t *e, nmf_static_scope_t *env, symbols_t *o
                     o->as.graph.bindings = (nmf_dependencies_t){0};
                 }
                 expand(e, parent_scope, NULL, v->as.graph.items, &body, (nmf_text_t){0}, depth + 1, false);
-                e->frame = child.parent;
+                e->frame = outer;
                 o->as.graph.name = scoped(e, prefix, v->as.graph.name);
                 o->as.graph.items = (nmf_ast_items_t){body.items, body.count};
                 if (!e->st.failed && v->as.graph.overrides.count) {
@@ -5111,7 +5123,9 @@ static nmf_ast_root_t *elaborate_root(elaboration_t *e, const nmf_ast_root_t *ro
         nmf_fact_root(&e->st, root);
     item_list_t body = {0};
     if (root->kind == NMF_ROOT_OVERLAY) {
+        e->overlay = root;
         expand(e, globals, NULL, root->as.overlay.items, &body, (nmf_text_t){0}, 0, true);
+        e->overlay = NULL;
         out->as.overlay.items = (nmf_ast_items_t){body.items, body.count};
         if (!e->st.failed)
             out->as.overlay.selector = identity_selector(e, globals, root->as.overlay.selector, "script");

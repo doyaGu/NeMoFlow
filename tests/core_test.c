@@ -1282,6 +1282,17 @@ static void checks_review_regressions(void)
             "node b: L.Identity(g.z) writes y; Go -> [a, b]; }");
     accepts("import Logics as L;" LIFTED ID_PAIR
             "node b: L.Identity(g.x) writes y; Go -> a -> b; }}");
+    /* A graph an overlay adds is the root of what it instantiates in place:
+     * an instance takes the graph's own pulses and positions. */
+    accepts("import Logics as L;"
+            "inline block Move(read from: float, write to: float, source go, sink done) {"
+            " node copy: L.Identity(from) writes to; go -> copy.in[0]; copy.out[0] -> done; }"
+            "overlay Edit for script(\"Host\") {graph R { in Go; out Done;"
+            " local x: float = 1.0; local y: float = 0.0;"
+            " inline move: Move(from: x, to: write y, go: Go, done: Done); }}");
+    rejects("inline block Hop(sink next) { node hop: Nop { in In; out Out; } hop.out[0] -> next; }"
+            "overlay Edit for script(\"Host\") {graph R { in Go; inline pass: Hop(next: Missing); }}",
+            NMF_INVALID_SOURCE, "not declared");
     rejects(LIFTED "frame -> Done; }}", NMF_INVALID_SOURCE, "not declared");
     rejects(LIFTED "Go -> Missing; }}", NMF_INVALID_SOURCE, "not declared");
     accepts(LIFTED "Go -> Done; }}");
