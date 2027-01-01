@@ -14,7 +14,7 @@
 import "./displayTables.nmf" as Tables;
 import "./supportedModes.nmf" as Filter;
 import Video as Video;
-import Log as Log;
+import TT_Toolbox_RT as Toolbox;
 
 export block ScanModes(
     object drivers: Tables.Drivers,
@@ -27,19 +27,26 @@ export block ScanModes(
     export local installedDriver: int = 0;
     export local installedMode: int = 0;
 
+    pulse driverFailed;
+    pulse modesFailed;
+    node driverError: Toolbox.TT_Debug with { pin DebugText: str = "TT List Driver ERROR"; }
+    node modesError: Toolbox.TT_Debug with { pin DebugText: str = "TT List ScreenModes ERROR"; }
+    driverFailed -> driverError.IN;
+    modesFailed -> modesError.IN;
+
     on scan {
         let driver = call Video.listDrivers(
             into: drivers, installed: write installedDriver,
         ) else { return; }
         store(settings[0].driver, driver) else {
-            call Log.error(text: "TT List Driver ERROR");
+            emit driverFailed;
             return;
         }
 
         let mode = call Video.listModes(
             driver: driver, into: modes, installed: write installedMode,
         ) else {
-            call Log.error(text: "TT List ScreenModes ERROR");
+            emit modesFailed;
             return;
         }
         store(settings[0].mode, mode) else { return; }
@@ -121,6 +128,7 @@ export action chooseFirst(object modes: Tables.Modes, object settings: Tables.Se
 export action keepSupported(object modes: Tables.Modes) rejects {
     let excluded = call Rows.appendFlag(table: modes, name: "Not 4:3?");
     let count = call Rows.count(table: modes);
+    if count > 2000 { reject; }
 
     for i in 0..count {
         let width  = fetch(modes[i].width)  else { reject; }
@@ -268,37 +276,33 @@ removeRowIfScreenModes."Not Found" -> removeRowIfScreenModes4;
 
 **需要后端证明的地方。** [当前 libnmo 枚举实现](../../../../libnmo/src/bb/terratools/interface_manager/manager.c#L539)会清空并重建列，驱动不匹配甚至可能在修改表后返回失败。因此两个接口都有结构效果，成功后重新验证表视图，拒绝也使旧列证据失效。[计算器](../../../../libnmo/src/bb/virtools/logics/calculator.c#L177)和[阈值节点](../../../../libnmo/src/bb/virtools/logics/calculator.c#L390)决定数值语义。两个比较都为假时走中间出口。
 
-**待办　`Log.error` 与 `TT_Debug` 不等价。** 原件的两个错误出口接 `TT_Debug`。[当前 libnmo 的实现](../../../../libnmo/src/bb/terratools/toolbox/system.c#L12)只在调试模式打开后才动作，届时发出一次效果事件，不写控制台行；调试模式关闭时不产生任何输出，输入保持激活。[`Log.error` 的宿主实现](../../../adapters/libnmo/resource_host.inc#L94)无条件向控制台写一行。
+**已定　两个错误出口保留原 `TT_Debug` 节点。** [当前 libnmo 的 `TT_Debug`](../../../../libnmo/src/bb/terratools/toolbox/system.c#L12)只在调试模式打开后才动作，[`Log.error` 的宿主实现](../../../adapters/libnmo/resource_host.inc#L94)无条件向控制台写一行，两者不等价。调试模式不是 libnmo 的公开接口，日志库没有办法给出等价的操作，所以页首不再调用 `Log.error`：块里声明两个内部脉冲和两个 `TT_Debug` 节点，处理器在错误出口 `emit driverFailed;` 或 `emit modesFailed;`，脉冲经普通的边接到节点的输入。处理器不能直接 `call` 这个节点，处理器里能调用的只有已验证原型的节点。库和编译器没有为此改动。
 
-2026-12-31 在 NeMoFlow 54cf556、libnmo 275722d5 上对照过一次。设置表没有行时，原件和改写版都在首次驱动写入未命中处停止，三张表和两个安装值相同，改写版的控制台多出一行 `TT List Driver ERROR`，原件没有。普通执行和 VM 执行结果一致。输入保持激活这一点只读了代码，没有单独观察。
+2027-01-01 用本页自己的代码块在三张表的驱动上对照过原件（NeMoFlow 0872faf 加未提交的改动，libnmo 275722d5）：全新状态、玩家已激活、表里有旧行、设置表没有行四种情况，普通执行和 VM 执行共 8 次，逐帧输出都与原件的记录完全相同，之前多出的那行 `TT List Driver ERROR` 不再出现。引擎提供的驱动和模式总能枚举成功，模式枚举失败的出口没有被任何一种状态走到。
 
-因此页首两处 `call Log.error(…)` 不能算作原日志节点的保形替换。迁移这两条路径之前先定下一种做法：给日志库增加只在调试模式下动作的接口并证明其效果与 `TT_Debug` 相同，或者保留原节点。库和编译器目前都没有为此改动。
-
-**待办　`keepSupported` 的逐行循环要给行数一个上限。** 页首的 `for i in 0..count` 仍然编不出来，`Rows.count` 的结果没有范围。给行数加上限后能编，默认预算下最多 220 行。
+**已定　`keepSupported` 的行数上限取 2000，由文档保存的出队预算承担。** `Rows.count` 的结果没有范围，`for i in 0..count` 单独编不出来。页首在循环前写 `if count > 2000 { reject; }`，行数超出时整个动作拒绝。
 
 1. 区间要能证明至多 [8000 轮](../../../src/language/ast.h#L364)，`for i in 0..count` [直接被拒绝](../../../src/language/synchronous.inc#L497)。有两种写法给出这个证明：
-   - 钳制：`for i in 0..(count > 220 ? 220 : count)`。[端点被自己的比较限住](../../../src/behavior/bounds.c#L96)，超出的行不处理。
-   - 守卫：循环前写 `if count > 220 { reject; }`。前端沿路径证明出上界后[把端点写成同样的钳制](../../../src/language/synchronous.inc#L516)，行数超出时整个动作拒绝。守卫只对 `let` 出来的名字有效，写在寄存器、引脚或 `count - 1` 这样的表达式上不算。
-2. 原生目标保留真正的循环。[循环体只生成一份](../../../src/behavior/desugar.c#L478)，末尾经一条带轮数上界的回边回到边界判断，图的大小不随轮数增长。轮数由出队预算承担：[预算证明把循环里的每个节点按轮数加一计入](../../../src/build/control_budget.c#L343)，嵌套相乘，超过[每次访问允许的出队数](../../../include/nmf/schedule.h#L54)（默认 8001）的图在编译期被拒绝。实际的上限是这个预算，8000 轮的语言规则只在预算之外兜底。
-3. 调用方式决定循环是否保持紧凑。调用处带 `else { … }` 守卫、且守卫一路到处理器都以退出结束时，动作里的 `reject` 不会回到任何调用者的后续，[分支之后汇合](../../../src/language/specialize_graph.inc#L837)，循环原样交给目标。用 `let r = call …` 接 `Result` 的调用、含 `return` 的分支和循环、`match` 与 `case` 仍然由前端[把全部后续交给每条路径各展开一遍](../../../src/language/synchronous.inc#L538)，这样的循环[仍限 64 轮](../../../src/language/synchronous.inc#L494)，第 2 条帮不上它们。
+   - 钳制：`for i in 0..(count > 2000 ? 2000 : count)`。[端点被自己的比较限住](../../../src/behavior/bounds.c#L96)，超出的行不处理。
+   - 守卫：循环前写 `if count > 2000 { reject; }`。前端沿路径证明出上界后[把端点写成同样的钳制](../../../src/language/synchronous.inc#L516)。守卫只对 `let` 出来的名字有效，写在寄存器、引脚或 `count - 1` 这样的表达式上不算。
+2. 原生目标保留真正的循环。[循环体只生成一份](../../../src/behavior/desugar.c#L478)，末尾经一条带轮数上界的回边回到边界判断，图的大小不随轮数增长。轮数由出队预算承担：[预算证明把循环里的每个节点按轮数加一计入](../../../src/build/control_budget.c#L343)，嵌套相乘，超过每次访问允许的出队数的图在编译期被拒绝。
+3. 预算是文档自己保存的值。文档头里行为管理器的那一项 `managers: [{guid: guid"58d621ae-00000000", value: N}]` 就是它，[编译时从文档读出](../../../adapters/libnmo/schedule.c#L605)，没有这一项时取[默认的 8000](../../../include/nmf/schedule.h#L54)。BallanceSource 的 62 个文档保存的都是 80000，[base.nmf](../../../../BallanceSource/game/base/base.nmf#L12) 也是。
+4. 调用方式决定循环是否保持紧凑。调用处带 `else { … }` 守卫、且守卫一路到处理器都以退出结束时，动作里的 `reject` 不会回到任何调用者的后续，[分支之后汇合](../../../src/language/specialize_graph.inc#L837)，循环原样交给目标。用 `let r = call …` 接 `Result` 的调用、`match` 与 `case` 仍然由前端[把全部后续交给每条路径各展开一遍](../../../src/language/synchronous.inc#L538)，这样的循环[仍限 64 轮](../../../src/language/synchronous.inc#L494)。
 
-2027-01-01 在 `nmo-ext` 目标、`libnmo-sync-v3` 配置下量过。被量的动作只保留追加标记列、循环、按标记删行和删列，循环体是本页的写法，上界是常数，没有循环时是 182 条记录。括号里是证明出的每次访问出队上界。
+2027-01-01 在 `nmo-ext` 目标、`libnmo-sync-v3` 配置下量过本页的代码块，文档是引擎对照用的那一份（三张表加本页的两个模块，1331 条记录，记录数不随上限变化）。证明出的出队数是每行 36 次，另加固定的 117 次：
 
-| 调用方式 | 1 轮 | 4 轮 | 64 轮 | 220 轮 | 能到的轮数 |
-|---|---|---|---|---|---|
-| `call … else { return; }` | 582（91） | 582（199） | 582（2359） | 582（7975） | 220 |
-| `let r = call …;` 之后 `match r` | 601 | 6467 | 编不出 | 编不出 | 4 |
+| 文档保存的预算 | 通过的上限 | 被拒的上限 |
+|---|---|---|
+| 没有保存（默认 8000） | 219 行 | 220 行（需要 8037） |
+| 80000 | 2000 行、2200 行 | 2230 行（需要 80397） |
 
-本页完整的扫描按第 1 条改写后，记录数不随上限变化，每行约 36 次出队：
+本页取 2000，在 Ballance 的预算之内留有余量。不保存预算的文档要把上限降到 219 以下。
 
-| 写法 | 记录数 | 上限 64 行 | 200 行 | 220 行 | 221 行 |
-|---|---|---|---|---|---|
-| 钳制 | 799 | 2379 | 7275 | 7995 | 拒绝（需要 8031） |
-| 守卫 | 825 | 2382 | 7278 | 7998 | 拒绝（需要 8034） |
+过滤的结果另外在引擎上核对过：把同一个过滤动作（上限降到 210，用默认预算）放进测试宿主，对 8、23、24、30、100、200 行的表各跑两种执行模式，留下的行数依次是 3、9、10、12、35、69，都与按规则算出的一致。超过 200 行的表、行数超过上限时的拒绝没有在引擎上执行过。
 
-上限取 64 行的两种写法在引擎上对照过原件：全新状态、玩家已激活、表里有旧行三种情况下，两种执行模式的逐帧输出与原件完全相同，设置表没有行时只差上一条待办里的日志行。引擎只提供 1 个驱动和 6 个模式，循环只走了 6 轮，更长的表和行数超过上限的情况没有执行过。
+核对时发现并修了 libnmo 的一处错误：表的一列改成参数列时，[为后面的行创建参数对象](../../../../libnmo/src/engine/kernel/object/array.c#L1222)可能移动存储，前面各行记下的指针随之失效，23 行以上的表上追加标记列会不定期崩溃。修正和回归测试在 libnmo 的工作区里，还没有提交，已安装的工具链仍是没有修的 libnmo。
 
-本页的循环要覆盖超过 220 行的模式表，需要调高文档保存的出队预算，或者这一段保留原迭代器。预算能否由文档调高没有查。
+重新打开含循环的编译结果时，工具会对回边报一条 `W_FLOW_ZERO_DELAY`。这是对任何已保存文件里未经证明的同帧环路的常规提示，原件里的循环同样会得到，不单独处理。
 
 ## 保形迁移　哪些路径还要保留节点
 
