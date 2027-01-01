@@ -13,7 +13,7 @@ expanded sha256=0bcb033e7ca49ba01d779e372e6d1141af2a7a6303fc063be2d07af02f23801e
 [run]
 behavior TimerCaptures visits=11 faults=0 pulses=1 trace sha256=7eceef16d0954123669e6c4a9b2b2ba1c294d363bc936e066495be598cd84595 size=524
 [lower]
-behavior TimerCaptures graph sha256=a68556c51ded19a3b9450946b5dbcf9bc04b8cc445445106d65bc3bafec5f7ba size=49720
+behavior TimerCaptures graph sha256=84514aa0de5a4c53fe6c493c04b51c6ee1eaa6091867087f811ef94165f7f292 size=49710
 [build]
 behavior TimerCaptures roles=533 wires=131 objects=533 calls sha256=3d8e74fa2b9f145bd288f1c3e73d754882649a7513986317bb049d06838f9ed8 size=28121
 [damage]

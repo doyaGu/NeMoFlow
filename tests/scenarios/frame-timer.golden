@@ -13,7 +13,7 @@ expanded sha256=7a3156f5a70fe257e33288fd748552d2d26d48b95330b29ca41f4878914552ec
 [run]
 behavior Clock visits=12 faults=0 pulses=10 trace sha256=cc8aab73ba32f8cea5909c1820e8290604e6c7df2748e2754d61320025dfe6a6 size=413
 [lower]
-behavior Clock graph sha256=53741877f488e44f08d64229e1e4a750d790f7660d870e622c9ec4c5c1dd8b59 size=43645
+behavior Clock graph sha256=4c6f2495c1ef442bc53be40b6eb3496154c89d54775d8c096034375e301637bb size=43635
 [build]
 behavior Clock roles=466 wires=112 objects=466 calls sha256=146bfd666fd6e12d326f9fb65269e6d52f7f7cf6d6c532b003f2c01594f3503e size=24305
 [damage]

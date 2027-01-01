@@ -13,7 +13,7 @@ expanded sha256=5bf59ca7fa247fed7cda1b5311b7420257b91102d3bb9f798f0870bae5aa5ad0
 [run]
 behavior Restart visits=14 faults=4 pulses=4 trace sha256=bc39aba74251e578a9e3e192572e316a8341e43afa4ee8ca39dd7107fb5c805d size=568
 [lower]
-behavior Restart graph sha256=8768ffa76f93586cd86aadc532f50dea4019d87daffdab398b6563ae6c3374de size=74569
+behavior Restart graph sha256=fad9fb6762091621046ea2ce7a60a6d1e72f9d3123bde85acf395ebb6f05c13d size=74559
 [build]
 behavior Restart roles=785 wires=203 objects=785 calls sha256=df7f1f3b7ca01e73c94361263618f616c8386c45cd29c83cefed982b0a6f7f14 size=41665
 [damage]

@@ -433,7 +433,7 @@ void nmf_block_counter(nmf_graph_t *g, const char *counter, const char *count)
     nmf_node_pulse(g, ports, NMF_PORT_IN, "Loop In");
     nmf_node_pulse(g, ports, NMF_PORT_OUT, "Out");
     nmf_node_pulse(g, ports, NMF_PORT_OUT, "Loop Out");
-    nmf_node_integer(g, ports, NMF_PORT_IN, "Count", "int", 0);
+    nmf_node_field(g, ports, NMF_PORT_IN, "Count", "int");
     nmf_graph_link(g, nmf_named(count), nmf_pin(counter, "pin", 0));
     nmf_node_integer(g, ports, NMF_PORT_IN, "Start Index", "int", 1);
     nmf_node_integer(g, ports, NMF_PORT_IN, "Step", "int", 1);
