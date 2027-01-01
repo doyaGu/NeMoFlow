@@ -98,9 +98,16 @@ typedef struct open_node {
      * number. */
     bool *written;
     int32_t *numbers;
+    /* Per port: the parameter a link feeds it from, INSIDE for a link from
+     * a node of the shape, or UNFED. */
+    int *feeders;
 } open_node_t;
 
+enum { UNFED = -1, INSIDE = -2 };
+
 struct nmf_open_body {
+    const formal_t *formals;
+    size_t formal_count;
     open_node_t *nodes;
     size_t node_count;
     open_link_t *links; /* In the order they are issued. */
@@ -315,18 +322,34 @@ static bool read_node(reading_t *r, const nmf_ast_item_t *v, open_node_t *out)
     *out = (open_node_t){.prototype = type.segments[type.count - 1].text.data, .ports = ports};
     out->written = reserve(r, ports.count, sizeof(*out->written));
     out->numbers = reserve(r, ports.count, sizeof(*out->numbers));
+    out->feeders = reserve(r, ports.count, sizeof(*out->feeders));
+    for (size_t i = 0; out->feeders && i < ports.count; i++)
+        out->feeders[i] = UNFED;
     return !r->failed;
 }
 
-/* An input that holds its block's value has to be fed: the value is not kept. */
-static bool fed(const nmf_open_body_t *body, size_t node, unsigned slot)
+/* What feeds each input. One link at most: stamping puts a value in place
+ * of the link of a parameter that is given one, and a second link would
+ * feed the input all the same. The language has no way to write a second
+ * one today; this holds the shape to it whatever expansion comes to give. */
+static bool read_feeders(reading_t *r)
 {
+    const nmf_open_body_t *body = r->body;
     for (size_t i = 0; i < body->link_count; i++) {
-        const open_end_t *to = &body->links[i].to;
-        if (to->parameter < 0 && to->node == node && to->lane == lane_pin && to->slot == slot)
-            return true;
+        const open_end_t *from = &body->links[i].from, *to = &body->links[i].to;
+        if (to->parameter >= 0 || to->lane != lane_pin)
+            continue;
+        open_node_t *node = &body->nodes[to->node];
+        unsigned slot = 0;
+        for (size_t k = 0; k < node->ports.count; k++) {
+            if (!in_lane(node->ports.data[k], lane_pin) || slot++ != to->slot)
+                continue;
+            if (node->feeders[k] != UNFED)
+                return refuse(r, "has an input that two links feed");
+            node->feeders[k] = from->parameter >= 0 ? from->parameter : INSIDE;
+        }
     }
-    return false;
+    return true;
 }
 
 /* What each port of a node holds. An input a link feeds holds at most the
@@ -337,12 +360,10 @@ static bool fed(const nmf_open_body_t *body, size_t node, unsigned slot)
 static bool read_values(reading_t *r, size_t at)
 {
     open_node_t *node = &r->body->nodes[at];
-    unsigned slot = 0;
     for (size_t i = 0; i < node->ports.count; i++) {
         const nmf_ast_item_t *port = node->ports.data[i];
         bool pin = in_lane(port, lane_pin);
-        bool linked = pin && fed(r->body, at, slot);
-        slot += pin;
+        bool linked = node->feeders[i] != UNFED;
         const nmf_ast_expr_t *value = port->as.port.value;
         if (!value)
             continue;
@@ -420,6 +441,8 @@ static bool read_script(reading_t *r)
     const contract_t *c = r->contract;
     nmf_open_body_t *body = r->body;
     size_t stand_ins = 0, nodes = 0, links = 0, sources = 0;
+    body->formals = c->formals;
+    body->formal_count = c->formal_count;
     for (size_t i = 0; i < r->items.count; i++) {
         const nmf_ast_item_t *v = r->items.data[i];
         if (v->kind == NMF_ITEM_PORT)
@@ -486,6 +509,7 @@ static bool read_script(reading_t *r)
         if (!used)
             ok = refuse(r, "has a parameter that no link uses");
     }
+    ok = ok && read_feeders(r);
     for (size_t node = 0; ok && node < body->node_count; node++)
         ok = read_values(r, node);
     ok = ok && holds_argument(r);
@@ -582,6 +606,12 @@ size_t nmf_open_body_entries(const nmf_open_body_t *body)
 
 /* ---- Stamping ---------------------------------------------------------- */
 
+/* The value a parameter is given in place of a position, or NULL. */
+static const nmf_ast_expr_t *value_of(const nmf_stamp_t *s, int parameter)
+{
+    return s->values && parameter >= 0 ? s->values[parameter] : NULL;
+}
+
 static nmf_pin_t pin_of(const nmf_stamp_t *s, const char *const *names, const open_end_t *end)
 {
     return end->parameter < 0 ? nmf_pin(names[end->node], end->lane, end->slot)
@@ -591,6 +621,11 @@ static nmf_pin_t pin_of(const nmf_stamp_t *s, const char *const *names, const op
 void nmf_graph_stamp(nmf_graph_t *g, const nmf_stamp_t *s, nmf_pin_t *entries)
 {
     const nmf_open_body_t *body = s->body;
+    /* Only what the shape reads can be a value: nothing is written to one,
+     * and a pulse neither comes from one nor goes to one. */
+    for (size_t i = 0; body && i < body->formal_count; i++)
+        if (value_of(s, (int)i) && body->formals[i].role != READ)
+            g->failed = true;
     const char **names = body && !g->failed
                              ? nmf_arena_alloc(g->arena, (body->node_count ? body->node_count : 1) *
                                                              sizeof(*names))
@@ -617,12 +652,14 @@ void nmf_graph_stamp(nmf_graph_t *g, const nmf_stamp_t *s, nmf_pin_t *entries)
                                  port->as.port.type.name.text.data, node->numbers[k]);
             else
                 nmf_node_field(g, ports, port->as.port.lane, port->as.port.name.text.data,
-                               port->as.port.type.name.text.data);
+                               port->as.port.type.name.text.data)
+                    ->as.port.value = (nmf_ast_expr_t *)value_of(s, node->feeders[k]);
         }
     }
     for (size_t i = 0; i < body->link_count; i++)
-        nmf_graph_link(g, pin_of(s, names, &body->links[i].from),
-                       pin_of(s, names, &body->links[i].to));
+        if (!value_of(s, body->links[i].from.parameter))
+            nmf_graph_link(g, pin_of(s, names, &body->links[i].from),
+                           pin_of(s, names, &body->links[i].to));
     for (size_t i = 0; i < body->entry_count; i++)
         entries[i] = pin_of(s, names, &body->entries[i]);
 }

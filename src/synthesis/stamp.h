@@ -68,13 +68,21 @@ typedef struct nmf_stamp {
      * `sink`, which may be the end of a path. A `source` has none; its
      * place is not read. */
     const nmf_pin_t *actuals;
+    /* NULL, or one per parameter: for a data position the shape reads, the
+     * value it reads in place of a position, or NULL where it reads one.
+     * Where a value is given the parameter's place in `actuals` is not
+     * read. */
+    const nmf_ast_expr_t *const *values;
     const nmf_stamp_name_t *names; /* One per node, in the order declared. */
     bool first;                    /* Its nodes run before the others (NMF_NODE_FIRST). */
 } nmf_stamp_t;
 
 /* Add the shape to the graph. Its nodes are declared in the template's
  * order, each named and then numbered; a whole number the template writes
- * for an input, an output or a setting is the slot's value. Their links follow, node
+ * for an input, an output or a setting is the slot's value. An input the
+ * shape feeds from a parameter that is given a value holds that value and
+ * has no link; only a parameter the shape reads may be given one. Their
+ * other links follow, node
  * by node: data inputs, data outputs, pulse outputs, each in slot order,
  * and the links of one slot first to the shape's own nodes, then to its
  * parameters in the order declared. `entries` receives the pin each

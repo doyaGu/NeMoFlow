@@ -247,6 +247,124 @@ static void test_stamped(const nmf_templates_t *templates)
     nmf_arena_release(&arena);
 }
 
+/* ---- A value in place of a position ------------------------------------ */
+
+static nmf_ast_expr_t *number(nmf_graph_t *g, int64_t n)
+{
+    return nmf_graph_value(g, (nmf_ast_value_t){.kind = NMF_VALUE_SIGNED, .as.signed_integer = n});
+}
+
+/* A match whose value or key is what it is compared with, not where that
+ * is kept, and a copy of an object named outright. */
+static void values_by_hand(nmf_graph_t *g, nmf_pin_t *entries)
+{
+    const nmf_pin_t yes = nmf_pin("after", "in", 0), no = nmf_pin("other", "in", 1);
+    for (unsigned form = 0; form < 3; form++) {
+        const char *node = nmf_graph_name(g, "integer_match", form);
+        nmf_ast_items_t *ports = nmf_graph_node(g, node, "Switch On Parameter", "In", false);
+        nmf_node_pulse(g, ports, NMF_PORT_OUT, "None");
+        nmf_node_pulse(g, ports, NMF_PORT_OUT, "Out 1");
+        nmf_ast_item_t *test = nmf_node_field(g, ports, NMF_PORT_IN, "Test", "int");
+        nmf_ast_item_t *pin = nmf_node_field(g, ports, NMF_PORT_IN, "Pin 1", "int");
+        nmf_node_integer(g, ports, NMF_PORT_SETTING, "Float epsilon", "float", 0);
+        if (form == 2)
+            test->as.port.value = number(g, 3);
+        else
+            nmf_graph_link(g, nmf_named("a"), nmf_pin(node, "pin", 0));
+        if (form)
+            pin->as.port.value = number(g, 7);
+        else
+            nmf_graph_link(g, nmf_named("key"), nmf_pin(node, "pin", 1));
+        nmf_graph_link(g, nmf_pin(node, "out", 0), no);
+        nmf_graph_link(g, nmf_pin(node, "out", 1), yes);
+        entries[form] = nmf_pin(node, "in", 0);
+    }
+    const char *node = nmf_graph_name(g, "store", 0);
+    nmf_ast_items_t *ports = nmf_graph_node(g, node, "Identity", "In", false);
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Out");
+    nmf_node_field(g, ports, NMF_PORT_IN, "pIn 0", "Basic Object")->as.port.value =
+        nmf_graph_object(g, 5);
+    nmf_node_field(g, ports, NMF_PORT_OUT, "pOut 0", "Basic Object");
+    nmf_graph_link(g, nmf_pin(node, "pout", 0), nmf_named("kept"));
+    nmf_graph_link(g, nmf_pin(node, "out", 0), yes);
+    entries[3] = nmf_pin(node, "in", 0);
+}
+
+static void values_stamped(nmf_graph_t *g, nmf_pin_t *entries)
+{
+    const nmf_pin_t yes = nmf_pin("after", "in", 0), no = nmf_pin("other", "in", 1);
+    for (unsigned form = 0; form < 3; form++) {
+        /* A parameter that is given a value has no position to be read. */
+        const nmf_pin_t unread = nmf_named("unread");
+        const nmf_ast_expr_t *values[5] = {form == 2 ? number(g, 3) : NULL,
+                                           form ? number(g, 7) : NULL};
+        nmf_graph_stamp(g,
+                        &(nmf_stamp_t){
+                            .body = nmf_templates_body(g->templates, NMF_TEMPLATE_MATCH, 0),
+                            .actuals = (nmf_pin_t[]){form == 2 ? unread : nmf_named("a"),
+                                                     form ? unread : nmf_named("key"), {0}, yes,
+                                                     no},
+                            .values = values,
+                            .names = &(nmf_stamp_name_t){.kind = "integer_match", .slot = form}},
+                        &entries[form]);
+    }
+    nmf_graph_stamp(g,
+                    &(nmf_stamp_t){
+                        .body = nmf_templates_body(g->templates, NMF_TEMPLATE_COPY, NMF_TYPE_OBJECT),
+                        .actuals = (nmf_pin_t[]){{0}, nmf_named("kept"), {0}, yes},
+                        .values = (const nmf_ast_expr_t *[]){nmf_graph_object(g, 5), NULL, NULL, NULL},
+                        .names = &(nmf_stamp_name_t){.kind = "store"}},
+                    &entries[3]);
+}
+
+static void test_values(const nmf_templates_t *templates)
+{
+    nmf_arena_t arena = {0};
+    nmf_graph_t hand = {.arena = &arena}, stamped = {.arena = &arena, .templates = templates};
+    nmf_pin_t hand_entries[4], stamped_entries[4];
+    values_by_hand(&hand, hand_entries);
+    values_stamped(&stamped, stamped_entries);
+    CHECK(!hand.failed && !stamped.failed);
+    CHECK(hand.items.count == stamped.items.count && hand.serial == stamped.serial);
+    for (size_t i = 0; i < 4; i++)
+        CHECK(same_pin(hand_entries[i], stamped_entries[i]));
+    char *expected = printed(hand.items), *made = printed(stamped.items);
+    CHECK(expected && made && !strcmp(expected, made));
+    /* A value is on its input and its position is nowhere. */
+    CHECK(made && strstr(made, "\"Pin 1\": int = 7") && strstr(made, "Test: int = 3") &&
+          strstr(made, "object(file_id: 5)") && !strstr(made, "unread"));
+    if (expected && made && strcmp(expected, made))
+        fprintf(stderr, "--- by hand\n%s--- stamped\n%s", expected, made);
+    nmf_free(expected);
+    nmf_free(made);
+
+    /* Only what a shape reads can be a value: not where it writes, not a
+     * pulse. Nothing is added to the graph then. */
+    static const struct {
+        nmf_template_t template;
+        int argument;
+        size_t parameter;
+    } wrong[] = {{NMF_TEMPLATE_COPY, NMF_TYPE_INT, 1},   /* to */
+                 {NMF_TEMPLATE_COPY, NMF_TYPE_INT, 2},   /* go */
+                 {NMF_TEMPLATE_MATCH, 0, 3}};            /* yes */
+    for (size_t i = 0; i < sizeof(wrong) / sizeof(*wrong); i++) {
+        nmf_graph_t g = {.arena = &arena, .templates = templates};
+        const nmf_ast_expr_t *values[5] = {0};
+        values[wrong[i].parameter] = number(&g, 1);
+        nmf_pin_t entry = nmf_pin("untouched", "in", 0);
+        nmf_graph_stamp(&g,
+                        &(nmf_stamp_t){
+                            .body = nmf_templates_body(templates, wrong[i].template,
+                                                       wrong[i].argument),
+                            .actuals = (nmf_pin_t[]){nmf_named("a"), nmf_named("b"), {0}, {0}, {0}},
+                            .values = values,
+                            .names = &(nmf_stamp_name_t){.kind = "wrong"}},
+                        &entry);
+        CHECK(g.failed && !g.items.count && !entry.name);
+    }
+    nmf_arena_release(&arena);
+}
+
 static void test_bodies(const nmf_templates_t *templates)
 {
     static const nmf_type_t stored[] = {NMF_TYPE_INT, NMF_TYPE_BOOL, NMF_TYPE_TIME, NMF_TYPE_VEC3,
@@ -409,6 +527,7 @@ int main(void)
     if (templates) {
         test_bodies(templates);
         test_stamped(templates);
+        test_values(templates);
     }
     nmf_templates_destroy(templates);
     free(why.data);
