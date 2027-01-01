@@ -54,6 +54,39 @@ static nmf_pin_t branch_by_hand(nmf_graph_t *g, const char *node, nmf_pin_t cond
     return nmf_pin(node, "in", 0);
 }
 
+static nmf_pin_t fork_by_hand(nmf_graph_t *g, const char *kind, unsigned slot, nmf_pin_t next,
+                              nmf_pin_t also)
+{
+    const char *node = nmf_graph_name(g, kind, slot);
+    nmf_node_pulse(g, nmf_graph_node(g, node, "Nop", "In 0", false), NMF_PORT_OUT, "Out 0");
+    nmf_graph_link(g, nmf_pin(node, "out", 0), next);
+    nmf_graph_link(g, nmf_pin(node, "out", 0), also);
+    return nmf_pin(node, "in", 0);
+}
+
+static nmf_pin_t relay_by_hand(nmf_graph_t *g, const char *node)
+{
+    nmf_node_pulse(g, nmf_graph_node(g, node, "Nop", "In 0", false), NMF_PORT_OUT, "Out 0");
+    return nmf_pin(node, "in", 0);
+}
+
+static nmf_pin_t match_by_hand(nmf_graph_t *g, nmf_pin_t value, const char *key, nmf_pin_t yes,
+                               nmf_pin_t no)
+{
+    const char *node = nmf_graph_name(g, "integer_match", 0);
+    nmf_ast_items_t *ports = nmf_graph_node(g, node, "Switch On Parameter", "In", false);
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "None");
+    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Out 1");
+    nmf_node_field(g, ports, NMF_PORT_IN, "Test", "int");
+    nmf_node_field(g, ports, NMF_PORT_IN, "Pin 1", "int");
+    nmf_node_integer(g, ports, NMF_PORT_SETTING, "Float epsilon", "float", 0);
+    nmf_graph_link(g, value, nmf_pin(node, "pin", 0));
+    nmf_graph_link(g, nmf_named(key), nmf_pin(node, "pin", 1));
+    nmf_graph_link(g, nmf_pin(node, "out", 0), no);
+    nmf_graph_link(g, nmf_pin(node, "out", 1), yes);
+    return nmf_pin(node, "in", 0);
+}
+
 /* ---- One graph built both ways ----------------------------------------- */
 
 static bool same_pin(nmf_pin_t a, nmf_pin_t b)
@@ -63,8 +96,8 @@ static bool same_pin(nmf_pin_t a, nmf_pin_t b)
 }
 
 /* Every type a copy is made for, with and without what follows it, before
- * the others and among them, then branches the same ways. The pins the
- * blocks return have to be the same ones as well. */
+ * the others and among them, then the other blocks the same ways. The pins
+ * the blocks return have to be the same ones as well. */
 static bool build(nmf_graph_t *g, bool by_hand, nmf_pin_t *entries, size_t *count)
 {
     static const nmf_type_t types[] = {NMF_TYPE_INT, NMF_TYPE_BOOL, NMF_TYPE_TIME, NMF_TYPE_VEC3,
@@ -89,6 +122,16 @@ static bool build(nmf_graph_t *g, bool by_hand, nmf_pin_t *entries, size_t *coun
             by_hand ? branch_by_hand(g, node, condition, yes, no, form == 3)
                     : nmf_block_branch_pin(g, node, condition, yes, no, form == 3);
     }
+    for (unsigned form = 0; form < 4; form++) {
+        nmf_pin_t next = form & 1 ? end : after, also = form & 2 ? end : nmf_pin("other", "in", 1);
+        entries[(*count)++] = by_hand ? fork_by_hand(g, "emit", form, next, also)
+                                      : nmf_block_fork(g, "emit", form, next, also);
+        nmf_pin_t yes = form & 1 ? end : after, no = form & 2 ? end : nmf_pin("other", "in", 1);
+        nmf_pin_t value = form == 3 ? slot : nmf_named("a");
+        entries[(*count)++] = by_hand ? match_by_hand(g, value, "key", yes, no)
+                                      : nmf_block_match(g, value, "key", yes, no);
+    }
+    entries[(*count)++] = by_hand ? relay_by_hand(g, "$flow.join") : nmf_block_relay(g, "$flow.join");
     return !g->failed;
 }
 
@@ -106,7 +149,7 @@ static char *printed(nmf_ast_items_t items)
     return nmf_ast_print(&tree, &text, &size) == NMF_OK ? text : NULL;
 }
 
-enum { BLOCKS = 8 * 4 + 4 };
+enum { BLOCKS = 8 * 4 + 4 + 4 * 2 + 1 };
 
 static void test_stamped(const nmf_templates_t *templates)
 {
@@ -125,7 +168,9 @@ static void test_stamped(const nmf_templates_t *templates)
     /* What is compared is not empty: a node of each prototype, numbered
      * first where asked, and the link that an end of a path leaves out. */
     CHECK(expected && strstr(expected, "\"$flow.store.2.") && strstr(expected, "Identity") &&
-          strstr(expected, "\"Binary Switch\"") && strstr(expected, "\"Basic Object\""));
+          strstr(expected, "\"Binary Switch\"") && strstr(expected, "\"Basic Object\"") &&
+          strstr(expected, "\"Switch On Parameter\"") && strstr(expected, "\"Float epsilon\"") &&
+          strstr(expected, "\"$flow.join\"") && strstr(expected, "\"$flow.emit.0."));
     if (expected && made && strcmp(expected, made))
         fprintf(stderr, "--- by hand\n%s--- stamped\n%s", expected, made);
     nmf_free(expected);
@@ -146,6 +191,13 @@ static void test_bodies(const nmf_templates_t *templates)
     const nmf_open_body_t *branch = nmf_templates_body(templates, NMF_TEMPLATE_BRANCH, NMF_TYPE_BOOL);
     CHECK(branch && nmf_open_body_nodes(branch) == 1 && nmf_open_body_entries(branch) == 1);
     CHECK(branch == nmf_templates_body(templates, NMF_TEMPLATE_BRANCH, NMF_TYPE_INT));
+    static const nmf_template_t untyped[] = {NMF_TEMPLATE_FORK, NMF_TEMPLATE_RELAY,
+                                             NMF_TEMPLATE_MATCH};
+    for (size_t i = 0; i < sizeof(untyped) / sizeof(*untyped); i++) {
+        const nmf_open_body_t *body = nmf_templates_body(templates, untyped[i], NMF_TYPE_INVALID);
+        CHECK(body && body != branch && nmf_open_body_nodes(body) == 1 &&
+              nmf_open_body_entries(body) == 1);
+    }
     /* A copy is made of the type a value is kept as, never of these. */
     CHECK(!nmf_templates_body(templates, NMF_TEMPLATE_COPY, NMF_TYPE_ARRAY_ERROR) &&
           !nmf_templates_body(templates, NMF_TEMPLATE_COPY, NMF_TYPE_INVALID));
@@ -228,6 +280,10 @@ static void test_refusals(void)
             "    inline it: branch(condition: condition, go: go, yes: yes, no: nothing);",
             "'branch_bool' lacks the stand-in");
     refused("    switch.out[1] -> no;", "", "'branch_bool' has a parameter that no link uses");
+    refused("        setting \"Float epsilon\": float = 0;",
+            "        setting \"Float epsilon\": float = 0.5;",
+            "'match_int' has a node that holds a value other than a whole number");
+    refused("    nop.out[0] -> also;", "", "'fork_nop' has a parameter that no link uses");
     refused("    node switch: L.\"Binary Switch\"(condition);",
             "    node switch: L.\"Binary Switch\"(condition);\n    node spare: L.Nop;",
             "'branch_bool' does not have the number of nodes expected");

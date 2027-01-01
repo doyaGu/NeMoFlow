@@ -32,6 +32,10 @@ static const formal_t copy_formals[] = {
     {"from", READ}, {"to", WRITE}, {"go", SOURCE}, {"next", SINK}};
 static const formal_t branch_formals[] = {
     {"condition", READ}, {"go", SOURCE}, {"yes", SINK}, {"no", SINK}};
+static const formal_t fork_formals[] = {{"go", SOURCE}, {"next", SINK}, {"also", SINK}};
+static const formal_t relay_formals[] = {{"go", SOURCE}};
+static const formal_t match_formals[] = {
+    {"value", READ}, {"key", READ}, {"go", SOURCE}, {"yes", SINK}, {"no", SINK}};
 
 static const contract_t contracts[] = {
     {NMF_TEMPLATE_COPY, NMF_TYPE_INT, "copy_int", 1, FORMALS(copy_formals)},
@@ -40,6 +44,9 @@ static const contract_t contracts[] = {
     {NMF_TEMPLATE_COPY, NMF_TYPE_VEC3, "copy_vec3", 1, FORMALS(copy_formals)},
     {NMF_TEMPLATE_COPY, NMF_TYPE_OBJECT, "copy_object", 1, FORMALS(copy_formals)},
     {NMF_TEMPLATE_BRANCH, NMF_TYPE_INVALID, "branch_bool", 1, FORMALS(branch_formals)},
+    {NMF_TEMPLATE_FORK, NMF_TYPE_INVALID, "fork_nop", 1, FORMALS(fork_formals)},
+    {NMF_TEMPLATE_RELAY, NMF_TYPE_INVALID, "relay_nop", 1, FORMALS(relay_formals)},
+    {NMF_TEMPLATE_MATCH, NMF_TYPE_INVALID, "match_int", 1, FORMALS(match_formals)},
 };
 enum { CONTRACTS = sizeof(contracts) / sizeof(*contracts) };
 
@@ -60,6 +67,10 @@ typedef struct open_link {
 typedef struct open_node {
     const char *prototype;
     nmf_ast_items_t ports; /* As the library's block declares them. */
+    /* Per port: whether the template writes a whole number for it, and the
+     * number. */
+    bool *written;
+    int32_t *numbers;
 } open_node_t;
 
 struct nmf_open_body {
@@ -249,10 +260,12 @@ static bool read_link(reading_t *r, const nmf_ast_item_t *v, placed_t *links, si
     return true;
 }
 
+static void *reserve(reading_t *r, size_t count, size_t size);
+
 /* A node as stamping declares one: its prototype by name and its ports in
- * the order written, a pulse input first. Nothing a port holds besides its
- * name and type is kept, so a port may hold nothing else a file would save:
- * a value the library's block gives an input is only what a link replaces. */
+ * the order written, a pulse input first. A port keeps its name, its type
+ * and a whole number written for it (read_values), so it may hold nothing
+ * else a file would save. */
 static bool read_node(reading_t *r, const nmf_ast_item_t *v, open_node_t *out)
 {
     const nmf_ast_type_name_t type = v->as.node.type;
@@ -265,14 +278,17 @@ static bool read_node(reading_t *r, const nmf_ast_item_t *v, open_node_t *out)
     for (size_t i = 0; i < ports.count; i++) {
         const nmf_ast_item_t *port = ports.data[i];
         if (port->kind != NMF_ITEM_PORT ||
-            (port->as.port.lane != NMF_PORT_IN && port->as.port.lane != NMF_PORT_OUT))
-            return refuse(r, "has a node with something other than inputs and outputs");
-        if (port->as.port.given || port->as.port.destination || port->as.port.label.text.size ||
+            (port->as.port.lane != NMF_PORT_IN && port->as.port.lane != NMF_PORT_OUT &&
+             (port->as.port.lane != NMF_PORT_SETTING || port->as.port.pulse)))
+            return refuse(r, "has a node with something other than inputs, outputs and settings");
+        if (port->as.port.destination || port->as.port.label.text.size ||
             (!port->as.port.pulse && !port->as.port.type.name.text.size))
-            return refuse(r, "has a node whose port holds more than a name and a type");
+            return refuse(r, "has a node whose port holds more than a name, a type and a value");
     }
-    *out = (open_node_t){type.segments[type.count - 1].text.data, ports};
-    return true;
+    *out = (open_node_t){.prototype = type.segments[type.count - 1].text.data, .ports = ports};
+    out->written = reserve(r, ports.count, sizeof(*out->written));
+    out->numbers = reserve(r, ports.count, sizeof(*out->numbers));
+    return !r->failed;
 }
 
 /* An input that holds its block's value has to be fed: the value is not kept. */
@@ -284,6 +300,63 @@ static bool fed(const nmf_open_body_t *body, size_t node, unsigned slot)
             return true;
     }
     return false;
+}
+
+/* What each port of a node holds. An input a link feeds holds at most the
+ * value its block gives it, which the link replaces and no file keeps. Any
+ * other value has to be a whole number the template writes for an input or
+ * a setting: that is the one kind of value a shape is declared with. */
+static bool read_values(reading_t *r, size_t at)
+{
+    open_node_t *node = &r->body->nodes[at];
+    unsigned slot = 0;
+    for (size_t i = 0; i < node->ports.count; i++) {
+        const nmf_ast_item_t *port = node->ports.data[i];
+        bool pin = in_lane(port, lane_pin);
+        bool linked = pin && fed(r->body, at, slot);
+        slot += pin;
+        const nmf_ast_expr_t *value = port->as.port.value;
+        if (!value)
+            continue;
+        if (linked) {
+            if (port->as.port.given)
+                return refuse(r, "has a node whose input holds a value and is fed");
+            continue;
+        }
+        if (!pin && port->as.port.lane != NMF_PORT_SETTING)
+            return refuse(r, "has a node whose output holds a value");
+        if (!port->as.port.given)
+            return refuse(r, "has a node whose input holds a value and is not fed");
+        const nmf_ast_value_t *number = value->kind == NMF_EXPR_VALUE ? value->as.value : NULL;
+        bool whole = number && ((number->kind == NMF_VALUE_UNSIGNED &&
+                                 number->as.unsigned_integer <= INT32_MAX) ||
+                                (number->kind == NMF_VALUE_SIGNED &&
+                                 number->as.signed_integer >= INT32_MIN &&
+                                 number->as.signed_integer <= INT32_MAX));
+        if (!whole)
+            return refuse(r, "has a node that holds a value other than a whole number");
+        node->written[i] = true;
+        node->numbers[i] = number->kind == NMF_VALUE_UNSIGNED ? (int32_t)number->as.unsigned_integer
+                                                              : (int32_t)number->as.signed_integer;
+    }
+    return true;
+}
+
+/* Whether one link is issued before another. */
+static bool before(const placed_t *a, const placed_t *b)
+{
+    if (a->node != b->node)
+        return a->node < b->node;
+    if (a->pass != b->pass)
+        return a->pass < b->pass;
+    if (a->slot != b->slot)
+        return a->slot < b->slot;
+    const open_end_t *x = &a->link.to, *y = &b->link.to;
+    if ((x->parameter < 0) != (y->parameter < 0))
+        return x->parameter < 0;
+    if (x->parameter >= 0)
+        return x->parameter < y->parameter;
+    return x->node != y->node ? x->node < y->node : x->slot < y->slot;
 }
 
 static void *reserve(reading_t *r, size_t count, size_t size)
@@ -344,6 +417,21 @@ static bool read_script(reading_t *r)
         if (r->items.data[i]->kind == NMF_ITEM_CONNECT)
             ok = read_link(r, r->items.data[i], placed, &count, entered);
     body->entry_count = sources;
+    /* Node by node: data inputs, data outputs, pulse outputs, each in slot
+     * order. The links of one slot go first to the shape's own nodes, then
+     * to its parameters in the order declared: the order they were written
+     * in does not survive expansion. */
+    for (size_t i = 1; ok && i < count; i++) {
+        placed_t moved = placed[i];
+        size_t at = i;
+        while (at && before(&moved, &placed[at - 1])) {
+            placed[at] = placed[at - 1];
+            at--;
+        }
+        placed[at] = moved;
+    }
+    for (size_t i = 0; ok && i < count; i++)
+        body->links[body->link_count++] = placed[i].link;
     /* A parameter no link uses would take what the caller gives and drop it. */
     for (size_t i = 0, source = 0; ok && i < c->formal_count; i++) {
         bool used = c->formals[i].role == SOURCE && entered[source++];
@@ -352,30 +440,8 @@ static bool read_script(reading_t *r)
         if (!used)
             ok = refuse(r, "has a parameter that no link uses");
     }
-    /* Node by node: data inputs, data outputs, pulse outputs, each in slot
-     * order, links of one slot in the order written. */
     for (size_t node = 0; ok && node < body->node_count; node++)
-        for (pass_t pass = DATA_IN; pass < PASSES; pass++) {
-            const char *lane = pass == DATA_IN ? lane_pin : pass == DATA_OUT ? lane_pout : lane_out;
-            size_t slots = lane_size(&body->nodes[node], lane);
-            for (size_t slot = 0; slot < slots; slot++)
-                for (size_t i = 0; i < count; i++)
-                    if (placed[i].node == node && placed[i].pass == pass && placed[i].slot == slot)
-                        body->links[body->link_count++] = placed[i].link;
-        }
-    for (size_t node = 0; ok && node < body->node_count; node++) {
-        unsigned slot = 0;
-        for (size_t i = 0; ok && i < body->nodes[node].ports.count; i++) {
-            const nmf_ast_item_t *port = body->nodes[node].ports.data[i];
-            if (!in_lane(port, lane_pin) && port->as.port.value)
-                ok = refuse(r, "has a node whose output holds a value");
-            if (!in_lane(port, lane_pin))
-                continue;
-            if (port->as.port.value && !fed(body, node, slot))
-                ok = refuse(r, "has a node whose input holds a value and is not fed");
-            slot++;
-        }
-    }
+        ok = read_values(r, node);
     free(placed);
     free(entered);
     return ok;
@@ -499,6 +565,9 @@ void nmf_graph_stamp(nmf_graph_t *g, const nmf_stamp_t *s, nmf_pin_t *entries)
             const nmf_ast_item_t *port = node->ports.data[k];
             if (port->as.port.pulse)
                 nmf_node_pulse(g, ports, port->as.port.lane, port->as.port.name.text.data);
+            else if (node->written[k])
+                nmf_node_integer(g, ports, port->as.port.lane, port->as.port.name.text.data,
+                                 port->as.port.type.name.text.data, node->numbers[k]);
             else
                 nmf_node_field(g, ports, port->as.port.lane, port->as.port.name.text.data,
                                port->as.port.type.name.text.data);

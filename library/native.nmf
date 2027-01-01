@@ -30,6 +30,42 @@ inline block branch(read condition: bool, source go, sink yes, sink no) {
     switch.out[1] -> no;
 }
 
+// A pulse that goes on two ways at once.
+inline block fork(source go, sink next, sink also) {
+    node nop: L.Nop {
+        in "In 0";
+        out "Out 0";
+    }
+    go -> nop.in[0];
+    nop.out[0] -> next;
+    nop.out[0] -> also;
+}
+
+// A place for paths to join before what follows them is built: whoever
+// stamps it links its output.
+inline block relay(source go) {
+    node nop: L.Nop {
+        in "In 0";
+        out "Out 0";
+    }
+    go -> nop.in[0];
+}
+
+// Whether two ints are equal.
+inline block integer_match(read value: int, read key: int, source go, sink yes, sink no) {
+    node switch: L."Switch On Parameter" {
+        in In;
+        out None;
+        out "Out 1";
+        pin Test: int from value;
+        pin "Pin 1": int from key;
+        setting "Float epsilon": float = 0;
+    }
+    go -> switch.in[0];
+    switch.out[0] -> no;
+    switch.out[1] -> yes;
+}
+
 script copy_int {
     in go;
     out next;
@@ -76,4 +112,25 @@ script branch_bool {
     out no;
     local condition: bool;
     inline it: branch(condition: condition, go: go, yes: yes, no: no);
+}
+
+script fork_nop {
+    in go;
+    out next;
+    out also;
+    inline it: fork(go: go, next: next, also: also);
+}
+
+script relay_nop {
+    in go;
+    inline it: relay(go: go);
+}
+
+script match_int {
+    in go;
+    out yes;
+    out no;
+    local value: int;
+    local key: int;
+    inline it: integer_match(value: value, key: key, go: go, yes: yes, no: no);
 }

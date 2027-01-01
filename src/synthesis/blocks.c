@@ -395,11 +395,14 @@ nmf_pin_t nmf_block_fork(nmf_graph_t *g, const char *kind, unsigned slot, nmf_pi
 {
     if (g->failed)
         return (nmf_pin_t){0};
-    const char *node = nmf_graph_name(g, kind, slot);
-    nmf_node_pulse(g, nmf_graph_node(g, node, "Nop", "In 0", false), NMF_PORT_OUT, "Out 0");
-    nmf_graph_link(g, nmf_pin(node, "out", 0), next);
-    nmf_graph_link(g, nmf_pin(node, "out", 0), also);
-    return nmf_pin(node, "in", 0);
+    nmf_pin_t entry = {0};
+    nmf_graph_stamp(g,
+                    &(nmf_stamp_t){
+                        .body = nmf_templates_body(g->templates, NMF_TEMPLATE_FORK, NMF_TYPE_INVALID),
+                        .actuals = (nmf_pin_t[]){{0}, next, also},
+                        .names = &(nmf_stamp_name_t){.kind = kind, .slot = slot}},
+                    &entry);
+    return entry;
 }
 
 void nmf_graph_loop_link(nmf_graph_t *g, nmf_pin_t from, nmf_pin_t to, unsigned trips)
@@ -415,8 +418,14 @@ void nmf_graph_loop_link(nmf_graph_t *g, nmf_pin_t from, nmf_pin_t to, unsigned 
 
 nmf_pin_t nmf_block_relay(nmf_graph_t *g, const char *node)
 {
-    nmf_node_pulse(g, nmf_graph_node(g, node, "Nop", "In 0", false), NMF_PORT_OUT, "Out 0");
-    return nmf_pin(node, "in", 0);
+    nmf_pin_t entry = {0};
+    nmf_graph_stamp(g,
+                    &(nmf_stamp_t){
+                        .body = nmf_templates_body(g->templates, NMF_TEMPLATE_RELAY, NMF_TYPE_INVALID),
+                        .actuals = (nmf_pin_t[]){{0}},
+                        .names = &(nmf_stamp_name_t){.given = node}},
+                    &entry);
+    return entry;
 }
 
 void nmf_block_counter(nmf_graph_t *g, const char *counter, const char *count)
@@ -437,18 +446,14 @@ nmf_pin_t nmf_block_match(nmf_graph_t *g, nmf_pin_t value, const char *key, nmf_
 {
     if (g->failed)
         return (nmf_pin_t){0};
-    const char *node = nmf_graph_name(g, "integer_match", 0);
-    nmf_ast_items_t *ports = nmf_graph_node(g, node, "Switch On Parameter", "In", false);
-    nmf_node_pulse(g, ports, NMF_PORT_OUT, "None");
-    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Out 1");
-    nmf_node_field(g, ports, NMF_PORT_IN, "Test", "int");
-    nmf_node_field(g, ports, NMF_PORT_IN, "Pin 1", "int");
-    nmf_node_integer(g, ports, NMF_PORT_SETTING, "Float epsilon", "float", 0);
-    nmf_graph_link(g, value, nmf_pin(node, "pin", 0));
-    nmf_graph_link(g, nmf_named(key), nmf_pin(node, "pin", 1));
-    nmf_graph_link(g, nmf_pin(node, "out", 0), no);
-    nmf_graph_link(g, nmf_pin(node, "out", 1), yes);
-    return nmf_pin(node, "in", 0);
+    nmf_pin_t entry = {0};
+    nmf_graph_stamp(g,
+                    &(nmf_stamp_t){
+                        .body = nmf_templates_body(g->templates, NMF_TEMPLATE_MATCH, NMF_TYPE_INVALID),
+                        .actuals = (nmf_pin_t[]){value, nmf_named(key), {0}, yes, no},
+                        .names = &(nmf_stamp_name_t){.kind = "integer_match"}},
+                    &entry);
+    return entry;
 }
 
 nmf_pin_t nmf_block_time_math(nmf_graph_t *g, nmf_time_math_t operation, const char *a,
