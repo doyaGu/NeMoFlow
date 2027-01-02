@@ -32,8 +32,9 @@ jobs:
             "$RUNNER_TEMP/nemoflow-install/share/nemoflow/library"
 
   # The libnmo binding, the nemoflow CLI and the engine comparison, built
-  # against libnmo at a fixed commit. Move LIBNMO_REF to take a newer libnmo.
-  # Windows builds with MSVC, both projects in Release so their runtimes match.
+  # against libnmo, nmo-engine and nmo-bb at fixed commits. Move NMO_BB_REF to
+  # take newer ones. Windows builds with MSVC, every project in Release so their
+  # runtimes match.
   libnmo:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -44,7 +45,8 @@ jobs:
       run:
         shell: bash
     env:
-      LIBNMO_REF: 275722d5bbd9855a4adbfb390e86881247f32418
+      # nmo-bb names the engine it builds with, and the engine names libnmo.
+      NMO_BB_REF: bba9631ad91712c7a2a71fbe626e391efc3997c2
     steps:
       # Sources, goldens and libnmo's data are read byte for byte.
       - name: Keep line endings as committed
@@ -53,11 +55,16 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      - name: Get libnmo
+      - name: Get libnmo, the engine and the block packs
         run: |
-          git clone --quiet --filter=blob:none https://github.com/doyaGu/libnmo.git "$RUNNER_TEMP/libnmo"
-          git -C "$RUNNER_TEMP/libnmo" checkout --quiet "$LIBNMO_REF"
-          git -C "$RUNNER_TEMP/libnmo" submodule update --init --recursive --quiet
+          get() {
+            git clone --quiet --filter=blob:none "https://github.com/doyaGu/$1.git" "$RUNNER_TEMP/$1"
+            git -C "$RUNNER_TEMP/$1" checkout --quiet "$2"
+            git -C "$RUNNER_TEMP/$1" submodule update --init --recursive --quiet
+          }
+          get nmo-bb "$NMO_BB_REF"
+          get nmo-engine "$(head -n 1 "$RUNNER_TEMP/nmo-bb/NMO_ENGINE_REVISION")"
+          get libnmo "$(head -n 1 "$RUNNER_TEMP/nmo-engine/LIBNMO_REVISION")"
       # Windows has no system zlib, and the binding recompresses records with
       # zlib itself to keep their compression level; libnmo takes it too.
       - name: Build zlib
@@ -92,14 +99,16 @@ jobs:
           cd deps
           cmake -E tar xzf "$RUNNER_TEMP/lua.tar.gz"
           cmake -E rename "lua-$version" lua
-      - name: Build and install libnmo
+      - name: Build and install libnmo, the engine and the block packs
         run: |
-          cmake -S "$RUNNER_TEMP/libnmo" -B "$RUNNER_TEMP/libnmo-build" -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/libnmo-install" \
-            -DNMO_BUILD_TESTS=OFF -DNMO_BUILD_TOOLS=OFF -DNMO_RENDER=OFF -DNMO_VIEWER=OFF \
-            -DNMO_PLAYER=OFF -DNMO_USE_MPG123=OFF
-          cmake --build "$RUNNER_TEMP/libnmo-build" --config Release --parallel
-          cmake --install "$RUNNER_TEMP/libnmo-build" --config Release
+          for project in libnmo nmo-engine nmo-bb; do
+            cmake -S "$RUNNER_TEMP/$project" -B "$RUNNER_TEMP/$project-build" -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/libnmo-install" \
+              -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/libnmo-install" -DNMO_USE_INSTALLED=ON \
+              -DNMO_BUILD_TESTS=OFF -DNMO_RENDER=OFF -DNMO_VIEWER=OFF -DNMO_USE_MPG123=OFF
+            cmake --build "$RUNNER_TEMP/$project-build" --config Release --parallel
+            cmake --install "$RUNNER_TEMP/$project-build" --config Release
+          done
       - name: Install the proof toolchain
         if: runner.os == 'Linux'
         run: |

@@ -159,7 +159,9 @@ and link `nmf::libnmo`. Pass both installation prefixes to that application.
 
 To run registered behaviors in the libnmo engine, request `COMPONENTS libnmo_engine`
 and link `nmf::libnmo_engine`. This component is available when NeMoFlow was built
-with libnmo's `engine` component.
+with [nmo-engine](https://github.com/doyaGu/nmo-engine) installed in the same prefix
+as libnmo. The tests that run graphs also need the building blocks of
+[nmo-bb](https://github.com/doyaGu/nmo-bb) there.
 
 ### Embedding
 
@@ -201,16 +203,19 @@ Both examples take `-DNMF_SOURCE_DIR=path/to/NeMoFlow` to be built this way.
 
 ### Build and try the file CLI
 
-Run the following from the NeMoFlow repository root with a separate libnmo
-checkout that provides the `edit` component. If you already have a compatible
-installation, use its prefix in the NeMoFlow configure step.
+Run the following from the NeMoFlow repository root with checkouts of libnmo,
+nmo-engine and nmo-bb beside each other. The CLI needs libnmo alone; the other
+two add the engine adapter and the tests that run graphs. If you already have a
+compatible installation, use its prefix in the NeMoFlow configure step.
 
 ```sh
 scratch=$(mktemp -d)
-cmake -S /path/to/libnmo -B "$scratch/libnmo" \
-  -DNMO_BUILD_TESTS=OFF -DNMO_BUILD_TOOLS=OFF
-cmake --build "$scratch/libnmo"
-cmake --install "$scratch/libnmo" --prefix "$scratch/libnmo-install"
+for project in libnmo nmo-engine nmo-bb; do
+  cmake -S "/path/to/$project" -B "$scratch/$project" -DNMO_BUILD_TESTS=OFF \
+    -DNMO_USE_INSTALLED=ON -DCMAKE_PREFIX_PATH="$scratch/libnmo-install"
+  cmake --build "$scratch/$project"
+  cmake --install "$scratch/$project" --prefix "$scratch/libnmo-install"
+done
 
 cmake -S . -B "$scratch/files" -DNMF_WITH_LIBNMO=ON \
   -DCMAKE_PREFIX_PATH="$scratch/libnmo-install"
@@ -902,7 +907,7 @@ The tutorial checks the exact transitions from chapter 0 through 10, plus
 separate skip and timeout paths. Other replays hold keys across frames,
 wait through the credits and score animation, and confirm exit from the game.
 Two runs set the saved `GameSettings` flags `Debug?` and `Godmode?` separately
-in memory. The debug run needs a libnmo build that accepts the single-output
+in memory. The debug run needs an nmo-bb build that accepts the single-output
 `Create System Font` in `base.cmo`.
 Each engine reads a temporary database copy. Every save must match byte for
 byte, and a fresh engine pair must recover the options and top ten scores.
@@ -935,7 +940,7 @@ first independent compilation of its lifted source. It supplies graph inputs
 or calls the upstream block with staged host state. Both sides must emit the
 expected saved link and agree on the trace and saved objects' state. The
 test never activates the producer's output or calls the destination directly.
-The dispatch executable requires libnmo with `nmo_engine_set_io_active`.
+The dispatch executable requires nmo-engine with `nmo_engine_set_io_active`.
 The headless checks do not verify rendering or a full playthrough.
 
 `<report-stem>-handlers-returns.tsv` lists one row per original block error,

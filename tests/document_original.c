@@ -13,15 +13,14 @@
 #ifdef NMF_TEST_PHYSICS
 #include "bb/nmo_bb_physics.h"
 #endif
+#include "bb/nmo_physics.h"
 #include "engine/nmo_engine_host.h"
-#include "engine/nmo_engine_physics.h"
 #include "engine/nmo_engine_render.h"
 #include "engine/sdk/nmo_engine_block.h"
 #include "engine/sdk/nmo_engine_files.h"
 #include "engine/sdk/nmo_engine_sound.h"
 #include "engine/sdk/nmo_engine_object.h"
 #include "engine/sdk/nmo_engine_camera.h"
-#include "engine/sdk/nmo_engine_physics_blocks.h"
 #include "type/nmo_type_guids.h"
 #include "document/nmo_document_load.h"
 #include "object/nmo_class_ids.h"
