@@ -365,6 +365,134 @@ static void test_values(const nmf_templates_t *templates)
     nmf_arena_release(&arena);
 }
 
+/* ---- A call, whose places are found as it is linked -------------------- */
+
+/* What lowering's finding of a place adds to the graph: storage for a
+ * literal a call reads, a node a call leads to. */
+static nmf_pin_t read_literal(nmf_graph_t *g, int32_t value)
+{
+    return nmf_named(nmf_graph_literal(g, NMF_TYPE_INT, value));
+}
+static nmf_pin_t lead_to(nmf_graph_t *g, const char *kind)
+{
+    return relay_by_hand(g, nmf_graph_name(g, kind, 0));
+}
+static nmf_ast_expr_t *called(nmf_graph_t *g, const char *instance)
+{
+    return nmf_graph_value(g, (nmf_ast_value_t){.kind = NMF_VALUE_STRING,
+                                                .as.text = {instance, strlen(instance)}});
+}
+
+/* A call of each kind as lowering wrote it: the node, then each place as
+ * the link that uses it is added. */
+static void calls_by_hand(nmf_graph_t *g, nmf_pin_t *entries)
+{
+    for (unsigned check = 0; check < 2; check++) {
+        const char *node = nmf_graph_name(g, "call", check);
+        nmf_ast_items_t *ports = nmf_graph_node(
+            g, node, check ? "NeMoFlow Call Check Int v1" : "NeMoFlow Call Nop v1", "In", false);
+        nmf_node_pulse(g, ports, NMF_PORT_OUT, "Done");
+        nmf_node_pulse(g, ports, NMF_PORT_OUT, "Fault");
+        nmf_node_field(g, ports, NMF_PORT_IN, "Instance", "str")->as.port.value =
+            called(g, check ? "checker" : "worker");
+        if (check) {
+            nmf_node_field(g, ports, NMF_PORT_IN, "actual", "int");
+            nmf_node_field(g, ports, NMF_PORT_IN, "expected", "int");
+            const nmf_pin_t actual = read_literal(g, 4);
+            nmf_graph_link(g, actual, nmf_pin(node, "pin", 1));
+            const nmf_pin_t expected = read_literal(g, 5);
+            nmf_graph_link(g, expected, nmf_pin(node, "pin", 2));
+        }
+        const nmf_pin_t next = lead_to(g, "loop");
+        nmf_graph_link(g, nmf_pin(node, "out", 0), next);
+        const nmf_pin_t fail = lead_to(g, "error");
+        nmf_graph_link(g, nmf_pin(node, "out", 1), fail);
+        entries[check] = nmf_pin(node, "in", 0);
+    }
+}
+
+typedef struct asking {
+    nmf_graph_t *g;
+    bool check;
+    size_t asked[6], count;
+} asking_t;
+
+static nmf_pin_t call_place(void *user, size_t parameter)
+{
+    asking_t *a = user;
+    if (a->count < 6)
+        a->asked[a->count] = parameter;
+    a->count++;
+    const size_t next = a->check ? 4 : 2;
+    if (parameter == next)
+        return lead_to(a->g, "loop");
+    if (parameter == next + 1)
+        return lead_to(a->g, "error");
+    return read_literal(a->g, parameter == 1 ? 4 : 5);
+}
+
+static void test_calls(const nmf_templates_t *templates)
+{
+    nmf_arena_t arena = {0};
+    nmf_graph_t hand = {.arena = &arena}, stamped = {.arena = &arena, .templates = templates};
+    nmf_pin_t hand_entries[2], stamped_entries[2];
+    calls_by_hand(&hand, hand_entries);
+    for (unsigned check = 0; check < 2; check++) {
+        asking_t asking = {.g = &stamped, .check = check};
+        nmf_graph_stamp(&stamped,
+                        &(nmf_stamp_t){
+                            .body = nmf_templates_body(templates,
+                                                       check ? NMF_TEMPLATE_INVOKE_CHECK
+                                                             : NMF_TEMPLATE_INVOKE, 0),
+                            .values = (const nmf_ast_expr_t *[]){
+                                called(&stamped, check ? "checker" : "worker"), NULL, NULL, NULL,
+                                NULL, NULL},
+                            .actual = call_place,
+                            .user = &asking,
+                            .names = &(nmf_stamp_name_t){.kind = "call", .slot = check}},
+                        &stamped_entries[check]);
+        /* Each place once, in the order of the links; never the instance,
+         * which is a value, nor the entry, which nothing leads to. */
+        if (check)
+            CHECK(asking.count == 4 && asking.asked[0] == 1 && asking.asked[1] == 2 &&
+                  asking.asked[2] == 4 && asking.asked[3] == 5);
+        else
+            CHECK(asking.count == 2 && asking.asked[0] == 2 && asking.asked[1] == 3);
+    }
+    CHECK(!hand.failed && !stamped.failed);
+    CHECK(hand.items.count == stamped.items.count && hand.serial == stamped.serial);
+    for (size_t i = 0; i < 2; i++)
+        CHECK(same_pin(hand_entries[i], stamped_entries[i]));
+    char *expected = printed(hand.items), *made = printed(stamped.items);
+    CHECK(expected && made && !strcmp(expected, made));
+    CHECK(made && strstr(made, "Instance: str = \"worker\"") &&
+          strstr(made, "Instance: str = \"checker\""));
+    if (expected && made && strcmp(expected, made))
+        fprintf(stderr, "--- by hand\n%s--- stamped\n%s", expected, made);
+
+    /* Given its places at once, the same call: what finding them added is
+     * then there before the call's node, and its node is numbered after. */
+    nmf_graph_t eager = {.arena = &arena, .templates = templates};
+    const nmf_pin_t actual = read_literal(&eager, 4), wanted = read_literal(&eager, 5);
+    const nmf_pin_t next = lead_to(&eager, "loop"), fail = lead_to(&eager, "error");
+    nmf_pin_t entry = {0};
+    nmf_graph_stamp(&eager,
+                    &(nmf_stamp_t){
+                        .body = nmf_templates_body(templates, NMF_TEMPLATE_INVOKE_CHECK, 0),
+                        .actuals = (nmf_pin_t[]){{0}, actual, wanted, {0}, next, fail},
+                        .values = (const nmf_ast_expr_t *[]){called(&eager, "checker"), NULL, NULL,
+                                                             NULL, NULL, NULL},
+                        .names = &(nmf_stamp_name_t){.kind = "call", .slot = 1}},
+                    &entry);
+    char *early = printed(eager.items);
+    CHECK(!eager.failed && entry.name && eager.items.count == 9 && early && made &&
+          !strstr(made, early));
+    nmf_free(early);
+    nmf_free(expected);
+    nmf_free(made);
+    nmf_arena_release(&arena);
+}
+
 static void test_bodies(const nmf_templates_t *templates)
 {
     static const nmf_type_t stored[] = {NMF_TYPE_INT, NMF_TYPE_BOOL, NMF_TYPE_TIME, NMF_TYPE_VEC3,
@@ -379,7 +507,8 @@ static void test_bodies(const nmf_templates_t *templates)
     CHECK(branch && nmf_open_body_nodes(branch) == 1 && nmf_open_body_entries(branch) == 1);
     CHECK(branch == nmf_templates_body(templates, NMF_TEMPLATE_BRANCH, NMF_TYPE_INT));
     static const nmf_template_t untyped[] = {NMF_TEMPLATE_FORK, NMF_TEMPLATE_RELAY,
-                                             NMF_TEMPLATE_MATCH};
+                                             NMF_TEMPLATE_MATCH, NMF_TEMPLATE_INVOKE,
+                                             NMF_TEMPLATE_INVOKE_CHECK};
     for (size_t i = 0; i < sizeof(untyped) / sizeof(*untyped); i++) {
         const nmf_open_body_t *body = nmf_templates_body(templates, untyped[i], 0);
         CHECK(body && body != branch && nmf_open_body_nodes(body) == 1 &&
@@ -489,6 +618,9 @@ static void test_refusals(void)
             "        setting \"Float epsilon\": float = 0.5;",
             "'match_int' has a node that holds a value other than a whole number");
     refused("    nop.out[0] -> also;", "", "'fork_nop' has a parameter that no link uses");
+    /* The instance a call names is read, not written in the shape. */
+    refused("        pin Instance: str from instance;", "        pin Instance: str = \"x\";",
+            "'invoke_nop' has a parameter that no link uses");
     refused("        pin Count: int from count;", "        pin Count: int;",
             "'counter_int' has a parameter that no link uses");
     /* A shape is the operator it writes, whatever its script is called. */
@@ -528,6 +660,7 @@ int main(void)
         test_bodies(templates);
         test_stamped(templates);
         test_values(templates);
+        test_calls(templates);
     }
     nmf_templates_destroy(templates);
     free(why.data);

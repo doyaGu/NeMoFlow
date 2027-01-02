@@ -26,6 +26,8 @@ typedef enum nmf_template {
     NMF_TEMPLATE_TIME_MATH, /* a, b, result, go, next */
     NMF_TEMPLATE_TIME_TEST, /* a, b, go, yes, no */
     NMF_TEMPLATE_COUNTER,   /* count */
+    NMF_TEMPLATE_INVOKE,       /* instance, go, next, fail */
+    NMF_TEMPLATE_INVOKE_CHECK, /* instance, actual, expected, go, next, fail */
     NMF_TEMPLATE_COUNT
 } nmf_template_t;
 
@@ -73,6 +75,13 @@ typedef struct nmf_stamp {
      * Where a value is given the parameter's place in `actuals` is not
      * read. */
     const nmf_ast_expr_t *const *values;
+    /* NULL, or what says a parameter's place in `actuals`, which is then
+     * not read: asked once per parameter, when the first link that uses it
+     * is about to be added. It is for a caller whose finding of a place
+     * adds to the graph itself: what it adds then comes after the shape's
+     * nodes and the links before that one. */
+    nmf_pin_t (*actual)(void *user, size_t parameter);
+    void *user;
     const nmf_stamp_name_t *names; /* One per node, in the order declared. */
     bool first;                    /* Its nodes run before the others (NMF_NODE_FIRST). */
 } nmf_stamp_t;
@@ -85,7 +94,9 @@ typedef struct nmf_stamp {
  * other links follow, node
  * by node: data inputs, data outputs, pulse outputs, each in slot order,
  * and the links of one slot first to the shape's own nodes, then to its
- * parameters in the order declared. `entries` receives the pin each
+ * parameters in the order declared. A caller that says its places one by
+ * one (`actual`) is asked for each as the first link that uses it is
+ * added. `entries` receives the pin each
  * `source` parameter leads to, in the order declared, and may be NULL for a
  * shape that has none. */
 void nmf_graph_stamp(nmf_graph_t *, const nmf_stamp_t *, nmf_pin_t *entries);

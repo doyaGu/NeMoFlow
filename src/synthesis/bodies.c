@@ -6,6 +6,7 @@
  * to already there. The exception is the step that closes a loop: it leads
  * to a relay, which is linked to the loop's bound test once that is built. */
 #include "graph.h"
+#include "stamp.h"
 #include "nmf/block_ids.h"
 
 #include <float.h>
@@ -558,6 +559,29 @@ void nmf_native_call_instances(nmf_native_t *n)
     }
 }
 
+/* What a call reads and where it leads. Finding either may add to the
+ * graph: storage for a literal, the note of a fault, the relay of a loop. So
+ * each is found when the shape comes to link it, after the call's node is
+ * there. */
+typedef struct call_places {
+    routine_t *r;
+    const nmf_step_t *s;
+    bool check;
+} call_places_t;
+
+static nmf_pin_t call_place(void *user, size_t parameter)
+{
+    const call_places_t *c = user;
+    /* instance, [actual, expected,] go, next, fail */
+    const size_t next = c->check ? 4 : 2;
+    if (parameter == next)
+        return at(c->r, c->s->next);
+    if (parameter == next + 1)
+        return at(c->r, c->s->fail);
+    return nmf_named(nmf_native_operand(c->r->n, parameter == 1 ? &c->s->as.invoke.a
+                                                               : &c->s->as.invoke.b));
+}
+
 static nmf_pin_t call_instance(routine_t *r, const nmf_step_t *s)
 {
     nmf_native_t *n = r->n;
@@ -568,23 +592,21 @@ static nmf_pin_t call_instance(routine_t *r, const nmf_step_t *s)
         return nmf_native_transform(n, s, at(r, s->next), at(r, s->fail));
     bool check = kind == NMF_INSTANCE_CHECK_INT;
     const char *instance = n->instances[index];
-    const char *node = nmf_graph_name(g, "call", index);
-    nmf_ast_items_t *ports = nmf_graph_node(g, node, check ? NMF_CALL_CHECK_INT_NAME : NMF_CALL_NOP_NAME,
-                                           "In", false);
-    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Done");
-    nmf_node_pulse(g, ports, NMF_PORT_OUT, "Fault");
-    nmf_node_field(g, ports, NMF_PORT_IN, "Instance", "str")->as.port.value =
-        nmf_graph_value(g, (nmf_ast_value_t){.kind = NMF_VALUE_STRING,
-                                            .as.text = {instance, strlen(instance)}});
-    if (check) {
-        nmf_node_field(g, ports, NMF_PORT_IN, "actual", "int");
-        nmf_node_field(g, ports, NMF_PORT_IN, "expected", "int");
-        nmf_graph_link(g, nmf_named(nmf_native_operand(n, &s->as.invoke.a)), nmf_pin(node, "pin", 1));
-        nmf_graph_link(g, nmf_named(nmf_native_operand(n, &s->as.invoke.b)), nmf_pin(node, "pin", 2));
-    }
-    nmf_graph_link(g, nmf_pin(node, "out", 0), at(r, s->next));
-    nmf_graph_link(g, nmf_pin(node, "out", 1), at(r, s->fail));
-    return nmf_pin(node, "in", 0);
+    const nmf_ast_expr_t *called = nmf_graph_value(
+        g, (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .as.text = {instance, strlen(instance)}});
+    call_places_t places = {r, s, check};
+    nmf_pin_t entry = {0};
+    nmf_graph_stamp(g,
+                    &(nmf_stamp_t){
+                        .body = nmf_templates_body(g->templates,
+                                                   check ? NMF_TEMPLATE_INVOKE_CHECK
+                                                         : NMF_TEMPLATE_INVOKE, 0),
+                        .values = (const nmf_ast_expr_t *[]){called, NULL, NULL, NULL, NULL, NULL},
+                        .actual = call_place,
+                        .user = &places,
+                        .names = &(nmf_stamp_name_t){.kind = "call", .slot = index}},
+                    &entry);
+    return entry;
 }
 
 static nmf_pin_t array_cell(routine_t *r, const nmf_step_t *s)

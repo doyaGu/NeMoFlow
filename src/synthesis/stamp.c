@@ -44,6 +44,11 @@ static const formal_t match_formals[] = {
     {"value", READ}, {"key", READ}, {"go", SOURCE}, {"yes", SINK}, {"no", SINK}};
 
 static const formal_t counter_formals[] = {{"count", READ}};
+static const formal_t invoke_formals[] = {
+    {"instance", READ}, {"go", SOURCE}, {"next", SINK}, {"fail", SINK}};
+static const formal_t invoke_check_formals[] = {
+    {"instance", READ}, {"actual", READ}, {"expected", READ},
+    {"go", SOURCE},     {"next", SINK},   {"fail", SINK}};
 static const formal_t time_math_formals[] = {
     {"a", READ}, {"b", READ}, {"result", WRITE}, {"go", SOURCE}, {"next", SINK}};
 static const formal_t time_test_formals[] = {
@@ -74,6 +79,8 @@ static const contract_t contracts[] = {
     TIME_TEST(NMF_TIME_GREATER, "time_test_greater"),
     TIME_TEST(NMF_TIME_AT_LEAST, "time_test_at_least"),
     {NMF_TEMPLATE_COUNTER, NONE, "counter_int", 1, FORMALS(counter_formals), NULL},
+    {NMF_TEMPLATE_INVOKE, NONE, "invoke_nop", 1, FORMALS(invoke_formals), NULL},
+    {NMF_TEMPLATE_INVOKE_CHECK, NONE, "invoke_check_int", 1, FORMALS(invoke_check_formals), NULL},
 };
 enum { CONTRACTS = sizeof(contracts) / sizeof(*contracts) };
 
@@ -612,10 +619,27 @@ static const nmf_ast_expr_t *value_of(const nmf_stamp_t *s, int parameter)
     return s->values && parameter >= 0 ? s->values[parameter] : NULL;
 }
 
-static nmf_pin_t pin_of(const nmf_stamp_t *s, const char *const *names, const open_end_t *end)
+/* A shape being put into a graph: its nodes' names, and the places of the
+ * parameters asked for so far when the caller says them one by one. */
+typedef struct stamping {
+    const nmf_stamp_t *stamp;
+    const char **names;
+    nmf_pin_t *places;
+    bool *asked;
+} stamping_t;
+
+static nmf_pin_t pin_of(stamping_t *t, const open_end_t *end)
 {
-    return end->parameter < 0 ? nmf_pin(names[end->node], end->lane, end->slot)
-                              : s->actuals[end->parameter];
+    const nmf_stamp_t *s = t->stamp;
+    if (end->parameter < 0)
+        return nmf_pin(t->names[end->node], end->lane, end->slot);
+    if (!s->actual)
+        return s->actuals[end->parameter];
+    if (!t->asked[end->parameter]) {
+        t->places[end->parameter] = s->actual(s->user, (size_t)end->parameter);
+        t->asked[end->parameter] = true;
+    }
+    return t->places[end->parameter];
 }
 
 void nmf_graph_stamp(nmf_graph_t *g, const nmf_stamp_t *s, nmf_pin_t *entries)
@@ -630,6 +654,15 @@ void nmf_graph_stamp(nmf_graph_t *g, const nmf_stamp_t *s, nmf_pin_t *entries)
                              ? nmf_arena_alloc(g->arena, (body->node_count ? body->node_count : 1) *
                                                              sizeof(*names))
                              : NULL;
+    stamping_t stamping = {.stamp = s, .names = names};
+    if (names && s->actual && body->formal_count) {
+        stamping.places = nmf_arena_alloc(g->arena, body->formal_count * sizeof(*stamping.places));
+        stamping.asked = nmf_arena_alloc(g->arena, body->formal_count * sizeof(*stamping.asked));
+        if (stamping.places && stamping.asked)
+            memset(stamping.asked, 0, body->formal_count * sizeof(*stamping.asked));
+        else
+            names = NULL;
+    }
     if (!names) {
         g->failed = true;
         for (size_t i = 0; body && i < body->entry_count; i++)
@@ -656,10 +689,13 @@ void nmf_graph_stamp(nmf_graph_t *g, const nmf_stamp_t *s, nmf_pin_t *entries)
                     ->as.port.value = (nmf_ast_expr_t *)value_of(s, node->feeders[k]);
         }
     }
-    for (size_t i = 0; i < body->link_count; i++)
-        if (!value_of(s, body->links[i].from.parameter))
-            nmf_graph_link(g, pin_of(s, names, &body->links[i].from),
-                           pin_of(s, names, &body->links[i].to));
+    for (size_t i = 0; i < body->link_count; i++) {
+        if (value_of(s, body->links[i].from.parameter))
+            continue;
+        const nmf_pin_t from = pin_of(&stamping, &body->links[i].from);
+        const nmf_pin_t to = pin_of(&stamping, &body->links[i].to);
+        nmf_graph_link(g, from, to);
+    }
     for (size_t i = 0; i < body->entry_count; i++)
-        entries[i] = pin_of(s, names, &body->entries[i]);
+        entries[i] = pin_of(&stamping, &body->entries[i]);
 }

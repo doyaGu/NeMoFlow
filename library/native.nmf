@@ -194,6 +194,36 @@ inline block time_test(operator: int, read a: time, read b: time,
     test.out[1] -> no;
 }
 
+// A synchronous call of the instance `instance` names. Lowering knows the
+// name when it builds the graph and gives it as a value, not a position.
+inline block invoke(read instance: str, source go, sink next, sink fail) {
+    node invocation: "NeMoFlow Call Nop v1" {
+        in In;
+        out Done;
+        out Fault;
+        pin Instance: str from instance;
+    }
+    go -> invocation.in[0];
+    invocation.out[0] -> next;
+    invocation.out[1] -> fail;
+}
+
+// The same of an instance that checks one integer against another.
+inline block invoke_check(read instance: str, read actual: int, read expected: int,
+                          source go, sink next, sink fail) {
+    node invocation: "NeMoFlow Call Check Int v1" {
+        in In;
+        out Done;
+        out Fault;
+        pin Instance: str from instance;
+        pin actual: int from actual;
+        pin expected: int from expected;
+    }
+    go -> invocation.in[0];
+    invocation.out[0] -> next;
+    invocation.out[1] -> fail;
+}
+
 // A Counter that counts from one to what `count` holds. It stands in no
 // path of its own: whoever stamps it links its pulses.
 inline block counter(read count: int) {
@@ -362,4 +392,23 @@ script time_test_at_least {
 script counter_int {
     local count: int;
     inline it: counter(count: count);
+}
+
+script invoke_nop {
+    in go;
+    out next;
+    out fail;
+    local instance: str;
+    inline it: invoke(instance: instance, go: go, next: next, fail: fail);
+}
+
+script invoke_check_int {
+    in go;
+    out next;
+    out fail;
+    local instance: str;
+    local actual: int;
+    local expected: int;
+    inline it: invoke_check(instance: instance, actual: actual, expected: expected, go: go,
+                            next: next, fail: fail);
 }
