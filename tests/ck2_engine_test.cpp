@@ -1664,8 +1664,7 @@ int main(int argc, char **argv)
     for (char *line = nmf_test_next_line(&cursor); line; line = nmf_test_next_line(&cursor)) {
         if (!*line)
             continue;
-        const char *slash = std::strrchr(line, '/');
-        const char *base = slash ? slash + 1 : line;
+        const char *base = nmf_test_file_name(line);
         const size_t stem_len = std::strcspn(base, ".");
         Entry entry{line, std::string(base, stem_len), false};
         entry.needs_frame = classify_needs_frame(entry);

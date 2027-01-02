@@ -147,6 +147,7 @@ bool nmf_test_data_output_matches(const nmf_behavior_t *, const nmf_interpreter_
 /* File and line helpers. */
 bool nmf_test_read_file(const char *path, char **data, size_t *size);
 bool nmf_test_write_file(const char *path, const char *text);
+const char *nmf_test_file_name(const char *path);
 char *nmf_test_sibling(const char *path, const char *extension);
 char *nmf_test_next_line(char **cursor);
 size_t nmf_test_split(char *line, char *words[NMF_TEST_WORDS]);

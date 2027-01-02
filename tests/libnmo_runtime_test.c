@@ -81,8 +81,7 @@ static bool test_list(nmo_context_t *ctx, const char *scratch, const char *list_
         char *reference = written ? strchr(path, '\t') : NULL;
         if (reference)
             *reference++ = '\0';
-        const char *slash = strrchr(path, '/');
-        const char *base = slash ? slash + 1 : path;
+        const char *base = nmf_test_file_name(path);
         const char *dot = strrchr(base, '.');
         size_t stem_len = dot ? (size_t)(dot - base) : strlen(base);
         char stem[128];

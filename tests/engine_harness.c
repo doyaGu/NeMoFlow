@@ -1116,6 +1116,11 @@ bool nmf_test_write_file(const char *path, const char *text)
     return (!f || fclose(f) == 0) && ok;
 }
 
+const char *nmf_test_file_name(const char *path)
+{
+    return file_name(path);
+}
+
 char *nmf_test_sibling(const char *path, const char *extension)
 {
     return sibling(path, extension);

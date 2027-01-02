@@ -127,7 +127,7 @@ static bool roundtrip(nmo_context_t *ctx, const char *stem, const char *graph, b
 
 static bool check_scenario(nmo_context_t *ctx, const char *path)
 {
-    const char *slash = strrchr(path, '/'), *name = slash ? slash + 1 : path;
+    const char *name = file_name(path);
     size_t length = strlen(name);
     char stem[128], source[160], graph[160], patch[160], replay[160];
     if (length <= 4 || length >= sizeof(stem) || strcmp(name + length - 4, ".scn"))

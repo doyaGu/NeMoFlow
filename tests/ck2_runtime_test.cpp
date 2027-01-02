@@ -514,8 +514,7 @@ bool run_list_ck2(CKContext &ctx, const char *list_path, const char *seed, uint3
     for (char *path = nmf_test_next_line(&cursor); path; path = nmf_test_next_line(&cursor)) {
         if (!path[0])
             continue;
-        const char *slash = std::strrchr(path, '/');
-        const char *base = slash ? slash + 1 : path;
+        const char *base = nmf_test_file_name(path);
         const char *dot = std::strrchr(base, '.');
         const std::string stem = dot ? std::string(base, static_cast<size_t>(dot - base))
                                      : std::string(base);

@@ -31,6 +31,16 @@ static bool read_file(const char *path, char **data, size_t *size)
     return true;
 }
 
+/* The part of a path after its last separator; Windows has two of them. */
+static inline const char *file_name(const char *path)
+{
+    const char *name = path;
+    for (; *path; ++path)
+        if (*path == '/' || *path == '\\')
+            name = path + 1;
+    return name;
+}
+
 static char *sibling(const char *path, const char *extension)
 {
     const char *dot = strrchr(path, '.');

@@ -5669,7 +5669,7 @@ int main(int argc, char **argv)
     for (char *line = nmf_test_next_line(&cursor); line; line = nmf_test_next_line(&cursor)) {
         if (!*line)
             continue;
-        const char *slash = strrchr(line, '/'), *base = slash ? slash + 1 : line;
+        const char *base = nmf_test_file_name(line);
         char stem[128];
         snprintf(stem, sizeof(stem), "%.*s", (int)strcspn(base, "."), base);
         nmf_buffer_t summary = {0};
