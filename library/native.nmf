@@ -224,6 +224,48 @@ inline block invoke_check(read instance: str, read actual: int, read expected: i
     invocation.out[1] -> fail;
 }
 
+// A synchronous call of the instance `instance` names, which moves the
+// entity by `vector`. The entity is the object `entity` holds while it is
+// still the one whose identity `identity`, `low` and `high` hold.
+inline block translate(read entity: T."3D Entity", read identity: int, read low: int,
+                      read high: int, read instance: str, read vector: vec3,
+                      source go, sink next, sink fail) {
+    node transform: "NeMoFlow Call Translate v1" {
+        in In;
+        out Done;
+        out Fault;
+        pin Entity: T."3D Entity" from entity;
+        pin Identity: int from identity;
+        pin "Instance Low": int from low;
+        pin "Instance High": int from high;
+        pin Instance: str from instance;
+        pin Vector: vec3 from vector;
+    }
+    go -> transform.in[0];
+    transform.out[0] -> next;
+    transform.out[1] -> fail;
+}
+
+// The same of an instance that puts the entity at `vector`.
+inline block set_position(read entity: T."3D Entity", read identity: int, read low: int,
+                         read high: int, read instance: str, read vector: vec3,
+                         source go, sink next, sink fail) {
+    node transform: "NeMoFlow Call Set Position v1" {
+        in In;
+        out Done;
+        out Fault;
+        pin Entity: T."3D Entity" from entity;
+        pin Identity: int from identity;
+        pin "Instance Low": int from low;
+        pin "Instance High": int from high;
+        pin Instance: str from instance;
+        pin Vector: vec3 from vector;
+    }
+    go -> transform.in[0];
+    transform.out[0] -> next;
+    transform.out[1] -> fail;
+}
+
 // A Counter that counts from one to what `count` holds. It stands in no
 // path of its own: whoever stamps it links its pulses.
 inline block counter(read count: int) {
@@ -411,4 +453,32 @@ script invoke_check_int {
     local expected: int;
     inline it: invoke_check(instance: instance, actual: actual, expected: expected, go: go,
                             next: next, fail: fail);
+}
+
+script translate_entity {
+    in go;
+    out next;
+    out fail;
+    local entity: T."3D Entity";
+    local identity: int;
+    local low: int;
+    local high: int;
+    local instance: str;
+    local vector: vec3;
+    inline it: translate(entity: entity, identity: identity, low: low, high: high,
+                        instance: instance, vector: vector, go: go, next: next, fail: fail);
+}
+
+script set_position_entity {
+    in go;
+    out next;
+    out fail;
+    local entity: T."3D Entity";
+    local identity: int;
+    local low: int;
+    local high: int;
+    local instance: str;
+    local vector: vec3;
+    inline it: set_position(entity: entity, identity: identity, low: low, high: high,
+                           instance: instance, vector: vector, go: go, next: next, fail: fail);
 }

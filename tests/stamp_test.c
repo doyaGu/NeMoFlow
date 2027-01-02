@@ -493,6 +493,129 @@ static void test_calls(const nmf_templates_t *templates)
     nmf_arena_release(&arena);
 }
 
+/* ---- A transform of an entity ------------------------------------------ */
+
+/* Where an entity is kept: its object and the words of its identity. */
+typedef struct kept {
+    const char *object, *handle[3];
+} kept_t;
+
+static kept_t keep(nmf_graph_t *g)
+{
+    kept_t kept = {.object = nmf_graph_name(g, "entity_object", 0)};
+    nmf_node_field(g, &g->items, NMF_PORT_LOCAL, kept.object, "3D Entity")->as.port.value =
+        nmf_graph_object(g, 7);
+    for (size_t k = 0; k < 3; k++)
+        kept.handle[k] = nmf_graph_local(g, nmf_graph_name(g, "entity_handle", 0), NMF_TYPE_INT, 0);
+    return kept;
+}
+
+/* What finding the vector of a transform adds: storage for a literal. */
+static nmf_pin_t read_vector(nmf_graph_t *g)
+{
+    return nmf_named(nmf_graph_local(g, nmf_graph_name(g, "vector", 0), NMF_TYPE_VEC3, 0));
+}
+
+/* A transform of each kind as lowering wrote it: where it leads is found
+ * before the node, the vector as its link is added. */
+static void transforms_by_hand(nmf_graph_t *g, nmf_pin_t *entries)
+{
+    static const char *const words[] = {"Identity", "Instance Low", "Instance High"};
+    const kept_t kept = keep(g);
+    for (unsigned set = 0; set < 2; set++) {
+        const nmf_pin_t next = lead_to(g, "loop");
+        const nmf_pin_t fail = lead_to(g, "error");
+        const char *node = nmf_graph_name(g, "transform", set);
+        nmf_ast_items_t *ports = nmf_graph_node(
+            g, node, set ? "NeMoFlow Call Set Position v1" : "NeMoFlow Call Translate v1", "In",
+            false);
+        nmf_node_pulse(g, ports, NMF_PORT_OUT, "Done");
+        nmf_node_pulse(g, ports, NMF_PORT_OUT, "Fault");
+        nmf_node_field(g, ports, NMF_PORT_IN, "Entity", "3D Entity");
+        nmf_graph_link(g, nmf_named(kept.object), nmf_pin(node, "pin", 0));
+        for (unsigned k = 0; k < 3; k++) {
+            nmf_node_field(g, ports, NMF_PORT_IN, words[k], "int");
+            nmf_graph_link(g, nmf_named(kept.handle[k]), nmf_pin(node, "pin", 1 + k));
+        }
+        nmf_node_field(g, ports, NMF_PORT_IN, "Instance", "str")->as.port.value =
+            called(g, set ? "placer" : "mover");
+        nmf_node_field(g, ports, NMF_PORT_IN, "Vector", "vec3");
+        nmf_graph_link(g, read_vector(g), nmf_pin(node, "pin", 5));
+        nmf_graph_link(g, nmf_pin(node, "out", 0), next);
+        nmf_graph_link(g, nmf_pin(node, "out", 1), fail);
+        entries[set] = nmf_pin(node, "in", 0);
+    }
+}
+
+typedef struct moving {
+    nmf_graph_t *g;
+    kept_t kept;
+    nmf_pin_t next, fail;
+    size_t asked[9], count;
+} moving_t;
+
+static nmf_pin_t transform_place(void *user, size_t parameter)
+{
+    /* entity, identity, low, high, instance, vector, go, next, fail */
+    moving_t *m = user;
+    if (m->count < 9)
+        m->asked[m->count] = parameter;
+    m->count++;
+    if (parameter == 0)
+        return nmf_named(m->kept.object);
+    if (parameter < 4)
+        return nmf_named(m->kept.handle[parameter - 1]);
+    if (parameter == 5)
+        return read_vector(m->g);
+    return parameter == 7 ? m->next : m->fail;
+}
+
+static void test_transforms(const nmf_templates_t *templates)
+{
+    nmf_arena_t arena = {0};
+    nmf_graph_t hand = {.arena = &arena}, stamped = {.arena = &arena, .templates = templates};
+    nmf_pin_t hand_entries[2], stamped_entries[2];
+    transforms_by_hand(&hand, hand_entries);
+    const kept_t kept = keep(&stamped);
+    for (unsigned set = 0; set < 2; set++) {
+        moving_t moving = {.g = &stamped, .kept = kept};
+        moving.next = lead_to(&stamped, "loop");
+        moving.fail = lead_to(&stamped, "error");
+        nmf_graph_stamp(&stamped,
+                        &(nmf_stamp_t){
+                            .body = nmf_templates_body(templates,
+                                                       set ? NMF_TEMPLATE_SET_POSITION
+                                                           : NMF_TEMPLATE_TRANSLATE, 0),
+                            .values = (const nmf_ast_expr_t *[]){
+                                NULL, NULL, NULL, NULL, called(&stamped, set ? "placer" : "mover"),
+                                NULL, NULL, NULL, NULL},
+                            .actual = transform_place,
+                            .user = &moving,
+                            .names = &(nmf_stamp_name_t){.kind = "transform", .slot = set}},
+                        &stamped_entries[set]);
+        /* Each place once, in the order of the links; never the instance,
+         * which is a value, nor the entry. */
+        static const size_t order[] = {0, 1, 2, 3, 5, 7, 8};
+        CHECK(moving.count == 7);
+        for (size_t i = 0; i < 7 && i < moving.count; i++)
+            CHECK(moving.asked[i] == order[i]);
+    }
+    CHECK(!hand.failed && !stamped.failed);
+    CHECK(hand.items.count == stamped.items.count && hand.serial == stamped.serial);
+    for (size_t i = 0; i < 2; i++)
+        CHECK(same_pin(hand_entries[i], stamped_entries[i]));
+    char *expected = printed(hand.items), *made = printed(stamped.items);
+    CHECK(expected && made && !strcmp(expected, made));
+    CHECK(made && strstr(made, "\"NeMoFlow Call Translate v1\"") &&
+          strstr(made, "\"NeMoFlow Call Set Position v1\"") &&
+          strstr(made, "Instance: str = \"mover\"") && strstr(made, "Instance: str = \"placer\""));
+    if (expected && made && strcmp(expected, made))
+        fprintf(stderr, "--- by hand\n%s--- stamped\n%s", expected, made);
+    nmf_free(expected);
+    nmf_free(made);
+    nmf_arena_release(&arena);
+}
+
 static void test_bodies(const nmf_templates_t *templates)
 {
     static const nmf_type_t stored[] = {NMF_TYPE_INT, NMF_TYPE_BOOL, NMF_TYPE_TIME, NMF_TYPE_VEC3,
@@ -508,7 +631,8 @@ static void test_bodies(const nmf_templates_t *templates)
     CHECK(branch == nmf_templates_body(templates, NMF_TEMPLATE_BRANCH, NMF_TYPE_INT));
     static const nmf_template_t untyped[] = {NMF_TEMPLATE_FORK, NMF_TEMPLATE_RELAY,
                                              NMF_TEMPLATE_MATCH, NMF_TEMPLATE_INVOKE,
-                                             NMF_TEMPLATE_INVOKE_CHECK};
+                                             NMF_TEMPLATE_INVOKE_CHECK, NMF_TEMPLATE_TRANSLATE,
+                                             NMF_TEMPLATE_SET_POSITION};
     for (size_t i = 0; i < sizeof(untyped) / sizeof(*untyped); i++) {
         const nmf_open_body_t *body = nmf_templates_body(templates, untyped[i], 0);
         CHECK(body && body != branch && nmf_open_body_nodes(body) == 1 &&
@@ -621,6 +745,9 @@ static void test_refusals(void)
     /* The instance a call names is read, not written in the shape. */
     refused("        pin Instance: str from instance;", "        pin Instance: str = \"x\";",
             "'invoke_nop' has a parameter that no link uses");
+    /* Nor is the entity a transform moves: the first of the two shapes. */
+    refused("        pin Entity: T.\"3D Entity\" from entity;", "        pin Entity: T.\"3D Entity\";",
+            "'translate_entity' has a parameter that no link uses");
     refused("        pin Count: int from count;", "        pin Count: int;",
             "'counter_int' has a parameter that no link uses");
     /* A shape is the operator it writes, whatever its script is called. */
@@ -661,6 +788,7 @@ int main(void)
         test_stamped(templates);
         test_values(templates);
         test_calls(templates);
+        test_transforms(templates);
     }
     nmf_templates_destroy(templates);
     free(why.data);

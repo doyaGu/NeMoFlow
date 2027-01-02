@@ -49,6 +49,9 @@ static const formal_t invoke_formals[] = {
 static const formal_t invoke_check_formals[] = {
     {"instance", READ}, {"actual", READ}, {"expected", READ},
     {"go", SOURCE},     {"next", SINK},   {"fail", SINK}};
+static const formal_t transform_formals[] = {
+    {"entity", READ},   {"identity", READ}, {"low", READ},  {"high", READ}, {"instance", READ},
+    {"vector", READ},   {"go", SOURCE},     {"next", SINK}, {"fail", SINK}};
 static const formal_t time_math_formals[] = {
     {"a", READ}, {"b", READ}, {"result", WRITE}, {"go", SOURCE}, {"next", SINK}};
 static const formal_t time_test_formals[] = {
@@ -81,6 +84,8 @@ static const contract_t contracts[] = {
     {NMF_TEMPLATE_COUNTER, NONE, "counter_int", 1, FORMALS(counter_formals), NULL},
     {NMF_TEMPLATE_INVOKE, NONE, "invoke_nop", 1, FORMALS(invoke_formals), NULL},
     {NMF_TEMPLATE_INVOKE_CHECK, NONE, "invoke_check_int", 1, FORMALS(invoke_check_formals), NULL},
+    {NMF_TEMPLATE_TRANSLATE, NONE, "translate_entity", 1, FORMALS(transform_formals), NULL},
+    {NMF_TEMPLATE_SET_POSITION, NONE, "set_position_entity", 1, FORMALS(transform_formals), NULL},
 };
 enum { CONTRACTS = sizeof(contracts) / sizeof(*contracts) };
 

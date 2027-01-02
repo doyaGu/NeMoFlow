@@ -1,6 +1,7 @@
 /* Saved entity bindings use a relocatable object Local and a weak identity
  * sampled at Start. The identity Locals survive stop, start and graph reset. */
 #include "graph.h"
+#include "stamp.h"
 
 #include <string.h>
 
@@ -88,22 +89,52 @@ nmf_pin_t nmf_native_position(nmf_native_t *n, unsigned entity, unsigned dst,
     return result(g, node, next, fail);
 }
 
+typedef struct transform_places {
+    nmf_native_t *n;
+    const nmf_step_t *s;
+    nmf_pin_t next, fail;
+} transform_places_t;
+
+/* The vector is found when its link is added: an operand that is a literal
+ * adds the local that holds it. */
+static nmf_pin_t transform_place(void *user, size_t parameter)
+{
+    /* entity, identity, low, high, instance, vector, go, next, fail */
+    enum { ENTITY, HANDLE, VECTOR = HANDLE + NMF_ENTITY_HANDLE_WORDS + 1, GO, NEXT, FAIL };
+    const transform_places_t *t = user;
+    const nmf_entity_storage_t *entity =
+        &t->n->entities[t->n->b->entities[t->s->as.invoke.entity].storage];
+    if (parameter == ENTITY)
+        return nmf_named(entity->object);
+    if (parameter < HANDLE + NMF_ENTITY_HANDLE_WORDS)
+        return nmf_named(entity->handle[parameter - HANDLE]);
+    if (parameter == VECTOR)
+        return nmf_named(nmf_native_operand(t->n, &t->s->as.invoke.a));
+    return parameter == NEXT ? t->next : t->fail;
+}
+
 nmf_pin_t nmf_native_transform(nmf_native_t *n, const nmf_step_t *s, nmf_pin_t next, nmf_pin_t fail)
 {
     nmf_graph_t *g = &n->graph;
     unsigned index = s->as.invoke.target;
     bool translate = n->b->instances[index].kind == NMF_INSTANCE_TRANSLATE;
     const char *instance = n->instances[index];
-    const char *node = nmf_graph_name(g, "transform", index);
-    nmf_ast_items_t *ports = access(n, s->as.invoke.entity, node,
-                                    translate ? NMF_ENTITY_TRANSLATE_NAME : NMF_ENTITY_SET_POSITION_NAME);
-    nmf_node_field(g, ports, NMF_PORT_IN, "Instance", "str")->as.port.value =
-        nmf_graph_value(g, (nmf_ast_value_t){.kind = NMF_VALUE_STRING,
-                                            .as.text = {instance, strlen(instance)}});
-    nmf_node_field(g, ports, NMF_PORT_IN, "Vector", "vec3");
-    nmf_graph_link(g, nmf_named(nmf_native_operand(n, &s->as.invoke.a)),
-                    nmf_pin(node, "pin", 2 + NMF_ENTITY_HANDLE_WORDS));
-    return result(g, node, next, fail);
+    const nmf_ast_expr_t *called = nmf_graph_value(
+        g, (nmf_ast_value_t){.kind = NMF_VALUE_STRING, .as.text = {instance, strlen(instance)}});
+    nmf_pin_t entry = {0};
+    nmf_graph_stamp(g,
+                    &(nmf_stamp_t){
+                        .body = nmf_templates_body(
+                            g->templates,
+                            translate ? NMF_TEMPLATE_TRANSLATE : NMF_TEMPLATE_SET_POSITION, 0),
+                        .values = (const nmf_ast_expr_t *[]){NULL, NULL, NULL, NULL, called, NULL,
+                                                             NULL, NULL, NULL},
+                        .actual = transform_place,
+                        .user = &(transform_places_t){n, s, next, fail},
+                        .names = &(nmf_stamp_name_t){.kind = "transform", .slot = index},
+                    },
+                    &entry);
+    return entry;
 }
 
 nmf_pin_t nmf_native_entity_guard(nmf_native_t *n, unsigned entity, nmf_pin_t next, nmf_pin_t fail)

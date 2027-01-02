@@ -28,6 +28,9 @@ typedef enum nmf_template {
     NMF_TEMPLATE_COUNTER,   /* count */
     NMF_TEMPLATE_INVOKE,       /* instance, go, next, fail */
     NMF_TEMPLATE_INVOKE_CHECK, /* instance, actual, expected, go, next, fail */
+    /* entity, identity, low, high, instance, vector, go, next, fail */
+    NMF_TEMPLATE_TRANSLATE,
+    NMF_TEMPLATE_SET_POSITION,
     NMF_TEMPLATE_COUNT
 } nmf_template_t;
 
